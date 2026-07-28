@@ -61,6 +61,8 @@ export const UI_COMMANDS = Object.freeze([
   "set_tun_enabled",
   "start_connections_stream",
   "start_log_stream",
+  "stop_connections_stream",
+  "stop_log_stream",
   "test_proxy_delays",
   "update_all_proxy_providers",
   "update_all_rule_providers",
@@ -294,10 +296,6 @@ export function formatRelativeUpdated(epochSecs) {
   return new Date(epochSecs * 1000).toLocaleString();
 }
 
-export function emptyProviderBatch(action) {
-  return { action, requested: 0, succeeded: [], failed: [] };
-}
-
 export function providerActionKey(scope, name) {
   return `${scope}:${name}`;
 }
@@ -311,7 +309,24 @@ export function providerBatchSummary(label, result) {
 }
 
 export function providerBatchSucceeded(result) {
-  return (result?.failed?.length ?? 0) === 0;
+  const requested = Number(result?.requested);
+  return Number.isInteger(requested)
+    && requested >= 0
+    && (result?.failed?.length ?? 0) === 0
+    && (result?.succeeded?.length ?? 0) === requested;
+}
+
+export function delayFailureLabel(kind) {
+  return {
+    timeout: "Timeout",
+    not_found: "Not found",
+    probe_failed: "Probe failed",
+    rejected: "Rejected",
+    transport: "Network error",
+    invalid_response: "Invalid response",
+    invalid_request: "Invalid target",
+    unsupported: "Unsupported",
+  }[kind] ?? "Probe failed";
 }
 
 export function latestDelay(history = []) {

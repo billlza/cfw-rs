@@ -96,6 +96,7 @@ pub(crate) async fn disable_service_mode(
         .coordinator
         .prepare_cutover(
             authority.target(),
+            selected.record.id.clone(),
             selected.profile.clone(),
             authority.settings().clone(),
         )
@@ -123,6 +124,7 @@ pub(crate) async fn disable_service_mode(
         .coordinator
         .prepare_cutover(
             authority.target(),
+            selected.record.id.clone(),
             selected.profile.clone(),
             authority.settings().clone(),
         )
@@ -199,6 +201,7 @@ pub(crate) async fn disable_service_mode(
         .coordinator
         .set_mode(
             authority.target(),
+            selected.record.id.clone(),
             selected.profile.clone(),
             authority.settings().clone(),
         )
@@ -327,10 +330,16 @@ pub(crate) async fn recover_legacy_cutover(
     .is_ok();
 
     if !replacement_active {
-        normalize_recovery_engine_off(&engine, &selected.profile, &settings).await?;
+        normalize_recovery_engine_off(&engine, &selected.record.id, &selected.profile, &settings)
+            .await?;
         let request = engine
             .coordinator
-            .prepare_cutover(journal.target, selected.profile.clone(), settings.clone())
+            .prepare_cutover(
+                journal.target,
+                selected.record.id.clone(),
+                selected.profile.clone(),
+                settings.clone(),
+            )
             .await
             .map_err(|error| format!("replacement recovery projection failed: {error}"))?;
         journal = journal_store.rebind_recovery_request(
@@ -363,7 +372,12 @@ pub(crate) async fn recover_legacy_cutover(
         }
         let snapshot = engine
             .coordinator
-            .set_mode(journal.target, selected.profile.clone(), settings.clone())
+            .set_mode(
+                journal.target,
+                selected.record.id.clone(),
+                selected.profile.clone(),
+                settings.clone(),
+            )
             .await
             .map_err(|error| format!("replacement recovery start failed: {error}"))?;
         require_replacement_active(
@@ -414,6 +428,7 @@ pub(crate) async fn recover_legacy_cutover(
 
 async fn normalize_recovery_engine_off(
     engine: &ManagedEngine,
+    profile_id: &str,
     profile: &cfw_singbox_config::ValidatedSingBoxProfile,
     settings: &cfw_singbox_config::EngineSettings,
 ) -> Result<(), String> {
@@ -429,7 +444,12 @@ async fn normalize_recovery_engine_off(
     }
     let off = engine
         .coordinator
-        .set_mode(EngineMode::Off, profile.clone(), settings.clone())
+        .set_mode(
+            EngineMode::Off,
+            profile_id.to_owned(),
+            profile.clone(),
+            settings.clone(),
+        )
         .await
         .map_err(|error| format!("failed to normalize replacement recovery to Off: {error}"))?;
     if off.desired_mode == EngineMode::Off && off.state == EngineState::Off {

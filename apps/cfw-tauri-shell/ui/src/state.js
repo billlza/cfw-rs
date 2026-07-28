@@ -142,6 +142,7 @@ export const state = {
   connections: [],
   providers: [],
   ruleProviders: [],
+  providerCapabilityError: null,
   rules: [],
   providerActions: new Set(),
   providerBulkActions: new Set(),

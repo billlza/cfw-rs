@@ -129,10 +129,13 @@
 - Build XcodeGen from checksum-bound source with a digest-pinned
   installed-resource patch, isolated resolved-only SwiftPM state, a real project
   generation probe, debug-path stripping, and a complete tree-v2 manifest.
-- Replace the generic updater runtime with a project-owned, bounded metadata,
-  signed-download, descriptor-relative archive admission, and atomic macOS
-  swap path. Update commit now owns an exclusive engine-Off maintenance lease,
-  and its cancellation boundary is linearized before any network stop.
+- Replace the generic updater runtime with a project-owned, bounded metadata
+  check that admits only the canonical official GitHub release identity and
+  opens the official DMG release page for a user-controlled update. The app no
+  longer downloads, extracts, or swaps its own installed bundle.
+- Keep in-process replacement intentionally absent because the required
+  verified `SMAppService` daemon re-registration transaction is not implemented
+  yet; metadata or a browser handoff is never reported as installation.
 - Release remains blocked until installed-identity proof for shared-Keychain
   provisioning and authenticated in-memory Tunnel injection, physical packet
   capture of the pinned resolver-failover behavior, exact Developer ID and

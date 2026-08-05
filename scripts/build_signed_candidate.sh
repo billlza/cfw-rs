@@ -26,7 +26,23 @@ die() {
 
 [[ -x "$python_bin" ]] || die "pinned Python interpreter is unavailable: $python_bin"
 
-source_identity_start="$(PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B \
+run_isolated_python_script() {
+  local script="$1"
+  shift
+  [[ "$script" == "$repo_root/scripts/"* && -f "$script" && ! -L "$script" ]] ||
+    die "isolated Python entrypoint is not a reviewed repository script: $script"
+  PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B -c '
+import os
+import runpy
+import sys
+
+script = os.path.realpath(sys.argv.pop(1))
+sys.path.insert(0, os.path.dirname(script))
+runpy.run_path(script, run_name="__main__")
+' "$script" "$@"
+}
+
+source_identity_start="$(run_isolated_python_script \
   "$repo_root/scripts/repository_source_identity.py" --require-clean)" ||
   die "signed candidate builds require a clean release repository"
 read -r repository_commit release_source_sha256 <<<"$source_identity_start"
@@ -86,8 +102,7 @@ else
   build_root="$candidate_base/release-build/$CFW_BUILD_NUMBER"
   final_root="$candidate_base/signed"
   validated_review="$candidate_base/review/validated-candidate.json"
-  PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B \
-    "$repo_root/scripts/validated_candidate_evidence.py" \
+  run_isolated_python_script "$repo_root/scripts/validated_candidate_evidence.py" \
     "$validated_review" \
     --final-build-number "$CFW_BUILD_NUMBER"
 fi
@@ -152,7 +167,7 @@ export CFW_RELEASE_SOURCE_SHA256="$release_source_sha256"
 ui_dependencies_tree_observed_start="$(
   cfw_verify_ui_dependencies_tree "$repo_root" "$toolchain_root"
 )"
-toolchain_binding_start="$(PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B \
+toolchain_binding_start="$(run_isolated_python_script \
   "$repo_root/scripts/candidate_artifact_binding.py" --repository "$repo_root")" ||
   die "cannot derive the canonical candidate toolchain binding"
 read -r \
@@ -187,13 +202,13 @@ for product in \
   CFWNativeBridge.framework \
   CFWProxyAgent.app \
   com.bill.clashformac.packet-tunnel.systemextension; do
-  PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B "$repo_root/scripts/verify_artifact_manifest.py" \
+  run_isolated_python_script "$repo_root/scripts/verify_artifact_manifest.py" \
     "$native_products/$product" \
     "$native_products/$product.manifest.json" \
     --metadata "buildNumber=$CFW_BUILD_NUMBER" \
     --metadata "signingMode=developer-id"
 done
-PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B "$repo_root/scripts/verify_artifact_manifest.py" \
+run_isolated_python_script "$repo_root/scripts/verify_artifact_manifest.py" \
   "$native_products/CFWLegacyTombstone" \
   "$native_products/CFWLegacyTombstone.manifest.json" \
   --metadata "buildNumber=$CFW_BUILD_NUMBER" \
@@ -245,17 +260,17 @@ ui_dependencies_tree_observed_end="$(
 )"
 [[ "$ui_dependencies_tree_observed_end" == "$ui_dependencies_tree_observed_start" ]] ||
   die "UI dependency tree changed while the signed candidate was building"
-toolchain_binding_end="$(PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B \
+toolchain_binding_end="$(run_isolated_python_script \
   "$repo_root/scripts/candidate_artifact_binding.py" --repository "$repo_root")" ||
   die "cannot re-observe the canonical candidate toolchain binding"
 [[ "$toolchain_binding_end" == "$toolchain_binding_start" ]] ||
   die "release toolchain changed while the signed candidate was building"
-source_identity_after_build="$(PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B \
+source_identity_after_build="$(run_isolated_python_script \
   "$repo_root/scripts/repository_source_identity.py" --require-clean)" ||
   die "release repository changed while the signed candidate was building"
 [[ "$source_identity_after_build" == "$source_identity_start" ]] ||
   die "release source identity changed while the signed candidate was building"
-"$python_bin" -I -S -B "$repo_root/scripts/hash_artifact.py" \
+run_isolated_python_script "$repo_root/scripts/hash_artifact.py" \
   "$built_app" \
   --output "$pre_sign_manifest" \
   --metadata "artifactKind=pre-sign-application-v1" \
@@ -278,7 +293,7 @@ host_executable_sha256="$(sha256_file "$built_app/Contents/MacOS/clash-for-mac")
 readonly pre_sign_manifest_sha256 host_executable_sha256
 [[ "$pre_sign_manifest_sha256" =~ ^[0-9a-f]{64}$ && "$host_executable_sha256" =~ ^[0-9a-f]{64}$ ]] ||
   die "pre-sign application identity is malformed"
-PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B "$repo_root/scripts/verify_artifact_manifest.py" \
+run_isolated_python_script "$repo_root/scripts/verify_artifact_manifest.py" \
   "$built_app" \
   "$pre_sign_manifest" \
   --metadata "buildNumber=$CFW_BUILD_NUMBER" \
@@ -289,7 +304,7 @@ staged_app="$staging/Clash for Mac.app"
 [[ "$(sha256_file "$pre_sign_manifest")" == "$pre_sign_manifest_sha256" ]] ||
   die "pre-sign manifest changed before staging"
 /usr/bin/ditto --noqtn "$built_app" "$staged_app"
-PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B "$repo_root/scripts/verify_artifact_manifest.py" \
+run_isolated_python_script "$repo_root/scripts/verify_artifact_manifest.py" \
   "$staged_app" \
   "$pre_sign_manifest" \
   --metadata "buildNumber=$CFW_BUILD_NUMBER" \
@@ -312,18 +327,15 @@ plutil -lint "$decoded_host_profile" >/dev/null ||
   die "the staged Host provisioning profile is not a valid plist"
 security find-identity -v -p codesigning >"$host_signing_identities" ||
   die "cannot query the codesigning identities"
-(
-  cd "$repo_root"
-  PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B -m scripts.host_release_entitlements \
-    --decoded-profile "$decoded_host_profile" \
-    --reviewed-entitlements "$repo_root/native/macos/Config/Host.entitlements" \
-    --tauri-entitlements "$repo_root/apps/cfw-tauri-shell/macos/entitlements.plist" \
-    --signing-identities "$host_signing_identities" \
-    --signing-identity "$MACOS_SIGN_IDENTITY" \
-    --expected-team-id "$expected_team_id" \
-    --expected-bundle-id "$expected_app_id" \
-    --output "$host_release_xcent"
-)
+run_isolated_python_script "$repo_root/scripts/host_release_entitlements.py" \
+  --decoded-profile "$decoded_host_profile" \
+  --reviewed-entitlements "$repo_root/native/macos/Config/Host.entitlements" \
+  --tauri-entitlements "$repo_root/apps/cfw-tauri-shell/macos/entitlements.plist" \
+  --signing-identities "$host_signing_identities" \
+  --signing-identity "$MACOS_SIGN_IDENTITY" \
+  --expected-team-id "$expected_team_id" \
+  --expected-bundle-id "$expected_app_id" \
+  --output "$host_release_xcent"
 require_regular_file "$host_release_xcent"
 plutil -lint "$host_release_xcent" >/dev/null ||
   die "the generated Host release xcent is not a valid plist"
@@ -341,7 +353,7 @@ require_regular_file "$staged_app/Contents/embedded.provisionprofile"
   die "staged Host provisioning profile differs from the validated input"
 [[ "$(sha256_file "$pre_sign_manifest")" == "$pre_sign_manifest_sha256" ]] ||
   die "pre-sign manifest changed before Host signing"
-PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B "$repo_root/scripts/verify_artifact_manifest.py" \
+run_isolated_python_script "$repo_root/scripts/verify_artifact_manifest.py" \
   "$staged_app" \
   "$pre_sign_manifest" \
   --added-file \
@@ -376,8 +388,7 @@ codesign --verify --deep --strict --verbose=4 "$staged_app"
 "$repo_root/scripts/verify_release_app.sh" --pre-notary "$staged_app" "$native_products"
 /bin/rm "$decoded_host_profile" "$host_signing_identities" "$host_release_xcent"
 
-PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B \
-  "$repo_root/scripts/notarization_transaction.py" \
+run_isolated_python_script "$repo_root/scripts/notarization_transaction.py" \
   --build-kind "$build_kind" \
   --build-number "$CFW_BUILD_NUMBER" \
   --staged-app "$staged_app" \

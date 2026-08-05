@@ -257,7 +257,7 @@ class SignedCandidateWiringTests(unittest.TestCase):
         source = (REPOSITORY / "scripts/build_signed_candidate.sh").read_text(
             encoding="utf-8"
         )
-        generation = source.index("-m scripts.host_release_entitlements")
+        generation = source.index("scripts/host_release_entitlements.py")
         final_signing = source.index("\ncodesign \\\n  --force", generation)
 
         self.assertLess(generation, final_signing)

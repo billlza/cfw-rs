@@ -34,12 +34,24 @@ run_isolated_python_script() {
   PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B -c '
 import os
 import runpy
+import stat
 import sys
 
-script = os.path.realpath(sys.argv.pop(1))
-sys.path.insert(0, os.path.dirname(script))
+repository = os.path.realpath(sys.argv.pop(1))
+requested_script = sys.argv.pop(1)
+scripts_directory = os.path.join(repository, "scripts")
+script = os.path.realpath(requested_script)
+metadata = os.lstat(requested_script)
+if (
+    os.path.dirname(script) != scripts_directory
+    or not stat.S_ISREG(metadata.st_mode)
+    or metadata.st_nlink != 1
+    or os.path.islink(requested_script)
+):
+    raise RuntimeError("isolated Python entrypoint escaped the reviewed scripts directory")
+sys.path[:0] = [scripts_directory, repository]
 runpy.run_path(script, run_name="__main__")
-' "$script" "$@"
+' "$repo_root" "$script" "$@"
 }
 
 source_identity_start="$(run_isolated_python_script \

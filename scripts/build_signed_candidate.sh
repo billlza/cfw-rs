@@ -8,7 +8,13 @@ umask 077
 unset PYTHONPATH PYTHONHOME BASH_ENV ENV CDPATH \
   DYLD_LIBRARY_PATH DYLD_INSERT_LIBRARIES DYLD_FRAMEWORK_PATH \
   DYLD_FALLBACK_LIBRARY_PATH
-export PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+rustc_path="$(command -v rustc 2>/dev/null || true)"
+[[ -n "$rustc_path" && -x "$rustc_path" ]] || {
+  echo "error: pinned Rust compiler is unavailable before the release PATH is sealed" >&2
+  exit 1
+}
+rust_toolchain_bin="$(dirname "$rustc_path")"
+export PATH="$rust_toolchain_bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly python_bin="/opt/homebrew/bin/python3"

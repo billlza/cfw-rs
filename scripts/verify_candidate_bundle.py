@@ -332,6 +332,11 @@ def verify_unsigned_host_skeleton(app: Path) -> None:
 
 
 def verify_macho(path: Path) -> None:
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode != 0o755:
+        raise CandidateError(
+            f"Mach-O mode must be 0755 for distribution: {path} ({mode:04o})"
+        )
     architectures = command_output(["lipo", "-archs", str(path)]).strip()
     if architectures != "arm64":
         raise CandidateError(f"Mach-O must be thin arm64: {path} ({architectures})")

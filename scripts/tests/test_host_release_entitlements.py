@@ -256,6 +256,14 @@ class HostReleaseEntitlementTests(unittest.TestCase):
 
 
 class SignedCandidateWiringTests(unittest.TestCase):
+    def test_signed_candidate_uses_distribution_umask(self) -> None:
+        source = (REPOSITORY / "scripts/build_signed_candidate.sh").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn("\numask 022\n", source)
+        self.assertNotIn("\numask 077\n", source)
+
     def isolated_runner_bootstrap(self) -> str:
         source = (REPOSITORY / "scripts/build_signed_candidate.sh").read_text(
             encoding="utf-8"

@@ -10,6 +10,7 @@ from unittest import mock
 
 from scripts.verify_candidate_bundle import (
     CandidateError,
+    verify_macho,
     verify_unsigned_host_skeleton,
 )
 
@@ -90,6 +91,14 @@ class TauriHostSkeletonRunnerTests(unittest.TestCase):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
+
+    def test_candidate_verifier_rejects_non_distribution_macho_mode(self) -> None:
+        binary = self.root / "host-binary"
+        binary.write_bytes(b"fixture")
+        binary.chmod(0o700)
+
+        with self.assertRaisesRegex(CandidateError, "mode must be 0755"):
+            verify_macho(binary)
 
     def test_runner_invokes_tauri_without_no_sign(self) -> None:
         completed = self.run_contract()

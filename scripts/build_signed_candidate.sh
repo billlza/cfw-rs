@@ -3,7 +3,7 @@
 # This script never installs or launches the app and never changes network,
 # proxy, DNS, helper, launchd, or Network Extension runtime state.
 set -euo pipefail
-umask 077
+umask 022
 
 unset PYTHONPATH PYTHONHOME BASH_ENV ENV CDPATH \
   DYLD_LIBRARY_PATH DYLD_INSERT_LIBRARIES DYLD_FRAMEWORK_PATH \

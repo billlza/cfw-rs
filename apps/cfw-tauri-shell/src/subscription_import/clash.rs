@@ -50,7 +50,10 @@ const IGNORED_TUNING_KEYS: &[&str] = &[
 ];
 
 /// Converts one Clash/Mihomo YAML document into a validated subscription.
-pub(super) fn import_clash_document(body: &str) -> Result<ImportedSubscription, String> {
+pub(super) fn import_clash_document(
+    body: &str,
+    mut collector: OutboundCollector,
+) -> Result<ImportedSubscription, String> {
     let root = load_single_document(body)?;
     let YamlValue::Mapping(root) = root else {
         return Err("Clash subscription document must be a YAML mapping".to_owned());
@@ -73,7 +76,6 @@ pub(super) fn import_clash_document(body: &str) -> Result<ImportedSubscription, 
         ));
     }
 
-    let mut collector = OutboundCollector::default();
     for (index, proxy) in proxies.into_iter().enumerate() {
         let context = format!("proxies[{index}]");
         let YamlValue::Mapping(proxy) = proxy else {

@@ -95,7 +95,11 @@ class TauriHostSkeletonRunnerTests(unittest.TestCase):
         completed = self.run_contract()
         self.assertEqual(completed.returncode, 0, completed.stderr.decode())
         arguments = completed.stdout.decode()
-        self.assertIn("[build]\n[--bundles]\n[app]\n[--ci]\n[--config]\n", arguments)
+        self.assertIn(
+            "[build]\n[--bundles]\n[app]\n[--ci]\n"
+            "[--features]\n[physical-release-evidence]\n[--config]\n",
+            arguments,
+        )
         self.assertNotIn("--no-sign", arguments)
 
     def test_runner_isolated_from_readonly_caller_variables_without_errexit(self) -> None:
@@ -118,6 +122,8 @@ class TauriHostSkeletonRunnerTests(unittest.TestCase):
             "[--bundles]\n"
             "[app]\n"
             "[--ci]\n"
+            "[--features]\n"
+            "[physical-release-evidence]\n"
             "[--config]\n"
             f"[{self.override}]\n"
         )

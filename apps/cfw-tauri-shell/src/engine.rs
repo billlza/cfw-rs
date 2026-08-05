@@ -1,5 +1,7 @@
 mod cutover;
 mod maintenance;
+#[cfg(feature = "physical-release-evidence")]
+pub mod packet_evidence;
 
 #[cfg(test)]
 mod tests;
@@ -115,7 +117,7 @@ impl EngineShutdownOutcome {
     }
 }
 
-pub(crate) struct ManagedEngine {
+pub struct ManagedEngine {
     pub(crate) coordinator: EngineModeCoordinator,
     capabilities: EngineCapabilities,
     unavailable_reason: Option<String>,
@@ -359,12 +361,36 @@ fn spawn_coordinator_task(task: cfw_application::CoordinatorTask) {
 }
 
 pub(crate) fn start_engine_event_forwarder(app: AppHandle) {
-    let mut snapshots = app.state::<ManagedEngine>().coordinator.subscribe();
+    let engine = app.state::<ManagedEngine>();
+    let coordinator = engine.coordinator.clone();
+    let mut snapshots = coordinator.subscribe();
+    let default_ipv6_enabled = engine.engine_settings().enable_ipv6;
+    if let Err(error) = crate::release_observation::emit_engine_snapshot(
+        &snapshots.borrow().clone(),
+        default_ipv6_enabled,
+    ) {
+        eprintln!("failed to publish initial release observation: {error}");
+    }
     tauri::async_runtime::spawn(async move {
         while snapshots.changed().await.is_ok() {
-            let event = EngineEvent::SnapshotChanged {
-                snapshot: snapshots.borrow().clone(),
-            };
+            let snapshot = snapshots.borrow().clone();
+            // Evidence transactions may temporarily use a source-owned settings
+            // variant (notably IPv6-disabled and exact Off). Ask the serialized
+            // actor for the settings it accepted for this exact snapshot instead
+            // of publishing the dashboard's ordinary settings for every state.
+            let ipv6_enabled = coordinator
+                .restart_spec()
+                .await
+                .ok()
+                .flatten()
+                .filter(|spec| spec.matches_ready_snapshot(&snapshot))
+                .map_or(default_ipv6_enabled, |spec| spec.settings().enable_ipv6);
+            if let Err(error) =
+                crate::release_observation::emit_engine_snapshot(&snapshot, ipv6_enabled)
+            {
+                eprintln!("failed to publish release observation: {error}");
+            }
+            let event = EngineEvent::SnapshotChanged { snapshot };
             if let Err(error) = app.emit("cfw://engine-event", event) {
                 eprintln!("failed to publish engine state event: {error}");
             }

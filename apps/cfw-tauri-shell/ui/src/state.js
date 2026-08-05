@@ -27,6 +27,11 @@ export const defaultSettings = {
 export const defaultSettingsSnapshot = {
   persisted: false,
   settings: { ...defaultSettings },
+  launch_at_login: {
+    persisted_intent: false,
+    live_status: "unknown",
+    matches_persisted_intent: false,
+  },
 };
 
 export const THEME_OPTIONS = [
@@ -63,6 +68,12 @@ export const defaultEngineStatus = {
 export const state = {
   payload: { product: { name: "Clash for Mac", version: null } },
   settingsSnapshot: defaultSettingsSnapshot,
+  settingsUnavailableReason: null,
+  launchAtLogin: {
+    persistedIntent: false,
+    liveStatus: "unknown",
+    matchesPersistedIntent: false,
+  },
   platform: null,
   // Engine status envelope (`engine_snapshot`), validated against its runtime
   // identity before it is allowed to claim an active data plane.
@@ -157,6 +168,11 @@ export const state = {
     rows: new Map(),
   },
   profiles: [],
+  // A failed repository snapshot is distinct from a successfully read empty
+  // repository. Migration and projection may only interpret the latter as
+  // "no selected profile".
+  profilesUnavailableReason: null,
+  legacyProfileMigrationPreview: null,
   profileInspector: null,
   /** @type {{ id: string, x: number, y: number } | null} */
   profileContextMenu: null,

@@ -10,6 +10,8 @@ import test from "node:test";
 
 const listeners = new Map();
 const callbacks = new Map();
+const querySelectorElements = new Map();
+const querySelectorAllElements = new Map();
 let nextCallbackId = 1;
 let updateListenerWasReady = false;
 
@@ -59,6 +61,10 @@ page.querySelector = (selector) => (
     : null
 );
 const glassRoot = element("div", "glass-menu-root");
+const reloadButton = element("button", "reload-button");
+const reloadButtonListeners = new Map();
+reloadButton.addEventListener = (type, listener) => reloadButtonListeners.set(type, listener);
+reloadButton.click = async () => reloadButtonListeners.get("click")?.();
 const documentStub = {
   documentElement: element("html"),
   body: element("body"),
@@ -67,10 +73,11 @@ const documentStub = {
   getElementById: (id) => {
     if (id === "page") return page;
     if (id === "glass-menu-root") return glassRoot;
+    if (id === "reload-button") return reloadButton;
     return element("div", id);
   },
-  querySelector: () => null,
-  querySelectorAll: () => [],
+  querySelector: (selector) => querySelectorElements.get(selector) ?? null,
+  querySelectorAll: (selector) => querySelectorAllElements.get(selector) ?? [],
   createElement: (tag) => element(tag),
   createDocumentFragment: () => ({ childNodes: [], appendChild() {} }),
   addEventListener() {},
@@ -176,6 +183,11 @@ const responses = {
       silent_start: false,
       check_for_updates: true,
     },
+    launch_at_login: {
+      persisted_intent: false,
+      live_status: "not_registered",
+      matches_persisted_intent: true,
+    },
   },
   current_platform_design: {
     target: "macos-arm64",
@@ -254,7 +266,7 @@ const responses = {
 const invoked = [];
 const invocationDetails = [];
 const rejected = {
-  providers_snapshot: "controller capability `provider management` is unsupported by pinned engine sing-box 1.13.14",
+  providers_snapshot: "controller capability `provider management` is unsupported by pinned engine sing-box 1.13.15",
 };
 globalThis.window.__TAURI_INTERNALS__ = {
   transformCallback(callback) {
@@ -298,6 +310,20 @@ const setEngine = async (envelope) => {
   await emit("cfw://settings-changed", responses.read_settings_snapshot);
 };
 
+function interactiveElement(tag = "button") {
+  const node = element(tag);
+  const handlers = new Map();
+  node.addEventListener = (type, listener) => handlers.set(type, listener);
+  node.trigger = async (type, event = {}) => handlers.get(type)?.({
+    currentTarget: node,
+    target: node,
+    preventDefault() {},
+    stopPropagation() {},
+    ...event,
+  });
+  return node;
+}
+
 test("bootstrap reaches the dashboard instead of the fatal handler", () => {
   assert.equal(documentStub.body.innerHTML.includes("fatal"), false);
   assert.ok(listeners.has("cfw://page"), "the page event is subscribed during bootstrap");
@@ -311,10 +337,371 @@ test("bootstrap reaches the dashboard instead of the fatal handler", () => {
   assert.equal(updateListenerWasReady, true, "automatic update check must start after its listener");
 });
 
+test("global Reload refreshes the active projection and controller rules", async () => {
+  const originalProjection = responses.read_runtime_config_text;
+  const originalRules = responses.rules_snapshot;
+  responses.read_runtime_config_text = JSON.stringify({
+    log: { level: "debug" },
+    experimental: { clash_api: { external_controller: "127.0.0.1:9091" } },
+    inbounds: [{ type: "mixed", tag: "cfw-system-proxy", listen: "127.0.0.1", listen_port: 7891 }],
+    outbounds: [{ type: "direct", tag: "direct" }],
+  });
+  responses.rules_snapshot = {
+    rules: [{ index: 7, type: "DOMAIN", payload: "fresh.example", proxy: "Proxy", size: 1, hits: 2, provider: null, extra: {} }],
+  };
+
+  try {
+    await renderPage("rules");
+    await reloadButton.click();
+    assert.equal(state.projection.mixedPort, 7891);
+    assert.equal(state.projection.controller, "127.0.0.1:9091");
+    assert.equal(state.projection.logLevel, "debug");
+    assert.equal(state.rules.length, 1);
+    assert.equal(state.rules[0].payload, "fresh.example");
+    assert.match(page.innerHTML, /fresh\.example/u);
+  } finally {
+    responses.read_runtime_config_text = originalProjection;
+    responses.rules_snapshot = originalRules;
+  }
+});
+
+test("Engine Off reload never schedules controller-backed IPC or keeps a stale projection", async () => {
+  const originalEngine = responses.engine_snapshot;
+  const originalRetirement = responses.legacy_retirement_status;
+  const originalProfiles = responses.profiles_snapshot;
+  const originalProjectionRejection = rejected.read_runtime_config_text;
+  const originalPage = state.activePage;
+  const originalLogsPaused = state.logsPaused;
+  const originalConnectionPaused = state.connectionPaused;
+
+  try {
+    responses.engine_snapshot = OFF_ENGINE;
+    responses.legacy_retirement_status = { state: "awaiting_confirmation" };
+    responses.profiles_snapshot = [];
+    rejected.read_runtime_config_text = "no active profile is selected";
+    await emit("cfw://settings-changed", responses.read_settings_snapshot);
+    await renderPage("rules");
+
+    invoked.length = 0;
+    invocationDetails.length = 0;
+    const failureCount = state.logs.filter(({ level, source }) => (
+      (level === "warning" || level === "error")
+      && (source === "controller" || source === "provider" || source === "rules")
+    )).length;
+
+    await reloadButton.click();
+
+    state.logsPaused = true;
+    state.connectionPaused = true;
+    state.profilesUnavailableReason = "profile repository unavailable";
+    for (const action of [
+      "update-all-providers",
+      "health-check-all",
+      "reload-rules",
+      "flush-fake-ip-cache",
+      "break-proxy-connections",
+      "close-all",
+      "toggle-log-stream",
+      "toggle-connection-stream",
+      "migrate-legacy-profiles",
+    ]) {
+      await appModule.handleAction(action);
+    }
+
+    for (const command of [
+      "controller_snapshot",
+      "providers_snapshot",
+      "rules_snapshot",
+      "start_connections_stream",
+      "start_log_stream",
+      "update_all_proxy_providers",
+      "update_all_rule_providers",
+      "health_check_all_proxy_providers",
+      "flush_fake_ip_cache",
+      "close_all_connections",
+      "preview_legacy_cfw_profile_migration",
+    ]) {
+      assert.equal(invoked.includes(command), false, `${command} must not run while the engine is Off`);
+    }
+    assert.equal(state.controllerStatus, "engine off");
+    assert.deepEqual(state.projection, {
+      mixedPort: null,
+      listenAddress: null,
+      controller: null,
+      logLevel: null,
+      error: "no active profile is selected",
+    });
+    assert.equal(
+      state.logs.filter(({ level, source }) => (
+        (level === "warning" || level === "error")
+        && (source === "controller" || source === "provider" || source === "rules")
+      )).length,
+      failureCount,
+      "an expected Off state must not be logged as a controller failure",
+    );
+
+    const general = await renderPage("general");
+    assert.match(general, /No profile selected/u);
+    assert.doesNotMatch(general, /127\.0\.0\.1:7890/u);
+  } finally {
+    responses.engine_snapshot = originalEngine;
+    responses.legacy_retirement_status = originalRetirement;
+    responses.profiles_snapshot = originalProfiles;
+    state.logsPaused = originalLogsPaused;
+    state.connectionPaused = originalConnectionPaused;
+    if (originalProjectionRejection === undefined) {
+      delete rejected.read_runtime_config_text;
+    } else {
+      rejected.read_runtime_config_text = originalProjectionRejection;
+    }
+    await reloadButton.click();
+    await renderPage(originalPage);
+  }
+});
+
+test("Engine Off click handlers never invoke individual controller operations", async () => {
+  const originalEngine = responses.engine_snapshot;
+  const originalDialog = state.glassDialog;
+  const mode = interactiveElement();
+  mode.dataset.mode = "Rule";
+  const proxy = interactiveElement();
+  proxy.dataset.group = "Proxy";
+  proxy.dataset.node = "JP";
+  const proxyProvider = interactiveElement();
+  proxyProvider.dataset.providerUpdate = "proxy-provider";
+  const ruleProvider = interactiveElement();
+  ruleProvider.dataset.ruleProviderUpdate = "rule-provider";
+  const health = interactiveElement();
+  health.dataset.providerHealth = "proxy-provider";
+  const close = interactiveElement();
+  close.dataset.closeConnection = "c1";
+  const dns = interactiveElement();
+  const dnsName = element("input");
+  dnsName.value = "example.com";
+  const dnsType = element("input");
+  dnsType.value = "A";
+
+  try {
+    await setEngine(OFF_ENGINE);
+    state.proxyGroups = [{ name: "Proxy", now: "HK", options: [] }];
+    state.connections = [{ id: "c1" }];
+    state.glassDialog = { kind: "dns-query", payload: { name: "example.com", type: "A", result: "" } };
+    querySelectorAllElements.set("[data-mode]", [mode]);
+    querySelectorAllElements.set("[data-group][data-node]", [proxy]);
+    querySelectorAllElements.set("[data-provider-update], [data-rule-provider-update]", [proxyProvider, ruleProvider]);
+    querySelectorAllElements.set("[data-provider-health]", [health]);
+    querySelectorAllElements.set("[data-close-connection]", [close]);
+    querySelectorAllElements.set("[data-glass-dns-confirm]", [dns]);
+    querySelectorElements.set("[data-glass-dns-name]", dnsName);
+    querySelectorElements.set("[data-glass-dns-type]", dnsType);
+    await renderPage("providers");
+    invoked.length = 0;
+
+    for (const button of [mode, proxy, proxyProvider, ruleProvider, health, close, dns]) {
+      await button.trigger("click");
+    }
+
+    for (const command of [
+      "set_proxy_mode",
+      "select_proxy",
+      "update_proxy_provider",
+      "update_rule_provider",
+      "health_check_proxy_provider",
+      "close_connection",
+      "dns_query",
+    ]) {
+      assert.equal(invoked.includes(command), false, `${command} must not run from an Off-state click`);
+    }
+  } finally {
+    querySelectorElements.clear();
+    querySelectorAllElements.clear();
+    state.glassDialog = originalDialog;
+    responses.engine_snapshot = originalEngine;
+    await setEngine(originalEngine);
+  }
+});
+
+test("a failed legacy commit discards the consumed preview and stale retry button", async () => {
+  const preview = {
+    status: "ready",
+    preview_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    name: "Migrated profile",
+    source_host: "subscription.example",
+    legacy_bytes: 494575,
+    active: true,
+  };
+  const confirm = interactiveElement();
+  confirm.dataset.previewId = preview.preview_id;
+  rejected.commit_legacy_cfw_profile_migration = "credential vault access was denied";
+  state.legacyProfileMigrationPreview = preview;
+  state.glassDialog = { kind: "legacy-profile-migration", payload: preview, busy: false, error: null };
+  querySelectorAllElements.set("[data-glass-legacy-migration-confirm]", [confirm]);
+
+  try {
+    await renderPage("profiles");
+    await confirm.trigger("click");
+    assert.equal(state.legacyProfileMigrationPreview, null);
+    assert.equal(state.glassDialog?.kind, "info");
+    assert.match(state.glassDialog?.payload?.body ?? "", /preview the legacy profile again/u);
+  } finally {
+    delete rejected.commit_legacy_cfw_profile_migration;
+    querySelectorAllElements.clear();
+    state.glassDialog = null;
+    state.legacyProfileMigrationPreview = null;
+  }
+});
+
 test("every page renders", async () => {
   for (const id of ["general", "proxies", "profiles", "providers", "logs", "connections", "rules", "settings", "feedback"]) {
     const html = await renderPage(id);
     assert.ok(html.length > 200, `page ${id} rendered ${html.length} characters`);
+  }
+});
+
+test("Start at Login reflects typed live macOS status without rewriting persisted intent", async () => {
+  const original = structuredClone(responses.read_settings_snapshot);
+  const cases = [
+    {
+      persistedIntent: false,
+      liveStatus: "enabled",
+      matches: false,
+      checked: true,
+      message: "macOS currently enables this Login Item, while the saved preference says Off",
+    },
+    {
+      persistedIntent: true,
+      liveStatus: "not_registered",
+      matches: false,
+      checked: false,
+      message: "The saved preference says On, but macOS reports it is not registered",
+    },
+    {
+      persistedIntent: false,
+      liveStatus: "requires_approval",
+      matches: false,
+      checked: true,
+      message: "macOS requires approval in System Settings",
+    },
+    {
+      persistedIntent: false,
+      liveStatus: "unknown",
+      matches: false,
+      checked: false,
+      message: "Start at Login is unavailable because macOS returned an unknown Login Item state",
+    },
+  ];
+
+  try {
+    for (const scenario of cases) {
+      responses.read_settings_snapshot = {
+        ...original,
+        settings: {
+          ...original.settings,
+          launch_at_login: scenario.persistedIntent,
+        },
+        launch_at_login: {
+          persisted_intent: scenario.persistedIntent,
+          live_status: scenario.liveStatus,
+          matches_persisted_intent: scenario.matches,
+        },
+      };
+      await emit("cfw://settings-changed", responses.read_settings_snapshot);
+      const settings = await renderPage("settings");
+      assert.equal(state.toggles.startAtLogin, scenario.checked);
+      assert.ok(settings.includes(scenario.message), scenario.liveStatus);
+      if (scenario.liveStatus === "unknown") {
+        assert.match(settings, /data-toggle="startAtLogin"[^>]*disabled/u);
+      }
+    }
+  } finally {
+    responses.read_settings_snapshot = original;
+    await emit("cfw://settings-changed", original);
+  }
+});
+
+test("invalid settings events recover from native state or disable persistence", async () => {
+  const original = structuredClone(responses.read_settings_snapshot);
+  const invalid = structuredClone(original);
+  invalid.settings.theme = "dark";
+  invalid.settings.launch_at_login = "false";
+  invalid.unexpected = true;
+
+  try {
+    await emit("cfw://settings-changed", invalid);
+    assert.deepEqual(state.settingsSnapshot, original);
+    assert.equal(state.settingsUnavailableReason, null);
+    assert.ok(state.logs.some((entry) => (
+      entry.source === "settings"
+      && entry.message.includes("recovered from the native store")
+    )));
+
+    responses.read_settings_snapshot = invalid;
+    await emit("cfw://settings-changed", invalid);
+    const settings = await renderPage("settings");
+
+    assert.equal(state.settingsSnapshot.persisted, false);
+    assert.deepEqual(state.settingsSnapshot.settings, {
+      theme: "system",
+      font_family: "",
+      retain_window_bounds: true,
+      launch_at_login: false,
+      silent_start: false,
+      check_for_updates: false,
+    });
+    assert.deepEqual(state.launchAtLogin, {
+      persistedIntent: false,
+      liveStatus: "unknown",
+      matchesPersistedIntent: false,
+    });
+    assert.equal(state.toggles.startAtLogin, false);
+    assert.equal(state.toggles.silentStart, false);
+    assert.equal(state.toggles.checkForUpdates, false);
+    assert.equal(state.toggles.retainWindowBounds, true);
+    assert.equal(documentStub.documentElement.dataset.theme, "light");
+    assert.match(settings, /Preferences are unavailable because the native settings snapshot could not be verified/u);
+    assert.match(settings, /data-toggle="startAtLogin"[^>]*disabled/u);
+    assert.match(settings, /data-toggle="silentStart"[^>]*disabled/u);
+    assert.match(settings, /data-theme-setting disabled/u);
+    assert.match(settings, /data-action="save-settings" disabled/u);
+    assert.ok(state.logs.some((entry) => (
+      entry.level === "error"
+      && entry.source === "settings"
+      && entry.message.includes("Rejected an invalid settings update")
+    )));
+  } finally {
+    responses.read_settings_snapshot = original;
+    await emit("cfw://settings-changed", original);
+  }
+});
+
+test("malformed Login Item state and fatal startup never echo attacker text", async () => {
+  const original = structuredClone(responses.read_settings_snapshot);
+  const secret = "<img src=x onerror=fatal-secret>";
+  const malformed = {
+    ...structuredClone(original),
+    launch_at_login: {
+      persisted_intent: false,
+      live_status: secret,
+      matches_persisted_intent: false,
+    },
+  };
+  const originalBody = documentStub.body.innerHTML;
+
+  try {
+    responses.read_settings_snapshot = malformed;
+    await emit("cfw://settings-changed", malformed);
+    assert.equal(state.settingsUnavailableReason !== null, true);
+    assert.equal(state.logs.some((entry) => entry.message.includes(secret)), false);
+
+    appModule.renderFatalBootstrap(new Error(`token=fatal-secret ${secret}`));
+    assert.match(documentStub.body.innerHTML, /startup_state_unverifiable/u);
+    assert.equal(documentStub.body.innerHTML.includes("fatal-secret"), false);
+    assert.equal(documentStub.body.innerHTML.includes("<img"), false);
+    assert.ok(documentStub.body.innerHTML.length < 512);
+  } finally {
+    documentStub.body.innerHTML = originalBody;
+    responses.read_settings_snapshot = original;
+    await emit("cfw://settings-changed", original);
   }
 });
 
@@ -517,6 +904,34 @@ test("General routes recovery, post-cutover cleanup and unreadable state without
 
   state.migrationHandoff = false;
   state.retirement = { state: "cleared" };
+});
+
+test("migration setup routes an unconfigured install to Profiles before starting the handoff", async () => {
+  const originalProfiles = state.profiles;
+  const originalRetirement = state.retirement;
+  const originalHandoff = state.migrationHandoff;
+
+  try {
+    state.profiles = [];
+    state.retirement = { state: "awaiting_confirmation" };
+    state.migrationHandoff = false;
+    const html = await renderPage("general");
+    assert.match(html, /cfw-content-migration/u);
+    assert.match(html, /Import and select a replacement profile/u);
+    assert.match(html, /data-action="open-migration-profiles"/u);
+    assert.doesNotMatch(html, /data-action="begin-migration-handoff"/u);
+
+    await appModule.handleAction("open-migration-profiles");
+    assert.equal(state.activePage, "profiles");
+    assert.deepEqual(invocationDetails.at(-1), {
+      command: "open_page",
+      args: { page: "profiles" },
+    });
+  } finally {
+    state.profiles = originalProfiles;
+    state.retirement = originalRetirement;
+    state.migrationHandoff = originalHandoff;
+  }
 });
 
 test("renderer refresh recovers app-owned handoff progress and terminal failure", async () => {

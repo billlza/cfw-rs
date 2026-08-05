@@ -101,6 +101,58 @@ fn import_list_load_and_delete_round_trip_is_private_and_atomic() {
 }
 
 #[test]
+fn exact_id_import_is_idempotent_and_never_overwrites_a_conflict() {
+    let (root, repository) = repository("exact-id-import");
+    let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let original = profile();
+    let imported = repository
+        .import_with_id_and_source_outcome(
+            id,
+            Some("Migrated subscription"),
+            &original,
+            Some("https://subscription.example/profile"),
+        )
+        .expect("first exact import");
+    assert!(imported.created);
+    let replayed = repository
+        .import_with_id_and_source_outcome(
+            id,
+            Some("Migrated subscription"),
+            &original,
+            Some("https://subscription.example/profile"),
+        )
+        .expect("exact replay");
+    assert!(!replayed.created);
+    assert_eq!(replayed.profile, imported.profile);
+
+    for conflict in [
+        repository.import_with_id_and_source(
+            id,
+            Some("Different name"),
+            &original,
+            Some("https://subscription.example/profile"),
+        ),
+        repository.import_with_id_and_source(
+            id,
+            Some("Migrated subscription"),
+            &ValidatedSingBoxProfile::parse(r#"{"outbounds":[{"tag":"block","type":"block"}]}"#)
+                .expect("different valid profile"),
+            Some("https://subscription.example/profile"),
+        ),
+        repository.import_with_id_and_source(
+            id,
+            Some("Migrated subscription"),
+            &original,
+            Some("https://subscription.example/other"),
+        ),
+    ] {
+        assert!(matches!(conflict, Err(ProfileError::AlreadyExists(existing)) if existing == id));
+    }
+    assert_eq!(repository.list().expect("single exact profile").len(), 1);
+    fs::remove_dir_all(root).expect("remove test directory");
+}
+
+#[test]
 fn credential_snapshot_is_stable_and_preserves_cross_profile_reference_ownership() {
     const SHARED: &str = "11111111-1111-4111-8111-111111111111";
     const ROTATED: &str = "22222222-2222-4222-8222-222222222222";

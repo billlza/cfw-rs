@@ -37,7 +37,8 @@ pub(crate) use handoff_ticket::{
 };
 pub(crate) use journal::MigrationHandoffLease;
 
-pub(crate) use state_gate::{LegacyRetirementGate, LegacyRetirementStatus};
+pub use state_gate::LegacyRetirementGate;
+pub(crate) use state_gate::LegacyRetirementStatus;
 
 #[tauri::command]
 pub(crate) fn legacy_retirement_status(

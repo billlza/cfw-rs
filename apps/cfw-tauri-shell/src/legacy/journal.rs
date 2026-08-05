@@ -685,7 +685,7 @@ fn sha256_digest(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cfw_engine_api::{EngineStartRequest, TunnelNetworkOptions};
+    use cfw_engine_api::{DirectIpv4HostRoutes, EngineStartRequest, TunnelNetworkOptions};
 
     fn request() -> CutoverPreflightRequest {
         let context = EngineCommandContext {
@@ -717,6 +717,7 @@ mod tests {
             tunnel_options: Some(TunnelNetworkOptions {
                 ipv6_enabled: true,
                 bypass_private_networks: true,
+                direct_ipv4_hosts: DirectIpv4HostRoutes::none(),
                 mtu: 1500,
             }),
         };

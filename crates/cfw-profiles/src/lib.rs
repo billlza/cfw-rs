@@ -14,9 +14,9 @@ mod storage_tests;
 
 pub use cfw_singbox_config::ValidatedSingBoxProfile;
 pub use repository::{
-    LockedProfileCredentialSnapshot, LockedSelectedProfile, ProfileCredentialCatalogEntry,
-    ProfileCredentialSnapshot, ProfileImportResult, ProfileRecord, ProfileRepository,
-    ProfileRepositorySnapshot, StoredProfile,
+    ExactProfileImportOutcome, LockedProfileCredentialSnapshot, LockedSelectedProfile,
+    ProfileCredentialCatalogEntry, ProfileCredentialSnapshot, ProfileImportResult, ProfileRecord,
+    ProfileRepository, ProfileRepositorySnapshot, StoredProfile,
 };
 
 use cfw_singbox_config::{ConfigError, MAX_PROFILE_BYTES};

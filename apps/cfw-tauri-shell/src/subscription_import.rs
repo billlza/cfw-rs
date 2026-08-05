@@ -7,6 +7,7 @@ use cfw_singbox_config::{CredentialKind, CredentialRef, ValidatedSingBoxProfile}
 use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 use zeroize::Zeroize;
 
@@ -46,11 +47,12 @@ pub(crate) struct ImportedSubscription {
 /// Accumulates converted outbounds plus their vault-bound secrets. Shared by
 /// the node-URI and Clash YAML import paths so tag uniqueness and credential
 /// handling stay identical regardless of the subscription syntax.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct OutboundCollector {
     outbounds: Vec<Value>,
     credentials: Vec<ImportedCredential>,
     used_tags: BTreeSet<String>,
+    credential_namespace: Option<Uuid>,
 }
 
 #[derive(Debug, Default)]
@@ -92,6 +94,27 @@ struct VmessPayload {
 }
 
 pub(crate) fn import_subscription_document(body: &str) -> Result<ImportedSubscription, String> {
+    import_subscription_document_with_collector(body, OutboundCollector::default())
+}
+
+/// Converts a subscription with stable, secret-free credential reference IDs.
+/// The namespace is owned by the migration candidate and is never derived from
+/// credential material, so retries reproduce the same profile identity without
+/// retaining secrets between preview and commit.
+pub(crate) fn import_subscription_document_with_credential_namespace(
+    body: &str,
+    namespace: Uuid,
+) -> Result<ImportedSubscription, String> {
+    import_subscription_document_with_collector(
+        body,
+        OutboundCollector::with_credential_namespace(namespace),
+    )
+}
+
+fn import_subscription_document_with_collector(
+    body: &str,
+    mut collector: OutboundCollector,
+) -> Result<ImportedSubscription, String> {
     if let Ok(profile) = ValidatedSingBoxProfile::parse(body) {
         return Ok(ImportedSubscription {
             profile,
@@ -100,16 +123,26 @@ pub(crate) fn import_subscription_document(body: &str) -> Result<ImportedSubscri
     }
 
     if looks_like_clash_yaml(body) {
-        return clash::import_clash_document(body);
+        return clash::import_clash_document(body, collector);
     }
 
     let candidate = decode_uri_bundle_base64(body).unwrap_or_else(|| body.trim().to_owned());
     let entries = collect_uri_entries(&candidate)?;
-    let mut collector = OutboundCollector::default();
     for (index, entry) in entries.iter().enumerate() {
         collector.push_entry(entry, index)?;
     }
     collector.into_subscription()
+}
+
+impl Default for OutboundCollector {
+    fn default() -> Self {
+        Self {
+            outbounds: Vec::new(),
+            credentials: Vec::new(),
+            used_tags: BTreeSet::new(),
+            credential_namespace: None,
+        }
+    }
 }
 
 /// Detects Clash/Mihomo YAML documents so they take the conversion path
@@ -186,6 +219,13 @@ fn collect_uri_entries(body: &str) -> Result<Vec<String>, String> {
 }
 
 impl OutboundCollector {
+    fn with_credential_namespace(namespace: Uuid) -> Self {
+        Self {
+            credential_namespace: Some(namespace),
+            ..Self::default()
+        }
+    }
+
     fn push_entry(&mut self, entry: &str, index: usize) -> Result<(), String> {
         let scheme = entry
             .split("://")
@@ -481,7 +521,12 @@ impl OutboundCollector {
     }
 
     fn push_secret(&mut self, kind: CredentialKind, secret: String) -> CredentialRef {
-        let reference = CredentialRef::new(Uuid::new_v4().hyphenated().to_string(), kind)
+        let id = self
+            .credential_namespace
+            .as_ref()
+            .map(|namespace| deterministic_credential_uuid(namespace, self.credentials.len(), kind))
+            .unwrap_or_else(Uuid::new_v4);
+        let reference = CredentialRef::new(id.hyphenated().to_string(), kind)
             .expect("generated credential UUID must stay canonical");
         self.credentials.push(ImportedCredential {
             reference: reference.clone(),
@@ -518,6 +563,32 @@ impl OutboundCollector {
             profile,
             credentials: self.credentials,
         })
+    }
+}
+
+fn deterministic_credential_uuid(namespace: &Uuid, index: usize, kind: CredentialKind) -> Uuid {
+    let mut hasher = Sha256::new();
+    hasher.update(b"cfw-legacy-credential-reference-v1\0");
+    hasher.update(namespace.as_bytes());
+    hasher.update([0]);
+    hasher.update(index.to_be_bytes());
+    hasher.update([credential_kind_discriminant(kind)]);
+    let digest = hasher.finalize();
+    let mut bytes = [0_u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x50;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(bytes)
+}
+
+fn credential_kind_discriminant(kind: CredentialKind) -> u8 {
+    match kind {
+        CredentialKind::ShadowsocksPassword => 1,
+        CredentialKind::VmessUuid => 2,
+        CredentialKind::VlessUuid => 3,
+        CredentialKind::TrojanPassword => 4,
+        CredentialKind::Hysteria2Password => 5,
+        CredentialKind::Hysteria2ObfsPassword => 6,
     }
 }
 
@@ -838,6 +909,41 @@ mod tests {
             CredentialKind::TrojanPassword
         );
         assert_eq!(imported.credentials[1].secret, "hunter2");
+    }
+
+    #[test]
+    fn migration_credential_references_are_stable_and_namespace_bound() {
+        let body = "trojan://hunter2@trojan.example.com:443?sni=trojan.example.com#Work";
+        let namespace =
+            Uuid::parse_str("aaaaaaaa-aaaa-5aaa-8aaa-aaaaaaaaaaaa").expect("migration namespace");
+        let other_namespace = Uuid::parse_str("bbbbbbbb-bbbb-5bbb-8bbb-bbbbbbbbbbbb")
+            .expect("other migration namespace");
+        let first = import_subscription_document_with_credential_namespace(body, namespace)
+            .expect("first deterministic import");
+        let replay = import_subscription_document_with_credential_namespace(body, namespace)
+            .expect("deterministic replay");
+        let other = import_subscription_document_with_credential_namespace(body, other_namespace)
+            .expect("other candidate import");
+
+        assert_eq!(first.profile, replay.profile);
+        assert_eq!(
+            first.credentials[0].reference,
+            replay.credentials[0].reference
+        );
+        assert_ne!(
+            first.credentials[0].reference,
+            other.credentials[0].reference
+        );
+        assert_ne!(first.profile.digest(), other.profile.digest());
+        assert_eq!(
+            first.credentials[0]
+                .reference
+                .id()
+                .parse::<Uuid>()
+                .expect("credential UUID")
+                .get_version_num(),
+            5
+        );
     }
 
     #[test]

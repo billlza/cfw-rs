@@ -10,7 +10,7 @@ use super::cutover_plan::RetiredLegacyNetwork;
 use super::journal::{CutoverJournalStore, CutoverPhase};
 use super::process_cleanup::{require_path_absent, verify_privileged_artifacts_are_gone};
 use super::state_gate::{LegacyCleanupAction, LegacyCleanupError, LegacyRetirementStatus};
-use crate::commands::sanitize_legacy_preferences;
+use crate::commands::{sanitize_legacy_preferences, settings_snapshot_with_live_status};
 use crate::settings_store;
 
 const MAX_LAUNCH_RECOVERY_DIAGNOSTIC_BYTES: usize = 2 * 1024;
@@ -325,7 +325,7 @@ fn finalize_legacy_data_state(
     }
 
     let snapshot = if retirement_completed {
-        store.snapshot().map_err(|error| error.to_string())?
+        settings_snapshot_with_live_status(store)?
     } else {
         ProfileRepository::new(store.paths().legacy_profiles_dir.clone())
             .clear_managed_profiles()

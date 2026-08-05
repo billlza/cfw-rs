@@ -42,7 +42,10 @@ use super::ManagedProfiles;
 use super::shell_ops::{open_path, owned_profile_path};
 use crate::engine::ManagedEngine;
 use crate::settings_store;
-use crate::subscription_import::{ImportedCredential, import_subscription_document};
+use crate::subscription_import::{
+    ImportedCredential, import_subscription_document,
+    import_subscription_document_with_credential_namespace,
+};
 
 const SUBSCRIPTION_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const SUBSCRIPTION_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -68,11 +71,6 @@ const WELL_KNOWN_NAT64_PREFIX: ([u8; 16], u8) = (
     [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     96,
 );
-/// Legacy Clash for Windows profile directory, read only to explain why its
-/// documents cannot be imported.
-const LEGACY_CFW_PROFILES_DIR: &str = ".config/clash/profiles";
-const MAX_LEGACY_ENTRIES_REPORTED: usize = 4_096;
-
 /// 0.3.5 returned `ProfileText`; the fields that survive the new profile model
 /// keep their names. `generated_body` is gone: the materialised engine
 /// configuration is a projection that carries the app-owned controller secret
@@ -106,7 +104,7 @@ pub(crate) async fn import_profile_url(
     activate: bool,
 ) -> Result<ProfileImportResult, String> {
     let target = validate_subscription_url(&url)?;
-    let body = fetch_subscription(&target).await?;
+    let body = fetch_subscription_bounded(&target, MAX_PROFILE_BYTES).await?;
     let settings = engine.engine_settings().clone();
     let imported = validated_subscription_import(&body, &settings)?;
     let _maintenance = engine
@@ -172,7 +170,7 @@ pub(crate) async fn update_profile(
         .as_deref()
         .ok_or_else(|| format!("profile has no subscription URL to update: {id}"))?;
     let target = validate_subscription_url(source_url)?;
-    let body = fetch_subscription(&target).await?;
+    let body = fetch_subscription_bounded(&target, MAX_PROFILE_BYTES).await?;
     let settings = engine.engine_settings().clone();
     let imported = validated_subscription_import(&body, &settings)?;
     let _maintenance = engine
@@ -306,52 +304,6 @@ pub(crate) fn open_profile_externally(
     open_path(&existing_profile_path(&profiles, &id)?, false)
 }
 
-/// Reports the legacy Clash for Windows profile documents that were found and
-/// refuses to convert them in place.
-///
-/// Subscription import converts Clash Meta YAML fetched from a live URL, so
-/// re-importing is lossless and yields fresh credentials. Bulk-converting
-/// stale on-disk documents here would silently resurrect dead nodes and
-/// expired secrets without their subscription URL, so the migration path
-/// deliberately reports instead of writing. 0.3.5 also returned an error when
-/// nothing could be imported, so the failure shape is unchanged.
-#[tauri::command]
-pub(crate) fn migrate_legacy_cfw_profiles() -> Result<Vec<ProfileImportResult>, String> {
-    let home = std::env::var_os("HOME").ok_or("HOME is not available")?;
-    let legacy_dir = PathBuf::from(home).join(LEGACY_CFW_PROFILES_DIR);
-    let found = count_legacy_documents(&legacy_dir);
-    if found == 0 {
-        return Err(format!(
-            "no importable legacy profiles found in {}",
-            legacy_dir.display()
-        ));
-    }
-    Err(format!(
-        "found {found} legacy Clash for Windows profile document(s) in {}; these on-disk copies carry no subscription URL and may hold stale nodes, so nothing was converted or written. Re-import each subscription with Import from URL",
-        legacy_dir.display()
-    ))
-}
-
-fn count_legacy_documents(legacy_dir: &Path) -> usize {
-    let Ok(entries) = std::fs::read_dir(legacy_dir) else {
-        return 0;
-    };
-    entries
-        .flatten()
-        .take(MAX_LEGACY_ENTRIES_REPORTED)
-        .filter(|entry| {
-            entry
-                .file_type()
-                .is_ok_and(|kind| kind.is_file() || kind.is_symlink())
-        })
-        .filter(|entry| {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            name != "list.yml" && (name.ends_with(".yml") || name.ends_with(".yaml"))
-        })
-        .count()
-}
-
 /// Parses and validates a document, and proves it projects for both modes before
 /// it can be stored, so an unstartable profile is rejected at import time.
 fn validated_profile(
@@ -372,13 +324,32 @@ fn validated_subscription_import(
     settings: &EngineSettings,
 ) -> Result<crate::subscription_import::ImportedSubscription, String> {
     let imported = import_subscription_document(body)?;
+    validate_subscription_projection(&imported, settings)?;
+    Ok(imported)
+}
+
+pub(super) fn validated_subscription_import_with_namespace(
+    body: &str,
+    settings: &EngineSettings,
+    credential_namespace: uuid::Uuid,
+) -> Result<crate::subscription_import::ImportedSubscription, String> {
+    let imported =
+        import_subscription_document_with_credential_namespace(body, credential_namespace)?;
+    validate_subscription_projection(&imported, settings)?;
+    Ok(imported)
+}
+
+fn validate_subscription_projection(
+    imported: &crate::subscription_import::ImportedSubscription,
+    settings: &EngineSettings,
+) -> Result<(), String> {
     for mode in [ProjectionMode::SystemProxy, ProjectionMode::Tunnel] {
         imported
             .profile
             .project("00000000-0000-4000-8000-000000000000", mode, settings)
             .map_err(|error| error.to_string())?;
     }
-    Ok(imported)
+    Ok(())
 }
 
 async fn provision_imported_credentials(
@@ -547,7 +518,7 @@ fn existing_profile_path(profiles: &ManagedProfiles, id: &str) -> Result<PathBuf
 /// transport can be replaced in flight. Loopback and private literals are
 /// refused so a subscription cannot be aimed at this app's own loopback
 /// controller or at a host-local service.
-fn validate_subscription_url(url: &str) -> Result<Url, String> {
+pub(super) fn validate_subscription_url(url: &str) -> Result<Url, String> {
     let trimmed = url.trim();
     if trimmed.len() > 2_048 {
         return Err("subscription URL is too long".into());
@@ -824,7 +795,10 @@ where
     }
 }
 
-async fn fetch_subscription(url: &Url) -> Result<String, String> {
+pub(super) async fn fetch_subscription_bounded(
+    url: &Url,
+    maximum_bytes: usize,
+) -> Result<String, String> {
     let client = subscription_client()?;
     let response = client
         .get(url.clone())
@@ -839,19 +813,19 @@ async fn fetch_subscription(url: &Url) -> Result<String, String> {
     }
     if response
         .content_length()
-        .is_some_and(|length| length > MAX_PROFILE_BYTES as u64)
+        .is_some_and(|length| length > maximum_bytes as u64)
     {
         return Err(format!(
-            "subscription document exceeds the {MAX_PROFILE_BYTES}-byte limit"
+            "subscription document exceeds the {maximum_bytes}-byte limit"
         ));
     }
     let mut body = Vec::new();
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|error| sanitized_fetch_error("response body", &error))?;
-        if body.len() + chunk.len() > MAX_PROFILE_BYTES {
+        if body.len() + chunk.len() > maximum_bytes {
             return Err(format!(
-                "subscription document exceeds the {MAX_PROFILE_BYTES}-byte limit"
+                "subscription document exceeds the {maximum_bytes}-byte limit"
             ));
         }
         body.extend_from_slice(&chunk);
@@ -1372,20 +1346,6 @@ mod tests {
         let rendered = rollback.rollback_import("vault rejected credential at index 1".to_owned());
         assert!(rendered.contains("index 1"));
         assert!(!rendered.contains("token-must-not-leak"));
-    }
-
-    #[test]
-    fn legacy_clash_documents_are_reported_but_never_converted() {
-        let temporary = tempfile::TempDir::new().expect("temporary directory");
-        assert_eq!(count_legacy_documents(temporary.path()), 0);
-        std::fs::write(temporary.path().join("list.yml"), b"files: []").expect("write list");
-        assert_eq!(count_legacy_documents(temporary.path()), 0);
-        std::fs::write(temporary.path().join("1700000000.yml"), b"proxies: []")
-            .expect("write legacy profile");
-        std::fs::write(temporary.path().join("other.yaml"), b"proxies: []")
-            .expect("write legacy profile");
-        std::fs::write(temporary.path().join("notes.txt"), b"ignored").expect("write unrelated");
-        assert_eq!(count_legacy_documents(temporary.path()), 2);
     }
 
     #[test]

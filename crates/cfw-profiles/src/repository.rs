@@ -24,6 +24,12 @@ pub struct ProfileImportResult {
     pub digest: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExactProfileImportOutcome {
+    pub profile: ProfileImportResult,
+    pub created: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProfileRecord {
     pub id: String,
@@ -147,12 +153,63 @@ impl ProfileRepository {
         profile: &ValidatedSingBoxProfile,
         source_url: Option<&str>,
     ) -> Result<ProfileImportResult, ProfileError> {
+        let id = Uuid::new_v4().hyphenated().to_string();
+        self.import_with_id_and_source(&id, name, profile, source_url)
+    }
+
+    /// Imports one profile under an exact caller-owned UUID.
+    ///
+    /// Migration credentials are bound to the profile UUID and digest, so a
+    /// retry must reuse the same identity. An exact replay returns the existing
+    /// record. Reusing the UUID with any different name, profile, or source URL
+    /// is an explicit conflict and never overwrites the durable entry.
+    pub fn import_with_id_and_source(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        profile: &ValidatedSingBoxProfile,
+        source_url: Option<&str>,
+    ) -> Result<ProfileImportResult, ProfileError> {
+        self.import_with_id_and_source_outcome(id, name, profile, source_url)
+            .map(|outcome| outcome.profile)
+    }
+
+    /// Exact-ID import with a lock-bound created/replayed disposition.
+    /// Callers must use this outcome instead of a separate preflight `load`
+    /// when compensating a newly created entry after a surrounding transaction.
+    pub fn import_with_id_and_source_outcome(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        profile: &ValidatedSingBoxProfile,
+        source_url: Option<&str>,
+    ) -> Result<ExactProfileImportOutcome, ProfileError> {
+        let id = validate_profile_id(id)?;
+        let name = normalize_name(name.unwrap_or("Local profile"))?;
         let directory = RepositoryDirectory::open_or_create(&self.profiles_dir)?;
         directory.lock_exclusive()?;
         directory.recover_owned_temporaries()?;
         // Do not add new state alongside a corrupt, legacy, or interrupted
         // entry. The one-way migration API is the only path that clears those.
         let existing = self.read_all(&directory)?;
+        if existing.records.iter().any(|record| record.id == id) {
+            let current = self.decode(id, directory.open_profile_file(id)?)?;
+            if current.record.name == name
+                && current.profile == *profile
+                && current.source_url.as_deref() == source_url
+            {
+                return Ok(ExactProfileImportOutcome {
+                    profile: ProfileImportResult {
+                        id: id.to_owned(),
+                        name,
+                        bytes: profile.as_json().len(),
+                        digest: profile.digest().to_string(),
+                    },
+                    created: false,
+                });
+            }
+            return Err(ProfileError::AlreadyExists(id.to_owned()));
+        }
         let prospective_bindings = credential_binding_count(&existing.credential_catalog)?
             .checked_add(profile.credential_references().len())
             .ok_or(ProfileError::TooManyCredentialReferences)?;
@@ -162,16 +219,17 @@ impl ProfileRepository {
         // is already full; otherwise the 4,097th entry would be committed and
         // only discovered by a later operation.
         ensure_entry_capacity(existing.records.len())?;
-        let id = Uuid::new_v4().hyphenated().to_string();
-        let name = normalize_name(name.unwrap_or("Local profile"))?;
-        let bytes = encode(&id, &name, profile, source_url)?;
+        let bytes = encode(id, &name, profile, source_url)?;
         ensure_repository_bytes(existing.stored_bytes, bytes.len())?;
-        directory.write_new_atomic(&profile_file_name(&id), &bytes)?;
-        Ok(ProfileImportResult {
-            id,
-            name,
-            bytes: profile.as_json().len(),
-            digest: profile.digest().to_string(),
+        directory.write_new_atomic(&profile_file_name(id), &bytes)?;
+        Ok(ExactProfileImportOutcome {
+            profile: ProfileImportResult {
+                id: id.to_owned(),
+                name,
+                bytes: profile.as_json().len(),
+                digest: profile.digest().to_string(),
+            },
+            created: true,
         })
     }
 

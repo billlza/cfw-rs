@@ -2,8 +2,10 @@ use serde::Deserialize;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use crate::{
-    AuthenticatedDnsServer, ConfigError, CredentialSlot, DEFAULT_CLASH_API_PORT, EngineSettings,
-    MIN_CLASH_API_PORT, ProjectionMode, TUNNEL_ADDRESS_PLAN, ValidatedSingBoxProfile,
+    AuthenticatedDnsServer, ConfigError, CredentialSlot, DEFAULT_CLASH_API_PORT,
+    DirectIpv4HostRoutes, EngineSettings, MIN_CLASH_API_PORT, ProjectionMode,
+    RELEASE_PACKET_TRANSPORT_IPV4, ReleaseDnsEvidenceCase, ReleasePacketEvidenceCase,
+    TUNNEL_ADDRESS_PLAN, ValidatedSingBoxProfile,
 };
 
 const SS_ID: &str = "11111111-1111-4111-8111-111111111111";
@@ -353,6 +355,99 @@ fn ordinary_dns_is_authenticated_and_detoured_in_both_modes_while_bootstrap_is_e
 }
 
 #[test]
+fn release_dns_evidence_is_a_closed_udp53_tunnel_projection() {
+    let cases = [
+        (
+            ReleaseDnsEvidenceCase::PrimaryIpv4,
+            "34.80.107.183",
+            "cfw-release-dns-primary-ipv4",
+        ),
+        (
+            ReleaseDnsEvidenceCase::PrimaryIpv6,
+            "2600:1900:4030:5afb:0:1::",
+            "cfw-release-dns-primary-ipv6",
+        ),
+        (
+            ReleaseDnsEvidenceCase::SecondaryIpv4,
+            "35.200.12.109",
+            "cfw-release-dns-secondary-ipv4",
+        ),
+        (
+            ReleaseDnsEvidenceCase::SecondaryIpv6,
+            "2600:1900:4050:8de::",
+            "cfw-release-dns-secondary-ipv6",
+        ),
+    ];
+    let mut digests = std::collections::BTreeSet::new();
+    for (case, address, tag) in cases {
+        let profile = ValidatedSingBoxProfile::release_dns_evidence(case);
+        assert_eq!(
+            profile.as_json(),
+            ValidatedSingBoxProfile::direct().as_json()
+        );
+        assert_eq!(
+            profile
+                .project(
+                    PROFILE_ID,
+                    ProjectionMode::SystemProxy,
+                    &EngineSettings::default(),
+                )
+                .expect_err("evidence projection is never a system proxy"),
+            ConfigError::InvalidReleaseDnsEvidenceMode
+        );
+        let projected = profile
+            .project(
+                PROFILE_ID,
+                ProjectionMode::Tunnel,
+                &EngineSettings::default(),
+            )
+            .expect("fixed release DNS projection");
+        let config: serde_json::Value =
+            serde_json::from_str(projected.as_json()).expect("projected config");
+        let servers = config["dns"]["servers"].as_array().expect("DNS servers");
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0]["type"], "udp");
+        assert_eq!(servers[0]["server"], address);
+        assert_eq!(servers[0]["server_port"], 53);
+        assert_eq!(servers[0]["tag"], tag);
+        assert_eq!(servers[0]["detour"], "direct");
+        assert!(servers[0].get("path").is_none());
+        assert!(servers[0].get("tls").is_none());
+        assert_eq!(config["dns"]["rules"][0]["server"], tag);
+        assert_eq!(config["dns"]["final"], tag);
+        assert_eq!(
+            config["route"]["default_domain_resolver"],
+            serde_json::json!({ "server": tag })
+        );
+        assert!(!projected.as_json().contains("cfw-bootstrap-dns"));
+        assert!(!projected.as_json().contains("cfw-authenticated-dns"));
+        assert!(digests.insert(projected.digest().to_owned()));
+    }
+    assert_eq!(digests.len(), 4);
+}
+
+#[test]
+fn release_dns_evidence_rejects_ipv6_disabled_settings_for_every_case() {
+    let settings = EngineSettings {
+        enable_ipv6: false,
+        ..EngineSettings::default()
+    };
+    for case in [
+        ReleaseDnsEvidenceCase::PrimaryIpv4,
+        ReleaseDnsEvidenceCase::PrimaryIpv6,
+        ReleaseDnsEvidenceCase::SecondaryIpv4,
+        ReleaseDnsEvidenceCase::SecondaryIpv6,
+    ] {
+        assert_eq!(
+            ValidatedSingBoxProfile::release_dns_evidence(case)
+                .project(PROFILE_ID, ProjectionMode::Tunnel, &settings)
+                .expect_err("release DNS evidence keeps the active IPv6 matrix exact"),
+            ConfigError::InvalidReleaseDnsEvidenceMode
+        );
+    }
+}
+
+#[test]
 fn domain_named_proxy_endpoint_uses_the_bounded_bootstrap_pair_in_both_modes() {
     let profile = shadowsocks_profile(SS_ID);
     for mode in [ProjectionMode::SystemProxy, ProjectionMode::Tunnel] {
@@ -596,6 +691,105 @@ fn tunnel_identity_binds_os_network_options_beyond_config_json() {
         bypass_changed.configuration_digest()
     );
     assert_ne!(baseline.digest(), bypass_changed.digest());
+}
+
+#[test]
+fn release_packet_direct_host_route_is_closed_source_owned_and_identity_bound() {
+    assert_eq!(
+        ValidatedSingBoxProfile::parse(
+            r#"{"outbounds":[{"type":"direct","tag":"direct"}],"direct_ipv4_hosts":["35.194.216.98"]}"#,
+        )
+        .expect_err("an imported profile cannot request a host route"),
+        ConfigError::UnsupportedTopLevelKey("direct_ipv4_hosts".to_owned())
+    );
+
+    let ordinary = ValidatedSingBoxProfile::direct()
+        .project(
+            PROFILE_ID,
+            ProjectionMode::Tunnel,
+            &EngineSettings::default(),
+        )
+        .expect("ordinary tunnel");
+    assert!(ordinary.direct_ipv4_hosts().is_empty());
+
+    let included =
+        ValidatedSingBoxProfile::release_packet_evidence(ReleasePacketEvidenceCase::IncludedRoutes)
+            .project(
+                PROFILE_ID,
+                ProjectionMode::Tunnel,
+                &EngineSettings::default(),
+            )
+            .expect("included-routes projection");
+    let excluded =
+        ValidatedSingBoxProfile::release_packet_evidence(ReleasePacketEvidenceCase::ExcludedRoutes)
+            .project(
+                PROFILE_ID,
+                ProjectionMode::Tunnel,
+                &EngineSettings::default(),
+            )
+            .expect("excluded-routes projection");
+
+    assert!(included.direct_ipv4_hosts().is_empty());
+    assert_eq!(
+        excluded.direct_ipv4_hosts().as_slice(),
+        &[RELEASE_PACKET_TRANSPORT_IPV4]
+    );
+    assert_eq!(included.as_json(), excluded.as_json());
+    assert_eq!(
+        included.configuration_digest(),
+        excluded.configuration_digest()
+    );
+    assert_ne!(included.digest(), excluded.digest());
+
+    for case in ReleasePacketEvidenceCase::ALL {
+        let projected = ValidatedSingBoxProfile::release_packet_evidence(case)
+            .project(
+                PROFILE_ID,
+                ProjectionMode::Tunnel,
+                &EngineSettings::default(),
+            )
+            .expect("fixed Packet projection");
+        assert_eq!(
+            projected.direct_ipv4_hosts().is_empty(),
+            case != ReleasePacketEvidenceCase::ExcludedRoutes
+        );
+    }
+
+    assert_eq!(
+        ValidatedSingBoxProfile::release_packet_evidence(ReleasePacketEvidenceCase::ExcludedRoutes)
+            .project(
+                PROFILE_ID,
+                ProjectionMode::SystemProxy,
+                &EngineSettings::default(),
+            )
+            .expect_err("Packet evidence cannot project into System Proxy"),
+        ConfigError::InvalidReleasePacketEvidenceMode
+    );
+}
+
+#[test]
+fn direct_ipv4_host_route_wire_value_rejects_duplicates_and_noncanonical_inputs() {
+    let empty: DirectIpv4HostRoutes = serde_json::from_str("[]").expect("empty route set");
+    assert!(empty.is_empty());
+    let exact: DirectIpv4HostRoutes =
+        serde_json::from_str(r#"["35.194.216.98"]"#).expect("exact route set");
+    assert_eq!(exact.as_slice(), &[RELEASE_PACKET_TRANSPORT_IPV4]);
+    assert_eq!(
+        serde_json::to_string(&exact).expect("canonical routes"),
+        r#"["35.194.216.98"]"#
+    );
+
+    for invalid in [
+        r#"["35.194.216.98","35.194.216.98"]"#,
+        r#"["035.194.216.98"]"#,
+        r#"["35.194.216.99"]"#,
+        r#"["35.194.216.98","1.1.1.1"]"#,
+    ] {
+        assert!(
+            serde_json::from_str::<DirectIpv4HostRoutes>(invalid).is_err(),
+            "accepted {invalid}"
+        );
+    }
 }
 
 #[test]

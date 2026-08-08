@@ -267,7 +267,7 @@ impl<'a> CredentialProvisionRequest<'a> {
     pub fn new(
         profile_id: impl Into<String>,
         profile: &ValidatedSingBoxProfile,
-        entries: Vec<CredentialProvision<'a>>,
+        mut entries: Vec<CredentialProvision<'a>>,
     ) -> Result<Self, CredentialProvisionRequestError> {
         let audience = CredentialAudience::new(profile_id, profile.digest())
             .map_err(|_| CredentialProvisionRequestError::InvalidAudience)?;
@@ -287,6 +287,7 @@ impl<'a> CredentialProvisionRequest<'a> {
                 return Err(CredentialProvisionRequestError::UnexpectedReference);
             }
         }
+        entries.sort_by(|left, right| left.reference.cmp(right.reference));
         Ok(Self {
             audience,
             required_references: required.into_iter().collect(),
@@ -1356,6 +1357,58 @@ mod tests {
             ),
             Err(CredentialProvisionRequestError::UnexpectedReference)
         ));
+    }
+
+    #[test]
+    fn credential_provisioning_request_canonicalizes_entry_order() {
+        const FIRST_CREDENTIAL_ID: &str = "11111111-1111-4111-8111-111111111111";
+        const SECOND_CREDENTIAL_ID: &str = "22222222-2222-4222-8222-222222222222";
+        let first_reference =
+            CredentialRef::new(FIRST_CREDENTIAL_ID, CredentialKind::TrojanPassword)
+                .expect("canonical first reference");
+        let second_reference =
+            CredentialRef::new(SECOND_CREDENTIAL_ID, CredentialKind::TrojanPassword)
+                .expect("canonical second reference");
+        let profile = ValidatedSingBoxProfile::parse(&format!(
+            r#"{{"outbounds":[{{"type":"trojan","tag":"first","server":"first.example.com","server_port":443,"credential_ref":{{"id":"{FIRST_CREDENTIAL_ID}","kind":"trojan_password"}},"tls":{{"enabled":true,"server_name":"first.example.com"}}}},{{"type":"trojan","tag":"second","server":"second.example.com","server_port":443,"credential_ref":{{"id":"{SECOND_CREDENTIAL_ID}","kind":"trojan_password"}},"tls":{{"enabled":true,"server_name":"second.example.com"}}}}]}}"#
+        ))
+        .expect("typed multi-credential profile");
+        let request = CredentialProvisionRequest::new(
+            PROFILE_ID,
+            &profile,
+            vec![
+                CredentialProvision::new(
+                    &second_reference,
+                    CredentialSecret::new("second-secret").expect("bounded second secret"),
+                ),
+                CredentialProvision::new(
+                    &first_reference,
+                    CredentialSecret::new("first-secret").expect("bounded first secret"),
+                ),
+            ],
+        )
+        .expect("canonical provision request");
+
+        assert_eq!(
+            request
+                .entries()
+                .iter()
+                .map(|entry| entry.reference().id())
+                .collect::<Vec<_>>(),
+            vec![FIRST_CREDENTIAL_ID, SECOND_CREDENTIAL_ID]
+        );
+        assert_eq!(
+            request.required_references(),
+            &[first_reference.clone(), second_reference.clone()]
+        );
+        assert_eq!(
+            request.entries()[0].secret().expose_to_vault(),
+            "first-secret"
+        );
+        assert_eq!(
+            request.entries()[1].secret().expose_to_vault(),
+            "second-secret"
+        );
     }
 
     #[test]

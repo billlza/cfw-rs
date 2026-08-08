@@ -558,15 +558,109 @@ impl ReadyAcknowledgement {
 }
 
 pub(super) fn list_exact_processes(executable: &Path) -> Result<Vec<ProcessIdentity>, String> {
-    let mut matches = process_ids()?
-        .into_iter()
-        .filter_map(|pid| observe_exact_process(pid, executable).transpose())
-        .collect::<Result<Vec<_>, _>>()?;
+    list_exact_processes_with(
+        executable,
+        process_ids()?,
+        process_name_may_match_executable,
+        process_executable_path,
+        observe_exact_process,
+    )
+}
+
+fn list_exact_processes_with<C, P, O>(
+    executable: &Path,
+    pids: impl IntoIterator<Item = u32>,
+    mut candidate_probe: C,
+    mut path_probe: P,
+    mut identity_probe: O,
+) -> Result<Vec<ProcessIdentity>, String>
+where
+    C: FnMut(u32, &Path) -> Result<bool, String>,
+    P: FnMut(u32) -> Result<Option<PathBuf>, String>,
+    O: FnMut(u32, &Path) -> Result<Option<ProcessIdentity>, String>,
+{
+    let mut matches = Vec::new();
+    for pid in pids {
+        if !candidate_probe(pid, executable)? {
+            continue;
+        }
+        let Some(observed_path) = path_probe(pid)? else {
+            continue;
+        };
+        if observed_path != executable {
+            continue;
+        }
+        if let Some(identity) = identity_probe(pid, executable)? {
+            matches.push(identity);
+        }
+    }
     if matches.len() > 8 {
         return Err("more than eight exact GUI process identities were observed".into());
     }
     matches.sort_by_key(|identity| identity.pid);
     Ok(matches)
+}
+
+fn process_name_may_match_executable(pid: u32, executable: &Path) -> Result<bool, String> {
+    let expected_name = executable
+        .file_name()
+        .ok_or_else(|| "exact process executable has no basename".to_owned())?
+        .as_bytes();
+    if expected_name.is_empty()
+        || expected_name.contains(&0)
+        || expected_name.len() >= libc::MAXCOMLEN
+    {
+        return Err("exact process executable basename is not kernel-command-safe".into());
+    }
+    let pid_signed = libc::pid_t::try_from(pid)
+        .map_err(|_| "process PID is outside Darwin's signed PID range".to_owned())?;
+    if pid_signed <= 0 {
+        return Ok(false);
+    }
+    let Some(info) = process_short_bsd_info(pid_signed)? else {
+        return Ok(false);
+    };
+    short_process_may_match_executable(&info, expected_name)
+}
+
+fn short_process_may_match_executable(
+    info: &libc::proc_bsdshortinfo,
+    expected_name: &[u8],
+) -> Result<bool, String> {
+    match classify_short_process_status(info.pbsi_status)? {
+        ShortProcessState::Zombie => Ok(false),
+        // Command names are only a negative filter. A matching live process, including one
+        // already exiting, still has to pass the exact path and full-incarnation checks.
+        ShortProcessState::Alive => Ok(kernel_command_matches(&info.pbsi_comm, expected_name)),
+    }
+}
+
+fn kernel_command_matches(command: &[libc::c_char], expected: &[u8]) -> bool {
+    command
+        .get(expected.len())
+        .is_some_and(|terminator| *terminator == 0)
+        && command.get(..expected.len()).is_some_and(|prefix| {
+            prefix
+                .iter()
+                .zip(expected)
+                .all(|(left, right)| *left as u8 == *right)
+        })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShortProcessState {
+    Alive,
+    Zombie,
+}
+
+fn classify_short_process_status(status: u32) -> Result<ShortProcessState, String> {
+    match status {
+        libc::SIDL | libc::SRUN | libc::SSLEEP | libc::SSTOP => Ok(ShortProcessState::Alive),
+        libc::SZOMB => Ok(ShortProcessState::Zombie),
+        _ => Err(format!(
+            "compact kernel process state has unknown status {status}"
+        )),
+    }
 }
 
 pub(super) fn identity_exists(expected: &ProcessIdentity) -> Result<bool, String> {
@@ -593,31 +687,9 @@ fn observe_kernel_process(
     if before.pbi_uid != unsafe { libc::geteuid() } || before.pbi_pid != pid {
         return Ok(None);
     }
-    let mut path = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-    let path_length = unsafe {
-        libc::proc_pidpath(
-            pid_signed,
-            path.as_mut_ptr().cast(),
-            u32::try_from(path.len()).expect("Darwin process path bound fits u32"),
-        )
+    let Some(executable) = process_executable_path(pid)? else {
+        return Ok(None);
     };
-    if path_length <= 0 {
-        if process_bsd_info(pid_signed)?.is_none() {
-            return Ok(None);
-        }
-        return Err(format!(
-            "failed to resolve kernel executable identity for process {pid}: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    if path_length as usize >= path.len() {
-        return Err("kernel process executable path reached its truncation bound".into());
-    }
-    path.truncate(path_length as usize);
-    if path.last() == Some(&0) {
-        path.pop();
-    }
-    let executable = PathBuf::from(OsString::from_vec(path));
     if executable != expected_executable {
         return Ok(None);
     }
@@ -639,6 +711,109 @@ fn observe_kernel_process(
     }))
 }
 
+fn process_executable_path(pid: u32) -> Result<Option<PathBuf>, String> {
+    let Ok(pid_signed) = libc::pid_t::try_from(pid) else {
+        return Err("process PID is outside Darwin's signed PID range".into());
+    };
+    if pid_signed <= 0 {
+        return Ok(None);
+    }
+    let mut path = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let path_length = unsafe {
+        libc::proc_pidpath(
+            pid_signed,
+            path.as_mut_ptr().cast(),
+            u32::try_from(path.len()).expect("Darwin process path bound fits u32"),
+        )
+    };
+    if path_length <= 0 {
+        let path_error = std::io::Error::last_os_error();
+        prove_process_terminal_after_path_failure(
+            pid,
+            &path_error,
+            process_short_bsd_info(pid_signed),
+        )?;
+        return Ok(None);
+    }
+    if path_length as usize >= path.len() {
+        return Err("kernel process executable path reached its truncation bound".into());
+    }
+    path.truncate(path_length as usize);
+    if path.last() == Some(&0) {
+        path.pop();
+    }
+    Ok(Some(PathBuf::from(OsString::from_vec(path))))
+}
+
+fn process_short_bsd_info(pid: libc::pid_t) -> Result<Option<libc::proc_bsdshortinfo>, String> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdshortinfo>::zeroed();
+    let expected = std::mem::size_of::<libc::proc_bsdshortinfo>();
+    let result = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDT_SHORTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            i32::try_from(expected).expect("proc_bsdshortinfo size fits i32"),
+        )
+    };
+    let read_error = std::io::Error::last_os_error();
+    classify_short_process_read(pid, result, read_error, unsafe { info.assume_init() })
+}
+
+fn classify_short_process_read(
+    pid: libc::pid_t,
+    result: i32,
+    read_error: std::io::Error,
+    info: libc::proc_bsdshortinfo,
+) -> Result<Option<libc::proc_bsdshortinfo>, String> {
+    let expected = std::mem::size_of::<libc::proc_bsdshortinfo>();
+    if result == 0 {
+        if read_error.raw_os_error() == Some(libc::ESRCH) {
+            return Ok(None);
+        }
+        return Err(format!(
+            "failed to read compact kernel process state for PID {pid}: {read_error}"
+        ));
+    }
+    if result as usize != expected {
+        return Err(format!(
+            "compact kernel process state for PID {pid} had unexpected size {result}"
+        ));
+    }
+    if info.pbsi_pid != u32::try_from(pid).expect("positive Darwin PID fits u32") {
+        return Err(format!(
+            "compact kernel process state for PID {pid} reported a different PID"
+        ));
+    }
+    Ok(Some(info))
+}
+
+fn prove_process_terminal_after_path_failure(
+    pid: u32,
+    path_error: &std::io::Error,
+    short_info: Result<Option<libc::proc_bsdshortinfo>, String>,
+) -> Result<(), String> {
+    let Some(info) = short_info.map_err(|state_error| {
+        format!(
+            "failed to resolve kernel executable identity for process {pid}: {path_error}; terminal-state check failed: {state_error}"
+        )
+    })?
+    else {
+        return Ok(());
+    };
+    match classify_short_process_status(info.pbsi_status).map_err(|state_error| {
+        format!(
+            "failed to resolve kernel executable identity for process {pid}: {path_error}; terminal-state classification failed: {state_error}"
+        )
+    })? {
+        ShortProcessState::Zombie => Ok(()),
+        ShortProcessState::Alive => Err(format!(
+            "failed to resolve kernel executable identity for process {pid}: {path_error}"
+        )),
+    }
+}
+
 fn process_bsd_info(pid: libc::pid_t) -> Result<Option<libc::proc_bsdinfo>, String> {
     let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
     let expected = std::mem::size_of::<libc::proc_bsdinfo>();
@@ -652,14 +827,14 @@ fn process_bsd_info(pid: libc::pid_t) -> Result<Option<libc::proc_bsdinfo>, Stri
         )
     };
     if result == 0 {
+        let identity_error = std::io::Error::last_os_error();
         if unsafe { libc::kill(pid, 0) } == -1
             && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
         {
             return Ok(None);
         }
         return Err(format!(
-            "failed to read kernel process identity for PID {pid}: {}",
-            std::io::Error::last_os_error()
+            "failed to read kernel process identity for PID {pid}: {identity_error}"
         ));
     }
     if result as usize != expected {
@@ -1410,6 +1585,23 @@ mod tests {
         }
     }
 
+    fn fixture_short_process(
+        pid: u32,
+        status: u32,
+        flags: u32,
+        command: &[u8],
+    ) -> libc::proc_bsdshortinfo {
+        assert!(command.len() < libc::MAXCOMLEN);
+        let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdshortinfo>() };
+        info.pbsi_pid = pid;
+        info.pbsi_status = status;
+        info.pbsi_flags = flags;
+        for (destination, source) in info.pbsi_comm.iter_mut().zip(command) {
+            *destination = *source as libc::c_char;
+        }
+        info
+    }
+
     fn fixture_ticket(token: &str, issued_at_unix_ms: u64) -> StartupTicket {
         let executable = Path::new("/Applications/Clash for Mac.app/Contents/MacOS/clash-for-mac");
         StartupTicket {
@@ -1602,6 +1794,10 @@ mod tests {
     #[test]
     fn kernel_process_identity_binds_pid_uid_path_and_microsecond_start() {
         let executable = std::env::current_exe().expect("current executable");
+        assert_eq!(
+            process_executable_path(std::process::id()).expect("path observation"),
+            Some(executable.clone())
+        );
         let parsed = observe_exact_process(std::process::id(), &executable)
             .expect("observe")
             .expect("identity");
@@ -1610,6 +1806,270 @@ mod tests {
         assert_eq!(parsed.executable, executable);
         assert!(parsed.start_identity.is_valid());
         assert!(identity_exists(&parsed).expect("identity still exists"));
+    }
+
+    #[test]
+    fn kernel_process_scan_ignores_unrelated_system_executables() {
+        let impossible_executable = Path::new("/Applications/no-such-cfm");
+        for _ in 0..16 {
+            assert!(
+                list_exact_processes(impossible_executable)
+                    .expect("unrelated protected processes must not block an exact-path scan")
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
+    fn exact_process_scan_prefilters_unrelated_paths_before_strong_identity_reads() {
+        let executable = Path::new("/Applications/Clash for Mac.app/Contents/MacOS/clash-for-mac");
+        let path_reads = RefCell::new(Vec::new());
+        let identity_reads = RefCell::new(Vec::new());
+        let matches = list_exact_processes_with(
+            executable,
+            [1451, 57699, 24, 22, 23, 25, 26],
+            |pid, observed_executable| {
+                assert_eq!(observed_executable, executable);
+                Ok(matches!(pid, 22..=26))
+            },
+            |pid| {
+                path_reads.borrow_mut().push(pid);
+                Ok(match pid {
+                    24 | 22 | 25 => Some(executable.to_path_buf()),
+                    23 => None,
+                    26 => Some(PathBuf::from("/Applications/Other.app/clash-for-mac")),
+                    _ => unreachable!("only command-name candidates reach the path observer"),
+                })
+            },
+            |pid, observed_executable| {
+                identity_reads.borrow_mut().push(pid);
+                assert_eq!(observed_executable, executable);
+                Ok(match pid {
+                    24 | 22 => Some(fixture_identity(pid, executable)),
+                    25 => None,
+                    _ => unreachable!("only exact-path PIDs reach the strong observer"),
+                })
+            },
+        )
+        .expect("scan");
+
+        assert_eq!(*path_reads.borrow(), [24, 22, 23, 25, 26]);
+        assert_eq!(*identity_reads.borrow(), [24, 22, 25]);
+        assert_eq!(
+            matches
+                .iter()
+                .map(|identity| identity.pid)
+                .collect::<Vec<_>>(),
+            [22, 24]
+        );
+    }
+
+    #[test]
+    fn exact_process_scan_propagates_path_and_matching_identity_failures() {
+        let executable = Path::new("/Applications/Clash for Mac.app/Contents/MacOS/clash-for-mac");
+        let candidate_error = list_exact_processes_with(
+            executable,
+            [1451],
+            |_, _| Err("compact process observation denied".into()),
+            |_| panic!("path observation must not run after a candidate error"),
+            |_, _| panic!("strong identity must not run after a candidate error"),
+        )
+        .expect_err("candidate errors fail closed");
+        assert_eq!(candidate_error, "compact process observation denied");
+
+        let path_error = list_exact_processes_with(
+            executable,
+            [1451],
+            |_, _| Ok(true),
+            |_| Err("path observation denied".into()),
+            |_, _| panic!("strong identity must not run after a path error"),
+        )
+        .expect_err("path errors fail closed");
+        assert_eq!(path_error, "path observation denied");
+
+        let identity_error = list_exact_processes_with(
+            executable,
+            [42],
+            |_, _| Ok(true),
+            |_| Ok(Some(executable.to_path_buf())),
+            |_, _| Err("matching identity observation denied".into()),
+        )
+        .expect_err("matching identity errors fail closed");
+        assert_eq!(identity_error, "matching identity observation denied");
+    }
+
+    #[test]
+    fn exact_process_scan_keeps_the_closed_set_bound() {
+        let executable = Path::new("/Applications/Clash for Mac.app/Contents/MacOS/clash-for-mac");
+        let error = list_exact_processes_with(
+            executable,
+            1..=9,
+            |_, _| Ok(true),
+            |_| Ok(Some(executable.to_path_buf())),
+            |pid, _| Ok(Some(fixture_identity(pid, executable))),
+        )
+        .expect_err("more than eight exact processes must fail closed");
+        assert_eq!(
+            error,
+            "more than eight exact GUI process identities were observed"
+        );
+    }
+
+    #[test]
+    fn compact_process_status_and_command_filter_are_strict() {
+        for status in [libc::SIDL, libc::SRUN, libc::SSLEEP, libc::SSTOP] {
+            assert_eq!(
+                classify_short_process_status(status).expect("live status"),
+                ShortProcessState::Alive
+            );
+        }
+        assert_eq!(
+            classify_short_process_status(libc::SZOMB).expect("zombie status"),
+            ShortProcessState::Zombie
+        );
+        assert!(classify_short_process_status(0).is_err());
+        assert!(classify_short_process_status(u32::MAX).is_err());
+
+        let expected = b"clash-for-mac";
+        let mut exact = [0 as libc::c_char; libc::MAXCOMLEN];
+        for (destination, source) in exact.iter_mut().zip(expected) {
+            *destination = *source as libc::c_char;
+        }
+        assert!(kernel_command_matches(&exact, expected));
+
+        let mut prefix_collision = exact;
+        prefix_collision[expected.len()] = b'X' as libc::c_char;
+        assert!(!kernel_command_matches(&prefix_collision, expected));
+        assert!(!kernel_command_matches(&exact, b"clash-for-maX"));
+
+        let unterminated = [b'x' as libc::c_char; libc::MAXCOMLEN];
+        assert!(!kernel_command_matches(&unterminated, expected));
+
+        assert!(
+            process_name_may_match_executable(
+                std::process::id(),
+                Path::new("/Applications/1234567890123456")
+            )
+            .is_err()
+        );
+        let nul_name = PathBuf::from(OsString::from_vec(b"clash\0for-mac".to_vec()));
+        assert!(process_name_may_match_executable(std::process::id(), &nul_name).is_err());
+    }
+
+    #[test]
+    fn exiting_flag_never_becomes_an_absence_or_positive_identity_proof() {
+        const DARWIN_PROC_FLAG_INEXIT: u32 = 4;
+        let expected = b"clash-for-mac";
+        let unrelated = fixture_short_process(41, libc::SRUN, DARWIN_PROC_FLAG_INEXIT, b"crashpad");
+        assert!(
+            !short_process_may_match_executable(&unrelated, expected)
+                .expect("an exiting unrelated process remains a negative candidate")
+        );
+
+        let same_name = fixture_short_process(42, libc::SRUN, DARWIN_PROC_FLAG_INEXIT, expected);
+        assert!(
+            short_process_may_match_executable(&same_name, expected)
+                .expect("an exiting same-name process must reach exact path validation")
+        );
+    }
+
+    #[test]
+    fn compact_process_reads_accept_only_exact_missing_or_structural_results() {
+        let expected_size = i32::try_from(std::mem::size_of::<libc::proc_bsdshortinfo>())
+            .expect("short process size");
+        let info = fixture_short_process(42, libc::SRUN, 0, b"clash-for-mac");
+
+        assert!(
+            classify_short_process_read(
+                42,
+                0,
+                std::io::Error::from_raw_os_error(libc::ESRCH),
+                info
+            )
+            .expect("ESRCH is exact absence")
+            .is_none()
+        );
+        for errno in [libc::ENOENT, libc::EPERM] {
+            assert!(
+                classify_short_process_read(42, 0, std::io::Error::from_raw_os_error(errno), info)
+                    .is_err()
+            );
+        }
+
+        assert!(
+            classify_short_process_read(
+                42,
+                expected_size - 1,
+                std::io::Error::from_raw_os_error(0),
+                info
+            )
+            .is_err()
+        );
+        let wrong_pid = fixture_short_process(43, libc::SRUN, 0, b"clash-for-mac");
+        assert!(
+            classify_short_process_read(
+                42,
+                expected_size,
+                std::io::Error::from_raw_os_error(0),
+                wrong_pid
+            )
+            .is_err()
+        );
+        assert_eq!(
+            classify_short_process_read(
+                42,
+                expected_size,
+                std::io::Error::from_raw_os_error(0),
+                info
+            )
+            .expect("exact short process read")
+            .expect("live process")
+            .pbsi_pid,
+            42
+        );
+    }
+
+    #[test]
+    fn failed_path_is_absence_only_for_missing_or_zombie_processes() {
+        let path_error = std::io::Error::from_raw_os_error(libc::ENOENT);
+        assert!(prove_process_terminal_after_path_failure(42, &path_error, Ok(None)).is_ok());
+        assert!(
+            prove_process_terminal_after_path_failure(
+                42,
+                &path_error,
+                Ok(Some(fixture_short_process(
+                    42,
+                    libc::SZOMB,
+                    0,
+                    b"clash-for-mac"
+                )))
+            )
+            .is_ok()
+        );
+
+        for live_status in [libc::SIDL, libc::SRUN, libc::SSLEEP, libc::SSTOP] {
+            let error = prove_process_terminal_after_path_failure(
+                42,
+                &path_error,
+                Ok(Some(fixture_short_process(
+                    42,
+                    live_status,
+                    0,
+                    b"clash-for-mac",
+                ))),
+            )
+            .expect_err("a live process with no exact path is not absent");
+            assert!(error.contains("No such file or directory"));
+        }
+
+        let check_error = prove_process_terminal_after_path_failure(
+            42,
+            &path_error,
+            Err("compact observation denied".into()),
+        )
+        .expect_err("terminal-state errors fail closed");
+        assert!(check_error.contains("No such file or directory"));
+        assert!(check_error.contains("compact observation denied"));
     }
 
     #[test]

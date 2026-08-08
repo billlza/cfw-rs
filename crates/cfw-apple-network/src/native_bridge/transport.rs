@@ -105,7 +105,7 @@ fn validate_result(result: &NativeBridgeResult) -> Result<(), NativeBridgeError>
             system_proxy_config_digest,
             tunnel_config_digest,
             ..
-        }) => (*target != EngineMode::Off
+        }) => (*target == EngineMode::Tunnel
             && canonical_uuid(&context.installation_id)
             && context.config_epoch > 0
             && context.generation > 0
@@ -340,6 +340,50 @@ mod tests {
             panic!("unexpected response kind");
         };
         assert_eq!(preview.orphan_count, 1);
+    }
+
+    #[test]
+    fn cross_language_system_proxy_cutover_response_is_validated() {
+        let request_id =
+            uuid::Uuid::parse_str("44444444-4444-4444-8444-444444444444").expect("request UUID");
+        let result = parse_response(
+            request_id,
+            include_bytes!(
+                "../../../../contracts/native-bridge-v5/cutover-preflight-response.json"
+            ),
+        )
+        .expect("cross-language cutover response");
+        let NativeBridgeResult::CutoverPreflight(CutoverPreflightOutcome::Ready { attestation }) =
+            result
+        else {
+            panic!("unexpected response kind");
+        };
+        assert_eq!(attestation.target, EngineMode::SystemProxy);
+        assert!(attestation.validate());
+
+        let invalid_approval =
+            NativeBridgeResult::CutoverPreflight(CutoverPreflightOutcome::AwaitingApproval {
+                target: EngineMode::SystemProxy,
+                context: attestation.context.clone(),
+                system_proxy_config_digest: attestation.system_proxy_config_digest.clone(),
+                tunnel_config_digest: attestation.tunnel_config_digest.clone(),
+                credential_audience: attestation.credential_audience.clone(),
+            });
+        assert!(
+            validate_result(&invalid_approval).is_err(),
+            "System Proxy can never require System Extension approval"
+        );
+
+        let mut noncanonical = serde_json::from_slice::<serde_json::Value>(include_bytes!(
+            "../../../../contracts/native-bridge-v5/cutover-preflight-response.json"
+        ))
+        .expect("cutover response JSON");
+        noncanonical["result"]["value"]["attestation"]["target"] =
+            serde_json::Value::String("systemProxy".to_owned());
+        let noncanonical = serde_json::to_vec(&noncanonical).expect("noncanonical response JSON");
+        let error = parse_response(request_id, &noncanonical)
+            .expect_err("noncanonical System Proxy attestation");
+        assert!(error.outcome_is_unknown());
     }
 
     #[test]

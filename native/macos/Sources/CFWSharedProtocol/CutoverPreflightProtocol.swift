@@ -1,5 +1,33 @@
 import Foundation
 
+private enum CutoverEngineModeWire: String, Codable {
+  case off
+  case systemProxy = "system_proxy"
+  case tunnel
+
+  init(_ mode: EngineMode) {
+    switch mode {
+    case .off:
+      self = .off
+    case .systemProxy:
+      self = .systemProxy
+    case .tunnel:
+      self = .tunnel
+    }
+  }
+
+  var value: EngineMode {
+    switch self {
+    case .off:
+      .off
+    case .systemProxy:
+      .systemProxy
+    case .tunnel:
+      .tunnel
+    }
+  }
+}
+
 public struct CutoverPreflightRequest: Codable, Equatable, Sendable {
   public let target: EngineMode
   public let systemProxyRequest: EngineStartRequest
@@ -37,13 +65,20 @@ public struct CutoverPreflightRequest: Codable, Equatable, Sendable {
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     try self.init(
-      target: container.decode(EngineMode.self, forKey: .target),
+      target: container.decode(CutoverEngineModeWire.self, forKey: .target).value,
       systemProxyRequest: container.decode(
         EngineStartRequest.self,
         forKey: .systemProxyRequest
       ),
       tunnelRequest: container.decode(EngineStartRequest.self, forKey: .tunnelRequest)
     )
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(CutoverEngineModeWire(target), forKey: .target)
+    try container.encode(systemProxyRequest, forKey: .systemProxyRequest)
+    try container.encode(tunnelRequest, forKey: .tunnelRequest)
   }
 }
 
@@ -113,7 +148,7 @@ public struct CutoverPreflightAttestation: Codable, Equatable, Sendable {
     }
     try self.init(
       attestationID: identifier,
-      target: container.decode(EngineMode.self, forKey: .target),
+      target: container.decode(CutoverEngineModeWire.self, forKey: .target).value,
       context: container.decode(EngineCommandContext.self, forKey: .context),
       systemProxyConfigDigest: container.decode(
         SHA256Digest.self,
@@ -135,7 +170,7 @@ public struct CutoverPreflightAttestation: Codable, Equatable, Sendable {
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(attestationID.uuidString.lowercased(), forKey: .attestationID)
-    try container.encode(target, forKey: .target)
+    try container.encode(CutoverEngineModeWire(target), forKey: .target)
     try container.encode(context, forKey: .context)
     try container.encode(systemProxyConfigDigest, forKey: .systemProxyConfigDigest)
     try container.encode(tunnelConfigDigest, forKey: .tunnelConfigDigest)
@@ -176,8 +211,12 @@ extension CutoverPreflightOutcome: Codable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     switch try container.decode(Status.self, forKey: .status) {
     case .awaitingApproval:
+      let target = try container.decode(CutoverEngineModeWire.self, forKey: .target).value
+      guard target == .tunnel else {
+        throw NativeBridgeProtocolError.invalidResponse
+      }
       self = .awaitingApproval(
-        target: try container.decode(EngineMode.self, forKey: .target),
+        target: target,
         context: try container.decode(EngineCommandContext.self, forKey: .context),
         systemProxyConfigDigest: try container.decode(
           SHA256Digest.self,
@@ -209,8 +248,11 @@ extension CutoverPreflightOutcome: Codable {
       let tunnelConfigDigest,
       let credentialAudience
     ):
+      guard target == .tunnel else {
+        throw NativeBridgeProtocolError.invalidResponse
+      }
       try container.encode(Status.awaitingApproval, forKey: .status)
-      try container.encode(target, forKey: .target)
+      try container.encode(CutoverEngineModeWire(target), forKey: .target)
       try container.encode(context, forKey: .context)
       try container.encode(systemProxyConfigDigest, forKey: .systemProxyConfigDigest)
       try container.encode(tunnelConfigDigest, forKey: .tunnelConfigDigest)

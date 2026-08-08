@@ -143,6 +143,45 @@ private func contractFixture(_ name: String) throws -> Data {
   #expect(preview.catalog.count == 1)
   #expect(preview.catalog[0].references.count == 1)
 
+  let cutoverFixture = try contractFixture("cutover-preflight-request.json")
+  let cutover = try NativeBridgeProtocolCodec.decodeRequest(cutoverFixture)
+  guard case .preflightCutover(let preflight) = cutover.command else {
+    Issue.record("cutover fixture decoded as the wrong command")
+    return
+  }
+  #expect(preflight.target == .systemProxy)
+  #expect(preflight.systemProxyRequest.tunnelOptions == nil)
+  #expect(preflight.tunnelRequest.tunnelOptions != nil)
+
+  let encodedPreflight = try JSONEncoder().encode(preflight)
+  let encodedPreflightObject = try #require(
+    JSONSerialization.jsonObject(with: encodedPreflight) as? [String: Any]
+  )
+  #expect(encodedPreflightObject["target"] as? String == "system_proxy")
+
+  let noncanonicalCutoverObject = try #require(
+    JSONSerialization.jsonObject(
+      with: cutoverFixture,
+      options: [.mutableContainers]
+    ) as? NSMutableDictionary
+  )
+  let noncanonicalCommand = try #require(
+    noncanonicalCutoverObject["command"] as? NSMutableDictionary
+  )
+  let noncanonicalPayload = try #require(
+    noncanonicalCommand["payload"] as? NSMutableDictionary
+  )
+  let noncanonicalRequest = try #require(
+    noncanonicalPayload["request"] as? NSMutableDictionary
+  )
+  noncanonicalRequest["target"] = "systemProxy"
+  let noncanonicalCutover = try JSONSerialization.data(
+    withJSONObject: noncanonicalCutoverObject
+  )
+  #expect(throws: (any Error).self) {
+    try NativeBridgeProtocolCodec.decodeRequest(noncanonicalCutover)
+  }
+
   let response = try JSONDecoder().decode(
     NativeResponseEnvelope.self,
     from: contractFixture("gc-preview-response.json")
@@ -164,6 +203,77 @@ private func contractFixture(_ name: String) throws -> Data {
   }
   #expect(receipt.profileID.uuidString.lowercased() == "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
   #expect(receipt.profileDigest.hex == String(repeating: "ab", count: 32))
+
+  let cutoverResponseFixture = try contractFixture("cutover-preflight-response.json")
+  let cutoverResponse = try JSONDecoder().decode(
+    NativeResponseEnvelope.self,
+    from: cutoverResponseFixture
+  )
+  guard case .cutoverPreflight(.ready(let attestation)) = cutoverResponse.result else {
+    Issue.record("cutover response fixture decoded as the wrong result")
+    return
+  }
+  #expect(attestation.target == .systemProxy)
+  #expect(attestation.credentialReferences.isEmpty)
+
+  let encodedAttestation = try JSONEncoder().encode(attestation)
+  let encodedAttestationObject = try #require(
+    JSONSerialization.jsonObject(with: encodedAttestation) as? [String: Any]
+  )
+  #expect(encodedAttestationObject["target"] as? String == "system_proxy")
+
+  let noncanonicalResponseObject = try #require(
+    JSONSerialization.jsonObject(
+      with: cutoverResponseFixture,
+      options: [.mutableContainers]
+    ) as? NSMutableDictionary
+  )
+  let noncanonicalResult = try #require(
+    noncanonicalResponseObject["result"] as? NSMutableDictionary
+  )
+  let noncanonicalOutcome = try #require(
+    noncanonicalResult["value"] as? NSMutableDictionary
+  )
+  let noncanonicalAttestation = try #require(
+    noncanonicalOutcome["attestation"] as? NSMutableDictionary
+  )
+  noncanonicalAttestation["target"] = "systemProxy"
+  let noncanonicalResponse = try JSONSerialization.data(
+    withJSONObject: noncanonicalResponseObject
+  )
+  #expect(throws: (any Error).self) {
+    try JSONDecoder().decode(NativeResponseEnvelope.self, from: noncanonicalResponse)
+  }
+
+  let awaitingApproval = CutoverPreflightOutcome.awaitingApproval(
+    target: .tunnel,
+    context: attestation.context,
+    systemProxyConfigDigest: attestation.systemProxyConfigDigest,
+    tunnelConfigDigest: attestation.tunnelConfigDigest,
+    credentialAudience: attestation.credentialAudience
+  )
+  let encodedAwaitingApproval = try JSONEncoder().encode(awaitingApproval)
+  let encodedAwaitingApprovalObject = try #require(
+    JSONSerialization.jsonObject(with: encodedAwaitingApproval) as? [String: Any]
+  )
+  #expect(encodedAwaitingApprovalObject["target"] as? String == "tunnel")
+  #expect(
+    try JSONDecoder().decode(
+      CutoverPreflightOutcome.self,
+      from: encodedAwaitingApproval
+    ) == awaitingApproval
+  )
+
+  let invalidSystemProxyApproval = CutoverPreflightOutcome.awaitingApproval(
+    target: .systemProxy,
+    context: attestation.context,
+    systemProxyConfigDigest: attestation.systemProxyConfigDigest,
+    tunnelConfigDigest: attestation.tunnelConfigDigest,
+    credentialAudience: attestation.credentialAudience
+  )
+  #expect(throws: NativeBridgeProtocolError.invalidResponse) {
+    try JSONEncoder().encode(invalidSystemProxyApproval)
+  }
 }
 
 @Test func nativePublicQueryJSONContractIsUnchanged() throws {

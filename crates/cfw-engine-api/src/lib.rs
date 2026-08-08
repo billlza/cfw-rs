@@ -1432,6 +1432,82 @@ mod tests {
         assert_eq!(request.catalog().len(), 1);
         assert_eq!(request.catalog()[0].references().len(), 1);
 
+        let cutover_fixture =
+            include_str!("../../../contracts/native-bridge-v5/cutover-preflight-request.json");
+        let decoded_cutover: NativeRequestEnvelope =
+            serde_json::from_str(cutover_fixture).expect("cutover preflight fixture");
+        let NativeBridgeCommand::PreflightCutover { request } = &decoded_cutover.command else {
+            panic!("cutover fixture command kind");
+        };
+        assert_eq!(request.target(), EngineMode::SystemProxy);
+        assert!(request.system_proxy_request().tunnel_options.is_none());
+        assert!(request.tunnel_request().tunnel_options.is_some());
+
+        let config_json =
+            r#"{"outbounds":[{"tag":"direct","type":"direct"}],"route":{"final":"direct"}}"#;
+        let context = EngineCommandContext {
+            installation_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".to_owned(),
+            config_epoch: 1,
+            generation: 2,
+        };
+        let audience =
+            CredentialAudience::new("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "ab".repeat(32))
+                .expect("fixture credential audience");
+        let system_proxy_request = EngineStartRequest {
+            context: context.clone(),
+            credential_audience: audience.clone(),
+            config_json: config_json.to_owned(),
+            config_content_digest:
+                "f4d3d9deb42f299389bcdcb5a09dafb29fdab9eb385b28de1ab7881129839eac".to_owned(),
+            config_digest: "15d877057809f4fde5b998ac75af8c17fe41a6e0a9047ea3205c838d8f2f36a6"
+                .to_owned(),
+            credential_slots: Vec::new(),
+            tunnel_options: None,
+        };
+        let tunnel_request = EngineStartRequest {
+            context,
+            credential_audience: audience,
+            config_json: config_json.to_owned(),
+            config_content_digest:
+                "f4d3d9deb42f299389bcdcb5a09dafb29fdab9eb385b28de1ab7881129839eac".to_owned(),
+            config_digest: "4ccade528ddd5474190db179d974bf1688462a76ee40e6582ccb8d748417ed69"
+                .to_owned(),
+            credential_slots: Vec::new(),
+            tunnel_options: Some(TunnelNetworkOptions {
+                ipv6_enabled: false,
+                bypass_private_networks: true,
+                direct_ipv4_hosts: DirectIpv4HostRoutes::none(),
+                mtu: 1500,
+            }),
+        };
+        let production_cutover = NativeRequestEnvelope {
+            schema_version: ENGINE_PROTOCOL_VERSION,
+            request_id: uuid::Uuid::parse_str("44444444-4444-4444-8444-444444444444")
+                .expect("fixture request UUID"),
+            command: NativeBridgeCommand::PreflightCutover {
+                request: CutoverPreflightRequest::new(
+                    EngineMode::SystemProxy,
+                    system_proxy_request,
+                    tunnel_request,
+                )
+                .expect("production cutover request"),
+            },
+        };
+        assert_eq!(
+            serde_json::to_value(&production_cutover).expect("canonical Rust cutover wire"),
+            serde_json::from_str::<serde_json::Value>(cutover_fixture)
+                .expect("cutover fixture JSON")
+        );
+
+        let mut noncanonical_cutover =
+            serde_json::from_str::<serde_json::Value>(cutover_fixture).expect("cutover JSON");
+        noncanonical_cutover["command"]["payload"]["request"]["target"] =
+            serde_json::Value::String("systemProxy".to_owned());
+        assert!(
+            serde_json::from_value::<NativeRequestEnvelope>(noncanonical_cutover).is_err(),
+            "noncanonical System Proxy target must be rejected"
+        );
+
         let response: NativeResponseEnvelope = serde_json::from_str(include_str!(
             "../../../contracts/native-bridge-v5/gc-preview-response.json"
         ))
@@ -1455,6 +1531,30 @@ mod tests {
         };
         assert_eq!(receipt.profile_id, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
         assert_eq!(receipt.profile_digest, "ab".repeat(32));
+
+        let cutover_response: NativeResponseEnvelope = serde_json::from_str(include_str!(
+            "../../../contracts/native-bridge-v5/cutover-preflight-response.json"
+        ))
+        .expect("cutover preflight response fixture");
+        let Some(NativeBridgeResult::CutoverPreflight(CutoverPreflightOutcome::Ready {
+            attestation,
+        })) = cutover_response.result
+        else {
+            panic!("cutover response fixture result kind");
+        };
+        assert_eq!(attestation.target, EngineMode::SystemProxy);
+        assert!(attestation.validate());
+
+        let mut noncanonical_response = serde_json::from_str::<serde_json::Value>(include_str!(
+            "../../../contracts/native-bridge-v5/cutover-preflight-response.json"
+        ))
+        .expect("cutover response JSON");
+        noncanonical_response["result"]["value"]["attestation"]["target"] =
+            serde_json::Value::String("systemProxy".to_owned());
+        assert!(
+            serde_json::from_value::<NativeResponseEnvelope>(noncanonical_response).is_err(),
+            "noncanonical System Proxy attestation must be rejected"
+        );
     }
 
     #[derive(Deserialize)]

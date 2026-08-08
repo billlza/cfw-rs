@@ -197,7 +197,8 @@ pub(crate) fn validate_outcome_binding(
             system_proxy_config_digest,
             tunnel_config_digest,
             credential_audience,
-        } if *target == request.target()
+        } if *target == EngineMode::Tunnel
+            && request.target() == EngineMode::Tunnel
             && *context == request.system_proxy_request().context
             && system_proxy_config_digest == &request.system_proxy_request().config_digest
             && tunnel_config_digest == &request.tunnel_request().config_digest
@@ -432,5 +433,30 @@ mod tests {
         let mut wrong = attestation(&request, 300_000);
         wrong.tunnel_config_digest = "44".repeat(32);
         assert!(validate_ready_binding(&request, &wrong).is_err());
+    }
+
+    #[test]
+    fn system_proxy_preflight_can_never_await_system_extension_approval() {
+        let tunnel_request = request();
+        let system_proxy_request = CutoverPreflightRequest::new(
+            EngineMode::SystemProxy,
+            tunnel_request.system_proxy_request().clone(),
+            tunnel_request.tunnel_request().clone(),
+        )
+        .expect("System Proxy request");
+        let invalid = CutoverPreflightOutcome::AwaitingApproval {
+            target: EngineMode::SystemProxy,
+            context: system_proxy_request.system_proxy_request().context.clone(),
+            system_proxy_config_digest: system_proxy_request
+                .system_proxy_request()
+                .config_digest
+                .clone(),
+            tunnel_config_digest: system_proxy_request.tunnel_request().config_digest.clone(),
+            credential_audience: system_proxy_request
+                .system_proxy_request()
+                .credential_audience
+                .clone(),
+        };
+        assert!(validate_outcome_binding(&system_proxy_request, &invalid).is_err());
     }
 }

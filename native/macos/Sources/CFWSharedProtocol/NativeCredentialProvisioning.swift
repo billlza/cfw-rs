@@ -185,6 +185,18 @@ public struct NativeCredentialReceipt: Codable, Equatable, Sendable {
     case profileID = "profile_id"
     case profileDigest = "profile_digest"
   }
+
+  public init(from decoder: Decoder) throws {
+    let audience = try CredentialAudience(from: decoder)
+    self.init(audience: audience)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    try CredentialAudience(
+      profileID: profileID,
+      profileDigest: profileDigest
+    ).encode(to: encoder)
+  }
 }
 
 public struct NativeCredentialPresence: Codable, Equatable, Sendable {

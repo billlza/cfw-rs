@@ -1687,16 +1687,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn receipt_audience_mismatch_commits_no_profile_and_is_not_replayed() {
+    async fn receipt_audience_mismatch_replays_exactly_once_and_commits_no_profile() {
         let temporary = tempfile::TempDir::new().expect("temporary directory");
         let repository = ProfileRepository::new(temporary.path().join("profiles"));
         let imported = credential_subscription("33333333-3333-5333-8333-333333333333");
+        let wrong_receipt = CredentialVaultReceipt {
+            profile_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".into(),
+            profile_digest: imported.profile.digest().to_owned(),
+        };
         let vault = ScriptedCredentialVault::new(
             temporary.path().join("profiles"),
-            vec![Ok(CredentialVaultReceipt {
-                profile_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".into(),
-                profile_digest: imported.profile.digest().to_owned(),
-            })],
+            vec![Ok(wrong_receipt.clone()), Ok(wrong_receipt)],
         );
 
         let error = commit_subscription_import(
@@ -1711,7 +1712,10 @@ mod tests {
         .await
         .expect_err("wrong receipt audience");
 
-        assert_eq!(vault.requests().len(), 1);
+        let requests = vault.requests();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0], requests[1]);
+        assert!(error.contains("after one outcome-unknown replay"));
         assert!(error.contains("different profile audience"));
         assert!(!error.contains(IMPORT_SECRET));
         assert!(

@@ -22,26 +22,26 @@ pub(super) fn parse_response(
 ) -> Result<NativeBridgeResult, NativeBridgeError> {
     let response: NativeResponseEnvelope =
         serde_json::from_slice(response_bytes).map_err(|_| {
-            NativeBridgeError::new(
+            NativeBridgeError::with_unknown_outcome(
                 NativeBridgeErrorCode::Internal,
                 "native bridge returned a malformed response",
             )
         })?;
     if response.schema_version != cfw_engine_api::ENGINE_PROTOCOL_VERSION {
-        return Err(NativeBridgeError::new(
+        return Err(NativeBridgeError::with_unknown_outcome(
             NativeBridgeErrorCode::IdentityRejected,
             "native bridge response schema does not match Rust",
         ));
     }
     if response.result.is_some() == response.failure.is_some() {
-        return Err(NativeBridgeError::new(
+        return Err(NativeBridgeError::with_unknown_outcome(
             NativeBridgeErrorCode::Internal,
             "native bridge response has an invalid result/failure shape",
         ));
     }
     if let Some(failure) = response.failure {
         if response.request_id.is_some() && response.request_id != Some(request_id) {
-            return Err(NativeBridgeError::new(
+            return Err(NativeBridgeError::with_unknown_outcome(
                 NativeBridgeErrorCode::IdentityRejected,
                 "native bridge failure response has a mismatched request identity",
             ));
@@ -49,13 +49,13 @@ pub(super) fn parse_response(
         return Err(map_wire_failure(failure));
     }
     if response.request_id != Some(request_id) {
-        return Err(NativeBridgeError::new(
+        return Err(NativeBridgeError::with_unknown_outcome(
             NativeBridgeErrorCode::IdentityRejected,
             "native bridge success response has a mismatched request identity",
         ));
     }
     let result = response.result.ok_or_else(|| {
-        NativeBridgeError::new(
+        NativeBridgeError::with_unknown_outcome(
             NativeBridgeErrorCode::Internal,
             "native bridge response omitted both result and failure",
         )
@@ -66,7 +66,7 @@ pub(super) fn parse_response(
 
 fn validate_result(result: &NativeBridgeResult) -> Result<(), NativeBridgeError> {
     let rejected = || {
-        NativeBridgeError::new(
+        NativeBridgeError::with_unknown_outcome(
             NativeBridgeErrorCode::IdentityRejected,
             "native bridge response contains a non-canonical identity",
         )
@@ -82,9 +82,10 @@ fn validate_result(result: &NativeBridgeResult) -> Result<(), NativeBridgeError>
             validate_runtime(runtime, EngineOwner::PacketTunnelSystemExtension)
         }
         NativeBridgeResult::Runtime(runtime) => validate_runtime(runtime, runtime.owner),
-        NativeBridgeResult::CredentialReceipt(receipt) => canonical_uuid(&receipt.profile_id)
-            .then_some(())
-            .ok_or_else(rejected),
+        NativeBridgeResult::CredentialReceipt(receipt) => (canonical_uuid(&receipt.profile_id)
+            && sha256_digest(&receipt.profile_digest))
+        .then_some(())
+        .ok_or_else(rejected),
         NativeBridgeResult::CredentialPresence(presence) => (presence.len()
             <= MAX_CREDENTIAL_SLOTS)
             .then_some(())
@@ -128,7 +129,7 @@ fn validate_runtime(
     {
         Ok(())
     } else {
-        Err(NativeBridgeError::new(
+        Err(NativeBridgeError::with_unknown_outcome(
             NativeBridgeErrorCode::IdentityRejected,
             "native runtime attestation is incomplete or non-canonical",
         ))
@@ -254,17 +255,17 @@ pub(super) unsafe extern "C" fn bridge_completion(
     // this exactly-once callback.
     let mut state = unsafe { Box::from_raw(context.cast::<CallbackState>()) };
     let result = if response_length <= 0 {
-        Err(NativeBridgeError::new(
+        Err(NativeBridgeError::with_unknown_outcome(
             NativeBridgeErrorCode::Internal,
             "native bridge returned an empty response",
         ))
     } else if response_length as usize > MAXIMUM_RESPONSE_BYTES {
-        Err(NativeBridgeError::new(
+        Err(NativeBridgeError::with_unknown_outcome(
             NativeBridgeErrorCode::Internal,
             "native bridge response exceeds the fixed bound",
         ))
     } else if response_bytes.is_null() {
-        Err(NativeBridgeError::new(
+        Err(NativeBridgeError::with_unknown_outcome(
             NativeBridgeErrorCode::Internal,
             "native bridge returned a null response pointer",
         ))
@@ -342,6 +343,50 @@ mod tests {
     }
 
     #[test]
+    fn credential_receipt_requires_canonical_profile_identity() {
+        let request_id =
+            uuid::Uuid::parse_str("33333333-3333-4333-8333-333333333333").expect("request UUID");
+        let digest = "ab".repeat(32);
+        let response =
+            include_str!("../../../../contracts/native-bridge-v5/credential-receipt-response.json")
+                .to_owned();
+        let result = parse_response(request_id, response.as_bytes()).expect("canonical receipt");
+        let NativeBridgeResult::CredentialReceipt(receipt) = result else {
+            panic!("unexpected response kind");
+        };
+        assert_eq!(receipt.profile_id, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+
+        let uppercase = response.replace(
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+        );
+        let error =
+            parse_response(request_id, uppercase.as_bytes()).expect_err("uppercase receipt");
+        assert_eq!(error.code, NativeBridgeErrorCode::IdentityRejected);
+        assert!(error.outcome_is_unknown());
+
+        let malformed_digest = response.replace(&digest, "not-a-digest");
+        let error = parse_response(request_id, malformed_digest.as_bytes())
+            .expect_err("malformed receipt digest");
+        assert_eq!(error.code, NativeBridgeErrorCode::IdentityRejected);
+        assert!(error.outcome_is_unknown());
+    }
+
+    #[test]
+    fn trusted_native_identity_failure_has_a_known_outcome() {
+        let request_id =
+            uuid::Uuid::parse_str("33333333-3333-4333-8333-333333333333").expect("request UUID");
+        let response = format!(
+            "{{\"schema_version\":{},\"request_id\":\"{request_id}\",\"result\":null,\"failure\":{{\"code\":\"identity_rejected\",\"message\":\"private native diagnostic\"}}}}",
+            cfw_engine_api::ENGINE_PROTOCOL_VERSION
+        );
+        let error = parse_response(request_id, response.as_bytes()).expect_err("native failure");
+        assert_eq!(error.code, NativeBridgeErrorCode::IdentityRejected);
+        assert!(!error.outcome_is_unknown());
+        assert!(!error.message.contains("private"));
+    }
+
+    #[test]
     fn response_identity_mismatch_fails_closed() {
         let expected =
             uuid::Uuid::parse_str("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee").expect("request UUID");
@@ -351,6 +396,7 @@ mod tests {
         )
         .expect_err("mismatched response must fail");
         assert_eq!(error.code, NativeBridgeErrorCode::IdentityRejected);
+        assert!(error.outcome_is_unknown());
     }
 
     #[tokio::test]
@@ -399,5 +445,6 @@ mod tests {
             .expect("callback result")
             .expect_err("negative length must fail closed");
         assert_eq!(error.code, NativeBridgeErrorCode::Internal);
+        assert!(error.outcome_is_unknown());
     }
 }

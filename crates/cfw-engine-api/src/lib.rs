@@ -655,7 +655,7 @@ impl CredentialPresenceRequest {
 
 #[derive(Debug, Clone, Copy, Error, PartialEq, Eq)]
 pub enum CredentialVaultError {
-    #[error("credential vault outcome is unknown after a boundary timeout")]
+    #[error("credential vault outcome is unknown after an admitted native operation")]
     OutcomeUnknown,
     #[error("credential vault is unavailable")]
     Unavailable,
@@ -1445,6 +1445,16 @@ mod tests {
             preview.vault_revision,
             "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
         );
+
+        let receipt: NativeResponseEnvelope = serde_json::from_str(include_str!(
+            "../../../contracts/native-bridge-v5/credential-receipt-response.json"
+        ))
+        .expect("credential receipt response fixture");
+        let Some(NativeBridgeResult::CredentialReceipt(receipt)) = receipt.result else {
+            panic!("fixture response kind");
+        };
+        assert_eq!(receipt.profile_id, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+        assert_eq!(receipt.profile_digest, "ab".repeat(32));
     }
 
     #[derive(Deserialize)]

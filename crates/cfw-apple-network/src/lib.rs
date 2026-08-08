@@ -172,6 +172,13 @@ impl From<BackendErrorKind> for NativeBridgeErrorCode {
 pub struct NativeBridgeError {
     pub code: NativeBridgeErrorCode,
     pub message: String,
+    outcome: NativeOperationOutcome,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NativeOperationOutcome {
+    Known,
+    Unknown,
 }
 
 impl NativeBridgeError {
@@ -179,7 +186,23 @@ impl NativeBridgeError {
         Self {
             code,
             message: message.into(),
+            outcome: NativeOperationOutcome::Known,
         }
+    }
+
+    pub(crate) fn with_unknown_outcome(
+        code: NativeBridgeErrorCode,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            outcome: NativeOperationOutcome::Unknown,
+        }
+    }
+
+    pub(crate) const fn outcome_is_unknown(&self) -> bool {
+        matches!(self.outcome, NativeOperationOutcome::Unknown)
     }
 }
 

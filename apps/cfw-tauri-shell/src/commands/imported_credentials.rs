@@ -1,8 +1,9 @@
 //! Shared credential-vault transaction for imported profiles.
 //!
-//! A native boundary timeout has an unknown outcome. The immutable vault
-//! contract makes one byte-for-byte equivalent replay safe, but no repository
-//! mutation may treat a second unknown outcome as success.
+//! A post-admission native operation without a trusted terminal receipt has
+//! an unknown outcome. The immutable vault contract makes one byte-for-byte
+//! equivalent replay safe, but no repository mutation may treat a second
+//! unknown outcome as success.
 
 use std::fmt;
 
@@ -23,7 +24,10 @@ pub(super) enum ImportedCredentialProvisionAttemptError {
 
 impl ImportedCredentialProvisionAttemptError {
     fn outcome_unknown(&self) -> bool {
-        matches!(self, Self::Vault(CredentialVaultError::OutcomeUnknown))
+        matches!(
+            self,
+            Self::Vault(CredentialVaultError::OutcomeUnknown) | Self::ReceiptAudienceMismatch
+        )
     }
 }
 
@@ -60,7 +64,7 @@ impl fmt::Display for ImportedCredentialProvisionError {
 }
 
 /// Provisions one immutable audience, replaying the exact request once only
-/// when the first native result is unknown.
+/// when the first post-admission native result is unknown.
 ///
 /// Callers decide whether a profile without any credential references needs a
 /// vault transaction. Once called, this function always asks the vault to

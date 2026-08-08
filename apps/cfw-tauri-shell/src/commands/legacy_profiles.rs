@@ -948,7 +948,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn migration_credential_provision_rejects_a_wrong_receipt_without_replay() {
+    async fn migration_credential_provision_replays_a_wrong_receipt_exactly_once() {
         let profile = ValidatedSingBoxProfile::parse(PROFILE_JSON).expect("credential profile");
         let credential = ImportedCredential {
             reference: profile.credential_references()[0].clone(),
@@ -958,12 +958,16 @@ mod tests {
             profile_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc".into(),
             profile_digest: profile.digest().to_owned(),
         };
-        let vault = ScriptedCredentialVault::new(vec![Ok(wrong_receipt)]);
+        let vault =
+            ScriptedCredentialVault::new(vec![Ok(wrong_receipt.clone()), Ok(wrong_receipt)]);
 
         let error = provision_migrated_credentials(&vault, PROFILE_ID, &profile, &[credential])
             .await
             .expect_err("wrong audience must fail");
-        assert_eq!(vault.requests().len(), 1);
+        let requests = vault.requests();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0], requests[1]);
+        assert!(error.contains("after one outcome-unknown replay"));
         assert!(error.contains("different migration audience"));
         assert!(!error.contains("migration-test-secret"));
     }

@@ -100,10 +100,10 @@ impl CredentialVaultProvisioner for NativeFrameworkBridge {
             match self
                 .invoke_bytes(request_id, request_bytes)
                 .await
-                .map_err(map_vault_error)?
+                .map_err(map_vault_mutation_error)?
             {
                 NativeBridgeResult::CredentialReceipt(receipt) => Ok(receipt),
-                _ => Err(CredentialVaultError::Internal),
+                _ => Err(CredentialVaultError::OutcomeUnknown),
             }
         })
     }
@@ -118,7 +118,7 @@ impl CredentialVaultProvisioner for NativeFrameworkBridge {
                     request: CredentialPresenceWireRequest::from(request),
                 })
                 .await
-                .map_err(map_vault_error)?
+                .map_err(map_vault_read_error)?
             {
                 NativeBridgeResult::CredentialPresence(presence) => Ok(presence),
                 _ => Err(CredentialVaultError::Internal),
@@ -134,7 +134,7 @@ impl CredentialVaultProvisioner for NativeFrameworkBridge {
             match self
                 .invoke(NativeBridgeCommand::PreviewCredentialGarbageCollection { request })
                 .await
-                .map_err(map_vault_error)?
+                .map_err(map_vault_read_error)?
             {
                 NativeBridgeResult::CredentialGarbageCollectionPreview(preview) => Ok(preview),
                 _ => Err(CredentialVaultError::Internal),
@@ -150,18 +150,34 @@ impl CredentialVaultProvisioner for NativeFrameworkBridge {
             match self
                 .invoke(NativeBridgeCommand::CommitCredentialGarbageCollection { request })
                 .await
-                .map_err(map_vault_error)?
+                .map_err(map_vault_mutation_error)?
             {
                 NativeBridgeResult::CredentialGarbageCollectionReceipt(receipt) => Ok(receipt),
-                _ => Err(CredentialVaultError::Internal),
+                _ => Err(CredentialVaultError::OutcomeUnknown),
             }
         })
     }
 }
 
-fn map_vault_error(error: NativeBridgeError) -> CredentialVaultError {
+fn map_vault_mutation_error(error: NativeBridgeError) -> CredentialVaultError {
+    if error.outcome_is_unknown() {
+        CredentialVaultError::OutcomeUnknown
+    } else {
+        map_known_vault_error(error)
+    }
+}
+
+fn map_vault_read_error(error: NativeBridgeError) -> CredentialVaultError {
+    if error.outcome_is_unknown() {
+        CredentialVaultError::Internal
+    } else {
+        map_known_vault_error(error)
+    }
+}
+
+fn map_known_vault_error(error: NativeBridgeError) -> CredentialVaultError {
     match error.code {
-        NativeBridgeErrorCode::Timeout => CredentialVaultError::OutcomeUnknown,
+        NativeBridgeErrorCode::Timeout => CredentialVaultError::Unavailable,
         NativeBridgeErrorCode::PermissionDenied => CredentialVaultError::AccessDenied,
         NativeBridgeErrorCode::CredentialConflict => CredentialVaultError::ImmutableConflict,
         NativeBridgeErrorCode::CredentialVaultMissing => CredentialVaultError::MissingVault,
@@ -212,27 +228,48 @@ mod tests {
     };
 
     #[test]
-    fn only_an_admitted_bridge_timeout_has_an_unknown_vault_outcome() {
+    fn only_post_admission_failures_have_unknown_vault_outcomes() {
         assert_eq!(
-            map_vault_error(NativeBridgeError::new(
+            map_vault_mutation_error(NativeBridgeError::with_unknown_outcome(
                 NativeBridgeErrorCode::Timeout,
                 "bounded timeout",
             )),
             CredentialVaultError::OutcomeUnknown
         );
         assert_eq!(
-            map_vault_error(NativeBridgeError::new(
+            map_vault_mutation_error(NativeBridgeError::new(
                 NativeBridgeErrorCode::Unavailable,
                 "bridge unavailable",
             )),
             CredentialVaultError::Unavailable
         );
         assert_eq!(
-            map_vault_error(NativeBridgeError::new(
+            map_vault_mutation_error(NativeBridgeError::new(
                 NativeBridgeErrorCode::PermissionDenied,
                 "denied",
             )),
             CredentialVaultError::AccessDenied
+        );
+        assert_eq!(
+            map_vault_mutation_error(NativeBridgeError::with_unknown_outcome(
+                NativeBridgeErrorCode::IdentityRejected,
+                "post-admission receipt rejected",
+            )),
+            CredentialVaultError::OutcomeUnknown
+        );
+        assert_eq!(
+            map_vault_mutation_error(NativeBridgeError::new(
+                NativeBridgeErrorCode::IdentityRejected,
+                "trusted native failure",
+            )),
+            CredentialVaultError::Corrupt
+        );
+        assert_eq!(
+            map_vault_read_error(NativeBridgeError::with_unknown_outcome(
+                NativeBridgeErrorCode::IdentityRejected,
+                "post-admission read response rejected",
+            )),
+            CredentialVaultError::Internal
         );
     }
 

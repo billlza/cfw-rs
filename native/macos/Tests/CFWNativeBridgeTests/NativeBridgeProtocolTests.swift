@@ -153,6 +153,17 @@ private func contractFixture(_ name: String) throws -> Data {
   }
   #expect(result.orphanCount == 1)
   #expect(result.vaultRevision.uuidString.lowercased() == "cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+
+  let receiptResponse = try JSONDecoder().decode(
+    NativeResponseEnvelope.self,
+    from: contractFixture("credential-receipt-response.json")
+  )
+  guard case .credentialReceipt(let receipt) = receiptResponse.result else {
+    Issue.record("credential receipt fixture decoded as the wrong result")
+    return
+  }
+  #expect(receipt.profileID.uuidString.lowercased() == "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+  #expect(receipt.profileDigest.hex == String(repeating: "ab", count: 32))
 }
 
 @Test func nativePublicQueryJSONContractIsUnchanged() throws {

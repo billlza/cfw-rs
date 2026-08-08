@@ -96,7 +96,7 @@ impl InvocationCancellation {
                 self.cancellation_delivered = true;
                 Ok(())
             }
-            _ => Err(NativeBridgeError::new(
+            _ => Err(NativeBridgeError::with_unknown_outcome(
                 NativeBridgeErrorCode::Internal,
                 format!("native bridge rejected exact cancellation with status {status}"),
             )),
@@ -270,7 +270,7 @@ impl NativeFrameworkBridge {
             match timeout_at(operation_deadline, &mut receiver).await {
                 Ok(callback) => {
                     let callback = callback.map_err(|_| {
-                        NativeBridgeError::new(
+                        NativeBridgeError::with_unknown_outcome(
                             NativeBridgeErrorCode::Internal,
                             "native bridge callback channel closed without a response",
                         )
@@ -294,7 +294,7 @@ impl NativeFrameworkBridge {
                         // success is deliberately discarded after cancellation.
                         response_bytes.zeroize();
                     }
-                    Err(NativeBridgeError::new(
+                    Err(NativeBridgeError::with_unknown_outcome(
                         NativeBridgeErrorCode::Timeout,
                         "native bridge operation exceeded its bounded execution budget",
                     ))
@@ -627,6 +627,7 @@ mod tests {
             .await
             .expect_err("exact maximum must pass the size admission check");
         assert_eq!(exact_error.code, NativeBridgeErrorCode::Unavailable);
+        assert!(!exact_error.outcome_is_unknown());
 
         let oversized_error = bridge
             .invoke_bytes(request_id, vec![b' '; MAXIMUM_REQUEST_BYTES + 1])
@@ -636,6 +637,7 @@ mod tests {
             oversized_error.code,
             NativeBridgeErrorCode::ConfigurationRejected
         );
+        assert!(!oversized_error.outcome_is_unknown());
     }
 
     #[tokio::test]
@@ -658,6 +660,7 @@ mod tests {
             .expect_err("watchdog owns the terminal result");
 
         assert_eq!(error.code, NativeBridgeErrorCode::Timeout);
+        assert!(error.outcome_is_unknown());
         assert_eq!(
             error.message,
             "native bridge operation exceeded its bounded execution budget"
@@ -736,6 +739,7 @@ mod tests {
             .expect_err("closed callback owner must fail");
 
         assert_eq!(error.code, NativeBridgeErrorCode::Internal);
+        assert!(error.outcome_is_unknown());
         let state = fake_native_state().lock().expect("fake native lock");
         assert_eq!(
             state.cancel_request_ids,
@@ -765,6 +769,7 @@ mod tests {
             .expect_err("unexpected cancel status must fail");
 
         assert_eq!(error.code, NativeBridgeErrorCode::Internal);
+        assert!(error.outcome_is_unknown());
         {
             let state = fake_native_state().lock().expect("fake native lock");
             assert_eq!(

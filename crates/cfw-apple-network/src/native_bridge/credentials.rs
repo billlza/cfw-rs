@@ -154,6 +154,7 @@ impl CredentialVaultProvisioner for NativeFrameworkBridge {
 
 fn map_vault_error(error: NativeBridgeError) -> CredentialVaultError {
     match error.code {
+        NativeBridgeErrorCode::Timeout => CredentialVaultError::OutcomeUnknown,
         NativeBridgeErrorCode::PermissionDenied => CredentialVaultError::AccessDenied,
         NativeBridgeErrorCode::CredentialConflict => CredentialVaultError::ImmutableConflict,
         NativeBridgeErrorCode::CredentialVaultMissing => CredentialVaultError::MissingVault,
@@ -187,12 +188,41 @@ fn map_vault_error(error: NativeBridgeError) -> CredentialVaultError {
         | NativeBridgeErrorCode::CleanupUnproven
         | NativeBridgeErrorCode::Quarantined
         | NativeBridgeErrorCode::OwnerUnresponsive
-        | NativeBridgeErrorCode::Timeout
         | NativeBridgeErrorCode::Unavailable => CredentialVaultError::Unavailable,
         NativeBridgeErrorCode::InvalidMessage
         | NativeBridgeErrorCode::SecretBoundsExceeded
         | NativeBridgeErrorCode::SecretLifecycleViolation
         | NativeBridgeErrorCode::JournalCorrupt
         | NativeBridgeErrorCode::Internal => CredentialVaultError::Internal,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_admitted_bridge_timeout_has_an_unknown_vault_outcome() {
+        assert_eq!(
+            map_vault_error(NativeBridgeError::new(
+                NativeBridgeErrorCode::Timeout,
+                "bounded timeout",
+            )),
+            CredentialVaultError::OutcomeUnknown
+        );
+        assert_eq!(
+            map_vault_error(NativeBridgeError::new(
+                NativeBridgeErrorCode::Unavailable,
+                "bridge unavailable",
+            )),
+            CredentialVaultError::Unavailable
+        );
+        assert_eq!(
+            map_vault_error(NativeBridgeError::new(
+                NativeBridgeErrorCode::PermissionDenied,
+                "denied",
+            )),
+            CredentialVaultError::AccessDenied
+        );
     }
 }

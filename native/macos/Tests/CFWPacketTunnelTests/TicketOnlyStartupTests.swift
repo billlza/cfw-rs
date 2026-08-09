@@ -280,6 +280,20 @@ private final class CompletionSignal: @unchecked Sendable {
   var count: Int { lock.withLock { countValue } }
 }
 
+private final class SnapshotRecorder: @unchecked Sendable {
+  private let lock = NSLock()
+  private let semaphore = DispatchSemaphore(value: 0)
+  private var snapshotValue: EngineSnapshot?
+
+  func record(_ snapshot: EngineSnapshot) {
+    lock.withLock { snapshotValue = snapshot }
+    semaphore.signal()
+  }
+
+  func wait() -> Bool { semaphore.wait(timeout: .now() + 2) == .success }
+  var snapshot: EngineSnapshot? { lock.withLock { snapshotValue } }
+}
+
 // MARK: - Builders
 
 private func tunnelDescriptor() throws -> ConfigurationDescriptor {
@@ -358,7 +372,8 @@ private func makeCoordinator(
   authority: any EngineOwnerAuthorityClient,
   clockValue: UInt64 = 12_345,
   revocation: TunnelRevocationChannel = TunnelRevocationChannel(),
-  failPreparation: Bool = false
+  failPreparation: Bool = false,
+  failAcceptance: Bool = false
 ) throws -> CoordinatorFixture {
   let descriptor = try tunnelDescriptor()
   let engine = FakeEngine()
@@ -374,7 +389,11 @@ private func makeCoordinator(
         lease: UnleasedEngineOwnership())
     },
     makePump: { _, _ in pump },
-    applyNetworkSettings: { _, completion in completion(nil) }
+    applyNetworkSettings: { _, completion in completion(nil) },
+    clearNetworkSettings: { completion in completion(nil) },
+    recordAcceptance: { _ in
+      if failAcceptance { throw FixtureError.forced }
+    }
   )
   let lifecycle = PacketTunnelSessionLifecycle(
     engineFactory: FakeEngineFactory(engine: engine),
@@ -418,9 +437,15 @@ private func isAttestationStopFailure(
   _ result: Result<Void, PacketTunnelStopError>?
 ) -> Bool {
   guard let result else { return false }
-  if case .failure(.authorityAttestation(.globalAuthorityUnavailable)) = result {
+  if case .failure(.authorityAttestation(.cleanupFailed)) = result {
     return true
   }
+  return false
+}
+
+private func isCleanupFailure(_ error: PacketTunnelProviderError?) -> Bool {
+  guard let error else { return false }
+  if case .cleanupFailed = error { return true }
   return false
 }
 
@@ -658,6 +683,31 @@ struct TicketOnlyStartupTests {
     #expect(authority.stoppedAttestations.first?.operation == fixtureData.redeemed.operation)
   }
 
+  @Test func transientCleanupFailureDoesNotQuarantineAfterExactRetryProvesOff() throws {
+    let fixtureData = try makeRedeemedFixture(
+      descriptor: try tunnelDescriptor(), withSecretSlot: false)
+    let authority = FakeOwnerAuthorityClient { fixtureData.redeemed }
+    let fixture = try makeCoordinator(authority: authority, failAcceptance: true)
+    fixture.engine.failNextStop()
+    let start = CompletionRecorder()
+
+    fixture.coordinator.start(
+      ticket: try makeTicket(), descriptor: fixture.descriptor
+    ) { start.record($0) }
+
+    #expect(start.wait())
+    guard let startFailure = start.values.first ?? nil,
+      case .configuration = startFailure
+    else {
+      Issue.record("Expected the original start failure after exact cleanup recovered")
+      return
+    }
+    #expect(fixture.engine.stopCount == 2)
+    #expect(fixture.pump.stopCount == 1)
+    #expect(authority.stoppedAttemptCount == 1)
+    #expect(authority.stoppedAttestations.count == 1)
+  }
+
   @Test func explicitStopDuringReadyAttestationCannotReportAStoppedTunnelReady() throws {
     let readyGate = BlockingCallGate()
     let fixtureData = try makeRedeemedFixture(
@@ -726,7 +776,7 @@ struct TicketOnlyStartupTests {
       ticket: try makeTicket(), descriptor: fixture.descriptor
     ) { start.record($0) }
     #expect(start.wait())
-    #expect(start.values == [.globalAuthorityUnavailable])
+    #expect(isCleanupFailure(start.values.first ?? nil))
     #expect(authority.stoppedAttemptCount == 1)
     #expect(authority.stoppedAttestations.isEmpty)
 
@@ -735,7 +785,7 @@ struct TicketOnlyStartupTests {
       ticket: try makeTicket(), descriptor: fixture.descriptor
     ) { blocked.record($0) }
     #expect(blocked.wait())
-    #expect(blocked.values == [.lifecycleConflict])
+    #expect(isCleanupFailure(blocked.values.first ?? nil))
     #expect(authority.redeemCount == 1)
 
     let retry = StopResultRecorder()
@@ -803,7 +853,7 @@ struct TicketOnlyStartupTests {
       ticket: try makeTicket(), descriptor: fixture.descriptor
     ) { blockedStart.record($0) }
     #expect(blockedStart.wait())
-    #expect(blockedStart.values == [.lifecycleConflict])
+    #expect(isCleanupFailure(blockedStart.values.first ?? nil))
     #expect(authority.redeemCount == 1)
 
     let retry = StopResultRecorder()
@@ -835,12 +885,22 @@ struct TicketOnlyStartupTests {
     #expect(authority.stoppedAttestations.isEmpty)
     #expect(fixture.engine.stopCount == 1)
 
+    let snapshot = SnapshotRecorder()
+    fixture.coordinator.snapshot { snapshot.record($0) }
+    #expect(snapshot.wait())
+    #expect(snapshot.snapshot?.state.kind == .failed)
+    #expect(
+      snapshot.snapshot?.state.failure?.code
+        == TunnelProviderFailureCode.cleanupFailed.rawValue
+    )
+    #expect(snapshot.snapshot?.configuration == fixture.descriptor)
+
     let blockedStart = CompletionRecorder()
     fixture.coordinator.start(
       ticket: try makeTicket(), descriptor: fixture.descriptor
     ) { blockedStart.record($0) }
     #expect(blockedStart.wait())
-    #expect(blockedStart.values == [.lifecycleConflict])
+    #expect(isCleanupFailure(blockedStart.values.first ?? nil))
     #expect(authority.redeemCount == 1)
 
     let retry = StopResultRecorder()
@@ -880,7 +940,7 @@ struct TicketOnlyStartupTests {
       ticket: try makeTicket(), descriptor: fixture.descriptor
     ) { blockedStart.record($0) }
     #expect(blockedStart.wait())
-    #expect(blockedStart.values == [.lifecycleConflict])
+    #expect(isCleanupFailure(blockedStart.values.first ?? nil))
 
     let retry = StopResultRecorder()
     fixture.coordinator.stop { retry.record($0) }

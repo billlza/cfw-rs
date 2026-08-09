@@ -1285,14 +1285,30 @@ public actor NetworkExtensionHostBridge: TunnelHostBridging, ManagedTunnelOperat
     guard response.requestID == request.requestID else {
       throw AppleNetworkError.providerResponseMismatch
     }
+    return try Self.validatedProviderSnapshot(
+      response,
+      expectedConfiguration: manager.configurationDescriptor()
+    )
+  }
+
+  static func validatedProviderSnapshot(
+    _ response: ResponseEnvelope,
+    expectedConfiguration: ConfigurationDescriptor
+  ) throws -> EngineSnapshot {
     if let failure = response.failure {
       throw AppleNetworkError.providerFailure(failure)
     }
     guard let providerSnapshot = response.result?.snapshot,
-      providerSnapshot.state.kind == .tunnelActive,
-      providerSnapshot.configuration == (try manager.configurationDescriptor())
+      providerSnapshot.mode == .tunnel,
+      providerSnapshot.configuration == expectedConfiguration
     else {
       throw AppleNetworkError.providerResponseMismatch
+    }
+    if providerSnapshot.state.kind == .failed {
+      guard let failure = providerSnapshot.state.failure else {
+        throw AppleNetworkError.providerResponseMismatch
+      }
+      throw AppleNetworkError.providerFailure(failure)
     }
     return providerSnapshot
   }

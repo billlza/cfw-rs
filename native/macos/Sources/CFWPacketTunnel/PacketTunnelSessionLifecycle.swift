@@ -23,7 +23,7 @@ struct PreparedTunnelConfiguration {
 }
 
 /// Evidence produced only after every provider-owned tunnel resource has crossed
-/// its synchronous teardown barrier. The initializer is file-private so callers
+/// its teardown barrier. The initializer is file-private so callers
 /// cannot manufacture a successful stop without going through the lifecycle.
 struct PacketTunnelStopProof: Equatable, Sendable {
   let libboxStopped: Bool
@@ -33,9 +33,8 @@ struct PacketTunnelStopProof: Equatable, Sendable {
   fileprivate init() {
     libboxStopped = true
     transportClosed = true
-    // The provider never owns persistent system-proxy preferences. Once its
-    // engine, packet transport, staged configuration, and lease are gone, no
-    // provider-owned OS configuration remains for it to restore.
+    // Construction happens only after `setTunnelNetworkSettings(nil)` has
+    // completed (or no apply was ever submitted).
     osRestored = true
   }
 }
@@ -61,6 +60,7 @@ struct PacketTunnelSessionDependencies: @unchecked Sendable {
   let makePump:
     (ConfigurationDescriptor, @escaping PacketPump.FailureHandler) throws -> any PacketPumping
   let applyNetworkSettings: (ConfigurationDescriptor, @escaping @Sendable (Error?) -> Void) -> Void
+  let clearNetworkSettings: (@escaping @Sendable (Error?) -> Void) -> Void
   let recordAcceptance: (ConfigurationDescriptor) throws -> Void
 
   init(
@@ -79,12 +79,14 @@ struct PacketTunnelSessionDependencies: @unchecked Sendable {
       ) throws -> any PacketPumping,
     applyNetworkSettings:
       @escaping (ConfigurationDescriptor, @escaping @Sendable (Error?) -> Void) -> Void,
+    clearNetworkSettings: @escaping (@escaping @Sendable (Error?) -> Void) -> Void,
     recordAcceptance: @escaping (ConfigurationDescriptor) throws -> Void = { _ in }
   ) {
     self.prepareConfiguration = prepareConfiguration
     self.resolveConfiguration = resolveConfiguration
     self.makePump = makePump
     self.applyNetworkSettings = applyNetworkSettings
+    self.clearNetworkSettings = clearNetworkSettings
     self.recordAcceptance = recordAcceptance
   }
 
@@ -121,6 +123,8 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
   private var packetPump: (any PacketPumping)?
   private var lifecycle = Lifecycle.idle
   private var startCompletion: ProviderStartCompletion?
+  private var networkSettingsState = NetworkSettingsState.notRequested
+  private var pendingStop: PendingStop?
   private var currentSnapshot = EngineSnapshot.off
   private var sequence: UInt64 = 0
 
@@ -138,6 +142,24 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
         return nil
       }
     }
+  }
+
+  private enum NetworkSettingsState {
+    case notRequested
+    case applying(UUID)
+    case applied(UUID)
+    case clearing(sessionID: UUID, operationID: UUID)
+    case cleanupBlocked(UUID)
+
+    var requiresCleanup: Bool {
+      if case .notRequested = self { return false }
+      return true
+    }
+  }
+
+  private struct PendingStop {
+    var completions: [@Sendable (PacketTunnelStopResult) -> Void]
+    let runtimeError: PacketTunnelProviderError?
   }
 
   init(
@@ -202,8 +224,17 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
   ) {
     var credentialMaterial = initialCredentialMaterial
     defer { credentialMaterial.erase() }
-    guard case .idle = lifecycle else {
+    switch lifecycle {
+    case .idle:
+      guard !networkSettingsState.requiresCleanup, pendingStop == nil else {
+        completion.finish(PacketTunnelProviderError.cleanupFailed)
+        return
+      }
+    case .starting, .active:
       completion.finish(PacketTunnelProviderError.lifecycleConflict)
+      return
+    case .failedOwned:
+      completion.finish(PacketTunnelProviderError.cleanupFailed)
       return
     }
 
@@ -271,6 +302,7 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
       acquiredLease = nil
       preparedPump = nil
       transition(kind: .tunnelStarting, configuration: descriptor)
+      networkSettingsState = .applying(sessionID)
 
       dependencies.applyNetworkSettings(descriptor) { [weak self] error in
         self?.stateQueue.async { [weak self] in
@@ -282,6 +314,9 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
         }
       }
     } catch {
+      let startError =
+        error as? PacketTunnelProviderError
+        ?? PacketTunnelProviderError.engineStart(String(describing: error))
       preparedPump?.stop()
       do {
         try acquiredLease?.release()
@@ -291,26 +326,22 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
         // release barrier; reporting Off here would create false availability.
         engineLease = acquiredLease
         acquiredLease = nil
-        let providerError = PacketTunnelProviderError.configuration(
-          "Global engine lease rollback failed: \(error.localizedDescription)"
-        )
+        let providerError = PacketTunnelProviderError.startCleanupFailed(
+          originalFailure: startError)
         if isStarting(sessionID) {
           lifecycle = .failedOwned(sessionID)
           startCompletion = nil
-          transitionToFailure(providerError)
+          transitionToFailure(providerError, configuration: requestedDescriptor)
         }
         completion.finish(providerError)
         return
       }
-      let providerError =
-        error as? PacketTunnelProviderError
-        ?? PacketTunnelProviderError.engineStart(String(describing: error))
       if isStarting(sessionID) {
         lifecycle = .idle
         startCompletion = nil
-        transitionToFailure(providerError)
+        transitionToFailure(startError)
       }
-      completion.finish(providerError)
+      completion.finish(startError)
     }
   }
 
@@ -319,9 +350,17 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
     descriptor: ConfigurationDescriptor,
     error: Error?
   ) {
-    guard isStarting(sessionID) else {
+    guard case .applying(let applyingSessionID) = networkSettingsState,
+      applyingSessionID == sessionID
+    else {
       return
     }
+    networkSettingsState = .applied(sessionID)
+    if pendingStop != nil {
+      continuePendingStop()
+      return
+    }
+    guard isStarting(sessionID) else { return }
     if let error {
       failSession(
         sessionID,
@@ -390,7 +429,13 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
   private func performStop(
     completionHandler: @escaping @Sendable (PacketTunnelStopResult) -> Void
   ) {
-    let hadOwnedRuntime = engine != nil || packetPump != nil || engineLease != nil
+    if pendingStop != nil {
+      pendingStop?.completions.append(completionHandler)
+      return
+    }
+    let hadOwnedRuntime =
+      engine != nil || packetPump != nil || engineLease != nil
+      || networkSettingsState.requiresCleanup
     let pendingStart = startCompletion
     startCompletion = nil
     if hadOwnedRuntime || pendingStart != nil,
@@ -400,20 +445,81 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
     }
 
     pendingStart?.finish(PacketTunnelProviderError.startupCancelled)
-    let stopError = releaseOwnedRuntime(originalError: nil)
+    pendingStop = PendingStop(
+      completions: [completionHandler],
+      runtimeError: releaseOwnedRuntime()
+    )
+    continuePendingStop()
+  }
+
+  private func continuePendingStop() {
+    guard pendingStop != nil else { return }
+    switch networkSettingsState {
+    case .notRequested:
+      finishPendingStop(networkSettingsError: nil)
+    case .applying, .clearing:
+      return
+    case .applied(let sessionID), .cleanupBlocked(let sessionID):
+      let operationID = UUID()
+      networkSettingsState = .clearing(sessionID: sessionID, operationID: operationID)
+      dependencies.clearNetworkSettings { [weak self] error in
+        self?.stateQueue.async { [weak self] in
+          self?.networkSettingsClearCompleted(
+            for: sessionID,
+            operationID: operationID,
+            error: error
+          )
+        }
+      }
+    }
+  }
+
+  private func networkSettingsClearCompleted(
+    for sessionID: UUID,
+    operationID: UUID,
+    error: Error?
+  ) {
+    guard
+      case .clearing(
+        let clearingSessionID,
+        let clearingOperationID
+      ) = networkSettingsState,
+      clearingSessionID == sessionID,
+      clearingOperationID == operationID
+    else {
+      return
+    }
+    if error == nil {
+      networkSettingsState = .notRequested
+      finishPendingStop(networkSettingsError: nil)
+    } else {
+      networkSettingsState = .cleanupBlocked(sessionID)
+      finishPendingStop(networkSettingsError: .cleanupFailed)
+    }
+  }
+
+  private func finishPendingStop(networkSettingsError: PacketTunnelProviderError?) {
+    guard let pendingStop else { return }
+    self.pendingStop = nil
+    let stopError = networkSettingsError ?? pendingStop.runtimeError
     if let stopError {
       lifecycle = .failedOwned(lifecycle.sessionID ?? UUID())
       transitionToFailure(stopError)
-      completionHandler(.failure(.localRuntime(stopError)))
+      for completion in pendingStop.completions {
+        completion(.failure(.localRuntime(stopError)))
+      }
     } else {
       precondition(
         packetPump == nil && engine == nil && !engineStarted && configuration == nil
-          && engineLease == nil,
+          && engineLease == nil && !networkSettingsState.requiresCleanup,
         "A successful packet-tunnel stop must release every provider-owned resource."
       )
       lifecycle = .idle
       transitionToOff()
-      completionHandler(.success(PacketTunnelStopProof()))
+      let proof = PacketTunnelStopProof()
+      for completion in pendingStop.completions {
+        completion(.success(proof))
+      }
     }
   }
 
@@ -440,8 +546,13 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
     }
     let completion = startCompletion
     startCompletion = nil
-    let terminalError = releaseOwnedRuntime(originalError: error) ?? error
-    if engine != nil || engineLease != nil {
+    let cleanupError = releaseOwnedRuntime()
+    let networkCleanupPending = networkSettingsState.requiresCleanup
+    let terminalError =
+      (cleanupError != nil || networkCleanupPending)
+      ? PacketTunnelProviderError.startCleanupFailed(originalFailure: error)
+      : error
+    if engine != nil || engineLease != nil || networkSettingsState.requiresCleanup {
       lifecycle = .failedOwned(sessionID)
     } else {
       lifecycle = .idle
@@ -453,9 +564,7 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
     }
   }
 
-  private func releaseOwnedRuntime(
-    originalError: PacketTunnelProviderError?
-  ) -> PacketTunnelProviderError? {
+  private func releaseOwnedRuntime() -> PacketTunnelProviderError? {
     if let packetPump {
       packetPump.stop()
       self.packetPump = nil
@@ -469,14 +578,12 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
         do {
           try engineLease?.markStopFailed()
         } catch let ownershipError {
-          let context = originalError.map { "; original error: \($0)" } ?? ""
           return .engineStop(
             "\(engineStopError.localizedDescription); failed to retain global ownership: "
-              + "\(ownershipError.localizedDescription)\(context)"
+              + ownershipError.localizedDescription
           )
         }
-        let context = originalError.map { "; original error: \($0)" } ?? ""
-        return .engineStop("\(engineStopError.localizedDescription)\(context)")
+        return .engineStop(engineStopError.localizedDescription)
       }
       self.engine = nil
       engineStarted = false
@@ -489,13 +596,10 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
         try engineLease.release()
         self.engineLease = nil
       } catch {
-        let context = originalError.map { "; original error: \($0)" } ?? ""
-        return .configuration(
-          "Global engine lease release failed: \(error.localizedDescription)\(context)"
-        )
+        return .cleanupFailed
       }
     }
-    return originalError
+    return nil
   }
 
   private func transition(kind: EngineStateKind, configuration: ConfigurationDescriptor) {
@@ -512,9 +616,12 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
     }
   }
 
-  private func transitionToFailure(_ error: PacketTunnelProviderError) {
+  private func transitionToFailure(
+    _ error: PacketTunnelProviderError,
+    configuration: ConfigurationDescriptor? = nil
+  ) {
     sequence &+= 1
-    let previousConfiguration = currentSnapshot.configuration
+    let previousConfiguration = configuration ?? currentSnapshot.configuration
     currentSnapshot = .tunnelFailed(
       error.engineFailure,
       configuration: previousConfiguration,

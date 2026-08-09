@@ -53,11 +53,35 @@ public enum SecureAppGroupFileSystem {
     return try openPrivateDirectory(at: url, expectedOwner: expectedOwner)
   }
 
+  /// Materializes only the exact container leaf. Both a new leaf and an
+  /// existing system-managed container are validated without changing the
+  /// opened inode; `mkdir(0700)` already requests the only accepted mode.
+  public static func createAndOpenPrivateContainerDirectory(
+    at url: URL,
+    expectedOwner: uid_t = geteuid()
+  ) throws -> Int32 {
+    if mkdir(url.path, directoryMode) != 0, errno != EEXIST {
+      throw AppGroupFileSecurityError.io(operation: "create-container", code: errno)
+    }
+
+    let directoryFD = open(url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+    guard directoryFD >= 0 else {
+      throw AppGroupFileSecurityError.io(operation: "open-container", code: errno)
+    }
+    do {
+      try validatePrivateDirectory(directoryFD, expectedOwner: expectedOwner)
+      return directoryFD
+    } catch {
+      Darwin.close(directoryFD)
+      throw error
+    }
+  }
+
   public static func openPrivateDirectory(
     at url: URL,
     expectedOwner: uid_t = geteuid()
   ) throws -> Int32 {
-    let directoryFD = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+    let directoryFD = open(url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
     guard directoryFD >= 0 else {
       throw AppGroupFileSecurityError.io(operation: "open-directory", code: errno)
     }
@@ -103,7 +127,11 @@ public enum SecureAppGroupFileSystem {
     expectedOwner: uid_t = geteuid()
   ) throws -> Int32 {
     try validateRelativeName(name)
-    let fileFD = openat(directoryFD, name, flags | O_CLOEXEC | O_NOFOLLOW)
+    let fileFD = openat(
+      directoryFD,
+      name,
+      flags | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW
+    )
     guard fileFD >= 0 else {
       throw AppGroupFileSecurityError.io(operation: "open-file", code: errno)
     }
@@ -197,6 +225,17 @@ public enum SecureAppGroupFileSystem {
       guard fstat(directoryFD, &metadata) == 0 else {
         throw AppGroupFileSecurityError.io(operation: "restat-directory", code: errno)
       }
+    }
+    try validatePrivateDirectory(directoryFD, expectedOwner: expectedOwner)
+  }
+
+  public static func validatePrivateDirectory(
+    _ directoryFD: Int32,
+    expectedOwner: uid_t = geteuid()
+  ) throws {
+    var metadata = stat()
+    guard fstat(directoryFD, &metadata) == 0 else {
+      throw AppGroupFileSecurityError.io(operation: "stat-directory", code: errno)
     }
     guard metadata.st_mode & S_IFMT == S_IFDIR else {
       throw AppGroupFileSecurityError.invalidDirectoryType

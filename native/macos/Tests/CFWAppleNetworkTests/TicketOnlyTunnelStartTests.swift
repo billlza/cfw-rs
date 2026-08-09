@@ -186,6 +186,55 @@ struct TicketOnlyTunnelStartTests {
     #expect(options[NativeProtocolConstants.tunnelStartPayloadOptionKey] == nil)
   }
 
+  @Test func exactFailedProviderSnapshotPreservesTypedCleanupFailure() throws {
+    let descriptor = try tunnelDescriptor()
+    let failure = EngineFailure(
+      code: TunnelProviderFailureCode.cleanupFailed.rawValue,
+      message: "Stable cleanup failure.",
+      isRetryable: TunnelProviderFailureCode.cleanupFailed.isRetryable
+    )
+    let result = try CommandResult(
+      kind: .snapshot,
+      snapshot: .tunnelFailed(failure, configuration: descriptor, sequence: 7)
+    )
+    let response = ResponseEnvelope(requestID: RequestID(), result: result)
+
+    do {
+      _ = try NetworkExtensionHostBridge.validatedProviderSnapshot(
+        response,
+        expectedConfiguration: descriptor
+      )
+      Issue.record("Expected the failed provider snapshot to remain a typed failure")
+    } catch let error as AppleNetworkError {
+      #expect(error == .providerFailure(failure))
+    }
+  }
+
+  @Test func failedProviderSnapshotWithWrongDescriptorIsRejectedBeforeItsFailure() throws {
+    let descriptor = try tunnelDescriptor()
+    let otherDescriptor = try tunnelDescriptor(
+      sha: String(repeating: "11", count: 32),
+      identity: String(repeating: "22", count: 32)
+    )
+    let failure = EngineFailure(
+      code: TunnelProviderFailureCode.cleanupFailed.rawValue,
+      message: "Stable cleanup failure.",
+      isRetryable: TunnelProviderFailureCode.cleanupFailed.isRetryable
+    )
+    let result = try CommandResult(
+      kind: .snapshot,
+      snapshot: .tunnelFailed(failure, configuration: otherDescriptor, sequence: 8)
+    )
+    let response = ResponseEnvelope(requestID: RequestID(), result: result)
+
+    #expect(throws: AppleNetworkError.providerResponseMismatch) {
+      _ = try NetworkExtensionHostBridge.validatedProviderSnapshot(
+        response,
+        expectedConfiguration: descriptor
+      )
+    }
+  }
+
   @Test func startReceivesOnlyThePreparedTicketBytes() async throws {
     let recorder = EventRecorder()
     let manager = FakeManagedTunnel(recorder: recorder)

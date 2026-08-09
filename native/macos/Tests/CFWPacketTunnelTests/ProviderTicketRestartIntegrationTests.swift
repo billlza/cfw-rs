@@ -242,7 +242,8 @@ private func makeCoordinator(clockValue: UInt64 = 5_000) throws -> CoordinatorFi
         lease: UnleasedEngineOwnership())
     },
     makePump: { _, _ in pumps.make() },
-    applyNetworkSettings: { _, completion in completion(nil) })
+    applyNetworkSettings: { _, completion in completion(nil) },
+    clearNetworkSettings: { completion in completion(nil) })
   let lifecycle = PacketTunnelSessionLifecycle(
     engineFactory: FakeEngineFactory(engine: engine),
     dependencies: dependencies,

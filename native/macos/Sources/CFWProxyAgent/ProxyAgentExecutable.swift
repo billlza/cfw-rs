@@ -94,7 +94,8 @@ public enum ProxyAgentExecutable {
     )
     let service = ProxyAgentService(
       lifecycle: owner,
-      configurationChecker: SourceBuiltLibboxConfigurationChecker()
+      configurationChecker: SourceBuiltLibboxConfigurationChecker(),
+      runtimeEnvironmentChecker: SourceBuiltLibboxRuntimeEnvironmentChecker()
     )
 
     let delegate = ProxyAgentListenerDelegate(

@@ -16,6 +16,7 @@ public enum ProxyAgentHostError: Error, Equatable, Sendable {
   case transportUnavailable(String)
   case transportTimedOut
   case transportCapacityExceeded
+  case agentUpgradeRequired
   case malformedResponse
   case responseMismatch
   case agentFailure(EngineFailure)
@@ -36,6 +37,8 @@ extension ProxyAgentHostError: LocalizedError {
       "ProxyAgent did not reply before the bounded timeout."
     case .transportCapacityExceeded:
       "ProxyAgent request capacity is exhausted."
+    case .agentUpgradeRequired:
+      "ProxyAgent must be updated before network cutover can continue."
     case .malformedResponse:
       "ProxyAgent returned a malformed response."
     case .responseMismatch:
@@ -366,7 +369,8 @@ public actor AuthenticatedProxyAgentTransport: ProxyAgentTransporting {
     let requestData = try ProtocolCodec.encode(request)
     _ = try await awaitProxyAgentResult(
       requestID: request.requestID,
-      expectedKind: .accepted
+      expectedKind: .accepted,
+      validateResult: Self.requireRuntimeValidation
     ) {
       connection, finish in
       guard
@@ -388,6 +392,15 @@ public actor AuthenticatedProxyAgentTransport: ProxyAgentTransporting {
           finish(.failure(ProxyAgentHostError.malformedResponse))
         }
       }
+    }
+  }
+
+  static func requireRuntimeValidation(_ result: CommandResult) throws {
+    guard
+      result.kind == .accepted,
+      result.runtimeValidation?.version == RuntimeValidationReceipt.currentVersion
+    else {
+      throw ProxyAgentHostError.agentUpgradeRequired
     }
   }
 
@@ -427,6 +440,7 @@ public actor AuthenticatedProxyAgentTransport: ProxyAgentTransporting {
   private func awaitProxyAgentResult(
     requestID: RequestID,
     expectedKind: CommandResultKind,
+    validateResult: @escaping @Sendable (CommandResult) throws -> Void = { _ in },
     _ operation:
       @escaping @Sendable (
         NSXPCConnection,
@@ -459,24 +473,12 @@ public actor AuthenticatedProxyAgentTransport: ProxyAgentTransporting {
           finish(result)
         }
       }
-      let response: ResponseEnvelope
-      do {
-        response = try ProtocolCodec.decodeResponse(responseData)
-      } catch {
-        throw ProxyAgentHostError.malformedResponse
-      }
-      guard response.requestID == requestID else {
-        throw ProxyAgentHostError.responseMismatch
-      }
-      if let failure = response.failure {
-        throw ProxyAgentHostError.agentFailure(failure)
-      }
-      guard let result = response.result else {
-        throw ProxyAgentHostError.malformedResponse
-      }
-      guard result.kind == expectedKind else {
-        throw ProxyAgentHostError.malformedResponse
-      }
+      let result = try Self.validatedResult(
+        responseData,
+        requestID: requestID,
+        expectedKind: expectedKind
+      )
+      try validateResult(result)
       return result
     } catch {
       if Self.shouldRetireConnection(after: error) {
@@ -486,11 +488,35 @@ public actor AuthenticatedProxyAgentTransport: ProxyAgentTransporting {
     }
   }
 
+  static func validatedResult(
+    _ responseData: Data,
+    requestID: RequestID,
+    expectedKind: CommandResultKind
+  ) throws -> CommandResult {
+    let response: ResponseEnvelope
+    do {
+      response = try ProtocolCodec.decodeResponse(responseData)
+    } catch {
+      throw ProxyAgentHostError.malformedResponse
+    }
+    guard response.requestID == requestID else {
+      throw ProxyAgentHostError.responseMismatch
+    }
+    if let failure = response.failure {
+      throw ProxyAgentHostError.agentFailure(failure)
+    }
+    guard let result = response.result, result.kind == expectedKind else {
+      throw ProxyAgentHostError.malformedResponse
+    }
+    return result
+  }
+
   static func shouldRetireConnection(after error: Error) -> Bool {
     if error is CancellationError { return true }
     guard let error = error as? ProxyAgentHostError else { return false }
     switch error {
-    case .transportTimedOut, .transportUnavailable, .malformedResponse, .responseMismatch:
+    case .transportTimedOut, .transportUnavailable, .malformedResponse, .responseMismatch,
+      .agentUpgradeRequired:
       return true
     case .registrationRequiresApproval, .registrationUnavailable,
       .registrationFailed, .transportCapacityExceeded, .agentFailure:

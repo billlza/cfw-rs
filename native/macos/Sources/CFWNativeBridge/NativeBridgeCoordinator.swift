@@ -18,7 +18,7 @@ enum NativeBridgeExecutionError: Error, Equatable, Sendable {
 
 enum NativeObservation<Value: Sendable>: Sendable {
   case value(Value)
-  case failure(String)
+  case failure(NativeBridgeExecutionError)
 }
 
 protocol NativeCredentialVaulting: Sendable {

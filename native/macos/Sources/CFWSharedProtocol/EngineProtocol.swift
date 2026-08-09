@@ -121,6 +121,80 @@ public struct EngineFailure: Codable, Equatable, Sendable {
   }
 }
 
+/// Closed ProxyAgent failure vocabulary. The retryability bit is part of each
+/// code's protocol identity; a mismatched pair is a malformed provider reply.
+public enum ProxyAgentFailureCode: String, CaseIterable, Hashable, Sendable {
+  case authorityAuthorizationRequired = "authority-authorization-required"
+  case configurationRejected = "configuration-rejected"
+  case configurationValidatorFailed = "configuration-validator-failed"
+  case configurationValidatorUnavailable = "configuration-validator-unavailable"
+  case invalidConfigurationSlot = "invalid-configuration-slot"
+  case invalidOwnerAuthorization = "invalid-owner-authorization"
+  case invalidRuntimeConfiguration = "invalid-runtime-configuration"
+  case invalidValidationRequest = "invalid-validation-request"
+  case missingStopGeneration = "missing-stop-generation"
+  case proxyCleanupFailed = "proxy-cleanup-failed"
+  case proxyConfigurationFailed = "proxy-configuration-failed"
+  case proxyEngineCrashed = "proxy-engine-crashed"
+  case proxyEngineCreationFailed = "proxy-engine-creation-failed"
+  case proxyEngineLeaseFailed = "proxy-engine-lease-failed"
+  case proxyEngineStartFailed = "proxy-engine-start-failed"
+  case proxyEngineStopFailed = "proxy-engine-stop-failed"
+  case proxyLifecycleConflict = "proxy-lifecycle-conflict"
+  case proxyListenerReadinessTimeout = "proxy-listener-readiness-timeout"
+  case proxyOwnershipJournalFailed = "proxy-ownership-journal-failed"
+  case proxyRecoveryBlocked = "proxy-recovery-blocked"
+  case proxyStartupCancelled = "proxy-startup-cancelled"
+  case staleStopRequest = "stale-stop-request"
+  case systemProxyOwnershipConflict = "system-proxy-ownership-conflict"
+  case systemProxyPreferencesFailed = "system-proxy-preferences-failed"
+  case wrongProcessBoundary = "wrong-process-boundary"
+
+  public var isRetryable: Bool {
+    switch self {
+    case .configurationValidatorFailed, .configurationValidatorUnavailable:
+      true
+    default:
+      false
+    }
+  }
+}
+
+/// Closed Packet Tunnel provider failure vocabulary. Like the ProxyAgent
+/// vocabulary, retryability is part of the wire identity and is validated by
+/// the Host before a provider failure is admitted.
+public enum TunnelProviderFailureCode: String, CaseIterable, Hashable, Sendable {
+  case cleanupFailed = "tunnel-cleanup-failed"
+  case configurationInvalid = "tunnel-configuration-invalid"
+  case configurationSlotInvalid = "tunnel-configuration-slot-invalid"
+  case engineCreationFailed = "tunnel-engine-creation-failed"
+  case engineStartFailed = "tunnel-engine-start-failed"
+  case engineStopFailed = "tunnel-engine-stop-failed"
+  case globalAuthorityUnavailable = "global-authority-unavailable"
+  case lifecycleConflict = "tunnel-lifecycle-conflict"
+  case networkSettingsFailed = "tunnel-network-settings-failed"
+  case packetPumpFailed = "tunnel-packet-pump-failed"
+  case packetPumpSetupFailed = "tunnel-packet-pump-setup-failed"
+  case providerConfigurationMalformed = "tunnel-provider-configuration-malformed"
+  case providerUnavailable = "tunnel-provider-unavailable"
+  case startTicketInvalid = "tunnel-start-ticket-invalid"
+  case startupCancelled = "tunnel-startup-cancelled"
+  case unsupportedCommand = "unsupported-provider-command"
+
+  public var isRetryable: Bool {
+    switch self {
+    case .engineCreationFailed, .engineStartFailed, .engineStopFailed,
+      .networkSettingsFailed, .packetPumpFailed, .packetPumpSetupFailed,
+      .providerUnavailable:
+      true
+    case .cleanupFailed, .configurationInvalid, .configurationSlotInvalid,
+      .globalAuthorityUnavailable, .lifecycleConflict, .providerConfigurationMalformed,
+      .startTicketInvalid, .startupCancelled, .unsupportedCommand:
+      false
+    }
+  }
+}
+
 public struct EngineState: Codable, Equatable, Sendable {
   public let kind: EngineStateKind
   public let failure: EngineFailure?
@@ -650,28 +724,52 @@ public enum CommandResultKind: String, Codable, Sendable {
   case snapshot
 }
 
+public struct RuntimeValidationReceipt: Codable, Equatable, Sendable {
+  public static let currentVersion: UInt16 = 1
+
+  public let version: UInt16
+
+  public init(version: UInt16 = Self.currentVersion) {
+    self.version = version
+  }
+}
+
 public struct CommandResult: Codable, Equatable, Sendable {
   public let kind: CommandResultKind
   public let snapshot: EngineSnapshot?
+  public let runtimeValidation: RuntimeValidationReceipt?
 
-  public init(kind: CommandResultKind, snapshot: EngineSnapshot? = nil) throws {
+  public init(
+    kind: CommandResultKind,
+    snapshot: EngineSnapshot? = nil,
+    runtimeValidation: RuntimeValidationReceipt? = nil
+  ) throws {
     guard (kind == .snapshot) == (snapshot != nil) else {
+      throw ProtocolValidationError.invalidResponse
+    }
+    guard runtimeValidation == nil || (kind == .accepted && snapshot == nil) else {
       throw ProtocolValidationError.invalidResponse
     }
     self.kind = kind
     self.snapshot = snapshot
+    self.runtimeValidation = runtimeValidation
   }
 
   private enum CodingKeys: String, CodingKey {
     case kind
     case snapshot
+    case runtimeValidation
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     try self.init(
       kind: container.decode(CommandResultKind.self, forKey: .kind),
-      snapshot: container.decodeIfPresent(EngineSnapshot.self, forKey: .snapshot)
+      snapshot: container.decodeIfPresent(EngineSnapshot.self, forKey: .snapshot),
+      runtimeValidation: container.decodeIfPresent(
+        RuntimeValidationReceipt.self,
+        forKey: .runtimeValidation
+      )
     )
   }
 }

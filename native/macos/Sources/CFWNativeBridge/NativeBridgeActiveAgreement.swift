@@ -77,10 +77,15 @@ extension NativeBridgeCoordinator {
         .quarantined,
         "An owner reported active while the Authority proves global Off."
       )
-    case .preparing, .starting, .stopping:
+    case .preparing, .starting:
       throw NativeBridgeExecutionError.failure(
         .busy,
         "Global Authority is in transitional state \(ownership.state.rawValue)."
+      )
+    case .stopping:
+      throw NativeBridgeExecutionError.failure(
+        .cleanupUnproven,
+        "Global Authority has not completed the owner stop barrier."
       )
     }
     guard let lease = ownership.lease else {
@@ -124,10 +129,15 @@ extension NativeBridgeCoordinator {
         .quarantined,
         "Global Authority is quarantined; the Off barrier is not proven."
       )
-    case .preparing, .starting, .active, .stopping:
+    case .preparing, .starting:
       throw NativeBridgeExecutionError.failure(
         .busy,
         "Another user or native engine process holds the machine-wide engine lease."
+      )
+    case .active, .stopping:
+      throw NativeBridgeExecutionError.failure(
+        .cleanupUnproven,
+        "Owner endpoints are Off while Global Authority still retains engine ownership."
       )
     }
   }

@@ -22,15 +22,22 @@ private final class ProxyXPCReply: @unchecked Sendable {
 }
 
 final class ProxyAgentService: NSObject, CFWProxyAgentXPCProtocol, @unchecked Sendable {
+  private static let lifecycleLogger = Logger(
+    subsystem: "com.bill.clashformac",
+    category: "proxy-agent-lifecycle"
+  )
   private let lifecycle: any ProxySystemProxyOwning
   private let configurationChecker: any LibboxConfigurationChecking
+  private let runtimeEnvironmentChecker: any LibboxRuntimeEnvironmentChecking
 
   init(
     lifecycle: any ProxySystemProxyOwning,
-    configurationChecker: any LibboxConfigurationChecking
+    configurationChecker: any LibboxConfigurationChecking,
+    runtimeEnvironmentChecker: any LibboxRuntimeEnvironmentChecking
   ) {
     self.lifecycle = lifecycle
     self.configurationChecker = configurationChecker
+    self.runtimeEnvironmentChecker = runtimeEnvironmentChecker
   }
 
   func execute(
@@ -61,7 +68,7 @@ final class ProxyAgentService: NSObject, CFWProxyAgentXPCProtocol, @unchecked Se
       respond(
         requestID: request.requestID,
         failure: EngineFailure(
-          code: "authority-authorization-required",
+          code: ProxyAgentFailureCode.authorityAuthorizationRequired.rawValue,
           message: "System proxy start requires a one-use Authority authorization.",
           isRetryable: false
         ),
@@ -72,7 +79,7 @@ final class ProxyAgentService: NSObject, CFWProxyAgentXPCProtocol, @unchecked Se
         respond(
           requestID: request.requestID,
           failure: EngineFailure(
-            code: "missing-stop-generation",
+            code: ProxyAgentFailureCode.missingStopGeneration.rawValue,
             message: "Stop commands must identify the exact active configuration.",
             isRetryable: false
           ),
@@ -87,7 +94,7 @@ final class ProxyAgentService: NSObject, CFWProxyAgentXPCProtocol, @unchecked Se
       respond(
         requestID: request.requestID,
         failure: EngineFailure(
-          code: "wrong-process-boundary",
+          code: ProxyAgentFailureCode.wrongProcessBoundary.rawValue,
           message: "Tunnel commands are accepted only by the host bridge/provider boundary.",
           isRetryable: false
         ),
@@ -136,7 +143,7 @@ final class ProxyAgentService: NSObject, CFWProxyAgentXPCProtocol, @unchecked Se
       respond(
         requestID: request.requestID,
         failure: EngineFailure(
-          code: "invalid-owner-authorization",
+          code: ProxyAgentFailureCode.invalidOwnerAuthorization.rawValue,
           message: "System proxy owner authorization does not match the start request.",
           isRetryable: false
         ),
@@ -150,7 +157,7 @@ final class ProxyAgentService: NSObject, CFWProxyAgentXPCProtocol, @unchecked Se
       respond(
         requestID: request.requestID,
         failure: EngineFailure(
-          code: "invalid-runtime-configuration",
+          code: ProxyAgentFailureCode.invalidRuntimeConfiguration.rawValue,
           message: "System proxy runtime bytes do not match the authorized descriptor.",
           isRetryable: false
         ),
@@ -165,7 +172,7 @@ final class ProxyAgentService: NSObject, CFWProxyAgentXPCProtocol, @unchecked Se
       respond(
         requestID: request.requestID,
         failure: EngineFailure(
-          code: "invalid-owner-authorization",
+          code: ProxyAgentFailureCode.invalidOwnerAuthorization.rawValue,
           message: "System proxy owner authorization is malformed.",
           isRetryable: false
         ),
@@ -207,7 +214,7 @@ final class ProxyAgentService: NSObject, CFWProxyAgentXPCProtocol, @unchecked Se
       respond(
         requestID: request.requestID,
         failure: EngineFailure(
-          code: "invalid-validation-request",
+          code: ProxyAgentFailureCode.invalidValidationRequest.rawValue,
           message: "Configuration validation request is malformed or exceeds its bound.",
           isRetryable: false
         ),
@@ -222,9 +229,15 @@ final class ProxyAgentService: NSObject, CFWProxyAgentXPCProtocol, @unchecked Se
     }
     do {
       try configurationChecker.check(configuration: configuration)
+      try runtimeEnvironmentChecker.check(role: .systemProxy)
       respond(
         requestID: request.requestID,
-        result: Result { try CommandResult(kind: .accepted) },
+        result: Result {
+          try CommandResult(
+            kind: .accepted,
+            runtimeValidation: RuntimeValidationReceipt()
+          )
+        },
         reply: reply
       )
     } catch let error as LibboxRuntimeError {
@@ -239,7 +252,9 @@ final class ProxyAgentService: NSObject, CFWProxyAgentXPCProtocol, @unchecked Se
       respond(
         requestID: request.requestID,
         failure: EngineFailure(
-          code: retryable ? "configuration-validator-unavailable" : "configuration-rejected",
+          code: retryable
+            ? ProxyAgentFailureCode.configurationValidatorUnavailable.rawValue
+            : ProxyAgentFailureCode.configurationRejected.rawValue,
           message: retryable
             ? "Source-built libbox validation is unavailable."
             : "Source-built libbox rejected the configuration.",
@@ -251,7 +266,7 @@ final class ProxyAgentService: NSObject, CFWProxyAgentXPCProtocol, @unchecked Se
       respond(
         requestID: request.requestID,
         failure: EngineFailure(
-          code: "configuration-validator-failed",
+          code: ProxyAgentFailureCode.configurationValidatorFailed.rawValue,
           message: "Configuration validation failed at an explicit internal boundary.",
           isRetryable: true
         ),
@@ -281,7 +296,11 @@ final class ProxyAgentService: NSObject, CFWProxyAgentXPCProtocol, @unchecked Se
         reply: reply
       )
     case .failure(let error):
-      respond(requestID: requestID, failure: error.engineFailure, reply: reply)
+      let failure = error.engineFailure
+      Self.lifecycleLogger.error(
+        "System Proxy lifecycle failed with code \(failure.code, privacy: .public)"
+      )
+      respond(requestID: requestID, failure: failure, reply: reply)
     }
   }
 

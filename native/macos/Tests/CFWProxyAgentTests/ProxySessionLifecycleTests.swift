@@ -25,6 +25,64 @@ private struct SecretEchoConfigurationChecker: LibboxConfigurationChecking {
   }
 }
 
+private struct NoopRuntimeEnvironmentChecker: LibboxRuntimeEnvironmentChecking {
+  func check(role: LibboxRuntimeRole) throws { _ = role }
+}
+
+private struct UnexpectedRuntimeEnvironmentChecker: LibboxRuntimeEnvironmentChecking {
+  func check(role: LibboxRuntimeRole) throws {
+    _ = role
+    Issue.record("runtime environment check must not run after configuration rejection")
+  }
+}
+
+private struct RejectingRuntimeEnvironmentChecker: LibboxRuntimeEnvironmentChecking {
+  let detail: String
+
+  func check(role: LibboxRuntimeRole) throws {
+    _ = role
+    throw LibboxRuntimeError.unsafeRuntimeDirectory(detail)
+  }
+}
+
+private struct AcceptingConfigurationChecker: LibboxConfigurationChecking {
+  func check(configuration: Data) throws { _ = configuration }
+}
+
+@Test func proxyLifecycleFailureVocabularyIsClosedAndRedactsUnderlyingDetails() {
+  let canary = "secret-url-token-canary"
+  let cases: [(ProxySessionLifecycleError, ProxyAgentFailureCode)] = [
+    (.invalidConfigurationSlot, .invalidConfigurationSlot),
+    (.lifecycleConflict, .proxyLifecycleConflict),
+    (.startupCancelled, .proxyStartupCancelled),
+    (.staleStopRequest, .staleStopRequest),
+    (.recoveryBlocked(canary), .proxyRecoveryBlocked),
+    (.engineLease(canary), .proxyEngineLeaseFailed),
+    (.configuration(canary), .proxyConfigurationFailed),
+    (.engineCreation(canary), .proxyEngineCreationFailed),
+    (.engineStart(canary), .proxyEngineStartFailed),
+    (.listenerReadinessTimedOut, .proxyListenerReadinessTimeout),
+    (.engineStop(canary), .proxyEngineStopFailed),
+    (
+      .engineFailed(ProxyEngineFailure(code: canary, message: canary)),
+      .proxyEngineCrashed
+    ),
+    (.preferences(canary), .systemProxyPreferencesFailed),
+    (.ownershipJournal(canary), .proxyOwnershipJournalFailed),
+    (.ownershipConflict([]), .systemProxyOwnershipConflict),
+    (
+      .cleanupFailed(original: canary, cleanup: [canary]),
+      .proxyCleanupFailed
+    ),
+  ]
+  for (error, expectedCode) in cases {
+    let failure = error.engineFailure
+    #expect(failure.code == expectedCode.rawValue)
+    #expect(failure.isRetryable == expectedCode.isRetryable)
+    #expect(!failure.message.contains(canary))
+  }
+}
+
 /// Keeps this validation-only service test behind the same Authority-owned
 /// surface as production. An accidental start fails explicitly instead of
 /// bypassing the one-use owner authorization contract.
@@ -73,7 +131,8 @@ private final class ValidationOnlyProxyOwner: ProxySystemProxyOwning, @unchecked
   let owner = ValidationOnlyProxyOwner(lifecycle: makeFixture().lifecycle)
   let service = ProxyAgentService(
     lifecycle: owner,
-    configurationChecker: SecretEchoConfigurationChecker(secret: "unused")
+    configurationChecker: SecretEchoConfigurationChecker(secret: "unused"),
+    runtimeEnvironmentChecker: NoopRuntimeEnvironmentChecker()
   )
   let configurationDescriptor = try descriptor()
   let operation = try OperationContext(
@@ -133,7 +192,8 @@ extension ProxySessionLifecycle {
   let secret = "credential-that-must-never-leave-agent"
   let service = ProxyAgentService(
     lifecycle: ValidationOnlyProxyOwner(lifecycle: makeFixture().lifecycle),
-    configurationChecker: SecretEchoConfigurationChecker(secret: secret)
+    configurationChecker: SecretEchoConfigurationChecker(secret: secret),
+    runtimeEnvironmentChecker: UnexpectedRuntimeEnvironmentChecker()
   )
   let request = RequestEnvelope(
     command: try NativeCommand(
@@ -159,6 +219,66 @@ extension ProxySessionLifecycle {
   #expect(
     response.failure?.message
       == "Configuration validation failed at an explicit internal boundary."
+  )
+}
+
+@Test func proxyValidationRejectsAnUnavailableRuntimeEnvironmentBeforeCutover() throws {
+  let canary = "runtime-environment-secret-url-canary"
+  let service = ProxyAgentService(
+    lifecycle: ValidationOnlyProxyOwner(lifecycle: makeFixture().lifecycle),
+    configurationChecker: AcceptingConfigurationChecker(),
+    runtimeEnvironmentChecker: RejectingRuntimeEnvironmentChecker(detail: canary)
+  )
+  let request = RequestEnvelope(
+    command: try NativeCommand(
+      kind: .validateConfiguration,
+      configuration: descriptor()
+    )
+  )
+  var responseData: Data?
+  var responseError: NSError?
+  service.validateConfiguration(
+    Data("{}".utf8),
+    request: try ProtocolCodec.encode(request)
+  ) { data, error in
+    responseData = data
+    responseError = error
+  }
+
+  #expect(responseError == nil)
+  let data = try #require(responseData)
+  #expect(!String(decoding: data, as: UTF8.self).contains(canary))
+  let response = try ProtocolCodec.decodeResponse(data)
+  #expect(response.failure?.code == "configuration-validator-unavailable")
+  #expect(response.failure?.isRetryable == true)
+}
+
+@Test func proxyValidationAdvertisesTheRuntimeEnvironmentCapability() throws {
+  let service = ProxyAgentService(
+    lifecycle: ValidationOnlyProxyOwner(lifecycle: makeFixture().lifecycle),
+    configurationChecker: AcceptingConfigurationChecker(),
+    runtimeEnvironmentChecker: NoopRuntimeEnvironmentChecker()
+  )
+  let request = RequestEnvelope(
+    command: try NativeCommand(
+      kind: .validateConfiguration,
+      configuration: descriptor()
+    )
+  )
+  var responseData: Data?
+  service.validateConfiguration(
+    Data("{}".utf8),
+    request: try ProtocolCodec.encode(request)
+  ) { data, _ in
+    responseData = data
+  }
+
+  let response = try ProtocolCodec.decodeResponse(try #require(responseData))
+  #expect(response.failure == nil)
+  #expect(response.result?.kind == .accepted)
+  #expect(
+    response.result?.runtimeValidation?.version
+      == RuntimeValidationReceipt.currentVersion
   )
 }
 
@@ -632,6 +752,11 @@ struct ProxySessionLifecycleTests {
     fixture.engine.emit(.mixedListenerReady(try readyEndpoint()))
     #expect(start.wait())
 
+    guard case .failure(.preferences) = start.values[0] else {
+      Issue.record("Expected the original start-stage preferences failure after proven cleanup")
+      return
+    }
+
     #expect(preferences.currentValue(.httpHost) == .string("original"))
     #expect(preferences.restoreCount == 1)
     #expect(fixture.engine.stopCount == 1)
@@ -654,12 +779,10 @@ struct ProxySessionLifecycleTests {
     let stop = OperationRecorder()
     fixture.lifecycle.stop(expectedConfiguration: activeConfiguration) { stop.record($0) }
     #expect(stop.wait())
-    guard case .failure(.ownershipConflict(let conflicts)) = stop.values[0] else {
-      Issue.record("Expected an explicit ownership conflict")
+    guard case .failure(.cleanupFailed) = stop.values[0] else {
+      Issue.record("Expected an explicit unproven cleanup failure")
       return
     }
-    #expect(conflicts.count == 1)
-    #expect(conflicts[0].field == .httpHost)
     #expect(preferences.currentValue(.httpHost) == .string("external"))
     #expect(preferences.currentValue(.httpsHost) == nil)
     #expect(fixture.engine.stopCount == 1)
@@ -671,8 +794,8 @@ struct ProxySessionLifecycleTests {
       repeatedStop.record($0)
     }
     #expect(repeatedStop.wait())
-    guard case .failure(.ownershipConflict) = repeatedStop.values[0] else {
-      Issue.record("Repeated stop must retain the ownership conflict")
+    guard case .failure(.cleanupFailed) = repeatedStop.values[0] else {
+      Issue.record("Repeated stop must retain the unproven cleanup state")
       return
     }
     #expect(fixture.engine.stopCount == 1)
@@ -683,7 +806,10 @@ struct ProxySessionLifecycleTests {
       blockedStart.record($0)
     }
     #expect(blockedStart.wait())
-    #expect(blockedStart.values == [.failure(.lifecycleConflict)])
+    guard case .failure(.recoveryBlocked) = blockedStart.values[0] else {
+      Issue.record("A retained failed session must block start as unproven cleanup")
+      return
+    }
 
     preferences.setExternalValue(.string("original"), field: .httpHost)
     let resolvedStop = OperationRecorder()
@@ -826,8 +952,8 @@ struct ProxySessionLifecycleTests {
       failedStop.record($0)
     }
     #expect(failedStop.wait())
-    guard case .failure(.engineStop) = failedStop.values[0] else {
-      Issue.record("Expected an explicit engine stop failure")
+    guard case .failure(.cleanupFailed) = failedStop.values[0] else {
+      Issue.record("Expected engine stop failure to report unproven cleanup")
       return
     }
     #expect(fixture.lease.releaseCount == 0)
@@ -894,6 +1020,10 @@ struct ProxySessionLifecycleTests {
     #expect(journalStore.journal == journal)
     #expect(fixture.lease.releaseCount == 0)
     #expect(fixture.lifecycle.testingSnapshot().state.kind == .failed)
+    #expect(
+      fixture.lifecycle.testingSnapshot().state.failure?.code
+        == ProxyAgentFailureCode.proxyCleanupFailed.rawValue
+    )
 
     let retry = OperationRecorder()
     fixture.lifecycle.stop(expectedConfiguration: configuration) { retry.record($0) }

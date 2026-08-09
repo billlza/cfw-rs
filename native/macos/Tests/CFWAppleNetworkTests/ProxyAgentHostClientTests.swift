@@ -1,3 +1,4 @@
+import CFWSharedProtocol
 import Foundation
 import Testing
 
@@ -84,6 +85,27 @@ private func transport(
 
 @Suite(.serialized)
 struct ProxyAgentHostClientTests {
+  @Test func validationCapabilityRejectsAnOlderGenericAcceptedResponse() throws {
+    let oldResult = try CommandResult(kind: .accepted)
+    #expect(throws: ProxyAgentHostError.agentUpgradeRequired) {
+      try AuthenticatedProxyAgentTransport.requireRuntimeValidation(oldResult)
+    }
+
+    let currentResult = try CommandResult(
+      kind: .accepted,
+      runtimeValidation: RuntimeValidationReceipt()
+    )
+    try AuthenticatedProxyAgentTransport.requireRuntimeValidation(currentResult)
+
+    let futureResult = try CommandResult(
+      kind: .accepted,
+      runtimeValidation: RuntimeValidationReceipt(version: 2)
+    )
+    #expect(throws: ProxyAgentHostError.agentUpgradeRequired) {
+      try AuthenticatedProxyAgentTransport.requireRuntimeValidation(futureResult)
+    }
+  }
+
   @Test func registrationRepairsNotFoundServiceRecord() throws {
     let service = FakeProxyAgentService([.notFound, .enabled])
     let controller = SMProxyAgentServiceController(service: service)
@@ -135,6 +157,9 @@ struct ProxyAgentHostClientTests {
     #expect(
       AuthenticatedProxyAgentTransport.shouldRetireConnection(
         after: ProxyAgentHostError.responseMismatch))
+    #expect(
+      AuthenticatedProxyAgentTransport.shouldRetireConnection(
+        after: ProxyAgentHostError.agentUpgradeRequired))
     #expect(
       !AuthenticatedProxyAgentTransport.shouldRetireConnection(
         after: ProxyAgentHostError.transportCapacityExceeded))

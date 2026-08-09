@@ -13,6 +13,8 @@ public enum PacketTunnelProviderError: Error, Equatable, Sendable {
   case invalidConfigurationSlot
   case lifecycleConflict
   case startupCancelled
+  case cleanupFailed
+  indirect case startCleanupFailed(originalFailure: PacketTunnelProviderError)
   case configuration(String)
   case engineCreation(String)
   case packetPumpSetup(String)
@@ -39,6 +41,8 @@ extension PacketTunnelProviderError: LocalizedError {
       return "Packet tunnel already owns a starting, active, or failed runtime."
     case .startupCancelled:
       return "Packet tunnel startup was cancelled."
+    case .cleanupFailed, .startCleanupFailed:
+      return "Packet tunnel cleanup did not prove the engine slot is Off."
     case .configuration:
       return "Packet tunnel configuration validation failed."
     case .engineCreation:
@@ -58,98 +62,98 @@ extension PacketTunnelProviderError: LocalizedError {
 }
 
 extension PacketTunnelProviderError {
+  var failureAfterProvenCleanup: PacketTunnelProviderError? {
+    switch self {
+    case .startCleanupFailed(let originalFailure):
+      return originalFailure
+    default:
+      return nil
+    }
+  }
+
   var engineFailure: EngineFailure {
-    let fields: (code: String, message: String, isRetryable: Bool) =
+    let fields: (code: TunnelProviderFailureCode, message: String) =
       switch self {
       case .providerUnavailable:
         (
-          "tunnel-provider-unavailable",
-          "Packet tunnel provider lifecycle is unavailable.",
-          true
+          .providerUnavailable,
+          "Packet tunnel provider lifecycle is unavailable."
         )
       case .globalAuthorityUnavailable:
         (
-          GlobalAuthorityGateError.stableCode,
-          GlobalAuthorityGateError.stableMessage,
-          false
+          .globalAuthorityUnavailable,
+          GlobalAuthorityGateError.stableMessage
         )
       case .invalidStartTicket:
         (
-          "tunnel-start-ticket-invalid",
-          "Packet tunnel start ticket is missing or invalid.",
-          false
+          .startTicketInvalid,
+          "Packet tunnel start ticket is missing or invalid."
         )
       case .malformedProviderConfiguration:
         (
-          "tunnel-provider-configuration-malformed",
-          "Packet tunnel provider configuration is malformed.",
-          false
+          .providerConfigurationMalformed,
+          "Packet tunnel provider configuration is malformed."
         )
       case .invalidConfigurationSlot:
         (
-          "tunnel-configuration-slot-invalid",
-          "Packet tunnel received a configuration for another engine slot.",
-          false
+          .configurationSlotInvalid,
+          "Packet tunnel received a configuration for another engine slot."
         )
       case .lifecycleConflict:
         (
-          "tunnel-lifecycle-conflict",
-          "Packet tunnel already owns a starting, active, or failed runtime.",
-          false
+          .lifecycleConflict,
+          "Packet tunnel already owns a starting, active, or failed runtime."
         )
       case .startupCancelled:
         (
-          "tunnel-startup-cancelled",
-          "Packet tunnel startup was cancelled.",
-          false
+          .startupCancelled,
+          "Packet tunnel startup was cancelled."
+        )
+      case .cleanupFailed, .startCleanupFailed:
+        (
+          .cleanupFailed,
+          "Packet tunnel cleanup did not prove the engine slot is Off."
         )
       case .configuration:
         (
-          "tunnel-configuration-invalid",
-          "Packet tunnel configuration validation failed.",
-          false
+          .configurationInvalid,
+          "Packet tunnel configuration validation failed."
         )
       case .engineCreation:
         (
-          "tunnel-engine-creation-failed",
-          "Packet tunnel engine creation failed.",
-          true
+          .engineCreationFailed,
+          "Packet tunnel engine creation failed."
         )
       case .packetPumpSetup:
         (
-          "tunnel-packet-pump-setup-failed",
-          "Packet tunnel packet pump setup failed.",
-          true
+          .packetPumpSetupFailed,
+          "Packet tunnel packet pump setup failed."
         )
       case .packetPump:
         (
-          "tunnel-packet-pump-failed",
-          "Packet tunnel packet transport failed.",
-          true
+          .packetPumpFailed,
+          "Packet tunnel packet transport failed."
         )
       case .engineStart:
         (
-          "tunnel-engine-start-failed",
-          "Packet tunnel engine startup failed.",
-          true
+          .engineStartFailed,
+          "Packet tunnel engine startup failed."
         )
       case .engineStop:
         (
-          "tunnel-engine-stop-failed",
-          "Packet tunnel engine stop failed.",
-          true
+          .engineStopFailed,
+          "Packet tunnel engine stop failed."
         )
       case .networkSettings:
         (
-          "tunnel-network-settings-failed",
-          "Packet tunnel network settings failed.",
-          true
+          .networkSettingsFailed,
+          "Packet tunnel network settings failed."
         )
       }
     return EngineFailure(
-      code: fields.code,
+      code: fields.code.rawValue,
       message: fields.message,
-      isRetryable: fields.isRetryable
+      isRetryable: fields.code.isRetryable
     )
   }
 }
@@ -300,18 +304,18 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
         let response = ResponseEnvelope(
           requestID: request.requestID,
           failure: EngineFailure(
-            code: "unsupported-provider-command",
+            code: TunnelProviderFailureCode.unsupportedCommand.rawValue,
             message: "The packet tunnel provider accepts snapshot requests only.",
-            isRetryable: false
+            isRetryable: TunnelProviderFailureCode.unsupportedCommand.isRetryable
           )
         )
         completion.finish(try ProtocolCodec.encode(response))
         return
       }
-      guard let sessionLifecycle else {
+      guard let startCoordinator else {
         throw PacketTunnelProviderError.providerUnavailable
       }
-      sessionLifecycle.snapshot { snapshot in
+      startCoordinator.snapshot { snapshot in
         do {
           let result = try CommandResult(kind: .snapshot, snapshot: snapshot)
           completion.finish(
@@ -382,6 +386,13 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
           Self.networkSettings(descriptor: descriptor),
           completionHandler: completion
         )
+      },
+      clearNetworkSettings: { [weak self] completion in
+        guard let self else {
+          completion(PacketTunnelProviderError.providerUnavailable)
+          return
+        }
+        setTunnelNetworkSettings(nil, completionHandler: completion)
       },
       recordAcceptance: { _ in
         // Replay protection is enforced by the Global Authority's single-use ticket

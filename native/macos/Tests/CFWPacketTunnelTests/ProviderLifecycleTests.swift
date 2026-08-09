@@ -228,7 +228,10 @@ private struct TestEngineFactory: PacketEngineFactory {
 private final class NetworkSettingsGate: @unchecked Sendable {
   private let lock = NSLock()
   private let installed = DispatchSemaphore(value: 0)
+  private let clearInstalled = DispatchSemaphore(value: 0)
   private var completion: (@Sendable (Error?) -> Void)?
+  private var clearCompletions: [@Sendable (Error?) -> Void] = []
+  private var clearAttemptCountValue = 0
 
   func install(_ completion: @escaping @Sendable (Error?) -> Void) {
     lock.withLock {
@@ -244,6 +247,36 @@ private final class NetworkSettingsGate: @unchecked Sendable {
   func complete(_ error: Error?) {
     let completion = lock.withLock { self.completion }
     completion?(error)
+  }
+
+  func clear(
+    gated: Bool,
+    completion: @escaping @Sendable (Error?) -> Void
+  ) {
+    lock.withLock {
+      clearAttemptCountValue += 1
+      if gated { clearCompletions.append(completion) }
+    }
+    clearInstalled.signal()
+    if !gated { completion(nil) }
+  }
+
+  func waitUntilClearInstalled() -> Bool {
+    clearInstalled.wait(timeout: .now() + 1) == .success
+  }
+
+  func completeClear(_ error: Error?, attempt: Int? = nil) {
+    let completion = lock.withLock { () -> (@Sendable (Error?) -> Void)? in
+      guard !clearCompletions.isEmpty else { return nil }
+      let index = attempt ?? (clearCompletions.count - 1)
+      guard clearCompletions.indices.contains(index) else { return nil }
+      return clearCompletions[index]
+    }
+    completion?(error)
+  }
+
+  var clearAttemptCount: Int {
+    lock.withLock { clearAttemptCountValue }
   }
 }
 
@@ -303,6 +336,22 @@ private func isEngineStopFailure(_ result: PacketTunnelStopResult?) -> Bool {
     return true
   }
   return false
+}
+
+private func isCleanupStopFailure(_ result: PacketTunnelStopResult?) -> Bool {
+  guard let result else { return false }
+  if case .failure(.localRuntime(.cleanupFailed)) = result { return true }
+  return false
+}
+
+private func isCleanupFailure(_ error: PacketTunnelProviderError?) -> Bool {
+  guard let error else { return false }
+  switch error {
+  case .cleanupFailed, .startCleanupFailed:
+    return true
+  default:
+    return false
+  }
 }
 
 private final class CancelRecorder: @unchecked Sendable {
@@ -368,7 +417,10 @@ private func tunnelDescriptor() throws -> ConfigurationDescriptor {
   )
 }
 
-private func fixture(failingAt stage: StartupFailureStage?) throws -> ProviderFixture {
+private func fixture(
+  failingAt stage: StartupFailureStage?,
+  gatedNetworkSettingsClear: Bool = false
+) throws -> ProviderFixture {
   let descriptor = try tunnelDescriptor()
   let configuration = Data("{}".utf8)
   let engine = TestEngine(startFails: stage == .engineStart)
@@ -417,6 +469,9 @@ private func fixture(failingAt stage: StartupFailureStage?) throws -> ProviderFi
         settingsGate.install(completion)
       }
     },
+    clearNetworkSettings: { completion in
+      settingsGate.clear(gated: gatedNetworkSettingsClear, completion: completion)
+    },
     recordAcceptance: { _ in
       if stage == .configurationAcceptance {
         throw ForcedFailure.requested
@@ -454,6 +509,7 @@ struct ProviderLifecycleTests {
       .invalidConfigurationSlot,
       .lifecycleConflict,
       .startupCancelled,
+      .cleanupFailed,
       .configuration("secret configuration detail"),
       .engineCreation("secret engine detail"),
       .packetPumpSetup("secret pump setup detail"),
@@ -480,6 +536,17 @@ struct ProviderLifecycleTests {
       let decoded = try JSONDecoder().decode(ResponseEnvelope.self, from: encoded)
       #expect(decoded == envelope)
     }
+  }
+
+  @Test func provenCleanupRestoresOnlyTheBoundOriginalStartFailure() {
+    let original = PacketTunnelProviderError.engineCreation("internal start detail")
+    let recovering = PacketTunnelProviderError.startCleanupFailed(originalFailure: original)
+    let unbound = PacketTunnelProviderError.cleanupFailed
+
+    #expect(recovering.failureAfterProvenCleanup == original)
+    #expect(unbound.failureAfterProvenCleanup == nil)
+    #expect(recovering.engineFailure.code == TunnelProviderFailureCode.cleanupFailed.rawValue)
+    #expect(!recovering.engineFailure.message.contains("internal"))
   }
 
   @Test(arguments: StartupFailureStage.allCases)
@@ -517,10 +584,22 @@ struct ProviderLifecycleTests {
       || stage == .configurationAcceptance
     #expect(fixture.engine.stopCount == (engineOwnedDescriptor ? 1 : 0))
     #expect(fixture.lifecycle.testingSnapshot().state.kind == .failed)
+
+    let networkSettingsWereSubmitted =
+      stage == .networkSettings || stage == .descriptorTransfer || stage == .engineStart
+      || stage == .configurationAcceptance || stage == .pumpStart
+    if networkSettingsWereSubmitted {
+      let stop = StopCompletionRecorder()
+      fixture.lifecycle.stop { stop.record($0) }
+      #expect(stop.wait())
+      #expect(successfulStopProof(stop.values.first) != nil)
+      #expect(fixture.settingsGate.clearAttemptCount == 1)
+      #expect(fixture.lifecycle.testingSnapshot().state.kind == .off)
+    }
   }
 
   @Test func stopDuringNetworkSettingsInvalidatesLateCallbacksAndCleansOnce() throws {
-    let fixture = try fixture(failingAt: nil)
+    let fixture = try fixture(failingAt: nil, gatedNetworkSettingsClear: true)
     let start = StartCompletionRecorder()
     let stop = StopCompletionRecorder()
     fixture.lifecycle.start(
@@ -531,8 +610,8 @@ struct ProviderLifecycleTests {
     #expect(fixture.engine.startCount == 0)
 
     fixture.lifecycle.stop { stop.record($0) }
-    #expect(stop.wait())
-    #expect(successfulStopProof(stop.values.first) != nil)
+    _ = fixture.lifecycle.testingSnapshot()
+    #expect(stop.values.isEmpty)
     #expect(start.wait())
     #expect(start.values == [.startupCancelled])
     #expect(fixture.lease.releaseCount == 1)
@@ -540,6 +619,11 @@ struct ProviderLifecycleTests {
     #expect(fixture.pumpHolder.pump?.stopCount == 1)
 
     fixture.settingsGate.complete(nil)
+    #expect(fixture.settingsGate.waitUntilClearInstalled())
+    #expect(stop.values.isEmpty)
+    fixture.settingsGate.completeClear(nil)
+    #expect(stop.wait())
+    #expect(successfulStopProof(stop.values.first) != nil)
     fixture.settingsGate.complete(ForcedFailure.requested)
     _ = fixture.lifecycle.testingSnapshot()
 
@@ -547,6 +631,47 @@ struct ProviderLifecycleTests {
     #expect(fixture.engine.stopCount == 0)
     #expect(fixture.pumpHolder.pump?.startCount == 0)
     #expect(fixture.pumpHolder.pump?.stopCount == 1)
+    #expect(fixture.settingsGate.clearAttemptCount == 1)
+    #expect(fixture.lifecycle.testingSnapshot().state.kind == .off)
+  }
+
+  @Test func failedNetworkSettingsClearBlocksRestartUntilExactRetry() throws {
+    let fixture = try fixture(failingAt: nil, gatedNetworkSettingsClear: true)
+    let start = StartCompletionRecorder()
+    fixture.lifecycle.start(
+      descriptor: fixture.descriptor,
+      configuration: fixture.configuration
+    ) { start.record($0) }
+    #expect(fixture.settingsGate.waitUntilInstalled())
+    fixture.settingsGate.complete(nil)
+    #expect(start.wait())
+
+    let failedStop = StopCompletionRecorder()
+    fixture.lifecycle.stop { failedStop.record($0) }
+    #expect(fixture.settingsGate.waitUntilClearInstalled())
+    fixture.settingsGate.completeClear(ForcedFailure.requested)
+    #expect(failedStop.wait())
+    #expect(isCleanupStopFailure(failedStop.values.first))
+    #expect(fixture.lifecycle.testingSnapshot().state.kind == .failed)
+
+    let blockedStart = StartCompletionRecorder()
+    fixture.lifecycle.start(
+      descriptor: fixture.descriptor,
+      configuration: fixture.configuration
+    ) { blockedStart.record($0) }
+    #expect(blockedStart.wait())
+    #expect(isCleanupFailure(blockedStart.values.first ?? nil))
+
+    let retry = StopCompletionRecorder()
+    fixture.lifecycle.stop { retry.record($0) }
+    #expect(fixture.settingsGate.waitUntilClearInstalled())
+    fixture.settingsGate.completeClear(nil, attempt: 0)
+    _ = fixture.lifecycle.testingSnapshot()
+    #expect(retry.values.isEmpty)
+    fixture.settingsGate.completeClear(nil)
+    #expect(retry.wait())
+    #expect(successfulStopProof(retry.values.first) != nil)
+    #expect(fixture.settingsGate.clearAttemptCount == 2)
     #expect(fixture.lifecycle.testingSnapshot().state.kind == .off)
   }
 
@@ -565,7 +690,7 @@ struct ProviderLifecycleTests {
 
     #expect(start.wait())
     #expect(start.values.count == 1)
-    #expect(start.values[0] != nil)
+    #expect(isCleanupFailure(start.values[0]))
     #expect(fixture.lease.releaseAttemptCount == 1)
     #expect(fixture.lease.releaseCount == 0)
     #expect(fixture.lifecycle.testingSnapshot().state.kind == .failed)
@@ -576,7 +701,7 @@ struct ProviderLifecycleTests {
       configuration: fixture.configuration
     ) { blockedStart.record($0) }
     #expect(blockedStart.wait())
-    #expect(blockedStart.values == [.lifecycleConflict])
+    #expect(isCleanupFailure(blockedStart.values.first ?? nil))
 
     let stop = StopCompletionRecorder()
     fixture.lifecycle.stop { stop.record($0) }
@@ -636,6 +761,7 @@ struct ProviderLifecycleTests {
     #expect(fixture.engine.stopCount == 1)
     #expect(fixture.lease.releaseCount == 1)
     #expect(fixture.pumpHolder.pump?.stopCount == 1)
+    #expect(fixture.settingsGate.clearAttemptCount == 1)
     #expect(fixture.cancelRecorder.values.isEmpty)
     #expect(fixture.lifecycle.testingSnapshot().state.kind == .off)
   }
@@ -672,7 +798,7 @@ struct ProviderLifecycleTests {
       configuration: fixture.configuration
     ) { blockedStart.record($0) }
     #expect(blockedStart.wait())
-    #expect(blockedStart.values == [.lifecycleConflict])
+    #expect(isCleanupFailure(blockedStart.values.first ?? nil))
     #expect(fixture.leaseAcquisitionCounter.count == 1)
 
     let secondFailedStop = StopCompletionRecorder()
@@ -716,10 +842,24 @@ struct ProviderLifecycleTests {
     #expect(fixture.cancelRecorder.wait())
     _ = fixture.lifecycle.testingSnapshot()
 
-    #expect(fixture.cancelRecorder.values == [.packetPump(.packetFlowWriteFailed)])
+    #expect(
+      fixture.cancelRecorder.values == [
+        .startCleanupFailed(originalFailure: .packetPump(.packetFlowWriteFailed))
+      ])
     #expect(fixture.engine.stopCount == 1)
     #expect(fixture.lease.releaseCount == 1)
     #expect(pump.stopCount == 1)
     #expect(fixture.lifecycle.testingSnapshot().state.kind == .failed)
+    #expect(
+      fixture.lifecycle.testingSnapshot().state.failure?.code
+        == TunnelProviderFailureCode.cleanupFailed.rawValue
+    )
+
+    let stop = StopCompletionRecorder()
+    fixture.lifecycle.stop { stop.record($0) }
+    #expect(stop.wait())
+    #expect(successfulStopProof(stop.values.first) != nil)
+    #expect(fixture.settingsGate.clearAttemptCount == 1)
+    #expect(fixture.lifecycle.testingSnapshot().state.kind == .off)
   }
 }

@@ -739,6 +739,154 @@ struct NativeBridgeStartCommandIntegrationTests {
     #expect(unknownSystemExtensionFailure.code == .unavailable)
   }
 
+  @Test func proxyAgentFailureMappingDoesNotMisclassifyRuntimeFailuresAsConfiguration() {
+    let expected: [ProxyAgentFailureCode: NativeBridgeErrorCode] = [
+      .authorityAuthorizationRequired: .permissionDenied,
+      .configurationRejected: .configurationRejected,
+      .configurationValidatorFailed: .unavailable,
+      .configurationValidatorUnavailable: .unavailable,
+      .invalidConfigurationSlot: .configurationRejected,
+      .invalidOwnerAuthorization: .identityRejected,
+      .invalidRuntimeConfiguration: .identityRejected,
+      .invalidValidationRequest: .invalidMessage,
+      .missingStopGeneration: .staleOperation,
+      .proxyCleanupFailed: .cleanupUnproven,
+      .proxyConfigurationFailed: .unavailable,
+      .proxyEngineCrashed: .unavailable,
+      .proxyEngineCreationFailed: .unavailable,
+      .proxyEngineLeaseFailed: .unavailable,
+      .proxyEngineStartFailed: .unavailable,
+      .proxyEngineStopFailed: .cleanupUnproven,
+      .proxyLifecycleConflict: .busy,
+      .proxyListenerReadinessTimeout: .timeout,
+      .proxyOwnershipJournalFailed: .unavailable,
+      .proxyRecoveryBlocked: .cleanupUnproven,
+      .proxyStartupCancelled: .timeout,
+      .staleStopRequest: .staleOperation,
+      .systemProxyOwnershipConflict: .cleanupUnproven,
+      .systemProxyPreferencesFailed: .unavailable,
+      .wrongProcessBoundary: .invalidMessage,
+    ]
+    #expect(Set(expected.keys) == Set(ProxyAgentFailureCode.allCases))
+    for code in ProxyAgentFailureCode.allCases {
+      let failure = EngineFailure(
+        code: code.rawValue,
+        message: "Stable provider failure.",
+        isRetryable: code.isRetryable
+      )
+      #expect(NativeBridgeCoordinator.proxyAgentFailureCode(failure) == expected[code])
+      let mismatched = EngineFailure(
+        code: code.rawValue,
+        message: "Mismatched provider failure.",
+        isRetryable: !code.isRetryable
+      )
+      #expect(NativeBridgeCoordinator.proxyAgentFailureCode(mismatched) == .internal)
+    }
+    let unknown = EngineFailure(
+      code: "future-provider-code",
+      message: "Unknown provider failure.",
+      isRetryable: false
+    )
+    #expect(NativeBridgeCoordinator.proxyAgentFailureCode(unknown) == .internal)
+
+    let canary = "proxy-agent-secret-url-canary"
+    let publicFailure = NativeBridgeCoordinator.map(
+      ProxyAgentHostError.agentFailure(
+        EngineFailure(
+          code: ProxyAgentFailureCode.proxyEngineCreationFailed.rawValue,
+          message: canary,
+          isRetryable: ProxyAgentFailureCode.proxyEngineCreationFailed.isRetryable
+        )
+      )
+    ).responseFailure
+    #expect(publicFailure.code == .unavailable)
+    #expect(!publicFailure.message.contains(canary))
+  }
+
+  @Test func tunnelFailureMappingPreservesNonconfigurationFailureDomains() {
+    let expected: [TunnelProviderFailureCode: NativeBridgeErrorCode] = [
+      .cleanupFailed: .cleanupUnproven,
+      .configurationInvalid: .configurationRejected,
+      .configurationSlotInvalid: .configurationRejected,
+      .engineCreationFailed: .unavailable,
+      .engineStartFailed: .unavailable,
+      .engineStopFailed: .cleanupUnproven,
+      .globalAuthorityUnavailable: .globalAuthorityUnavailable,
+      .lifecycleConflict: .busy,
+      .networkSettingsFailed: .unavailable,
+      .packetPumpFailed: .unavailable,
+      .packetPumpSetupFailed: .unavailable,
+      .providerConfigurationMalformed: .configurationRejected,
+      .providerUnavailable: .unavailable,
+      .startTicketInvalid: .ticketInvalid,
+      .startupCancelled: .timeout,
+      .unsupportedCommand: .invalidMessage,
+    ]
+    #expect(Set(expected.keys) == Set(TunnelProviderFailureCode.allCases))
+    for code in TunnelProviderFailureCode.allCases {
+      let failure = EngineFailure(
+        code: code.rawValue,
+        message: "Stable provider failure.",
+        isRetryable: code.isRetryable
+      )
+      #expect(NativeBridgeCoordinator.tunnelProviderFailureCode(failure) == expected[code])
+      let mismatched = EngineFailure(
+        code: code.rawValue,
+        message: "Mismatched provider failure.",
+        isRetryable: !code.isRetryable
+      )
+      #expect(NativeBridgeCoordinator.tunnelProviderFailureCode(mismatched) == .internal)
+    }
+    let unknown = EngineFailure(
+      code: "future-provider-code",
+      message: "Unknown provider failure.",
+      isRetryable: false
+    )
+    #expect(NativeBridgeCoordinator.tunnelProviderFailureCode(unknown) == .internal)
+
+    let canary = "packet-tunnel-secret-url-canary"
+    let publicFailure = NativeBridgeCoordinator.map(
+      AppleNetworkError.providerFailure(
+        EngineFailure(
+          code: TunnelProviderFailureCode.engineStartFailed.rawValue,
+          message: canary,
+          isRetryable: TunnelProviderFailureCode.engineStartFailed.isRetryable
+        )
+      )
+    ).responseFailure
+    #expect(publicFailure.code == .unavailable)
+    #expect(!publicFailure.message.contains(canary))
+
+    let stopTimeout = NativeBridgeCoordinator.map(AppleNetworkError.tunnelStopTimedOut)
+      .responseFailure
+    #expect(stopTimeout.code == .cleanupUnproven)
+  }
+
+  @Test func observationBoundaryPreservesTypedTunnelCleanupFailure() async {
+    let failure = EngineFailure(
+      code: TunnelProviderFailureCode.cleanupFailed.rawValue,
+      message: "private provider detail",
+      isRetryable: TunnelProviderFailureCode.cleanupFailed.isRetryable
+    )
+    let observation: NativeObservation<EngineSnapshot> = await NativeBridgeCoordinator.observe {
+      () async throws -> EngineSnapshot in
+      throw AppleNetworkError.providerFailure(failure)
+    }
+
+    do {
+      _ = try NativeBridgeCoordinator.requireObservation(
+        observation,
+        component: "Packet Tunnel"
+      )
+      Issue.record("Expected the typed cleanup failure to cross the observation boundary")
+    } catch let error as NativeBridgeExecutionError {
+      #expect(error.responseFailure.code == .cleanupUnproven)
+      #expect(!error.responseFailure.message.contains("private provider detail"))
+    } catch {
+      Issue.record("Expected NativeBridgeExecutionError, got \(type(of: error))")
+    }
+  }
+
   @Test func staleMutationCompletionCannotReleaseANewerMutation() async throws {
     let request = try startRequest(
       tunnelOptions: try TunnelNetworkOptions(ipv6Enabled: true))

@@ -569,7 +569,10 @@ struct ProxySystemProxyOwnerCoordinatorTests {
       authorization: try fixture.authorization()
     ) { blocked.record($0) }
     #expect(blocked.wait())
-    #expect(blocked.values == [.failure(.lifecycleConflict)])
+    guard case .failure(.recoveryBlocked) = blocked.values[0] else {
+      Issue.record("A failed stopped attestation must block a new start as cleanup-unproven")
+      return
+    }
     #expect(fixture.authority.bindCount == 1)
 
     let retry = CoordinatorRecorder()
@@ -759,8 +762,8 @@ struct ProxySystemProxyOwnerCoordinatorTests {
       failedStop.record($0)
     }
     #expect(failedStop.wait())
-    guard case .failure(.engineStop) = failedStop.values[0] else {
-      Issue.record("Expected the libbox cleanup failure to be reported explicitly")
+    guard case .failure(.cleanupFailed) = failedStop.values[0] else {
+      Issue.record("Expected the libbox cleanup failure to remain cleanup-unproven")
       return
     }
     #expect(fixture.authority.stoppedAttemptCount == 0)
@@ -794,8 +797,8 @@ struct ProxySystemProxyOwnerCoordinatorTests {
       failedStop.record($0)
     }
     #expect(failedStop.wait())
-    guard case .failure(.preferences) = failedStop.values[0] else {
-      Issue.record("Expected the SCPreferences restore failure to be reported explicitly")
+    guard case .failure(.cleanupFailed) = failedStop.values[0] else {
+      Issue.record("Expected the SCPreferences restore failure to remain cleanup-unproven")
       return
     }
     #expect(fixture.authority.stoppedAttemptCount == 0)
@@ -827,7 +830,7 @@ struct ProxySystemProxyOwnerCoordinatorTests {
       failedStop.record($0)
     }
     #expect(failedStop.wait())
-    guard case .failure(.engineLease) = failedStop.values[0] else {
+    guard case .failure(.cleanupFailed) = failedStop.values[0] else {
       Issue.record("Expected the Authority stopped-attestation failure")
       return
     }
@@ -916,7 +919,7 @@ struct ProxySystemProxyOwnerCoordinatorTests {
     }
     stoppedGate.release()
     #expect(joinedStop.wait())
-    guard case .failure(.engineLease) = joinedStop.values[0] else {
+    guard case .failure(.cleanupFailed) = joinedStop.values[0] else {
       Issue.record("Expected the joined stop to observe the failed attestation")
       return
     }

@@ -68,6 +68,7 @@ final class TunnelTicketStartCoordinator: @unchecked Sendable {
   private enum Phase {
     case idle
     case busy
+    case cleanupBlocked
   }
 
   private struct ActiveContext {
@@ -141,16 +142,22 @@ final class TunnelTicketStartCoordinator: @unchecked Sendable {
     completion: @escaping @Sendable (Error?) -> Void
   ) {
     let startID = UUID()
-    let admitted = stateLock.withLock { () -> Bool in
-      guard case .idle = phase else { return false }
-      phase = .busy
-      pendingStart = PendingStart(
-        id: startID, cancellation: nil)
-      return true
+    let rejection = stateLock.withLock { () -> PacketTunnelProviderError? in
+      switch phase {
+      case .idle:
+        phase = .busy
+        pendingStart = PendingStart(
+          id: startID, cancellation: nil)
+        return nil
+      case .busy:
+        return .lifecycleConflict
+      case .cleanupBlocked:
+        return .cleanupFailed
+      }
     }
-    guard admitted else {
+    if let rejection {
       ticket.erase()
-      completion(PacketTunnelProviderError.lifecycleConflict)
+      completion(rejection)
       return
     }
     Task { [self] in
@@ -174,6 +181,30 @@ final class TunnelTicketStartCoordinator: @unchecked Sendable {
     }
     guard !deferred else { return }
     requestStop(completion: completion, revocationRequested: false)
+  }
+
+  func snapshot(completion: @escaping @Sendable (EngineSnapshot) -> Void) {
+    sessionLifecycle.snapshot { [self] snapshot in
+      let projected = stateLock.withLock { () -> EngineSnapshot in
+        if case .cleanupBlocked = phase, let context = activeContext {
+          return .tunnelFailed(
+            PacketTunnelProviderError.cleanupFailed.engineFailure,
+            configuration: context.descriptor,
+            sequence: snapshot.sequence &+ 1
+          )
+        }
+        if let context = activeContext,
+          locallyStoppedProof != nil || stopFlight != nil
+        {
+          return .tunnelStopping(
+            configuration: context.descriptor,
+            sequence: snapshot.sequence &+ 1
+          )
+        }
+        return snapshot
+      }
+      completion(projected)
+    }
   }
 
   private func handleRevocation() {
@@ -382,7 +413,7 @@ final class TunnelTicketStartCoordinator: @unchecked Sendable {
       // Local resources remain stopped, but the Authority still owns the exact
       // operation until it accepts this proof. Preserve activeContext/phase so
       // another stop retries only the missing attestation barrier.
-      return .failure(.authorityAttestation(Self.mapAttestationError(error)))
+      return .failure(.authorityAttestation(.cleanupFailed))
     }
   }
 
@@ -423,7 +454,7 @@ final class TunnelTicketStartCoordinator: @unchecked Sendable {
     completions.append { result in
       switch result {
       case .success:
-        completion(error)
+        completion(error.failureAfterProvenCleanup ?? error)
       case .failure(let stopError):
         completion(stopError.providerError)
       }
@@ -514,6 +545,9 @@ final class TunnelTicketStartCoordinator: @unchecked Sendable {
       () -> (completions: [StopCompletion], revocation: Bool)? in
       guard let current = stopFlight, current.id == id else { return nil }
       stopFlight = nil
+      if case .failure = result {
+        phase = .cleanupBlocked
+      }
       if let context = current.context,
         activeContext?.leaseID == context.leaseID,
         case .success = result

@@ -1,5 +1,6 @@
 import CryptoKit
 import Darwin
+import Dispatch
 import Foundation
 import Security
 import Testing
@@ -68,6 +69,37 @@ private func removeEngineProtocolTestDirectory(_ root: URL) {
     try FileManager.default.removeItem(at: root)
   } catch {
     Issue.record("Failed to remove engine protocol test directory: \(error)")
+  }
+}
+
+private struct LegacyCommandResult: Decodable {
+  let kind: String
+  let snapshot: EngineSnapshot?
+
+  private enum CodingKeys: String, CodingKey {
+    case kind
+    case snapshot
+  }
+}
+
+@Test func runtimeValidationReceiptIsBackwardCompatibleAndBoundToAcceptedResults() throws {
+  let current = try CommandResult(
+    kind: .accepted,
+    runtimeValidation: RuntimeValidationReceipt()
+  )
+  let encoded = try JSONEncoder().encode(current)
+  let legacy = try JSONDecoder().decode(LegacyCommandResult.self, from: encoded)
+
+  #expect(legacy.kind == CommandResultKind.accepted.rawValue)
+  #expect(legacy.snapshot == nil)
+  #expect(try JSONDecoder().decode(CommandResult.self, from: encoded) == current)
+
+  #expect(throws: ProtocolValidationError.invalidResponse) {
+    try CommandResult(
+      kind: .snapshot,
+      snapshot: .off,
+      runtimeValidation: RuntimeValidationReceipt()
+    )
   }
 }
 
@@ -453,6 +485,36 @@ private func removeEngineProtocolTestDirectory(_ root: URL) {
       flags: O_RDONLY
     )
   }
+}
+
+@Test func privateRegularFileOpenRejectsAFIFOBeforeItCanBlock() throws {
+  let root = FileManager.default.temporaryDirectory
+    .appendingPathComponent(UUID().uuidString, isDirectory: true)
+  defer { removeEngineProtocolTestDirectory(root) }
+  let directoryFD = try SecureAppGroupFileSystem.createAndOpenPrivateDirectory(at: root)
+  defer { Darwin.close(directoryFD) }
+  let fifoName = "configuration.json"
+  let fifoPath = root.appendingPathComponent(fifoName).path
+  #expect(mkfifo(fifoPath, 0o600) == 0)
+
+  let fallbackFinished = DispatchSemaphore(value: 0)
+  DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(500)) {
+    let writer = open(fifoPath, O_WRONLY | O_NONBLOCK | O_CLOEXEC)
+    if writer >= 0 { Darwin.close(writer) }
+    fallbackFinished.signal()
+  }
+
+  let started = DispatchTime.now().uptimeNanoseconds
+  #expect(throws: AppGroupFileSecurityError.invalidFileType) {
+    try SecureAppGroupFileSystem.openPrivateRegularFile(
+      in: directoryFD,
+      named: fifoName,
+      flags: O_RDONLY
+    )
+  }
+  let elapsed = DispatchTime.now().uptimeNanoseconds - started
+  #expect(elapsed < 250_000_000)
+  #expect(fallbackFinished.wait(timeout: .now() + .seconds(2)) == .success)
 }
 
 @Test func acceptanceJournalRejectsReplayAndAcceptsMonotonicGeneration() throws {

@@ -193,6 +193,7 @@ targets:
         embed: false
       - sdk: libresolv.tbd
       - sdk: Network.framework
+      - sdk: Security.framework
     settings:
       base:
         # The pinned single-slice libbox XCFramework is also named directly: the

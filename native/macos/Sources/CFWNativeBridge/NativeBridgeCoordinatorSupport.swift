@@ -133,22 +133,19 @@ extension NativeBridgeCoordinator {
     do {
       return .value(try await operation())
     } catch {
-      return .failure(error.localizedDescription)
+      return .failure(Self.map(error))
     }
   }
 
   static func requireObservation<Value: Sendable>(
     _ observation: NativeObservation<Value>,
-    component: String
+    component _: String
   ) throws -> Value {
     switch observation {
     case .value(let value):
       return value
-    case .failure(let message):
-      throw NativeBridgeExecutionError.failure(
-        .unavailable,
-        "\(component) state query failed: \(message)"
-      )
+    case .failure(let error):
+      throw error
     }
   }
 
@@ -166,9 +163,25 @@ extension NativeBridgeCoordinator {
       return configuration
     }
     if snapshot.state.kind == .failed {
+      guard let failure = snapshot.state.failure else {
+        throw NativeBridgeExecutionError.failure(
+          .internal,
+          "The native endpoint returned a failed state without a typed failure."
+        )
+      }
+      let code =
+        expectedMode == .tunnel
+        ? tunnelProviderFailureCode(failure)
+        : proxyAgentFailureCode(failure)
       throw NativeBridgeExecutionError.failure(
-        .unavailable,
-        "\(expectedMode.rawValue) endpoint retained a failed native state."
+        code,
+        "\(expectedMode.rawValue) endpoint retained a typed failed native state."
+      )
+    }
+    if snapshot.state.kind == .proxyStopping || snapshot.state.kind == .tunnelStopping {
+      throw NativeBridgeExecutionError.failure(
+        .cleanupUnproven,
+        "\(expectedMode.rawValue) endpoint has not completed its stop barrier."
       )
     }
     throw NativeBridgeExecutionError.failure(
@@ -226,10 +239,12 @@ extension NativeBridgeCoordinator {
         return .failure(.timeout, error.localizedDescription)
       case .transportCapacityExceeded:
         return .failure(.busy, error.localizedDescription)
+      case .agentUpgradeRequired:
+        return .failure(.unavailable, error.localizedDescription)
       case .agentFailure(let failure):
         return .failure(
-          failure.isRetryable ? .unavailable : .configurationRejected,
-          error.localizedDescription
+          proxyAgentFailureCode(failure),
+          "ProxyAgent failed at a validated provider boundary."
         )
       case .registrationFailed, .malformedResponse, .responseMismatch:
         return .failure(.identityRejected, error.localizedDescription)
@@ -272,9 +287,13 @@ extension NativeBridgeCoordinator {
           .cleanupUnproven,
           "The durable Tunnel preference mutation journal is unavailable."
         )
-      case .systemExtensionStateTransportTimedOut, .providerMessageTimedOut,
-        .tunnelStopTimedOut:
+      case .systemExtensionStateTransportTimedOut, .providerMessageTimedOut:
         return .failure(.timeout, error.localizedDescription)
+      case .tunnelStopTimedOut:
+        return .failure(
+          .cleanupUnproven,
+          "Packet Tunnel did not prove disconnected before the stop deadline."
+        )
       case .staleStopRequest, .providerResponseMismatch,
         .managedManagerVerificationFailed:
         return .failure(.identityRejected, error.localizedDescription)
@@ -284,8 +303,8 @@ extension NativeBridgeCoordinator {
         return .failure(.cleanupUnproven, message)
       case .providerFailure(let failure):
         return .failure(
-          failure.isRetryable ? .unavailable : .configurationRejected,
-          error.localizedDescription
+          tunnelProviderFailureCode(failure),
+          "Packet Tunnel failed at a validated provider boundary."
         )
       case .globalAuthorityUnavailable:
         return .failure(.globalAuthorityUnavailable, GlobalAuthorityGateError.stableMessage)
@@ -366,6 +385,72 @@ extension NativeBridgeCoordinator {
       return .failure(.identityRejected, error.localizedDescription)
     }
     return .failure(.internal, "Native bridge failed at an explicit internal boundary.")
+  }
+
+  static func proxyAgentFailureCode(_ failure: EngineFailure) -> NativeBridgeErrorCode {
+    guard let code = ProxyAgentFailureCode(rawValue: failure.code),
+      code.isRetryable == failure.isRetryable
+    else {
+      return .internal
+    }
+    switch code {
+    case .configurationRejected, .invalidConfigurationSlot:
+      return .configurationRejected
+    case .invalidRuntimeConfiguration:
+      return .identityRejected
+    case .invalidValidationRequest:
+      return .invalidMessage
+    case .configurationValidatorFailed, .configurationValidatorUnavailable,
+      .proxyConfigurationFailed, .proxyEngineCrashed, .proxyEngineCreationFailed,
+      .proxyEngineLeaseFailed, .proxyEngineStartFailed, .proxyOwnershipJournalFailed,
+      .systemProxyPreferencesFailed:
+      return .unavailable
+    case .proxyLifecycleConflict:
+      return .busy
+    case .proxyListenerReadinessTimeout, .proxyStartupCancelled:
+      return .timeout
+    case .missingStopGeneration, .staleStopRequest:
+      return .staleOperation
+    case .proxyCleanupFailed, .proxyEngineStopFailed, .proxyRecoveryBlocked,
+      .systemProxyOwnershipConflict:
+      return .cleanupUnproven
+    case .authorityAuthorizationRequired:
+      return .permissionDenied
+    case .invalidOwnerAuthorization:
+      return .identityRejected
+    case .wrongProcessBoundary:
+      return .invalidMessage
+    }
+  }
+
+  static func tunnelProviderFailureCode(_ failure: EngineFailure) -> NativeBridgeErrorCode {
+    guard let code = TunnelProviderFailureCode(rawValue: failure.code),
+      code.isRetryable == failure.isRetryable
+    else {
+      return .internal
+    }
+    switch code {
+    case .cleanupFailed:
+      return .cleanupUnproven
+    case .configurationInvalid, .configurationSlotInvalid,
+      .providerConfigurationMalformed:
+      return .configurationRejected
+    case .globalAuthorityUnavailable:
+      return .globalAuthorityUnavailable
+    case .startTicketInvalid:
+      return .ticketInvalid
+    case .startupCancelled:
+      return .timeout
+    case .engineCreationFailed, .engineStartFailed, .networkSettingsFailed,
+      .packetPumpFailed, .packetPumpSetupFailed, .providerUnavailable:
+      return .unavailable
+    case .engineStopFailed:
+      return .cleanupUnproven
+    case .lifecycleConflict:
+      return .busy
+    case .unsupportedCommand:
+      return .invalidMessage
+    }
   }
 
   private static func preferenceFailure(

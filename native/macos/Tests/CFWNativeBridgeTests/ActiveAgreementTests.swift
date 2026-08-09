@@ -345,7 +345,7 @@ private func statusErrorCode(
       lease: agreement(for: tunnelDescriptor, mode: .tunnel)
     )
   )
-  #expect(await statusErrorCode(leaseHeld) == .busy)
+  #expect(await statusErrorCode(leaseHeld) == .cleanupUnproven)
 
   let recovering = coordinator(
     proxy: .off,
@@ -353,6 +353,34 @@ private func statusErrorCode(
     observation: AuthorityOwnershipObservation(state: .recovering, lease: nil)
   )
   #expect(await statusErrorCode(recovering) == .globalAuthorityRecovering)
+}
+
+@Test func stoppingAndFailedTunnelSnapshotsPreserveCleanupTruth() async throws {
+  let tunnelDescriptor = try descriptor(slot: .tunnel)
+  let stopping = coordinator(
+    proxy: .off,
+    tunnel: .tunnelStopping(configuration: tunnelDescriptor, sequence: 4),
+    observation: AuthorityOwnershipObservation(
+      state: .stopping,
+      lease: agreement(for: tunnelDescriptor, mode: .tunnel, leaseState: .stopping)
+    )
+  )
+  #expect(await statusErrorCode(stopping) == .cleanupUnproven)
+
+  let failure = EngineFailure(
+    code: TunnelProviderFailureCode.cleanupFailed.rawValue,
+    message: "Stable cleanup failure.",
+    isRetryable: TunnelProviderFailureCode.cleanupFailed.isRetryable
+  )
+  let failed = coordinator(
+    proxy: .off,
+    tunnel: .tunnelFailed(failure, configuration: tunnelDescriptor, sequence: 5),
+    observation: AuthorityOwnershipObservation(
+      state: .stopping,
+      lease: agreement(for: tunnelDescriptor, mode: .tunnel, leaseState: .stopping)
+    )
+  )
+  #expect(await statusErrorCode(failed) == .cleanupUnproven)
 }
 
 @Test func installationLineageMismatchIsNeverActive() async throws {

@@ -212,6 +212,12 @@ final class ProxySystemProxyOwnerCoordinator: ProxySystemProxyOwning, @unchecked
     case authorityRevocation
   }
 
+  private enum StartAdmission: Equatable {
+    case admitted
+    case busy
+    case cleanupBlocked
+  }
+
   private struct PendingStart {
     let id: UUID
     let descriptor: ConfigurationDescriptor
@@ -256,19 +262,26 @@ final class ProxySystemProxyOwnerCoordinator: ProxySystemProxyOwning, @unchecked
     completionHandler: @escaping @Sendable (Result<Void, ProxySessionLifecycleError>) -> Void
   ) {
     let startID = UUID()
-    let admitted = stateLock.withLock { () -> Bool in
-      guard pendingStart == nil, activeContext == nil, stopFlight == nil else { return false }
+    let admission = stateLock.withLock { () -> StartAdmission in
+      if pendingStopFailure != nil {
+        return .cleanupBlocked
+      }
+      guard pendingStart == nil, activeContext == nil, stopFlight == nil else { return .busy }
       pendingStart = PendingStart(
         id: startID,
         descriptor: descriptor,
         configuration: configuration,
         cancellation: nil)
-      return true
+      return .admitted
     }
-    guard admitted else {
+    guard admission == .admitted else {
       configuration.erase()
       authorization.erase()
-      completionHandler(.failure(.lifecycleConflict))
+      let error: ProxySessionLifecycleError =
+        admission == .cleanupBlocked
+        ? .recoveryBlocked("System Proxy global Off proof must complete before another start.")
+        : .lifecycleConflict
+      completionHandler(.failure(error))
       return
     }
     Task { [self] in
@@ -674,7 +687,10 @@ final class ProxySystemProxyOwnerCoordinator: ProxySystemProxyOwning, @unchecked
   }
 
   private func stoppedAttestationFailure(_ error: Error) -> ProxySessionLifecycleError {
-    .engineLease("Stopped attestation failed: \(Self.authorityMessage(error))")
+    .cleanupFailed(
+      original: "System Proxy is locally stopped, but global Off is not proven.",
+      cleanup: ["Stopped attestation failed: \(Self.authorityMessage(error))"]
+    )
   }
 
   private static func combinedFailure(

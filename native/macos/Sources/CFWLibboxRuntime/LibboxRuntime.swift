@@ -1,6 +1,7 @@
 import CFWSharedProtocol
 import Darwin
 import Foundation
+@preconcurrency import Security
 
 public enum LibboxRuntimeRole: String, Codable, Equatable, Sendable {
   case systemProxy
@@ -121,7 +122,7 @@ public struct LibboxRuntimeDirectories: Equatable, Sendable {
     guard
       let identifier = Bundle.main.object(forInfoDictionaryKey: "CFWAppGroupIdentifier")
         as? String,
-      !identifier.isEmpty
+      identifier == GlobalAuthorityConnectionContract.appGroupIdentifier
     else {
       throw LibboxRuntimeError.missingBundleSetting("CFWAppGroupIdentifier")
     }
@@ -132,15 +133,42 @@ public struct LibboxRuntimeDirectories: Equatable, Sendable {
     else {
       throw LibboxRuntimeError.appGroupUnavailable(identifier)
     }
-    return try prepare(container: container, role: role)
+    try requireCurrentProcessMembership(in: identifier)
+    return try preparePrivateContainer(container: container, role: role)
+  }
+
+  static func preparePrivateContainer(
+    container: URL,
+    role: LibboxRuntimeRole
+  ) throws -> LibboxRuntimeDirectories {
+    let containerFD: Int32
+    do {
+      containerFD = try SecureAppGroupFileSystem.createAndOpenPrivateContainerDirectory(
+        at: container
+      )
+    } catch {
+      throw LibboxRuntimeError.unsafeRuntimeDirectory(error.localizedDescription)
+    }
+    defer { Darwin.close(containerFD) }
+
+    let base = container.appendingPathComponent(role.directoryName, isDirectory: true)
+    let baseFD: Int32
+    do {
+      baseFD = try SecureAppGroupFileSystem.createAndOpenPrivateSubdirectory(
+        in: containerFD,
+        named: role.directoryName
+      )
+    } catch {
+      throw LibboxRuntimeError.unsafeRuntimeDirectory(error.localizedDescription)
+    }
+    defer { Darwin.close(baseFD) }
+    return try prepareChildren(base: base, baseFD: baseFD)
   }
 
   public static func prepare(container: URL, role: LibboxRuntimeRole) throws
     -> LibboxRuntimeDirectories
   {
     let base = container.appendingPathComponent(role.directoryName, isDirectory: true)
-    let working = base.appendingPathComponent("Working", isDirectory: true)
-    let temporary = base.appendingPathComponent("Temporary", isDirectory: true)
     let baseFD: Int32
     do {
       baseFD = try SecureAppGroupFileSystem.createAndOpenPrivateDirectory(at: base)
@@ -148,6 +176,15 @@ public struct LibboxRuntimeDirectories: Equatable, Sendable {
       throw LibboxRuntimeError.unsafeRuntimeDirectory(error.localizedDescription)
     }
     defer { Darwin.close(baseFD) }
+    return try prepareChildren(base: base, baseFD: baseFD)
+  }
+
+  private static func prepareChildren(
+    base: URL,
+    baseFD: Int32
+  ) throws -> LibboxRuntimeDirectories {
+    let working = base.appendingPathComponent("Working", isDirectory: true)
+    let temporary = base.appendingPathComponent("Temporary", isDirectory: true)
     do {
       let workingFD = try SecureAppGroupFileSystem.createAndOpenPrivateSubdirectory(
         in: baseFD,
@@ -163,6 +200,30 @@ public struct LibboxRuntimeDirectories: Equatable, Sendable {
       throw LibboxRuntimeError.unsafeRuntimeDirectory(error.localizedDescription)
     }
     return LibboxRuntimeDirectories(base: base, working: working, temporary: temporary)
+  }
+
+  private static func requireCurrentProcessMembership(in identifier: String) throws {
+    guard let task = SecTaskCreateFromSelf(nil) else {
+      throw LibboxRuntimeError.appGroupUnavailable(identifier)
+    }
+    let value = SecTaskCopyValueForEntitlement(
+      task,
+      "com.apple.security.application-groups" as CFString,
+      nil
+    )
+    guard appGroupEntitlement(value, contains: identifier) else {
+      throw LibboxRuntimeError.appGroupUnavailable(identifier)
+    }
+  }
+
+  static func appGroupEntitlement(
+    _ value: CFTypeRef?,
+    contains identifier: String
+  ) -> Bool {
+    guard !identifier.isEmpty, let groups = value as? [String] else {
+      return false
+    }
+    return groups.contains(identifier)
   }
 
   public func validate() throws {
@@ -184,6 +245,18 @@ public struct LibboxRuntimeDirectories: Equatable, Sendable {
         throw LibboxRuntimeError.unsafeRuntimeDirectory(error.localizedDescription)
       }
     }
+  }
+}
+
+public protocol LibboxRuntimeEnvironmentChecking: Sendable {
+  func check(role: LibboxRuntimeRole) throws
+}
+
+public struct SourceBuiltLibboxRuntimeEnvironmentChecker: LibboxRuntimeEnvironmentChecking {
+  public init() {}
+
+  public func check(role: LibboxRuntimeRole) throws {
+    _ = try LibboxRuntimeDirectories.fromMainBundle(role: role)
   }
 }
 

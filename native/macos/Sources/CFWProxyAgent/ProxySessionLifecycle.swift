@@ -30,29 +30,29 @@ enum ProxySessionLifecycleError: Error, Equatable, Sendable {
   case cleanupFailed(original: String, cleanup: [String])
 
   var engineFailure: EngineFailure {
-    let code: String
+    let code: ProxyAgentFailureCode
     switch self {
-    case .invalidConfigurationSlot: code = "invalid-configuration-slot"
-    case .lifecycleConflict: code = "proxy-lifecycle-conflict"
-    case .startupCancelled: code = "proxy-startup-cancelled"
-    case .staleStopRequest: code = "stale-stop-request"
-    case .recoveryBlocked: code = "proxy-recovery-blocked"
-    case .engineLease: code = "proxy-engine-lease-failed"
-    case .configuration: code = "proxy-configuration-failed"
-    case .engineCreation: code = "proxy-engine-creation-failed"
-    case .engineStart: code = "proxy-engine-start-failed"
-    case .listenerReadinessTimedOut: code = "proxy-listener-readiness-timeout"
-    case .engineStop: code = "proxy-engine-stop-failed"
-    case .engineFailed: code = "proxy-engine-crashed"
-    case .preferences: code = "system-proxy-preferences-failed"
-    case .ownershipJournal: code = "proxy-ownership-journal-failed"
-    case .ownershipConflict: code = "system-proxy-ownership-conflict"
-    case .cleanupFailed: code = "proxy-cleanup-failed"
+    case .invalidConfigurationSlot: code = .invalidConfigurationSlot
+    case .lifecycleConflict: code = .proxyLifecycleConflict
+    case .startupCancelled: code = .proxyStartupCancelled
+    case .staleStopRequest: code = .staleStopRequest
+    case .recoveryBlocked: code = .proxyRecoveryBlocked
+    case .engineLease: code = .proxyEngineLeaseFailed
+    case .configuration: code = .proxyConfigurationFailed
+    case .engineCreation: code = .proxyEngineCreationFailed
+    case .engineStart: code = .proxyEngineStartFailed
+    case .listenerReadinessTimedOut: code = .proxyListenerReadinessTimeout
+    case .engineStop: code = .proxyEngineStopFailed
+    case .engineFailed: code = .proxyEngineCrashed
+    case .preferences: code = .systemProxyPreferencesFailed
+    case .ownershipJournal: code = .proxyOwnershipJournalFailed
+    case .ownershipConflict: code = .systemProxyOwnershipConflict
+    case .cleanupFailed: code = .proxyCleanupFailed
     }
     return EngineFailure(
-      code: code,
+      code: code.rawValue,
       message: safeMessage,
-      isRetryable: false
+      isRetryable: code.isRetryable
     )
   }
 
@@ -261,7 +261,13 @@ final class ProxySessionLifecycle: @unchecked Sendable {
       return
     }
     guard session == nil else {
-      completion.finish(.failure(.lifecycleConflict))
+      if case .failed = lifecycle {
+        completion.finish(
+          .failure(.recoveryBlocked("System Proxy cleanup must complete before another start."))
+        )
+      } else {
+        completion.finish(.failure(.lifecycleConflict))
+      }
       return
     }
 
@@ -552,9 +558,9 @@ final class ProxySessionLifecycle: @unchecked Sendable {
       session.journal == nil,
       session.lease == nil
     else {
-      let terminalError = combinedError(
-        original: cleanupErrors.first ?? .recoveryBlocked("Proxy cleanup remains incomplete."),
-        cleanup: Array(cleanupErrors.dropFirst())
+      let terminalError = incompleteCleanupError(
+        cleanupErrors,
+        fallback: "Proxy cleanup remains incomplete."
       )
       lifecycle = .failed(session.id)
       lastFailedConfiguration = session.configuration
@@ -661,9 +667,9 @@ final class ProxySessionLifecycle: @unchecked Sendable {
         sequence &+= 1
         currentSnapshot = .off(sequence: sequence)
       } else {
-        let terminalError = combinedError(
-          original: cleanupErrors.first ?? .recoveryBlocked("Unknown ownership recovery error."),
-          cleanup: Array(cleanupErrors.dropFirst())
+        let terminalError = incompleteCleanupError(
+          cleanupErrors,
+          fallback: "Unknown ownership recovery error."
         )
         lifecycle = .failed(recoverySession.id)
         recoveryBlock = nil
@@ -714,6 +720,17 @@ final class ProxySessionLifecycle: @unchecked Sendable {
     return .cleanupFailed(
       original: String(describing: original),
       cleanup: cleanup.map { String(describing: $0) }
+    )
+  }
+
+  private func incompleteCleanupError(
+    _ cleanup: [ProxySessionLifecycleError],
+    fallback: String
+  ) -> ProxySessionLifecycleError {
+    let evidence = cleanup.isEmpty ? [.recoveryBlocked(fallback)] : cleanup
+    return .cleanupFailed(
+      original: String(describing: evidence[0]),
+      cleanup: evidence.dropFirst().map { String(describing: $0) }
     )
   }
 }

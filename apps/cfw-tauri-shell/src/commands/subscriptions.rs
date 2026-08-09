@@ -685,7 +685,7 @@ fn ipv6_has_prefix(address: Ipv6Addr, network: [u8; 16], prefix: u8) -> bool {
 enum SubscriptionResolutionError {
     EmptyAnswer,
     TooManyAnswers,
-    NonPublicAnswer,
+    DisallowedAnswer,
 }
 
 impl fmt::Display for SubscriptionResolutionError {
@@ -693,8 +693,8 @@ impl fmt::Display for SubscriptionResolutionError {
         match self {
             Self::EmptyAnswer => formatter.write_str("subscription DNS answer was empty"),
             Self::TooManyAnswers => formatter.write_str("subscription DNS answer was too large"),
-            Self::NonPublicAnswer => {
-                formatter.write_str("subscription DNS answer was not globally reachable")
+            Self::DisallowedAnswer => {
+                formatter.write_str("subscription DNS answer was outside the permitted ranges")
             }
         }
     }
@@ -711,10 +711,32 @@ fn validate_resolved_addresses(
     if addresses.len() > MAX_SUBSCRIPTION_DNS_ADDRESSES {
         return Err(SubscriptionResolutionError::TooManyAnswers);
     }
-    if addresses.iter().any(|address| !is_public_ip(address.ip())) {
-        return Err(SubscriptionResolutionError::NonPublicAnswer);
+    if addresses
+        .iter()
+        .any(|address| !is_permitted_subscription_resolution(address.ip()))
+    {
+        return Err(SubscriptionResolutionError::DisallowedAnswer);
     }
     Ok(())
+}
+
+/// Allows globally reachable endpoints plus the IANA benchmarking range used
+/// by Clash/sing-box fake-IP DNS. This exception applies only after a domain
+/// name has passed [`validate_subscription_url`]; an explicit 198.18.0.0/15 IP
+/// literal remains rejected there.
+///
+/// The residual risk is deliberately narrow: a DNS server can direct this GET
+/// to a benchmarking address, but the request still uses HTTPS with the
+/// original hostname's certificate validation, carries no ambient cookies,
+/// authorization header, or referer beyond the user-supplied URL, and never
+/// follows a redirect to a private literal. Rejecting fake-IP answers makes
+/// subscription import unusable under the product's normal TUN/Clash
+/// coexistence environment, while admitting other private, loopback,
+/// link-local, or ULA ranges would create a materially broader SSRF surface
+/// and remains forbidden.
+fn is_permitted_subscription_resolution(address: IpAddr) -> bool {
+    is_public_ip(address)
+        || matches!(address, IpAddr::V4(address) if ipv4_has_prefix(address, [198, 18, 0, 0], 15))
 }
 
 #[derive(Debug, Default)]
@@ -1139,6 +1161,8 @@ mod tests {
             "https://192.168.1.1/sub",
             "https://169.254.1.1/sub",
             "https://100.64.0.1/sub",
+            "https://198.18.0.1/sub",
+            "https://198.19.255.255/sub",
             "https://[fc00::1]/sub",
             "https://[::ffff:127.0.0.1]/sub",
             "file:///etc/passwd",
@@ -1284,6 +1308,10 @@ mod tests {
                 SocketAddr::from(([127, 0, 0, 1], 0)),
             ],
             vec![SocketAddr::from(([100, 64, 0, 1], 0))],
+            vec![
+                SocketAddr::from(([198, 18, 0, 1], 0)),
+                SocketAddr::from(([192, 168, 0, 1], 0)),
+            ],
             vec!["[fc00::1]:0".parse().expect("ULA socket address")],
             vec![
                 "[::ffff:127.0.0.1]:0"
@@ -1314,6 +1342,29 @@ mod tests {
             .expect("public answer")
             .collect::<Vec<_>>();
         assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn resolver_accepts_domain_fake_ip_answers_without_accepting_ip_literals() {
+        let expected = vec![
+            SocketAddr::from(([198, 18, 0, 1], 0)),
+            SocketAddr::from(([198, 19, 255, 255], 0)),
+        ];
+        let resolver = PublicSubscriptionDnsResolver::new(FixedDnsResolver {
+            addresses: expected.clone(),
+        });
+        let actual = resolver
+            .resolve("subscription.example".parse::<Name>().expect("DNS name"))
+            .await
+            .expect("fake-IP answer for a validated domain")
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
+        for literal in ["198.18.0.1", "198.19.255.255"] {
+            assert!(
+                validate_subscription_url(&format!("https://{literal}/subscription")).is_err(),
+                "benchmark IP literals must remain rejected"
+            );
+        }
     }
 
     #[test]

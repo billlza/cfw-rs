@@ -15,6 +15,10 @@ mod clash;
 mod yaml;
 
 const SUPPORTED_URI_SCHEMES: &[&str] = &["ss", "vmess", "vless", "trojan", "hysteria2", "hy2"];
+/// Shadowrocket permits a small metadata preamble before its node URI list.
+/// The transport already caps the full document; this tighter line bound keeps
+/// ignored display metadata from becoming an unbounded parser edge of its own.
+const MAX_SHADOWROCKET_METADATA_LINE_BYTES: usize = 4 * 1024;
 // The pinned macOS sing-box build uses Go's 64-bit `int` for AlterId.
 // Source values are normalized to the closed stored 0/1 representation below.
 const MAX_SOURCE_VMESS_ALTER_ID: u64 = i64::MAX as u64;
@@ -198,9 +202,27 @@ fn decode_uri_bundle_base64(body: &str) -> Option<String> {
 
 fn collect_uri_entries(body: &str) -> Result<Vec<String>, String> {
     let mut entries = Vec::new();
+    let mut metadata_keys = BTreeSet::new();
+    let mut saw_uri = false;
     for (index, line) in body.lines().enumerate() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(key) = shadowrocket_metadata_key(trimmed) {
+            if saw_uri {
+                return Err("Shadowrocket subscription metadata must precede node URIs".to_owned());
+            }
+            if trimmed.len() > MAX_SHADOWROCKET_METADATA_LINE_BYTES {
+                return Err(format!(
+                    "Shadowrocket subscription metadata exceeds the {MAX_SHADOWROCKET_METADATA_LINE_BYTES}-byte line limit"
+                ));
+            }
+            if !metadata_keys.insert(key) {
+                return Err(format!(
+                    "Shadowrocket subscription metadata contains a duplicate {key} field"
+                ));
+            }
             continue;
         }
         if !trimmed.contains("://") {
@@ -226,6 +248,7 @@ fn collect_uri_entries(body: &str) -> Result<Vec<String>, String> {
                 "subscription URI bundle has more than {MAX_OUTBOUNDS} entries"
             ));
         }
+        saw_uri = true;
         entries.push(trimmed.to_owned());
     }
     if entries.is_empty() {
@@ -235,6 +258,12 @@ fn collect_uri_entries(body: &str) -> Result<Vec<String>, String> {
         );
     }
     Ok(entries)
+}
+
+fn shadowrocket_metadata_key(line: &str) -> Option<&'static str> {
+    [("STATUS=", "STATUS"), ("REMARKS=", "REMARKS")]
+        .into_iter()
+        .find_map(|(prefix, key)| line.starts_with(prefix).then_some(key))
 }
 
 impl OutboundCollector {
@@ -1251,6 +1280,36 @@ mod tests {
             CredentialKind::TrojanPassword
         );
         assert_eq!(imported.credentials[1].secret, "hunter2");
+    }
+
+    #[test]
+    fn imports_shadowrocket_metadata_preamble_without_weakening_uri_validation() {
+        let entry = "ss://YWVzLTI1Ni1nY206c2VjcmV0@example.com:8388#Tokyo";
+        let document = format!(
+            "STATUS=upload=1; download=2; total=3; expire=4\nREMARKS=Subscription\n{entry}\n"
+        );
+        let encoded = URL_SAFE_NO_PAD.encode(document.as_bytes());
+        let imported = import_subscription_document(&encoded)
+            .expect("Shadowrocket metadata preamble must be accepted");
+        let profile: Value =
+            serde_json::from_str(imported.profile.as_json()).expect("canonical JSON");
+        assert_eq!(profile["outbounds"].as_array().expect("outbounds").len(), 1);
+        assert_eq!(profile["outbounds"][0]["type"], "shadowsocks");
+        assert_eq!(imported.credentials.len(), 1);
+
+        let invalid_documents = [
+            format!("STATUS=one\nSTATUS=two\n{entry}"),
+            format!("{entry}\nREMARKS=late"),
+            format!(
+                "REMARKS={}\n{entry}",
+                "x".repeat(MAX_SHADOWROCKET_METADATA_LINE_BYTES + 1)
+            ),
+        ];
+        for document in invalid_documents {
+            let error = import_subscription_document(&document)
+                .expect_err("noncanonical Shadowrocket metadata must fail closed");
+            assert!(error.contains("metadata"), "{error}");
+        }
     }
 
     #[test]

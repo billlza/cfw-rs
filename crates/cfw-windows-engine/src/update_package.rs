@@ -1,8 +1,9 @@
 //! Native package inspection, without installation, elevation or service changes.
 //!
 //! Authenticode and MSI identity are additional requirements, not substitutes
-//! for the updater's versioned release URL and Minisign authorization. Callers
-//! must obtain installed-build/system requirements from their native boundaries.
+//! for the updater's versioned release URL and its two release signatures,
+//! minisign and ML-DSA-65. Callers must obtain installed-build/system
+//! requirements from their native boundaries.
 //! WinTrust may retrieve revocation data; desktop callers must isolate this
 //! synchronous inspection in their bounded verification worker.
 use std::{

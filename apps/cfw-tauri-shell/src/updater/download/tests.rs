@@ -5,24 +5,11 @@ use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 
 use futures_util::stream;
+use sha2::{Digest as _, Sha256};
 
+use self::vectors::{authorization, keys};
 use super::*;
 
-// The published minisign pre-hashed test vector, also used by
-// scripts/tests/test_release_verifier_reproducibility.py. It signs the
-// four bytes "test" and names the archive "test".
-const TEST_PUBLIC_KEY: &str = concat!(
-    "untrusted comment: minisign public key E7620F1842B4E81F\n",
-    "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
-);
-const TEST_SIGNATURE: &str = concat!(
-    "untrusted comment: signature from minisign secret key\n",
-    "RUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/",
-    "z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=\n",
-    "trusted comment: timestamp:1556193335\tfile:test\n",
-    "y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1",
-    "FkZZSNCisQbuQY+bHwhEBg==",
-);
 const V035_SIGNATURE: &str = concat!(
     "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
     "UlVUZElOVklSNGhuUVgrL3NFZk9VN0NkckJxbmxiVmFUcXl2QnQyUU9NYTVidm5MZjBD",
@@ -33,22 +20,9 @@ const V035_SIGNATURE: &str = concat!(
     "Y1U5UFVGMHJNMXRZQnc9PQo="
 );
 
-fn test_key() -> PublicKey {
-    PublicKey::decode(TEST_PUBLIC_KEY).expect("test public key")
-}
-
-fn authorization(archive_name: &str) -> UpdateAuthorization {
-    UpdateAuthorization {
-        version: "9.9.9".into(),
-        archive_name: archive_name.into(),
-        download_url: "https://github.com/billlza/cfw-rs/releases/download/v9.9.9/test".into(),
-        signature: STANDARD.encode(TEST_SIGNATURE),
-    }
-}
-
 #[test]
 fn offline_handoff_rechecks_bytes_signature_archive_name_and_size() {
-    let key = test_key();
+    let key = keys();
     let auth = authorization("test");
     assert_eq!(
         verify_archive_reader(&key, &auth, &b"test"[..], 4).unwrap(),
@@ -87,6 +61,13 @@ fn chunks(parts: &[&[u8]]) -> impl Stream<Item = Result<Vec<u8>>> {
     )
 }
 
+/// A transfer that must never be started.
+fn unstarted_transfer() -> impl Stream<Item = Result<Vec<u8>>> {
+    stream::poll_fn(|_| -> std::task::Poll<Option<Result<Vec<u8>>>> {
+        panic!("the transfer was started");
+    })
+}
+
 fn scratch() -> (tempfile::TempDir, std::path::PathBuf) {
     let guard = tempfile::tempdir().expect("scratch");
     #[cfg(target_os = "macos")]
@@ -101,14 +82,14 @@ fn scratch() -> (tempfile::TempDir, std::path::PathBuf) {
 }
 
 async fn receive(
-    key: &PublicKey,
+    keys: &UpdateKeys,
     authorization: &UpdateAuthorization,
     bounds: ArchiveBounds,
     parts: &[&[u8]],
     destination: &Path,
 ) -> Result<[u8; 32]> {
     receive_verified_archive(
-        key,
+        keys,
         authorization,
         bounds,
         chunks(parts),
@@ -125,7 +106,7 @@ async fn an_archive_matching_its_signature_is_kept_privately() {
     let destination = scratch.join("archive.tar.gz");
     let mut progress = Vec::new();
     let received = receive_verified_archive(
-        &test_key(),
+        &keys(),
         &authorization("test"),
         bounds(Some(4)),
         chunks(&[b"te", b"st"]),
@@ -166,7 +147,7 @@ async fn an_archive_matching_its_signature_is_kept_privately() {
 #[tokio::test]
 async fn altered_truncated_or_extended_bytes_fail_verification_and_leave_no_file() {
     let (_guard, scratch) = scratch();
-    let key = test_key();
+    let key = keys();
     let cases: [&[&[u8]]; 4] = [&[b"tesT"], &[b"tes"], &[b"test", b"!"], &[b"TEST"]];
     for (index, parts) in cases.into_iter().enumerate() {
         let destination = scratch.join(format!("archive-{index}"));
@@ -193,12 +174,14 @@ async fn altered_truncated_or_extended_bytes_fail_verification_and_leave_no_file
 async fn a_signature_for_another_archive_name_is_refused_before_any_byte_is_stored() {
     let (_guard, scratch) = scratch();
     let destination = scratch.join("archive");
-    let outcome = receive(
-        &test_key(),
+    let outcome = receive_verified_archive(
+        &keys(),
         &authorization("Clash.for.Mac_9.9.9_aarch64.app.tar.gz"),
         bounds(None),
-        &[b"test"],
+        unstarted_transfer(),
         &destination,
+        &DownloadCancellation::new(),
+        |_, _| Ok(()),
     )
     .await;
     assert!(matches!(
@@ -209,10 +192,14 @@ async fn a_signature_for_another_archive_name_is_refused_before_any_byte_is_stor
 }
 
 #[tokio::test]
-async fn a_signature_from_another_key_is_refused() {
+async fn a_signature_from_another_minisign_key_is_refused() {
     let (_guard, scratch) = scratch();
     let destination = scratch.join("archive");
-    let release_key = embedded_public_key().expect("release key");
+    let config = serde_json::from_str(EMBEDDED_TAURI_CONFIG).expect("configuration");
+    let release_key = UpdateKeys {
+        minisign: embedded_minisign_key(&config).expect("release minisign key"),
+        ..keys()
+    };
     let outcome = receive(
         &release_key,
         &authorization("test"),
@@ -228,7 +215,7 @@ async fn a_signature_from_another_key_is_refused() {
 #[tokio::test]
 async fn size_bounds_are_enforced_before_and_during_the_transfer() {
     let (_guard, scratch) = scratch();
-    let key = test_key();
+    let key = keys();
     let destination = scratch.join("archive");
     let tight = ArchiveBounds {
         maximum: 3,
@@ -301,7 +288,7 @@ async fn cancellation_and_transfer_errors_remove_the_partial_file() {
     let cancellation = DownloadCancellation::new();
     cancellation.cancel();
     let cancelled = receive_verified_archive(
-        &test_key(),
+        &keys(),
         &authorization("test"),
         bounds(None),
         chunks(&[b"test"]),
@@ -318,7 +305,7 @@ async fn cancellation_and_transfer_errors_remove_the_partial_file() {
         Err(UpdateError::HttpStatus(reqwest::StatusCode::BAD_GATEWAY)),
     ]);
     let failed = receive_verified_archive(
-        &test_key(),
+        &keys(),
         &authorization("test"),
         bounds(None),
         failing,
@@ -331,7 +318,7 @@ async fn cancellation_and_transfer_errors_remove_the_partial_file() {
     assert!(!destination.exists());
 
     let progress_failure = receive_verified_archive(
-        &test_key(),
+        &keys(),
         &authorization("test"),
         bounds(None),
         chunks(&[b"test"]),
@@ -351,7 +338,7 @@ async fn a_transfer_that_stops_delivering_bytes_is_a_timeout_and_leaves_nothing(
     let stalled = stream::iter(vec![Ok(b"te".to_vec())]).chain(stream::pending());
     let started = std::time::Instant::now();
     let outcome = receive_verified_archive(
-        &test_key(),
+        &keys(),
         &authorization("test"),
         ArchiveBounds {
             stall_timeout: Duration::from_millis(80),
@@ -395,7 +382,7 @@ async fn an_existing_destination_is_never_overwritten() {
         .write_all(b"earlier")
         .expect("existing bytes");
     let outcome = receive(
-        &test_key(),
+        &keys(),
         &authorization("test"),
         bounds(None),
         &[b"test"],
@@ -442,8 +429,8 @@ fn redirect_policy_accepts_one_github_asset_redirect_only() {
 }
 
 #[test]
-fn embedded_release_public_key_decodes() {
-    embedded_public_key().expect("the release public key must decode");
+fn embedded_release_public_keys_decode() {
+    embedded_keys().expect("both release public keys must decode");
 }
 
 #[test]
@@ -514,3 +501,7 @@ fn signature_failures_do_not_echo_untrusted_content() {
             .contains(secret)
     );
 }
+
+mod both_signatures;
+mod ml_dsa_part;
+mod vectors;

@@ -69,7 +69,7 @@ pub(super) fn observe() -> Result<serde_json::Value> {
             .map_err(|e| e.to_string())?;
     }
     // A bounded copy of the signed local test fixture, not a substitute for
-    // the product download's separate release and Minisign authorization.
+    // the product download's separate release and signature authorization.
     output.commit().map_err(|e| e.to_string())?;
     let staged_candidate = staging.package();
     let package = installed
@@ -92,7 +92,7 @@ pub(super) fn observe() -> Result<serde_json::Value> {
         return Err("ordinary Desktop lost the signed package identity".into());
     }
     let signature_key = package.publisher().spki_sha256();
-    // These are retained claims, not Minisign proof. This fixture exercises
+    // These are retained claims, not signature proof. This fixture exercises
     // native inspection/custody; the GUI separately authenticates release bytes.
     let target = cfw_core::update::ReleaseTarget::WindowsX64;
     let archive_name = target.archive_name(&package.identity().version);

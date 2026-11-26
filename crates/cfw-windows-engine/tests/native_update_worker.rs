@@ -68,7 +68,7 @@ fn the_installed_worker_verifies_a_real_signed_unicode_msi() {
     for chunk in fixture_bytes.chunks(32 * 1024) {
         download.write_chunk(chunk).unwrap();
     }
-    // This is a local fixture copy, not the network/Minisign download boundary.
+    // This is a local fixture copy, not the network/signature download boundary.
     download.commit().unwrap();
     let path = staged.package();
     let package = inspect(&path, staged.root()).unwrap();

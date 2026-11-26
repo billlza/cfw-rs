@@ -314,6 +314,9 @@ The release operator must have:
 - the validated `clashformac-notary` notarytool Keychain profile;
 - the encrypted Tauri updater signing key outside the repository and its
   non-synchronizing Keychain-held password;
+- the ML-DSA-65 update key seed in the login Keychain, a tested offline copy
+  of it, and its public key in `plugins.updater.mlDsa65Pubkey`
+  ([Update signatures and the ML-DSA-65 key](#update-signatures-and-the-ml-dsa-65-key));
 - one physical Apple Silicon test Mac with a fixed supported macOS environment
   for ordinary GA; a second clean-OS environment belongs to assurance-only
   qualification.
@@ -1007,6 +1010,73 @@ its own `prepare-cargo-workspace-inputs` before the sealed gates; then
 `version-contract`, `verify-xcode-project`, `build-script-boundary` and
 `release-tool-tests` check the new identity.
 
+#### Update signatures and the ML-DSA-65 key
+
+An update is accepted only with two signatures over the same archive: the
+minisign (Ed25519) signature that the Tauri signer makes, and an ML-DSA-65
+(FIPS 204) signature. Both are published in one file, `<archive>.sig`, which
+stays a valid minisign signature file: base64 of four text lines. Minisign
+does not authenticate the first of them, the untrusted comment, and clients up
+to 0.5.1 do not read it. In a release that line is
+
+```text
+untrusted comment: cfw-rs ml-dsa-65 v1 <base64 of the 3309-byte signature>
+```
+
+The ML-DSA-65 signature is the pure, not pre-hashed, signature under the
+context `cfw-rs update archive v1` of a two-line statement, each line ended by
+a line feed:
+
+```text
+file=<archive name>
+sha512=<128 lowercase hexadecimal digits>
+```
+
+The archive name already carries the product, the version with its build and
+the target, as the minisign trusted comment does. The application
+(`apps/cfw-tauri-shell/src/updater/download/ml_dsa.rs`) and the release
+verifier (`crates/cfw-release-verifier`) verify with the `fips204` crate
+against `plugins.updater.mlDsa65Pubkey` of
+`apps/cfw-tauri-shell/tauri.conf.json`, the standard base64 of the raw
+1952-byte public key. `scripts/updater_ml_dsa_sign.swift` signs with Apple
+CryptoKit, so signer and verifiers are separate implementations. The three
+must agree byte for byte: their tests pin the statement, the context and the
+comment line, and the release-tool tests sign with the real tool and verify
+with the real verifier.
+
+Create the key once, on the release Mac, in the release user's own login
+session:
+
+```bash
+xcrun swift scripts/updater_ml_dsa_keygen.swift
+```
+
+The tool writes the 32-byte key seed, as 64 lowercase hexadecimal characters,
+straight into the login Keychain as a generic password with service
+`com.bill.clashformac.release.updater` and account `updater-mldsa65-v1`. The
+seed reaches `/usr/bin/security` through a pipe: it is never printed, written
+to a file or put on a command line. The item trusts no application, so every
+read, by `/usr/bin/security` included, asks the release user at a prompt.
+Answer Allow, never Always Allow, which would let every later `security` call
+read the seed without asking. The tool refuses to run as root, leaves an
+existing item alone, and prints only the public key and its SHA-256. Commit
+the printed key as `plugins.updater.mlDsa65Pubkey` before the first release
+that uses it.
+
+Keep a tested offline copy of the seed. Every client from 0.5.2 on refuses an
+update that this key did not sign, and nothing replaces the key in an
+installed client: once the seed is lost, those clients can only move on
+through a manual DMG installation, as 0.3.5 did. Take the copy from Keychain
+Access, not from a command whose output or history would keep the seed. A
+restored item must be a generic password with the same service and account in
+the login Keychain, not synchronized, holding the same 64 characters; the
+signing tool refuses anything else, and refuses a seed that does not derive
+the embedded public key.
+
+The signing preflight manifest does not record this Keychain item. Its
+presence and its match with the embedded key are established by the key
+possession proof, which signs with both keys.
+
 #### Running a release with the driver
 
 `scripts/cfm_release.sh` is the only operator entry point of a release. It
@@ -1133,8 +1203,8 @@ never adopted.
    GA build is refused before any candidate directory is created.
 
    The builder first creates a pre-sign app and native graph, proves current
-   updater-key possession against the embedded public key, and freezes the
-   complete candidate. Signing then runs in append-only private attempts and
+   possession of both update keys against the embedded public keys, and
+   freezes the complete candidate. Signing then runs in append-only private attempts and
    atomically publishes one `signing-output` container. The notarization
    transaction reopens that transformation before Apple submission and binds
    it through stapling, Gatekeeper, and the final app manifest.
@@ -1922,7 +1992,10 @@ reported only after the session's final input checks and cleanup complete; a
 failure after publication retains outcome-unknown semantics. The
 packaging verifier requires the authenticated minisign trusted comment to name
 that exact versioned archive; an older valid signature cannot be replayed under
-a newer manifest version or GitHub release path.
+a newer manifest version or GitHub release path. It also requires the
+ML-DSA-65 signature in the first line of the signature file to verify under
+`plugins.updater.mlDsa65Pubkey` over that archive's name and SHA-512 digest;
+`result=verified` in its receipt means both signatures.
 
 Keep DMG and updater packaging sequential. Their outputs and compiler scratch
 directories are separate, but both reopen the same candidate through existing
@@ -1942,8 +2015,8 @@ read-only `--service-maintenance-v2 status` mode; an installation whose
 services could not be unregistered later is refused here, while nothing has
 changed. With the core still running, the dashboard then downloads the release
 archive within the packaging size bound and keeps it only if the complete
-stream matches the embedded minisign key and the signature's trusted comment
-names exactly that archive. It extracts the archive into a private staging
+stream verifies under both embedded update keys, minisign and ML-DSA-65, and
+the minisign trusted comment names exactly that archive. It extracts the archive into a private staging
 directory on the application volume and requires the staged bundle to be this
 product, the announced version, a strictly greater `CFBundleVersion`,
 compatible with the running macOS, and valid under the release Developer ID
@@ -2023,6 +2096,14 @@ with both services NotRegistered and should resolve an
 `update-install-v1.json` record left by its predecessor. Changing any of these
 strands the clients already installed.
 
+From 0.5.2 an installed client also requires the second signature described
+under [Update signatures and the ML-DSA-65 key](#update-signatures-and-the-ml-dsa-65-key):
+the same ML-DSA-65 key, comment line, statement and context. A release
+without it, or signed with another ML-DSA-65 key, strands every client from
+0.5.2 on, as a changed minisign key would. Clients up to 0.5.1 do not read
+that line and accept a signature file of at most 16 KiB; the file with both
+signatures is about 6.3 KB.
+
 The ordering and the failure paths of this transaction are unit-tested against
 a simulated machine and file-system fixtures. Nothing in that says how a
 signed installation behaves: `SMAppService` registration after the exchange,
@@ -2078,6 +2159,25 @@ from the explicit login Keychain under service
 `com.bill.clashformac.release.updater`, account `updater-v2`. Only the final
 signer receives the password, in the one environment variable required by
 Tauri; neither the password nor a caller-selected key/signer path enters argv.
+
+The entrypoint then runs `scripts/updater_ml_dsa_sign.swift` from the frozen
+artifact source with the Swift of the Xcode the publication gate validated,
+in an empty environment that names only that Xcode. The tool reads
+`plugins.updater.mlDsa65Pubkey` of the frozen source, requires
+`<archive>.sig` to be the Tauri signer's four-line signature naming that
+archive, and asks the login Keychain for the one non-synchronized item under
+service `com.bill.clashformac.release.updater`, account `updater-mldsa65-v1`.
+macOS shows its prompt, and the seed is read through a pipe. Signing fails
+unless the seed derives the embedded public key. The tool verifies the new
+signature with that key, checks that the signature file is still the one it
+read, and replaces it through a private file beside it, leaving the three
+minisign lines byte for byte as they were. `latest-macos.json` is written from
+the file as this step left it, and the sealer's verifier then requires both
+signatures. The key possession proof of the signed-candidate build signs its
+challenge with both signers in the same order
+(`scripts/updater_production_signers.py`) and checks it with the same
+verifier, so a missing, refused or mismatched ML-DSA-65 key stops a release
+before its candidate is frozen.
 
 Release assets do not become uploadable as independent files. The updater
 archive, signature, `latest.json`, and the verifier's embedded-public-key

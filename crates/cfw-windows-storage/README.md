@@ -63,7 +63,7 @@ failure makes the stream unpublishable; `commit` flushes and atomically publishe
 without replacing an existing destination. Discard and Drop delete the held
 object, never a pathname that another file may have replaced. Directory-flush
 failure after publication remains `CommitUncertain`. The updater invokes commit
-only after its full Minisign verification; this storage API does not authenticate
+only after both release signatures verify; this storage API does not authenticate
 payloads or grant permission to run an installer. Process termination can leave
 an unpublished temporary; the caller's staging recovery owns its later cleanup.
 

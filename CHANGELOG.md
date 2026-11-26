@@ -388,6 +388,18 @@
   profile could still point a node at this Mac's loopback. A mapped public
   address is admitted as before. A stored profile with such an address is
   now listed as invalid, and can only be deleted.
+- Require a second signature on every update. Besides its minisign
+  (Ed25519) signature, an update archive now carries an ML-DSA-65
+  signature (FIPS 204, a post-quantum scheme) over its name and SHA-512
+  digest, and the app installs an update only when both verify against the
+  two public keys built into it. Neither signature admits an archive
+  alone, so a forged update has to break both schemes. The second
+  signature travels in the comment line of the signature file, which
+  versions up to 0.5.1 do not read: they update to this version as before.
+  An update refused for its second signature says so with a code of its
+  own, `ml_dsa_signature_invalid` or `ml_dsa_signature_mismatch`, and like
+  every update that fails authentication it is not offered again until the
+  app restarts or the published signature changes.
 
 ### Supply chain
 
@@ -422,6 +434,15 @@
   breaks their encryption. Neither program builds that code: Tauri and wry
   use `cookie` for its cookie types, without the `private` feature. The
   audits of both programs fail on the advisory all the same.
+- Verify the second update signature with `fips204` 0.5.0, built for
+  ML-DSA-65 alone, in the app and in the release verifier. It brings
+  `sha3` 0.10.9, `keccak` 0.1.6, `rand_core` 0.6.4 and `zeroize_derive`
+  1.5.0. Releases are signed with Apple CryptoKit, so the signer and the
+  verifiers are separate implementations. The key seed stays in the
+  release Mac's login Keychain, in an item that trusts no application.
+  Updater packaging and the key possession proof each add the second
+  signature and check both with the source-pinned verifier before
+  anything is sealed.
 
 ## 0.5.1 — 2026-11-11
 

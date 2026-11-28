@@ -4,7 +4,7 @@
 // of one more change would apply the rest of the file with it, unasked.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createRuntimeSettingsUI, savedSettingsNotInForce } from "../src/runtime-settings.js";
+import { createRuntimeSettingsUI, networkSettingsReason, savedSettingsNotInForce } from "../src/runtime-settings.js";
 import { readFile } from "node:fs/promises";
 import { runtimeDialogDescription, runtimeDialogFrame } from "../src/native-runtime-settings.js";
 import { outcome } from "./support/outcome.mjs";
@@ -196,11 +196,11 @@ test("no switch is written while the saved settings are not in force", async () 
   };
   for (const [name, change] of Object.entries(changes)) {
     const { state, host, ui } = page(snapshot(RESTORED, "restored", false));
+    // The page holds the controls for the settings it shows, and a click is
+    // refused for the same reason without asking the host anything.
+    assert.equal(await ui.load(), true, name);
     await assert.rejects(change(ui), { message: REASON }, name);
-    assert.deepEqual(host.writes, [], name);
-    // The read of the click is the page's newest, so the page now holds the
-    // controls for the same reason.
-    assert.equal(state.runtimeSettings.in_force, false, name);
+    assert.deepEqual([host.reads, host.writes], [1, []], name);
     assert.equal(state.runtimeSettingsDialog, undefined, name);
     assert.equal(state.engineMutationBusy, false, name);
   }
@@ -218,6 +218,7 @@ test("the buttons of the form and the LAN switch do not open it on settings that
 
 test("the log level is not written while the saved settings are not in force", async () => {
   const { host, logs, ui } = page(snapshot(RESTORED, "restored", false));
+  assert.equal(await ui.load(), true);
   const original = globalThis.document;
   let choose;
   globalThis.document = { querySelectorAll: (selector) => (selector === "[data-runtime-log-level]"
@@ -229,16 +230,8 @@ test("the log level is not written while the saved settings are not in force", a
     if (original === undefined) delete globalThis.document;
     else globalThis.document = original;
   }
-  assert.deepEqual(host.writes, []);
+  assert.deepEqual([host.reads, host.writes], [1, []]);
   assert.deepEqual(logs, [`error: ${REASON}`]);
-});
-
-test("a click builds on the saved settings while they are in force, and says so", async () => {
-  const { state, host, ui } = page(snapshot(SAVED, "kept", true));
-  assert.equal(await ui.toggleMainlandChinaDirect(true), true);
-  assert.deepEqual(host.writes, [{ settings: { ...SAVED, mainland_china_direct: true }, revision: "kept", basis: builtOn(true) }]);
-  assert.equal(state.toggles.mainlandChinaDirect, true);
-  assert.equal(state.toggles.dnsLeakProtection, true);
 });
 
 test("Reload From Disk shows saved settings that are not in force, and changes nothing by itself", async () => {
@@ -297,9 +290,8 @@ test("the Apply of that form puts in use what the form shows, and keeps the swit
   );
   assert.equal(state.engineMutationBusy, false);
   assert.deepEqual(logs, ["info: Runtime settings applied and saved"]);
-  // After that a switch is written again, on what was applied.
-  assert.equal(await ui.toggleMainlandChinaDirect(true), true);
-  assert.deepEqual(host.writes[1], { settings: { ...RESTORED, ...KEPT, mainland_china_direct: true }, revision: "applied", basis: builtOn(true) });
+  // After that the page holds the switches no longer.
+  assert.equal(networkSettingsReason(state), null);
 });
 
 test("a saved switch that keeps the engine from starting is not in the way of the form", async () => {
@@ -394,7 +386,8 @@ test("a write names what it was built on as the backend reads it", async () => {
   const [, taken] = source.match(/pub\(crate\) async fn write_runtime_settings_snapshot\(([^)]*)\)/u);
   assert.match(taken, /,\n\s*settings: RuntimePreferences,\n\s*revision: Option<String>,\n\s*basis: WrittenOn,\n$/u);
   const { host, ui } = page(snapshot(SAVED, "kept", true));
-  await ui.toggleMainlandChinaDirect(true);
+  await ui.open();
+  await apply(ui);
   assert.deepEqual(Object.keys(host.writes[0]).sort(), ["basis", "revision", "settings"]);
   assert.deepEqual(Object.keys(host.writes[0].basis).map((name) => `${name}: bool,`), fields);
 });

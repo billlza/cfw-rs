@@ -260,7 +260,9 @@ fn normalize_proxy_mode(mode: &str) -> Result<&'static str, String> {
     }
 }
 
-/// Scalar entrypoints retain the common runtime settings transaction.
+/// The changes of one setting, which the pages send as they are made. Each
+/// counts among the changes of the network mode from its press and is made
+/// on the saved settings in force as they are read for it.
 #[tauri::command]
 pub(crate) async fn set_allow_lan(
     engine: State<'_, ManagedEngine>,
@@ -294,6 +296,18 @@ pub(crate) async fn set_log_level(
     level: String,
 ) -> Result<super::runtime_settings::RuntimeSettingsView, String> {
     let change = super::runtime_settings::log_level_change(level);
+    super::runtime_settings::update(&engine, &retirement, &profiles, change).await
+}
+
+#[tauri::command]
+pub(crate) async fn set_runtime_switch(
+    engine: State<'_, ManagedEngine>,
+    retirement: State<'_, PlatformMaintenanceGate>,
+    profiles: State<'_, ManagedProfiles>,
+    setting: super::runtime_settings::RuntimeSwitch,
+    enabled: bool,
+) -> Result<super::runtime_settings::RuntimeSettingsView, String> {
+    let change = super::runtime_settings::switch_change(setting, enabled);
     super::runtime_settings::update(&engine, &retirement, &profiles, change).await
 }
 

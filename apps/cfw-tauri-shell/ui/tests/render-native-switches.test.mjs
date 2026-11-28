@@ -99,15 +99,16 @@ test("a long diagnostic of a refused settings read does not end the native switc
       { key: 1, label: "Allow LAN", help: "", checked: false, enabled: true },
       { key: 2, label: "IPv6 DNS", help: hint, checked: true, enabled: true },
     ]);
-    // The native IPv6 DNS switch is clicked, and the host refuses the read of
-    // the settings that the click begins with.
+    // The native IPv6 DNS switch is clicked. The host cannot read the settings
+    // file, so it refuses the change, and the read the page makes after it.
+    rejected.set_runtime_switch = long;
     rejected.read_runtime_settings_snapshot = long;
     const { requestId, sequence } = frames().at(-1);
     const completion = invocationDetails.find(({ command }) => command === "sync_native_general_switches").args.completion;
     completion.onmessage({ kind: "input", requestId, sequence, submission: 1, key: 2, action: 1, value: false });
     await settle();
     assert.equal(state.runtimeSettingsError, long);
-    assert.ok(state.logs.some((entry) => entry.message === `ipv6DNS refused: ${long}`), "the log has the whole diagnostic");
+    assert.ok(state.logs.some((entry) => entry.message === `Runtime settings were not applied: ${long}`), "the log has the whole diagnostic");
     assert.ok(page.innerHTML.includes(`title="${long}"`), "and so has the page, as a tooltip");
     // Both switches are held with the reason, and the native layer still has them.
     const reason = `${long.slice(0, HELP_LIMIT - 1)}\u2026`;
@@ -118,6 +119,7 @@ test("a long diagnostic of a refused settings read does not end the native switc
     assert.equal(state.nativeGeneralPresentationError ?? null, null);
     assert.ok(!invoked.includes("dismiss_native_general_switches"));
     // The settings are read again, and the switches are the native ones still.
+    delete rejected.set_runtime_switch;
     delete rejected.read_runtime_settings_snapshot;
     await readRuntimeSettings(original); await settle();
     assert.deepEqual(shown(), [
@@ -127,6 +129,7 @@ test("a long diagnostic of a refused settings read does not end the native switc
     assert.equal(state.nativeGeneralPresentationError ?? null, null);
     assert.ok(!invoked.includes("dismiss_native_general_switches"));
   } finally {
+    delete rejected.set_runtime_switch;
     delete rejected.read_runtime_settings_snapshot;
     if (original) responses.read_runtime_settings_snapshot = original;
     await renderPage("feedback"); await settle();

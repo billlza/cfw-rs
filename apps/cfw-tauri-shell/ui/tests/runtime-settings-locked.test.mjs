@@ -5,8 +5,7 @@
 // and Reload From Disk offers no form whose Apply would be refused.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createRuntimeSettingsUI, savedSettingsHeldFor, savedSettingsNotInForce } from "../src/runtime-settings.js";
-import { networkSettingsReason } from "../src/reasons.js";
+import { createRuntimeSettingsUI, networkSettingsReason, savedSettingsHeldFor, savedSettingsNotInForce } from "../src/runtime-settings.js";
 
 const LOCKED = "settings cannot change until the legacy cleanup completes: the unfinished migration fixed the engine settings until then, so finish the legacy cleanup first";
 const RUNNING = Object.freeze({ mixed_port: 7890, log_level: "info", tunnel_mtu: 1500, ipv6_dns_enabled: true, lan_proxy: null,

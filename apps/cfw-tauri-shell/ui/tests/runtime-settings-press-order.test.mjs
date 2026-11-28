@@ -1,6 +1,7 @@
 // A press that reads the settings, beside the other reads of the page: Reload
-// From Disk and the actions that change settings. What counts is what the
-// page knows once the read of the press has ended.
+// From Disk and the actions that open the form to change settings. What
+// counts is what the page knows once the read of the press has ended. A
+// change of one setting reads nothing: runtime-settings-at-click.test.mjs.
 //
 // The form of a reload shows the saved settings the page knows then: those it
 // read, unless the page has taken newer ones meanwhile, by a read or by a
@@ -11,7 +12,7 @@
 //
 // An action goes on with the settings it read, unless the page holds its
 // controls by then, for newer settings that are not in force or for a read it
-// asked for later that failed: it would offer or write what the page refuses.
+// asked for later that failed: it would offer what the page refuses.
 // It gives the reason the page holds them for, whatever its own read found.
 //
 // A refresh that is only under way takes nothing from either.
@@ -182,17 +183,15 @@ test("a reload opens no form once the user has left the page it was pressed on, 
   }
 });
 
-// The actions that change settings: Configure and the LAN switch turned on
-// open the form, the LAN switch turned off and a switch write at once.
+// The actions that open the form to change settings: Configure and the LAN
+// switch turned on.
 const ACTIONS = Object.freeze({
   Configure: (ui) => ui.open(),
   "the LAN switch turned on": (ui) => ui.toggleLAN(true),
-  "the LAN switch turned off": (ui) => ui.toggleLAN(false),
-  "a switch": (ui) => ui.toggleDnsLeakProtection(false),
 });
-/// What an action said once it ended: the failure it threw, or else the last
-/// line it logged, which is where the form says why it does not open.
-const said = (action, logs) => action.then(() => logs.at(-1) ?? null, (error) => error.message);
+/// What an action said once it ended: the last line it logged, which is
+/// where the form says why it does not open.
+const said = (action, logs) => action.then(() => logs.at(-1) ?? null);
 
 test("an action changes nothing once the page holds its controls for newer settings that are not in force", async () => {
   // The reason is that of the newer settings: the advice to apply them, or why no change can be made.
@@ -270,13 +269,13 @@ test("an action whose own read is not in force gives the reason the page holds i
 
 test("a refresh that is only under way takes nothing from an action", async () => {
   for (const [name, act] of Object.entries(ACTIONS)) {
-    const { state, reads, writes, ui } = page();
+    const { state, reads, ui } = page();
     const acting = act(ui);
     const refreshed = ui.load();
     await settle();
     reads[0].answer(snapshot(KEPT, "kept", true));
     await outcome(acting);
-    assert.equal(state.runtimeSettingsDialog?.revision ?? writes[0]?.revision, "kept", name);
+    assert.equal(state.runtimeSettingsDialog?.revision, "kept", name);
     reads[1].answer(snapshot(RESTORED, "restored", false));
     await outcome(refreshed);
   }

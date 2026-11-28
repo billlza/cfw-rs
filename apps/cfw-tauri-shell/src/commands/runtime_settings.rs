@@ -1,4 +1,5 @@
-//! Settings UI and legacy scalar commands share one transactional backend.
+//! The settings form and the changes of one setting that the pages send
+//! share one transactional backend.
 use crate::{
     commands::ManagedProfiles,
     engine::{
@@ -270,6 +271,36 @@ pub(super) fn bind_address_change(
             .ok_or("configure LAN sharing and trusted source ranges first")?;
         lan.listen = address;
         settings.validate().map_err(|error| error.to_string())
+    }
+}
+
+/// A switch of the saved preferences that a page changes on its own, by the
+/// name the settings snapshot has for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RuntimeSwitch {
+    Ipv6DnsEnabled,
+    MainlandChinaDirect,
+    DnsLeakProtection,
+    WebrtcLeakProtection,
+    TcpConcurrency,
+}
+
+/// The change of the switch `setting` to `enabled`. IPv6 DNS is the user's
+/// own choice then, where the saved settings left it to the profile.
+pub(super) fn switch_change(
+    setting: RuntimeSwitch,
+    enabled: bool,
+) -> impl FnOnce(&mut RuntimePreferences) -> Result<(), String> + Send + 'static {
+    move |settings| {
+        match setting {
+            RuntimeSwitch::Ipv6DnsEnabled => settings.ipv6_dns_enabled = Some(enabled),
+            RuntimeSwitch::MainlandChinaDirect => settings.mainland_china_direct = enabled,
+            RuntimeSwitch::DnsLeakProtection => settings.dns_leak_protection = enabled,
+            RuntimeSwitch::WebrtcLeakProtection => settings.webrtc_leak_protection = enabled,
+            RuntimeSwitch::TcpConcurrency => settings.tcp_concurrency = enabled,
+        }
+        Ok(())
     }
 }
 

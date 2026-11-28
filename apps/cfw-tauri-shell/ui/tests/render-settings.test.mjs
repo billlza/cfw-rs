@@ -4,8 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { getLocale } from "../src/i18n.js";
-import { networkSettingsKnown, networkSettingsReason } from "../src/reasons.js";
-import { savedSettingsNotInForce } from "../src/runtime-settings.js";
+import { networkSettingsKnown, networkSettingsReason, savedSettingsNotInForce } from "../src/runtime-settings.js";
 import {
   RUNNING_ENGINE, WINDOWS_PLATFORM_DESIGN, appModule, documentListeners, documentStub, element,
   emit, glassRoot, interactiveElement, invocationDetails, invoked, page, querySelectorAllElements,
@@ -349,8 +348,6 @@ for (const sw of RUNTIME_SWITCHES) {
   test(`Settings places the ${sw.label} switch after Allow LAN and applies it as one runtime transaction`, async () => {
     await setEngine(RUNNING_ENGINE);
     const original = structuredClone(responses.read_runtime_settings_snapshot);
-    const hadWrite = Object.hasOwn(responses, "write_runtime_settings_snapshot");
-    const previousWrite = responses.write_runtime_settings_snapshot;
     const toggle = (html) => html.match(new RegExp(`<input type="checkbox" data-toggle="${sw.toggle}"([^>]*)\\/>`, "u"))?.[1];
     try {
       let html = await renderPage("settings");
@@ -363,10 +360,11 @@ for (const sw of RUNTIME_SWITCHES) {
       assert.doesNotMatch(toggle(html), /disabled/u);
 
       let written = null;
-      responses.write_runtime_settings_snapshot = (args) => {
+      // The host makes the change on the saved settings and answers with them.
+      responses.set_runtime_switch = (args) => {
         written = args;
-        responses.read_runtime_settings_snapshot = { ...original, settings: args.settings, revision: "changed",
-          effective: { ...original.effective, [sw.key]: args.settings[sw.key] } };
+        responses.read_runtime_settings_snapshot = { ...original, settings: { ...original.settings, [args.setting]: args.enabled },
+          revision: "changed", effective: { ...original.effective, [args.setting]: args.enabled } };
         return structuredClone(responses.read_runtime_settings_snapshot);
       };
       const input = interactiveElement("input");
@@ -377,10 +375,11 @@ for (const sw of RUNTIME_SWITCHES) {
       input.checked = !resting;
       await input.trigger("change");
       const commands = invocationDetails.map((entry) => entry.command);
-      assert.deepEqual(commands.filter((command) => command.startsWith("write_")), ["write_runtime_settings_snapshot"]);
-      assert.ok(commands.indexOf("read_runtime_settings_snapshot") < commands.indexOf("write_runtime_settings_snapshot"),
-        "the write is bound to a fresh read");
-      assert.deepEqual(written, { settings: { ...original.settings, [sw.key]: !resting }, revision: null, basis: { in_force: true, saved_ipv6_dns_enabled: true } });
+      // The change is sent alone, with nothing read before it. The status the
+      // page refreshes after it reads the settings once more.
+      assert.deepEqual(commands.filter((command) => /runtime_settings|^set_(runtime_switch|allow_lan|log_level)$/u.test(command)),
+        ["set_runtime_switch", "read_runtime_settings_snapshot"]);
+      assert.deepEqual(written, { setting: sw.key, enabled: !resting });
       assert.equal(state.toggles[sw.toggle], !resting);
       html = await renderPage("settings");
       assert.equal(/checked/u.test(toggle(html)), !resting, "the switch shows the saved change");
@@ -393,8 +392,7 @@ for (const sw of RUNTIME_SWITCHES) {
     } finally {
       state.runtimeSettingsError = null;
       responses.read_runtime_settings_snapshot = original;
-      if (hadWrite) responses.write_runtime_settings_snapshot = previousWrite;
-      else delete responses.write_runtime_settings_snapshot;
+      delete responses.set_runtime_switch;
       querySelectorAllElements.delete("[data-toggle]");
       await emit("cfw://settings-changed", responses.read_settings_snapshot);
     }
@@ -481,21 +479,21 @@ test("Settings holds every runtime network control until its settings are read a
     await read(switches);
     await free(switches);
 
-    // A switch reads the settings for its own action. When the host refuses
-    // that read, the click changes nothing and the page holds every control
-    // with the refusal, as after any other failed read.
+    // A read that the host refuses holds every control with the refusal, and
+    // a click on a held switch sends nothing.
+    await refuseRuntimeSettingsRead(refused);
+    await held(refused);
     const input = interactiveElement("input");
     input.dataset.toggle = "dnsLeakProtection";
     querySelectorAllElements.set("[data-toggle]", [input]);
     await renderPage("settings");
-    rejected.read_runtime_settings_snapshot = refused;
     invocationDetails.length = 0;
     input.checked = false;
     await input.trigger("change");
-    delete rejected.read_runtime_settings_snapshot;
     querySelectorAllElements.delete("[data-toggle]");
-    assert.deepEqual(invocationDetails.map((entry) => entry.command).filter((command) => command.includes("runtime_settings")),
-      ["read_runtime_settings_snapshot"]);
+    assert.deepEqual(invocationDetails.map((entry) => entry.command)
+      .filter((command) => /runtime_settings|^set_(runtime_switch|allow_lan|log_level)$/u.test(command)), []);
+    assert.equal(state.logs[0].message, `dnsLeakProtection refused: ${refused}`);
     await held(refused);
     // A held switch cannot be clicked again. Reload From Disk asks for the
     // network settings once more: while the host still refuses, the controls

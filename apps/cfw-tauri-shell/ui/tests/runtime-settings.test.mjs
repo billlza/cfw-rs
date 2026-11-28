@@ -191,17 +191,18 @@ test("IPv6 uses one settings transaction without a dialog and displays On only a
   const ui = createRuntimeSettingsUI({state,invoke:async (command, args) => {
     calls.push({command,args});
     if (command === "read_runtime_settings_snapshot") return structuredClone(snapshot);
-    assert.equal(command, "write_runtime_settings_snapshot");
+    assert.equal(command, "set_runtime_switch");
     signalWrite();
     await new Promise((resolve) => { finishWrite = resolve; });
-    snapshot = { ...snapshot, settings:args.settings, revision:"updated-settings", saved_ipv6_dns_enabled:args.settings.ipv6_dns_enabled, effective:{...snapshot.effective,ipv6_dns_enabled:args.settings.ipv6_dns_enabled} };
+    snapshot = { ...snapshot, settings:{...snapshot.settings,ipv6_dns_enabled:args.enabled}, revision:"updated-settings", saved_ipv6_dns_enabled:args.enabled, effective:{...snapshot.effective,ipv6_dns_enabled:args.enabled} };
     return structuredClone(snapshot);
   },appendLog(){},renderPage(){},refreshRuntime(){},dismissOtherDialogs(){assert.fail("IPv6 does not open a dialog");}});
+  assert.equal(await ui.load(), true);
   const changing = ui.toggleIPv6DNS(true);
   await writeStarted;
   assert.equal(state.toggles.ipv6DNS, false);
   assert.equal(state.engineMutationBusy, true);
-  assert.deepEqual(calls[1].args, { settings:{...preferences,ipv6_dns_enabled:true}, revision:"current-settings", basis:{...IN_FORCE,saved_ipv6_dns_enabled:false} });
+  assert.deepEqual(calls[1].args, { setting:"ipv6_dns_enabled", enabled:true });
   finishWrite();
   assert.equal(await changing, true);
   assert.equal(state.toggles.ipv6DNS, true);
@@ -213,27 +214,27 @@ test("IPv6 uses one settings transaction without a dialog and displays On only a
 test("a background settings refresh does not cancel a pending IPv6 choice", async () => {
   const state = {toggles:{ipv6DNS:false},engineMutationBusy:false,migrationHandoff:false};
   const before = response(); before.effective.ipv6_dns_enabled = before.saved_ipv6_dns_enabled = false;
-  let resolveRead;
-  const pendingRead = new Promise((resolve) => { resolveRead = resolve; });
-  let reads = 0;
+  let finishWrite;
   let writes = 0;
   const ui = createRuntimeSettingsUI({state,invoke:async (command, args) => {
-    if (command === "read_runtime_settings_snapshot") return ++reads === 1 ? pendingRead : before;
-    assert.equal(command, "write_runtime_settings_snapshot");
+    if (command === "read_runtime_settings_snapshot") return before;
+    assert.equal(command, "set_runtime_switch");
     writes++;
-    return { ...before, settings:args.settings, saved_ipv6_dns_enabled:true, effective:{...before.effective,ipv6_dns_enabled:true} };
+    await new Promise((resolve) => { finishWrite = resolve; });
+    return { ...before, settings:{...before.settings,ipv6_dns_enabled:args.enabled}, saved_ipv6_dns_enabled:true, effective:{...before.effective,ipv6_dns_enabled:true} };
   },appendLog(){},renderPage(){},refreshRuntime(){},dismissOtherDialogs(){}});
+  assert.equal(await ui.load(), true);
   const changing = ui.toggleIPv6DNS(true);
-  await ui.load();
-  resolveRead(before);
+  assert.equal(await ui.load(), true, "a refresh asked while the change is made");
+  finishWrite();
   assert.equal(await changing, true);
   assert.equal(writes, 1);
   assert.equal(state.toggles.ipv6DNS, true);
 });
 
-// The dialog, the Allow LAN switch and the log level select read the settings
-// for their own action too. In each test the action's read is still on its
-// way when a background refresh starts and ends.
+// The dialog reads the settings for its own action, and the Allow LAN switch
+// and the log level select send their change at once. A background refresh
+// starts and ends while the dialog's read, or the change, is on its way.
 test("a background settings refresh does not keep the network settings from opening", async () => {
   const state = {toggles:{},engineMutationBusy:false,migrationHandoff:false};
   let resolveRead;
@@ -256,37 +257,37 @@ test("a background settings refresh does not cancel turning LAN sharing off", as
   const state = {toggles:{},engineMutationBusy:false,migrationHandoff:false};
   const lan = { listen: "0.0.0.0", port: 7898, allowed_source_cidrs: ["192.168.1.0/24"] };
   const shared = { ...response(), settings: { ...preferences, allow_lan: true, lan_proxy: lan }, revision: "shared", effective: { ...response().effective, lan_proxy: lan } };
-  let resolveRead;
-  const pendingRead = new Promise((resolve) => { resolveRead = resolve; });
-  let reads = 0;
+  let finishWrite;
   const writes = [];
   const ui = createRuntimeSettingsUI({state,invoke:async (command, args) => {
-    if (command === "read_runtime_settings_snapshot") return ++reads === 1 ? pendingRead : structuredClone(shared);
-    assert.equal(command, "write_runtime_settings_snapshot");
+    if (command === "read_runtime_settings_snapshot") return structuredClone(shared);
+    assert.equal(command, "set_allow_lan");
     writes.push(args);
-    return { ...shared, settings: args.settings, revision: "unshared", effective: response().effective };
+    await new Promise((resolve) => { finishWrite = resolve; });
+    return { ...shared, settings: { ...shared.settings, allow_lan: args.enabled }, revision: "unshared", effective: response().effective };
   },appendLog(){},renderPage(){},refreshRuntime(){},dismissOtherDialogs(){assert.fail("turning sharing off opens no dialog");}});
-  const changing = ui.toggleLAN(false);
   assert.equal(await ui.load(), true);
-  resolveRead(structuredClone(shared));
+  const changing = ui.toggleLAN(false);
+  assert.equal(await ui.load(), true, "a refresh asked while the change is made");
+  finishWrite();
   assert.equal(await changing, true);
-  assert.deepEqual(writes, [{ settings: { ...preferences, allow_lan: false, lan_proxy: lan }, revision: "shared", basis: IN_FORCE }]);
+  assert.deepEqual(writes, [{ enabled: false }]);
   assert.equal(state.toggles.allowLan, false);
 });
 
 test("a background settings refresh does not cancel a chosen log level", async () => {
   const state = {toggles:{},engineMutationBusy:false,migrationHandoff:false};
-  let resolveRead;
-  const pendingRead = new Promise((resolve) => { resolveRead = resolve; });
-  let reads = 0;
+  let finishWrite;
   const writes = [];
   const messages = [];
   const ui = createRuntimeSettingsUI({state,invoke:async (command, args) => {
-    if (command === "read_runtime_settings_snapshot") return ++reads === 1 ? pendingRead : response();
-    assert.equal(command, "write_runtime_settings_snapshot");
+    if (command === "read_runtime_settings_snapshot") return response();
+    assert.equal(command, "set_log_level");
     writes.push(args);
-    return { ...response(), settings: args.settings, revision: "levelled", effective: { ...response().effective, log_level: args.settings.log_level } };
+    await new Promise((resolve) => { finishWrite = resolve; });
+    return { ...response(), settings: { ...preferences, log_level: args.level }, revision: "levelled", effective: { ...response().effective, log_level: args.level } };
   },appendLog(...args){messages.push(args);},renderPage(){},refreshRuntime(){},dismissOtherDialogs(){}});
+  assert.equal(await ui.load(), true);
   const originalDocument = globalThis.document;
   let choose;
   globalThis.document = { querySelectorAll: (selector) => (selector === "[data-runtime-log-level]"
@@ -294,14 +295,14 @@ test("a background settings refresh does not cancel a chosen log level", async (
   try {
     ui.bindPage();
     const changing = choose();
-    assert.equal(await ui.load(), true);
-    resolveRead(response());
+    assert.equal(await ui.load(), true, "a refresh asked while the change is made");
+    finishWrite();
     await changing;
   } finally {
     if (originalDocument === undefined) delete globalThis.document;
     else globalThis.document = originalDocument;
   }
-  assert.deepEqual(writes, [{ settings: { ...preferences, log_level: "debug" }, revision: null, basis: IN_FORCE }]);
+  assert.deepEqual(writes, [{ level: "debug" }]);
   assert.equal(state.logLevel, "debug");
   assert.deepEqual(messages.filter(([level]) => level === "error"), []);
 });
@@ -333,19 +334,12 @@ test("an action on the network settings reports a read that failed and changes n
   assert.equal(state.runtimeSettingsDialog, undefined);
   assert.equal(state.runtimeSettingsError, "settings store is locked");
   assert.deepEqual(logged, [["error", "settings", "settings store is locked"]], "the click that opens the dialog says so in the log");
-  state.runtimeSettingsError = null;
-  await assert.rejects(ui.toggleLAN(false), /settings store is locked/u);
-  assert.equal(state.runtimeSettingsError, "settings store is locked");
-  assert.deepEqual(calls, ["read_runtime_settings_snapshot", "read_runtime_settings_snapshot"]);
-  // A stored switch reads the settings for its own action as well, and tells
-  // the page about a read that failed in the same way.
-  for (const [method, enabled] of [["toggleIPv6DNS", false], ...SWITCHES.map((sw) => [sw.method, !sw.resting])]) {
-    state.runtimeSettingsError = null;
-    calls.length = 0;
+  // A change of one setting reads nothing: the page holds the controls for
+  // the read that failed, and the change is refused with that failure.
+  for (const [method, enabled] of [["toggleLAN", false], ["toggleIPv6DNS", false], ...SWITCHES.map((sw) => [sw.method, !sw.resting])]) {
     await assert.rejects(ui[method](enabled), /settings store is locked/u, method);
-    assert.equal(state.runtimeSettingsError, "settings store is locked", method);
-    assert.deepEqual(calls, ["read_runtime_settings_snapshot"], method);
   }
+  assert.deepEqual(calls, ["read_runtime_settings_snapshot"]);
 });
 
 test("IPv6 refuses concurrent mutations and restores observed state after a rejected save", async () => {
@@ -355,12 +349,13 @@ test("IPv6 refuses concurrent mutations and restores observed state after a reje
   const messages = [];
   const ui = createRuntimeSettingsUI({state,invoke:async (command) => {
     calls.push(command);
-    if (command === "write_runtime_settings_snapshot") throw new Error("settings changed");
+    if (command === "set_runtime_switch") throw new Error("settings changed");
     return snapshot;
   },appendLog(...args){messages.push(args);},renderPage(){},refreshRuntime(){},dismissOtherDialogs(){}});
   await assert.rejects(ui.toggleIPv6DNS(true), /operation is in progress/u);
   assert.deepEqual(calls, []);
   state.engineMutationBusy = false;
+  assert.equal(await ui.load(), true);
   assert.equal(await ui.toggleIPv6DNS(true), false);
   assert.equal(state.toggles.ipv6DNS, false);
   assert.ok(messages.some(([level]) => level === "error"));
@@ -442,17 +437,18 @@ for (const sw of SWITCHES) {
     const ui = createRuntimeSettingsUI({state,invoke:async (command, args) => {
       calls.push({command,args});
       if (command === "read_runtime_settings_snapshot") return structuredClone(snapshot);
-      assert.equal(command, "write_runtime_settings_snapshot");
+      assert.equal(command, "set_runtime_switch");
       signalWrite();
       await new Promise((resolve) => { finishWrite = resolve; });
-      snapshot = { ...snapshot, settings:args.settings, revision:"updated-settings", effective:{...snapshot.effective,[sw.key]:args.settings[sw.key]} };
+      snapshot = { ...snapshot, settings:{...snapshot.settings,[args.setting]:args.enabled}, revision:"updated-settings", effective:{...snapshot.effective,[args.setting]:args.enabled} };
       return structuredClone(snapshot);
     },appendLog(){},renderPage(){},refreshRuntime(){},dismissOtherDialogs(){assert.fail("the switch opens no dialog");}});
+    assert.equal(await ui.load(), true);
     const changing = ui[sw.method](!sw.resting);
     await writeStarted;
     assert.equal(state.toggles[sw.toggle], sw.resting);
     assert.equal(state.engineMutationBusy, true);
-    assert.deepEqual(calls[1].args, { settings:{...preferences,[sw.key]:!sw.resting}, revision:"current-settings", basis:IN_FORCE });
+    assert.deepEqual(calls[1].args, { setting:sw.key, enabled:!sw.resting });
     finishWrite();
     assert.equal(await changing, true);
     assert.equal(state.toggles[sw.toggle], !sw.resting);
@@ -462,7 +458,7 @@ for (const sw of SWITCHES) {
     await new Promise((resolve) => setImmediate(resolve));
     finishWrite();
     assert.equal(await turningBack, true);
-    assert.equal(calls.at(-1).args.settings[sw.key], sw.resting);
+    assert.deepEqual(calls.at(-1).args, { setting:sw.key, enabled:sw.resting });
     assert.equal(state.toggles[sw.toggle], sw.resting);
   });
 
@@ -472,7 +468,7 @@ for (const sw of SWITCHES) {
     const messages = [];
     const ui = createRuntimeSettingsUI({state,invoke:async (command) => {
       calls.push(command);
-      if (command === "write_runtime_settings_snapshot") throw new Error("initialize rule-set: download failed; the previous runtime was restored");
+      if (command === "set_runtime_switch") throw new Error("initialize rule-set: download failed; the previous runtime was restored");
       return response();
     },appendLog(...args){messages.push(args);},renderPage(){},refreshRuntime(){},dismissOtherDialogs(){}});
     await assert.rejects(ui[sw.method](!sw.resting), /operation is in progress/u);
@@ -482,6 +478,7 @@ for (const sw of SWITCHES) {
     state.migrationHandoff = false;
     await assert.rejects(ui[sw.method]("true"), TypeError);
     assert.deepEqual(calls, []);
+    assert.equal(await ui.load(), true);
     assert.equal(await ui[sw.method](!sw.resting), false);
     assert.equal(state.toggles[sw.toggle], sw.resting);
     assert.ok(messages.some(([level, , text]) => level === "error" && /rule-set/u.test(text)));
@@ -504,12 +501,16 @@ for (const sw of SWITCHES) {
         invoke:async (command, args) => {
           if (command === "read_runtime_settings_snapshot") return changed();
           writes.push(args);
-          return { ...changed(), settings:args.settings };
+          return command === "write_runtime_settings_snapshot" ? { ...changed(), settings:args.settings } : changed();
         },
         nativeDialog: path === "native dialog" ? { enabled: () => true, sync: (dialog, frame, handlers) => { callbacks = handlers; return null; } } : undefined,
         appendLog(){},renderPage(){},refreshRuntime(){},dismissOtherDialogs(){}});
       if (path === "LAN off") {
+        // The page sends no switch: the host turns sharing off on the saved settings.
+        assert.equal(await ui.load(), true);
         assert.equal(await ui.toggleLAN(false), true);
+        assert.deepEqual(writes, [{ enabled: false }], path);
+        continue;
       } else {
         await ui.open();
         const dialog = state.runtimeSettingsDialog;
@@ -576,6 +577,8 @@ test("the component integration harness serves runtime snapshots the renderer ac
   assert.match(rebuilt, /"lan_proxy": \(settings\["allow_lan"\] as\? Bool == true \? settings\["lan_proxy"\] : nil\)\s*\?\? NSNull\(\),/u);
   // What IPv6 DNS the saved settings give follows the write with them.
   assert.match(host, /snapshot\["settings"\] = settings\n\s*snapshot\["saved_ipv6_dns_enabled"\] = settings\["ipv6_dns_enabled"\] \?\? true\n/u);
+  // It answers the changes of one setting that the page sends, through that write.
+  assert.match(host, /case "set_runtime_switch", "set_allow_lan", "set_log_level":\n[\s\S]*?return try dispatch\(\n\s*"write_runtime_settings_snapshot",\n/u);
   // Both match the fields the Rust command returns.
   const command = await readFile(new URL("../../src/commands/runtime_settings.rs", import.meta.url), "utf8");
   const declared = command.match(/pub\(crate\) struct RuntimeSettingsEffective \{([\s\S]*?)\n\}/u)?.[1];

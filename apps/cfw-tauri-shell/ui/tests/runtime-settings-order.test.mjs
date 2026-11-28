@@ -1,7 +1,8 @@
-// What the page takes from the answers about the runtime settings. An action
-// goes on with its own read, or ends with that read's failure; where the
-// page's hold ends one is in runtime-settings-press-order.test.mjs. The
-// page, whether a refresh or an action asked:
+// What the page takes from the answers about the runtime settings. The form
+// and Reload From Disk read them for their action: one goes on with its own
+// read, or ends with that read's failure; where the page's hold ends one is
+// in runtime-settings-press-order.test.mjs. A change of one setting reads
+// nothing: it is a write. The page, whether a refresh or an action asked:
 // - takes a snapshot only while it answers the last thing the page asked. It
 //   asks again because something may have changed, the selected profile for
 //   one, and a write counts as asked when it ends, so an earlier snapshot may
@@ -32,17 +33,19 @@ function snapshot(revision, on = {}, effective = {}) {
 }
 
 // A page whose host answers when the test says so. `calls` lists what the
-// page asked, in order; each call is answered or refused by the test.
+// page asked, in order; each call is answered or refused by the test. `logs`
+// lists what the page logged.
 function page() {
   const state = { toggles: {}, engineMutationBusy: false, migrationHandoff: false };
   const calls = [];
+  const logs = [];
   let refreshed = null;
   const ui = createRuntimeSettingsUI({
     state,
     invoke: (command, args) => new Promise((answer, reject) => {
       calls.push({ command, args, answer, refuse: (message) => reject(new Error(message)) });
     }),
-    appendLog() {},
+    appendLog: (...entry) => { logs.push(entry); },
     renderPage() {},
     refreshRuntime: () => refreshed,
     dismissOtherDialogs() {},
@@ -53,7 +56,7 @@ function page() {
     refreshed = new Promise((resolve) => { finish = resolve; });
     return finish;
   };
-  return { state, ui, calls, holdRefresh };
+  return { state, ui, calls, logs, holdRefresh };
 }
 
 // Every answer that was ready has been taken after one turn of the event loop.
@@ -74,147 +77,158 @@ async function done(pending) {
 }
 const READ = "read_runtime_settings_snapshot";
 const WRITE = "write_runtime_settings_snapshot";
+const SWITCH = "set_runtime_switch";
+// The page reads settings in force and shows them: it takes no change of one
+// setting before it has.
+async function readKnown(ui, calls, revision = "known") {
+  const reading = ui.load();
+  calls.at(-1).answer(snapshot(revision));
+  assert.equal(await done(reading), true);
+}
 const dnsOn = { dns_leak_protection: true };
 const broken = () => ({ ...snapshot("broken"), tunnel_mtu_limits: null });
 
-// In each of the first tests two switches are clicked one after the other.
-// The first click's read, `calls[0]`, is answered last.
+// In each of the first tests the form is opened, and a switch is clicked
+// while the form's read, `calls[1]`, is on its way. That read is answered
+// after the change.
 
-test("settings a switch read before another switch was saved do not replace what the save returned", async () => {
-  const { state, ui, calls, holdRefresh } = page();
-  const finishRefresh = holdRefresh();
-  const first = ui.toggleMainlandChinaDirect(true);
-  const second = ui.toggleDnsLeakProtection(true);
-  calls[1].answer(snapshot("before"));
-  await turn();
-  assert.deepEqual(calls.map((call) => call.command), [READ, READ, WRITE]);
-  assert.deepEqual(calls[2].args, { settings: snapshot("before", dnsOn).settings, revision: "before", basis: IN_FORCE });
+test("settings the form read before a switch was changed do not replace what the change returned", async () => {
+  const { state, ui, calls } = page();
+  await readKnown(ui, calls, "before");
+  const form = ui.open();
+  const click = ui.toggleDnsLeakProtection(true);
+  assert.deepEqual(calls.map((call) => call.command), [READ, READ, SWITCH]);
+  assert.deepEqual(calls[2].args, { setting: "dns_leak_protection", enabled: true });
   calls[2].answer(snapshot("after", dnsOn));
-  await turn();
+  assert.equal(await done(click), true);
   assert.equal(state.runtimeSettings.revision, "after");
-  assert.equal(state.engineMutationBusy, true);
-  // The first read is answered only now, with the settings from before the save.
-  calls[0].answer(snapshot("before"));
-  await assert.rejects(done(first), /operation is in progress/u);
-  assert.equal(state.runtimeSettings.revision, "after", "the page keeps what the save returned");
+  // The form's read is answered only now, with the settings from before the change.
+  calls[1].answer(snapshot("before"));
+  await done(form);
+  assert.equal(state.runtimeSettings.revision, "after", "the page keeps what the change returned");
   assert.equal(state.toggles.dnsLeakProtection, true);
   assert.equal(state.runtimeSettingsError, null);
-  finishRefresh();
-  assert.equal(await done(second), true);
   assert.equal(calls.length, 3);
 });
 
-test("settings a switch read while a save failed do not replace the ones read after that save", async () => {
-  const { state, ui, calls, holdRefresh } = page();
-  const finishRefresh = holdRefresh();
-  const first = ui.toggleMainlandChinaDirect(true);
-  const second = ui.toggleDnsLeakProtection(true);
-  calls[1].answer(snapshot("before"));
-  await turn();
+test("settings the form read while a change failed do not replace the ones read after that change", async () => {
+  const { state, ui, calls } = page();
+  await readKnown(ui, calls, "before");
+  const form = ui.open();
+  const click = ui.toggleDnsLeakProtection(true);
   calls[2].refuse("the new core did not start");
   await turn();
-  // After a write that failed the page reads the settings again.
-  assert.deepEqual(calls.map((call) => call.command), [READ, READ, WRITE, READ]);
+  // After a change that failed the page reads the settings again.
+  assert.deepEqual(calls.map((call) => call.command), [READ, READ, SWITCH, READ]);
   calls[3].answer(snapshot("restored"));
-  await turn();
+  assert.equal(await done(click), false);
   assert.equal(state.runtimeSettings.revision, "restored");
-  // The first read saw what the write had stored before it was taken back.
-  calls[0].answer(snapshot("stored for a moment", dnsOn));
-  await assert.rejects(done(first), /operation is in progress/u);
-  assert.equal(state.runtimeSettings.revision, "restored", "the page keeps what it read after the save failed");
+  // The form's read saw what the change had stored before it was taken back.
+  calls[1].answer(snapshot("stored for a moment", dnsOn));
+  await done(form);
+  assert.equal(state.runtimeSettings.revision, "restored", "the page keeps what it read after the change failed");
   assert.equal(state.toggles.dnsLeakProtection, false);
-  finishRefresh();
-  assert.equal(await done(second), false);
   assert.equal(calls.length, 4);
 });
 
-test("settings a switch read are not shown over newer ones while another switch is being saved", async () => {
+test("settings the form read are not shown over newer ones while a switch is being changed", async () => {
   const { state, ui, calls } = page();
-  const first = ui.toggleMainlandChinaDirect(true);
-  const second = ui.toggleDnsLeakProtection(true);
-  // The second click read later: the profile had turned IPv6 DNS on by then.
-  calls[1].answer(snapshot("stored", {}, { ipv6_dns_enabled: true }));
-  await turn();
-  assert.deepEqual(calls.map((call) => call.command), [READ, READ, WRITE]);
+  await readKnown(ui, calls);
+  const form = ui.open();
+  // The page read again later: the profile had turned IPv6 DNS on by then.
+  const refresh = ui.load();
+  calls[2].answer(snapshot("stored", {}, { ipv6_dns_enabled: true }));
+  assert.equal(await done(refresh), true);
+  const click = ui.toggleDnsLeakProtection(true);
+  assert.deepEqual(calls.map((call) => call.command), [READ, READ, READ, SWITCH]);
   assert.equal(state.toggles.ipv6DNS, true);
-  // The first read is answered while that write is under way.
-  calls[0].answer(snapshot("stored", {}, { ipv6_dns_enabled: false }));
-  await assert.rejects(done(first), /operation is in progress/u);
+  // The form's read is answered while that change is under way.
+  calls[1].answer(snapshot("stored", {}, { ipv6_dns_enabled: false }));
+  await done(form);
   assert.equal(state.toggles.ipv6DNS, true, "the page keeps the settings it asked for last");
-  calls[2].answer(snapshot("after", dnsOn, { ipv6_dns_enabled: true }));
-  assert.equal(await done(second), true);
+  calls[3].answer(snapshot("after", dnsOn, { ipv6_dns_enabled: true }));
+  assert.equal(await done(click), true);
   assert.equal(state.toggles.ipv6DNS, true);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
 });
 
-test("a read that fails after another switch was saved does not take the saved settings from the page", async () => {
-  const { state, ui, calls } = page();
-  const first = ui.toggleMainlandChinaDirect(true);
-  const second = ui.toggleDnsLeakProtection(true);
-  calls[1].answer(snapshot("before"));
-  await turn();
+test("a read that fails after a switch was changed does not take the changed settings from the page", async () => {
+  const { state, ui, calls, logs } = page();
+  await readKnown(ui, calls, "before");
+  const form = ui.open();
+  const click = ui.toggleDnsLeakProtection(true);
   calls[2].answer(snapshot("after", dnsOn));
-  assert.equal(await done(second), true);
-  // The first read is refused only now. Its click says so; the page has the
-  // answer of a write that ended since.
-  calls[0].refuse("settings store is locked");
-  await assert.rejects(done(first), /settings store is locked/u);
-  assert.equal(state.runtimeSettingsError, null, "the page still knows what the save returned");
+  assert.equal(await done(click), true);
+  // The form's read is refused only now. The form says so; the page has the
+  // answer of a change that ended since.
+  calls[1].refuse("settings store is locked");
+  await done(form);
+  assert.deepEqual(logs.filter(([level]) => level === "error"), [["error", "settings", "settings store is locked"]]);
+  assert.equal(state.runtimeSettingsDialog, undefined);
+  assert.equal(state.runtimeSettingsError, null, "the page still knows what the change returned");
   assert.equal(state.runtimeSettings.revision, "after");
   assert.equal(state.toggles.dnsLeakProtection, true);
   assert.equal(calls.length, 3);
 });
 
 test("settings the page does not take are still checked before the action uses them", async () => {
-  const { state, ui, calls } = page();
-  const first = ui.toggleMainlandChinaDirect(true);
-  const second = ui.toggleDnsLeakProtection(true);
-  calls[1].answer(snapshot("before"));
-  await turn();
+  const { state, ui, calls, logs } = page();
+  await readKnown(ui, calls, "before");
+  const form = ui.open();
+  const click = ui.toggleDnsLeakProtection(true);
   calls[2].answer(snapshot("after", dnsOn));
-  assert.equal(await done(second), true);
+  assert.equal(await done(click), true);
   assert.equal(state.engineMutationBusy, false);
-  // No write is under way any more, so nothing but the check stops this one.
-  calls[0].answer(broken());
-  await assert.rejects(done(first), /MTU limits are invalid/u);
-  assert.equal(calls.length, 3, "nothing was written from an answer that is no settings");
+  // No change is under way any more, so nothing but the check stops the form.
+  calls[1].answer(broken());
+  await done(form);
+  assert.match(logs.at(-1)[2], /MTU limits are invalid/u);
+  assert.equal(state.runtimeSettingsDialog, undefined, "no form opens on an answer that is no settings");
+  assert.equal(calls.length, 3);
   assert.equal(state.runtimeSettings.revision, "after");
   assert.equal(state.runtimeSettingsError, null);
 });
 
-test("a write from settings that a save overtook is left to the backend, which refuses their revision", async () => {
+test("a write from settings that a change overtook is left to the backend, which refuses their revision", async () => {
   const { state, ui, calls } = page();
-  const first = ui.toggleMainlandChinaDirect(true);
-  const second = ui.toggleDnsLeakProtection(true);
-  calls[1].answer(snapshot("before"));
-  await turn();
+  await readKnown(ui, calls, "before");
+  const form = ui.open();
+  const click = ui.toggleDnsLeakProtection(true);
   calls[2].answer(snapshot("after", dnsOn));
-  assert.equal(await done(second), true);
-  calls[0].answer(snapshot("before"));
+  assert.equal(await done(click), true);
+  calls[1].answer(snapshot("before"));
+  await done(form);
+  // The form opens on the settings it read, and its Apply writes with their revision.
+  const dialog = state.runtimeSettingsDialog;
+  assert.equal(dialog.revision, "before");
+  const settings = { ...snapshot("before").settings, log_level: "debug" };
+  const applying = ui.save(settings, dialog.revision, dialog.basis, dialog);
   await turn();
   assert.equal(state.runtimeSettings.revision, "after", "the page does not go back while the write is on its way");
-  assert.deepEqual(calls[3].args, { settings: { ...snapshot("before").settings, mainland_china_direct: true }, revision: "before", basis: IN_FORCE });
+  assert.deepEqual(calls[3].args, { settings, revision: "before", basis: IN_FORCE });
   calls[3].refuse("runtime settings changed while the update was prepared");
   await turn();
   calls[4].answer(snapshot("after", dnsOn));
-  assert.equal(await done(first), false);
-  assert.deepEqual(calls.map((call) => call.command), [READ, READ, WRITE, WRITE, READ]);
+  assert.equal(await done(applying), false);
+  assert.deepEqual(calls.map((call) => call.command), [READ, READ, SWITCH, WRITE, READ]);
   assert.equal(state.runtimeSettings.revision, "after");
   assert.equal(state.toggles.dnsLeakProtection, true);
-  assert.equal(state.toggles.mainlandChinaDirect, false);
+  assert.equal(dialog.error, "runtime settings changed while the update was prepared");
 });
 
-test("a click reports the failure of its own read, whatever the page has read since", async () => {
-  const { state, ui, calls } = page();
-  const click = ui.toggleDnsLeakProtection(true);
+test("the form reports the failure of its own read, whatever the page has read since", async () => {
+  const { state, ui, calls, logs } = page();
+  const form = ui.open();
   // The host announces a change and the page reads again. That read is
-  // answered before the click's read is refused.
+  // answered before the form's read is refused.
   const refresh = ui.load();
   calls[1].answer(snapshot("refreshed"));
   assert.equal(await done(refresh), true);
   calls[0].refuse("settings store is locked");
-  await assert.rejects(done(click), /settings store is locked/u);
-  assert.equal(state.runtimeSettingsError, null, "the page asked again after the click and was answered");
+  await done(form);
+  assert.deepEqual(logs, [["error", "settings", "settings store is locked"]]);
+  assert.equal(state.runtimeSettingsDialog, undefined);
+  assert.equal(state.runtimeSettingsError, null, "the page asked again after the form and was answered");
   assert.equal(state.runtimeSettings.revision, "refreshed");
   assert.equal(calls.length, 2);
 });
@@ -222,12 +236,11 @@ test("a click reports the failure of its own read, whatever the page has read si
 test("a refresh asked while a save was under way changes nothing once the save has returned", async () => {
   for (const late of ["a snapshot", "a refusal"]) {
     const { state, ui, calls } = page();
+    await readKnown(ui, calls, "before");
     const click = ui.toggleDnsLeakProtection(true);
-    calls[0].answer(snapshot("before"));
-    await turn();
-    assert.deepEqual(calls.map((call) => call.command), [READ, WRITE], late);
-    // The host announces a change while the write is under way, and the page
-    // reads again. That read is answered after the write, from before it.
+    assert.deepEqual(calls.map((call) => call.command), [READ, SWITCH], late);
+    // The host announces a change while the switch is being changed, and the
+    // page reads again. That read is answered after the change, from before it.
     const refresh = ui.load();
     calls[1].answer(snapshot("after", dnsOn));
     assert.equal(await done(click), true, late);
@@ -242,17 +255,17 @@ test("a refresh asked while a save was under way changes nothing once the save h
 
 test("settings a refresh read during a save that failed are not shown once the save has failed", async () => {
   const { state, ui, calls } = page();
+  await readKnown(ui, calls, "before");
   const click = ui.toggleDnsLeakProtection(true);
-  calls[0].answer(snapshot("before"));
-  await turn();
-  assert.deepEqual(calls.map((call) => call.command), [READ, WRITE]);
-  // The host announces a change while the write is under way, and the page
-  // reads again. That read sees what the write stored before it was taken back.
+  assert.deepEqual(calls.map((call) => call.command), [READ, SWITCH]);
+  // The host announces a change while the switch is being changed, and the
+  // page reads again. That read sees what the change stored before it was
+  // taken back.
   const refresh = ui.load();
   calls[1].refuse("the new core did not start");
   await turn();
-  // After a write that failed the page reads the settings again.
-  assert.deepEqual(calls.map((call) => call.command), [READ, WRITE, READ, READ]);
+  // After a change that failed the page reads the settings again.
+  assert.deepEqual(calls.map((call) => call.command), [READ, SWITCH, READ, READ]);
   calls[2].answer(snapshot("stored for a moment", dnsOn));
   assert.equal(await done(refresh), false);
   assert.equal(state.runtimeSettings.revision, "before", "the page waits for the read it made after the save failed");
@@ -269,8 +282,8 @@ test("settings a refresh read during a save that failed are not shown once the s
 
 const ACTIONS = [
   ["opening the dialog", (ui) => ui.open(), false],
-  ["a stored switch", (ui) => ui.toggleDnsLeakProtection(true), true],
-  ["turning LAN sharing off", (ui) => ui.toggleLAN(false), true],
+  ["turning LAN sharing on", (ui) => ui.toggleLAN(true), false],
+  ["Reload From Disk", (ui) => ui.reload(), true],
 ];
 
 test("a read that fails is told to the page while the answer to a later read is awaited", async () => {
@@ -300,23 +313,20 @@ test("settings an action read are not shown while the answer to a later read is 
   const known = ui.load();
   calls[0].answer(snapshot("known"));
   assert.equal(await done(known), true);
-  const click = ui.toggleDnsLeakProtection(true);
+  const form = ui.open();
   // The page asks again, as it does when the host announces a change.
   const refresh = ui.load();
-  calls[1].answer(snapshot("read for the click", {}, { ipv6_dns_enabled: false }));
-  await turn();
+  calls[1].answer(snapshot("read for the form", {}, { ipv6_dns_enabled: false }));
+  await done(form);
   assert.equal(state.runtimeSettings.revision, "known", "the page waits for the read it asked for last");
   assert.equal(state.toggles.ipv6DNS, true);
-  // The click goes on with what it read.
-  assert.deepEqual(calls.map((call) => call.command), [READ, READ, READ, WRITE]);
-  assert.deepEqual(calls[3].args, { settings: snapshot("read for the click", dnsOn).settings, revision: "read for the click", basis: { ...IN_FORCE, saved_ipv6_dns_enabled: false } });
+  // The form opens on what it read.
+  assert.equal(state.runtimeSettingsDialog.revision, "read for the form");
+  assert.deepEqual(state.runtimeSettingsDialog.basis, { ...IN_FORCE, saved_ipv6_dns_enabled: false });
   calls[2].answer(snapshot("refreshed"));
   assert.equal(await done(refresh), true);
   assert.equal(state.runtimeSettings.revision, "refreshed");
-  calls[3].answer(snapshot("after", dnsOn));
-  assert.equal(await done(click), true);
-  assert.equal(state.runtimeSettings.revision, "after");
-  assert.equal(state.toggles.dnsLeakProtection, true);
+  assert.equal(calls.length, 3);
 });
 
 // The first refresh was asked while one profile was selected, the second
@@ -372,38 +382,42 @@ test("an answer that is no settings is a failed read for the page", async () => 
   calls[1].answer(snapshot("read"));
   assert.equal(await done(again), true);
   assert.equal(state.runtimeSettingsError, null);
-  const click = ui.toggleDnsLeakProtection(true);
+  const form = ui.open();
   calls[2].answer(broken());
-  await assert.rejects(done(click), /MTU limits are invalid/u);
-  assert.match(state.runtimeSettingsError, /MTU limits are invalid/u, "the click's read is the last word on the settings");
+  await done(form);
+  assert.match(state.runtimeSettingsError, /MTU limits are invalid/u, "the form's read is the last word on the settings");
   assert.equal(state.runtimeSettings.revision, "read");
+  assert.equal(state.runtimeSettingsDialog, undefined, "no form opens on an answer that is no settings");
+  // A click now is refused with that failure and sends nothing.
+  await assert.rejects(ui.toggleDnsLeakProtection(true), /MTU limits are invalid/u);
   assert.equal(calls.length, 3, "nothing was written from an answer that is no settings");
 });
 
 test("an answer that is no settings is a failed read also when the page has asked again", async () => {
   const EARLIER = [
     ["a refresh", (ui) => ui.load()],
-    ["an action", (ui) => ui.toggleMainlandChinaDirect(true)],
+    ["an action", (ui) => ui.reload()],
   ];
   for (const [name, ask] of EARLIER) {
     const { state, ui, calls } = page();
-    const known = ui.load();
-    calls[0].answer(snapshot("known"));
-    assert.equal(await done(known), true, name);
-    // The earlier read is on its way when a switch is clicked.
+    await readKnown(ui, calls);
+    // The earlier read is on its way when the page asks again.
     const earlier = ask(ui);
-    const click = ui.toggleDnsLeakProtection(true);
+    const later = ui.load();
     calls[1].answer(broken());
     if (name === "a refresh") assert.equal(await done(earlier), false, name);
     else await assert.rejects(done(earlier), /MTU limits are invalid/u, name);
     assert.match(String(state.runtimeSettingsError), /MTU limits are invalid/u, `${name}: the page no longer knows the settings it shows`);
     assert.equal(state.runtimeSettings.revision, "known", name);
-    // The click's read is answered: the page knows the settings again.
-    calls[2].answer(snapshot("read for the click"));
-    await turn();
+    // A click meanwhile is refused with that failure and sends nothing.
+    await assert.rejects(ui.toggleDnsLeakProtection(true), /MTU limits are invalid/u, name);
+    // The later read is answered: the page knows the settings again.
+    calls[2].answer(snapshot("read later"));
+    assert.equal(await done(later), true, name);
     assert.equal(state.runtimeSettingsError, null, name);
-    assert.equal(state.runtimeSettings.revision, "read for the click", name);
-    assert.deepEqual(calls.map((call) => call.command), [READ, READ, READ, WRITE], name);
+    assert.equal(state.runtimeSettings.revision, "read later", name);
+    const click = ui.toggleDnsLeakProtection(true);
+    assert.deepEqual(calls.map((call) => call.command), [READ, READ, READ, SWITCH], name);
     calls[3].answer(snapshot("after", dnsOn));
     assert.equal(await done(click), true, name);
   }
@@ -430,7 +444,7 @@ test("an answer that is no settings changes nothing once the page has the answer
 test("settings the page does not show put a later failure of an earlier read behind it, and end no hold", async () => {
   const EARLIEST = [
     ["a refresh", (ui) => ui.load()],
-    ["a switch", (ui) => ui.toggleMainlandChinaDirect(true)],
+    ["Reload From Disk", (ui) => ui.reload()],
   ];
   const MIDDLE = [
     ["a refresh", (ui) => ui.load()],
@@ -508,9 +522,9 @@ test("a failed read holds the controls until the page shows settings again", asy
   }
 });
 
-// Why settings that are not shown end no hold. A refresh during a write reads
+// Why settings that are not shown end no hold. A refresh during a change reads
 // the settings the host has stored for the core it is starting. The core does
-// not start, the host takes them back, and the read after the failed write
+// not start, the host takes them back, and the read after the failed change
 // fails as well. The page then still has those settings, and only the hold
 // keeps it from showing them as what is in force.
 test("settings that a failed write did not keep stay held when a read the page does not show is answered", async () => {
@@ -519,27 +533,25 @@ test("settings that a failed write did not keep stay held when a read the page d
   calls[0].answer(snapshot("stored"));
   assert.equal(await done(first), true);
   const click = ui.toggleDnsLeakProtection(true);
-  calls[1].answer(snapshot("stored"));
-  await turn();
-  assert.deepEqual(calls.map((call) => call.command), [READ, READ, WRITE]);
+  assert.deepEqual(calls.map((call) => call.command), [READ, SWITCH]);
   const during = ui.load();
-  calls[3].answer(snapshot("candidate", dnsOn));
+  calls[2].answer(snapshot("candidate", dnsOn));
   assert.equal(await done(during), true);
-  calls[2].refuse("the new core did not start");
+  calls[1].refuse("the new core did not start");
   await turn();
-  calls[4].refuse("settings store is locked");
+  calls[3].refuse("settings store is locked");
   assert.equal(await done(click), false);
   assert.equal(state.runtimeSettingsError, "settings store is locked");
-  // The application reads again after the write, and once more for an event.
+  // The application reads again after the change, and once more for an event.
   const after = ui.load();
   const later = ui.load();
-  calls[5].answer(snapshot("stored"));
+  calls[4].answer(snapshot("stored"));
   assert.equal(await done(after), false);
   assert.deepEqual([state.runtimeSettings.revision, state.toggles.dnsLeakProtection], ["candidate", true]);
   assert.equal(state.runtimeSettingsError, "settings store is locked", "what the page has is not what the host kept");
-  calls[6].answer(snapshot("stored"));
+  calls[5].answer(snapshot("stored"));
   assert.equal(await done(later), true);
   assert.deepEqual([state.runtimeSettings.revision, state.toggles.dnsLeakProtection], ["stored", false]);
   assert.equal(state.runtimeSettingsError, null);
-  assert.equal(calls.length, 7);
+  assert.equal(calls.length, 6);
 });

@@ -16,11 +16,40 @@ export const savedSettingsHeldFor = (snapshot) => snapshot.change_refused ?? sav
 /// Whether the engine shares the proxy on the LAN, by a snapshot of the
 /// settings: what it runs with, as every other switch of them shows.
 export const sharesLan = (snapshot) => snapshot.effective.lan_proxy !== null;
+/// Whether a switch of the runtime network settings shows a value that was
+/// read, in the dashboard state asked about. Before the first read and after
+/// a failed one, which keeps the previous snapshot beside its error, the
+/// value is not known and the switch is drawn off.
+export function networkSettingsKnown(dashboard) {
+  return dashboard.runtimeSettings != null && dashboard.runtimeSettingsError == null;
+}
+
+/// Why those settings cannot be changed at this moment, or null. Every
+/// control of them shows it and stays disabled meanwhile, and a change of
+/// one of them that is asked for then is refused with it. What leaves the
+/// values unknown is said first, a failed read before settings that were not
+/// read yet: the reason then stands beside a switch that is off whatever the
+/// setting is. In a migration's own window the migration owns the network and
+/// holds known values too, which their switches still show. Settings that
+/// are saved but not the ones the engine runs with are held as well, and
+/// their switches show what it runs with: a change of one of them is written
+/// with the rest of the saved ones, and would apply each of those unasked.
+/// Where no change of them can be made at all, as while a legacy cleanup is
+/// pending, that is said in place of the advice to apply them.
+///
+/// The window that starts a migration is not held. It closes once the
+/// migration's window is ready, and holding it takes more than this reason:
+/// an action already under way and the native switches would have to follow.
+export function networkSettingsReason(dashboard) {
+  if (!networkSettingsKnown(dashboard)) return dashboard.runtimeSettingsError ?? t("Network settings are loading");
+  if (dashboard.migrationHandoff) return t("Finish migration before changing network settings");
+  return dashboard.runtimeSettings.in_force ? null : savedSettingsHeldFor(dashboard.runtimeSettings);
+}
 // What a write says of the snapshot its settings were built on, under the
 // names the snapshot has for it: whether the saved settings were in force,
 // and what IPv6 DNS they gave, which is what the form shows where they leave
 // it to the profile.
-const builtOn = (snapshot, inForce = snapshot.in_force) => ({ in_force: inForce, saved_ipv6_dns_enabled: snapshot.saved_ipv6_dns_enabled });
+const builtOn = (snapshot) => ({ in_force: snapshot.in_force, saved_ipv6_dns_enabled: snapshot.saved_ipv6_dns_enabled });
 // The listener of the LAN proxy as a snapshot gives it: none, or its address,
 // its port and the source ranges it trusts, which the pages show.
 function isLanListener(value) {
@@ -223,11 +252,11 @@ export function createRuntimeSettingsUI({ state, invoke, appendLog, renderPage, 
   async function load() {
     return (await read()).taken === true;
   }
-  // The settings read for one action of the user: opening the dialog, a
-  // switch, the log level, Reload From Disk. The action goes on with exactly
-  // the snapshot it read, whose revision the backend enforces on a write, and
-  // a read that fails is thrown to it. What the page has read since decides
-  // only whether it goes on, by `newestKnown`.
+  // The settings read for one action of the user: opening the form and
+  // Reload From Disk. The action goes on with exactly the snapshot it read,
+  // whose revision the backend enforces on the write of the form, and a read
+  // that fails is thrown to it. What the page has read since decides only
+  // whether it goes on, by `newestKnown`.
   async function readForAction() {
     const answer = await read();
     if (!answer.snapshot) throw answer.error;
@@ -241,16 +270,15 @@ export function createRuntimeSettingsUI({ state, invoke, appendLog, renderPage, 
     if (state.runtimeSettingsError != null && failed > answer.captured) return null;
     return shown > answer.captured ? state.runtimeSettings : answer.snapshot;
   }
-  // The settings an action changes one of. It writes the saved ones back with
-  // that change, so they have to be the ones the engine runs with: otherwise
-  // the write would bring every other difference of the file into force with
-  // it, unasked, and none of them is what the page shows. The action goes on
-  // with the settings it read, but not once the page holds its controls by
-  // the time that read has ended, for newer settings that are not in force or
-  // for a read it asked for later that failed: it would offer or write what
-  // the page refuses. It is refused then with the reason the page gives beside
-  // the controls, whatever its own read found. A read that is only under way
-  // takes nothing from it.
+  // The settings the form opens on to change settings in force. They have to
+  // be the ones the engine runs with: the Apply of the form writes all of
+  // them back, and would bring every other difference of the file into force
+  // with it, unasked. The form opens on the settings it read, but not once the
+  // page holds its controls by the time that read has ended, for newer
+  // settings that are not in force or for a read it asked for later that
+  // failed: it would offer what the page refuses. It is refused then with the
+  // reason the page gives beside the controls, whatever its own read found. A
+  // read that is only under way takes nothing from it.
   async function loadForEdit() {
     const answer = await readForAction();
     const newest = newestKnown(answer);
@@ -350,19 +378,23 @@ export function createRuntimeSettingsUI({ state, invoke, appendLog, renderPage, 
   }
   // Writes settings that were built on a snapshot of the revision `revision`.
   // `basis` says what else of that snapshot they were built on, as `builtOn`
-  // gives it. A change of one setting is always built on saved settings in
-  // force, and the form says it of the settings it was opened on. The backend
+  // gives it: the form says it of the settings it was opened on. The backend
   // takes a write only while the saved settings still have that revision
   // and, for one built on settings in force, while they are in force still.
   // Otherwise it would change more than was asked for.
   async function save(settings, revision, basis, dialog = null) {
     if (state.engineMutationBusy || state.migrationHandoff) throw new Error(t("Another network operation is in progress"));
+    return apply(() => invoke("write_runtime_settings_snapshot", { settings, revision, basis }), dialog);
+  }
+  // Makes the change that `send` asks of the host, and takes the settings the
+  // host answers with. The switches of the modes are held until it has ended.
+  async function apply(send, dialog = null) {
     state.engineMutationBusy = true;
     if (dialog) { dialog.saving = true; dialog.error = null; }
     renderPage();
     let saved = false;
     try {
-      const snapshot = await invoke("write_runtime_settings_snapshot", { settings, revision, basis });
+      const snapshot = await send();
       answered = ++request;
       accept(snapshot, answered);
       saved = true;
@@ -384,21 +416,31 @@ export function createRuntimeSettingsUI({ state, invoke, appendLog, renderPage, 
     }
     return saved;
   }
+  // A change of one setting: a switch, the log level, or LAN sharing turned
+  // off. It is sent as it is made, with nothing read before it. The host
+  // counts it among the changes of the network mode from then on and reads
+  // the saved settings for it, refusing it unless they are the ones in
+  // force: it writes all of them back, and would apply every other difference
+  // of the file unasked. A start asked for meanwhile keeps its retries, and an
+  // update that holds the profiles refuses nothing of it, where a read of the
+  // page before it would have left both to the order of that read. While the
+  // page holds the controls of these settings, it is refused with the reason
+  // they are held for, and nothing is sent.
+  function changeOne(send) {
+    if (state.engineMutationBusy || state.migrationHandoff) throw new Error(t("Another network operation is in progress"));
+    const held = networkSettingsReason(state);
+    if (held !== null) throw new Error(held);
+    return apply(send);
+  }
   async function toggleLAN(enabled) {
     if (enabled) { await open(true); return false; }
-    const snapshot = await loadForEdit();
-    return save({ ...snapshot.settings, allow_lan: false }, snapshot.revision, builtOn(snapshot, true));
+    return changeOne(() => invoke("set_allow_lan", { enabled: false }));
   }
-  // One switch of the stored preferences. A background refresh that is under
-  // way cannot cancel a user's choice: the write is bound to the exact
-  // snapshot read for this action, and the backend enforces its revision. A
-  // read that fails ends the action with that failure, and so does a later
-  // one that has ended with the controls held.
+  // One switch of the stored preferences, by the name the settings snapshot
+  // has for it.
   async function toggleSwitch(field, enabled) {
     if (typeof enabled !== "boolean") throw new TypeError(`${field} must be enabled or disabled`);
-    if (state.engineMutationBusy || state.migrationHandoff) throw new Error(t("Another network operation is in progress"));
-    const snapshot = await loadForEdit();
-    return save({ ...snapshot.settings, [field]: enabled }, snapshot.revision, builtOn(snapshot, true));
+    return changeOne(() => invoke("set_runtime_switch", { setting: field, enabled }));
   }
   const toggleIPv6DNS = (enabled) => toggleSwitch("ipv6_dns_enabled", enabled);
   const toggleMainlandChinaDirect = (enabled) => toggleSwitch("mainland_china_direct", enabled);
@@ -469,8 +511,7 @@ export function createRuntimeSettingsUI({ state, invoke, appendLog, renderPage, 
       const level = input.value;
       if (!RUNTIME_LOG_LEVELS.includes(level)) return;
       try {
-        const snapshot = await loadForEdit();
-        await save({ ...snapshot.settings, log_level: level }, snapshot.revision, builtOn(snapshot, true));
+        await changeOne(() => invoke("set_log_level", { level }));
       } catch (error) { appendLog("error", "settings", errorText(error)); renderPage(); }
     }));
   }

@@ -384,3 +384,57 @@ fn a_setting_given_as_text_is_read_after_what_refuses_every_change_of_one() {
         Some(std::net::Ipv4Addr::new(192, 168, 1, 2))
     );
 }
+
+/// A switch that a page changes on its own, under the name the settings
+/// snapshot has for it, changes that switch to the value given and nothing
+/// else; IPv6 DNS is the user's own choice then. It is made only on saved
+/// settings in force, as every change of one setting is, and no other field
+/// is a switch: LAN sharing has its own command.
+#[test]
+fn a_switch_changes_itself_and_nothing_else() {
+    let saved = RuntimePreferences {
+        ipv6_dns_enabled: None,
+        dns_leak_protection: true,
+        log_level: EngineLogLevel::Warn,
+        ..RuntimePreferences::default()
+    };
+    let free = read(saved.clone(), true);
+    for name in [
+        "ipv6_dns_enabled",
+        "mainland_china_direct",
+        "dns_leak_protection",
+        "webrtc_leak_protection",
+        "tcp_concurrency",
+    ] {
+        let setting: RuntimeSwitch =
+            serde_json::from_value(serde_json::json!(name)).expect("a switch");
+        for enabled in [false, true] {
+            let mut expected = saved.clone();
+            match name {
+                "ipv6_dns_enabled" => expected.ipv6_dns_enabled = Some(enabled),
+                "mainland_china_direct" => expected.mainland_china_direct = enabled,
+                "dns_leak_protection" => expected.dns_leak_protection = enabled,
+                "webrtc_leak_protection" => expected.webrtc_leak_protection = enabled,
+                _ => expected.tcp_concurrency = enabled,
+            }
+            let change = one_setting(&free, switch_change(setting, enabled)).expect("in force");
+            assert_eq!(change.preferences, expected, "{name} {enabled}");
+            assert_eq!(change.basis, PreferencesBasis::InForce, "{name}");
+        }
+    }
+    assert_eq!(
+        one_setting(
+            &read(saved, false),
+            switch_change(RuntimeSwitch::TcpConcurrency, false)
+        )
+        .err()
+        .as_deref(),
+        Some(SAVED_PREFERENCES_NOT_IN_FORCE)
+    );
+    for other in ["allow_lan", "log_level", "IPv6DnsEnabled"] {
+        assert!(
+            serde_json::from_value::<RuntimeSwitch>(serde_json::json!(other)).is_err(),
+            "{other}"
+        );
+    }
+}

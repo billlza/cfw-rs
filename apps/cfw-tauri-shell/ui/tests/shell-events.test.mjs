@@ -284,7 +284,7 @@ test("the page shell refuses a renderer table that differs from the shared page 
   assert.throws(() => pageShell({ pageRenderers: { ...renderers, extra: () => "" } }), /must exactly match/u);
 });
 
-test("rendering a page fills the shell, binds it and refreshes the native layers", async () => {
+test("rendering a page fills the shell, binds it and refreshes the native layers", () => {
   const { d, shell } = pageShell();
   for (const id of ["page", "nav", "page-title", "page-summary", "product-name", "status-title", "sidebar-status", "sidebar-status-dot"]) dom.byId(id, element("div"));
   state.activePage = "logs";
@@ -301,13 +301,6 @@ test("rendering a page fills the shell, binds it and refreshes the native layers
   shell.renderPage();
   assert.equal(document.getElementById("status-title").textContent, "Logs");
   assert.equal(document.getElementById("sidebar-status-dot").className, "on");
-  const editor = Object.setPrototypeOf(element("textarea", { value: "{\"route\": {}}" }), HTMLTextAreaElement.prototype);
-  dom.set("[data-profile-editor]", editor);
-  state.profileInspector = { mode: "edit", focusKey: "route" };
-  shell.renderPage();
-  await settle();
-  assert.equal(editor.focused, true, "the inspector's section is focused after the frame");
-  state.profileInspector = null;
   const bare = pageShell({ pageRenderers: { ...Object.fromEntries(PAGES.map(({ id }) => [id, () => ""])), logs: "not a function" } });
   assert.throws(() => bare.shell.renderPage(), /renderer is unavailable for page logs/u);
 });

@@ -188,6 +188,9 @@ export const state = {
   // could not be read, and the profiles whose waiting change is being applied.
   subscriptionUpdates: { interval: "off", notes: new Map(), error: null, applying: new Set() },
   legacyProfileMigrationPreview: null,
+  // The profile open in the inspector, as it was read: `focusKey` names the
+  // section its editor goes to as it is first drawn, and `draft` is what is
+  // typed in that editor until it is saved.
   profileInspector: null,
   /** @type {{ id: string, x: number, y: number } | null} */
   profileContextMenu: null,

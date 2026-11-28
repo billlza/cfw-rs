@@ -4,7 +4,6 @@ import { PAGES, primaryNavIds, state, runtime, pageById } from "./state.js";
 import { escapeHtml, formatRate, formatRuntime } from "./text-format.js";
 import { t } from "./i18n.js";
 import { navIcon } from "./nav-icons.js";
-import { focusProfileEditorSection } from "./profile-inspector.js";
 
 export function createPageShell({
   editingRender, replacePageMarkup, windowGlass, nativeGeneralSwitches, renderGlassOverlays, bindPageEvents, pageRenderers,
@@ -82,9 +81,6 @@ export function createPageShell({
     renderGlassOverlays();
     nativeGeneralSwitches.refresh();
     windowGlass.refresh();
-    if (state.profileInspector?.mode === "edit" && state.profileInspector.focusKey) {
-      requestAnimationFrame(() => focusProfileEditorSection(state.profileInspector.focusKey));
-    }
   }
 
   function updateStatusBar() {

@@ -101,6 +101,17 @@
   answer of the query asked last. An answer wrote the name and type it was
   asked for back over what had been typed since, and a query that answered
   after a later one replaced that one's answer.
+- Keep what is typed on Profiles as the page draws itself again: a link in
+  the import box and the edits in the editor of a profile. Both were kept
+  only in the page, so each draw of it, at a change of the engine or after an
+  import or a save was refused, put back an empty box and the stored profile,
+  and Paste URL showed nothing: the page was drawn again as soon as the link
+  was pasted. An import empties the box of the link it imported and keeps a
+  link typed while it ran. The link is kept out of the page's state and
+  markup, as the secrets typed for a profile's credentials are.
+- Go to the section of Edit outbounds section or Edit route section only as
+  the editor opens. Each draw of the page went to it again and selected its
+  name, wherever the user was in the editor.
 - Open the dialog that was asked for last when several are asked for while one
   still reads. The network settings form, the shortcuts and network rules, the
   review of unused credentials, the network interfaces, the configuration

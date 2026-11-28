@@ -4,12 +4,20 @@ import { errorText, formatBytes } from "./text-format.js";
 import { t } from "./i18n.js";
 import { appendLog } from "./app-log.js";
 import { isSubscriptionSource, readProfileSourceFile } from "./profile-import.js";
-import { openProfileInspector } from "./profile-inspector.js";
+import { focusProfileEditorSection, openProfileInspector } from "./profile-inspector.js";
 
 export function createProfileActions({
   renderPage, renderGlassOverlays, scheduleRender, runProfileMenuAction, invokeProfileChange, loadProfilesSnapshot,
   selectProfileById, openCredentialSetup, resolveProfileSource, openProfileContextMenu, showInvalidProfileSource,
 }) {
+  // What is typed in the import box. The page draws its markup again at each
+  // render, and the box is drawn empty: what is typed is put back into it as
+  // the page is bound. A node link carries the credentials that the import
+  // moves into the vault, so it is kept out of the state and of the markup,
+  // as the secrets typed for a profile's credentials are, and let go once it
+  // is imported.
+  let typedLink = "";
+
   const actions = {
     "update-profile-from-inspector": async () => {
       const id = state.profileInspector?.profile?.id ?? state.profileInspector?.id;
@@ -22,8 +30,8 @@ export function createProfileActions({
       renderPage();
     },
     "import-profile": async () => {
-      const input = document.querySelector("[data-profile-url]");
-      const url = input?.value?.trim();
+      const typed = typedLink;
+      const url = typed.trim();
       if (!url) {
         appendLog("warning", "profile", t("A subscription URL or node link is required before import"));
       } else {
@@ -31,7 +39,8 @@ export function createProfileActions({
         const result = subscription
           ? await invokeProfileChange("import_profile_url", { url, name: null, activate: true })
           : await invokeProfileChange("import_profile_text", { name: null, body: url });
-        input.value = "";
+        // A link typed while it was imported stays in the box.
+        if (typedLink === typed) typedLink = "";
         await loadProfilesSnapshot();
         appendLog("info", "profile", t("Profile imported: {name} ({value2})", { name: result.name, value2: formatBytes(result.bytes ?? 0) }));
         if (!subscription) {
@@ -42,10 +51,8 @@ export function createProfileActions({
       renderPage();
     },
     "paste-profile-url": async () => {
-      const input = document.querySelector("[data-profile-url]");
       try {
-        const text = await navigator.clipboard.readText();
-        if (input) input.value = text.trim();
+        typedLink = (await navigator.clipboard.readText()).trim();
         appendLog("info", "profile", t("Profile URL pasted from clipboard"));
       } catch (_error) {
         appendLog("warning", "profile", t("Clipboard read was refused"));
@@ -108,12 +115,13 @@ export function createProfileActions({
       renderPage();
     },
     "save-profile-editor": async () => {
-      const editor = document.querySelector("[data-profile-editor]");
       const inspector = state.profileInspector;
-      if (!editor || !inspector?.profile?.id) {
+      if (inspector?.mode !== "edit" || !inspector.profile?.id) {
         appendLog("warning", "profile", t("No profile editor is open"));
       } else {
-        const result = await invokeProfileChange("save_profile_text", { id: inspector.profile.id, expectedDigest: inspector.profile.digest, body: editor.value });
+        const result = await invokeProfileChange("save_profile_text", {
+          id: inspector.profile.id, expectedDigest: inspector.profile.digest, body: inspector.draft ?? inspector.profile.body ?? "",
+        });
         await loadProfilesSnapshot();
         appendLog("info", "profile", t("Profile JSON saved: {value1}", { value1: formatBytes(result.bytes ?? 0) }));
         await openProfileInspector(result.id, "edit");
@@ -127,7 +135,32 @@ export function createProfileActions({
     },
   };
 
+  /// What is typed in the editor of the open profile is kept in its inspector
+  /// until it is saved, and put back into the editor as the page draws it
+  /// again. The editor goes to the section it was opened at as it is first
+  /// drawn, and only then: a later draw leaves the caret where the user put it.
+  function bindEditor() {
+    const editor = document.querySelector("[data-profile-editor]");
+    if (!editor) return;
+    const inspector = state.profileInspector;
+    if (inspector.draft !== undefined) editor.value = inspector.draft;
+    editor.addEventListener("input", () => { inspector.draft = editor.value; });
+    const key = inspector.focusKey;
+    if (!key) return;
+    inspector.focusKey = null;
+    requestAnimationFrame(() => {
+      if (state.profileInspector === inspector) focusProfileEditorSection(key);
+    });
+  }
+
   function bindPage() {
+    const linkBox = document.querySelector("[data-profile-url]");
+    if (linkBox) {
+      linkBox.value = typedLink;
+      linkBox.addEventListener("input", () => { typedLink = linkBox.value; });
+    }
+    bindEditor();
+
     const profileFile = document.querySelector("[data-profile-file]");
     if (profileFile) {
       profileFile.addEventListener("change", () => {

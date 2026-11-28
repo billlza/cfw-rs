@@ -187,22 +187,22 @@ const { enqueueControllerMutation } = createControllerMutations({ renderPage });
 const { applyProxyMode, applyProxySelection } = createProxyCommands({
   renderPage, enqueueControllerMutation, freshProxyControllerSnapshotAvailable, loadProfilesSnapshot,
 });
-const credentialSetup = createCredentialSetup({ renderPage, renderGlassOverlays, closeGlassOverlays });
+const credentialSetup = createCredentialSetup({ renderPage, renderGlassOverlays, closeGlassOverlays, closeGlassDialog });
 const { openCredentialSetup } = credentialSetup;
 const profileMenu = createProfileMenu({
   renderPage, renderGlassOverlays, resolveProfileSource, selectProfileById, invokeProfileChange,
   loadProfilesSnapshot, openCredentialSetup,
 });
 const { dismissNativeProfileMenu, openProfileContextMenu, runProfileMenuAction } = profileMenu;
-const updates = createUpdateController({ renderPage, renderGlassOverlays, overlayOpen, closeGlassOverlays });
+const updates = createUpdateController({ renderPage, renderGlassOverlays, overlayOpen, closeGlassDialog });
 const { takeAnnouncedUpdate, openProductAboutDialog, updateInstall } = updates;
 const profileDialogs = createProfileDialogs({
-  renderPage, renderGlassOverlays, closeGlassOverlays, closeGlassDialog, loadProfilesSnapshot, invokeProfileChange, forgetProfileSource,
+  renderPage, renderGlassOverlays, closeGlassDialog, loadProfilesSnapshot, invokeProfileChange, forgetProfileSource,
 });
 const { showInvalidProfileSource } = profileDialogs;
 const diagnosticsDialogs = createDiagnosticsDialogs({ renderPage, renderGlassOverlays, runtimeProjectionActionAllowed });
 const legacyMigrationDialog = createLegacyMigrationDialog({
-  renderPage, renderGlassOverlays, closeGlassOverlays, loadProfilesSnapshot, applyActiveProfile,
+  renderPage, renderGlassOverlays, closeGlassDialog, loadProfilesSnapshot, applyActiveProfile,
 });
 const overlays = createGlassOverlays({
   nativeGeneralSwitches, nativePromptDialog, runtimeSettingsUI, automationSettingsUI, replaceOverlayMarkup, profileMenu,

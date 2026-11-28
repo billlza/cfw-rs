@@ -10,7 +10,7 @@ import { REASONS } from "./reasons.js";
 import { askForDialog } from "./dialog-requests.js";
 
 export function createLegacyMigrationDialog({
-  renderPage, renderGlassOverlays, closeGlassOverlays, loadProfilesSnapshot, applyActiveProfile,
+  renderPage, renderGlassOverlays, closeGlassDialog, loadProfilesSnapshot, applyActiveProfile,
 }) {
   function render(dialog) {
     const preview = dialog.payload;
@@ -54,7 +54,7 @@ export function createLegacyMigrationDialog({
             t(outcome.reused ? "{name} recovered, credentials verified, and selected" : "{name} imported, credentials verified, and selected", { name: outcome.name }),
           );
           state.legacyProfileMigrationPreview = null;
-          closeGlassOverlays();
+          closeGlassDialog(dialog);
         } catch (error) {
           const message = errorText(error);
           appendLog(

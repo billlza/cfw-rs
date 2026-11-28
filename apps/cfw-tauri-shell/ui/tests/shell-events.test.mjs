@@ -359,7 +359,7 @@ test("frames coalesce: one render and one glass refresh per burst", async () => 
 });
 
 function updates(overrides = {}) {
-  const d = { renderPage: spy(), renderGlassOverlays: spy(), overlayOpen: () => false, closeGlassOverlays: spy(), ...overrides };
+  const d = { renderPage: spy(), renderGlassOverlays: spy(), overlayOpen: () => false, closeGlassDialog: spy(), ...overrides };
   return { d, controller: createUpdateController(d) };
 }
 
@@ -466,10 +466,12 @@ test("the About dialog checks again, opens the download page and reports a refus
   assert.equal(lastLog().message, "Could not open update: No validated update is available");
   state.updateInfo = { version: "0.5.2" };
   host.respond("open_available_update", null);
+  const about = state.glassDialog;
+  assert.equal(about.kind, "product-about");
   await open.fire("click");
   assert.deepEqual(host.argsOf("open_available_update"), [{ expectedVersion: "0.5.2" }]);
   assert.equal(lastLog().message, "Official v0.5.2 download page opened");
-  assert.equal(d.closeGlassOverlays.count(), 1);
+  assert.deepEqual(d.closeGlassDialog.calls.map(([closed]) => closed === about), [true], "the opening closes the About dialog it was asked from");
   state.updateInfo = { version: "0.5.2" };
   host.respond("open_available_update", new Error("checksum mismatch"));
   await open.fire("click");
@@ -496,13 +498,15 @@ test("the diagnostics dialogs render the configuration, the network services and
 test("a DNS query needs a running engine and shows the answer or the failure of that engine", async () => {
   const { d, dialogs } = diagnostics();
   await dialogs.actions["dns-query"]();
-  const query = element("button");
+  const [query, name, type] = [element("button"), element("input"), element("input")];
   dom.setAll("[data-glass-dns-confirm]", [query]);
-  dom.set("[data-glass-dns-name]", element("input", { value: " example.test " }));
-  dom.set("[data-glass-dns-type]", element("input", { value: " " }));
+  dom.setAll("[data-glass-dns-name]", [dom.set("[data-glass-dns-name]", name)]);
+  dom.setAll("[data-glass-dns-type]", [dom.set("[data-glass-dns-type]", type)]);
   dialogs.dialogs.bind();
+  await Promise.all([[name, " example.test "], [type, " "]].map(([field, value]) => Object.assign(field, { value }).fire("input")));
   await query.fire("click");
-  assert.deepEqual(state.glassDialog.payload, { name: "example.test", type: "A", result: "Engine is Off; start the engine before querying DNS." });
+  const typed = { name: " example.test ", type: " " };
+  assert.deepEqual(state.glassDialog.payload, { ...typed, result: "Engine is Off; start the engine before querying DNS." }, "the query keeps what was typed");
   runEngine();
   host.respond("dns_query", { answers: ["1.2.3.4"] });
   await query.fire("click");
@@ -524,7 +528,7 @@ test("a DNS query needs a running engine and shows the answer or the failure of 
   stopEngine();
   createDiagnosticsDialogs(d).dialogs.bind();
   await query.fire("click");
-  assert.deepEqual(state.glassDialog.payload, { name: "", type: "A", result: "Engine is Off; start the engine before querying DNS." });
+  assert.deepEqual(state.glassDialog.payload, { ...typed, result: "Engine is Off; start the engine before querying DNS." });
 });
 
 test("diagnostics actions open their dialogs or report why they cannot", async () => {

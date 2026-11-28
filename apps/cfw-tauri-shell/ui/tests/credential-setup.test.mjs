@@ -1,9 +1,10 @@
-import { dom, element, host, spy } from "./support/fake-host.mjs";
+import { dom, element, host, settle, spy } from "./support/fake-host.mjs";
 import { runEngine, stopEngine } from "./support/engine.mjs";
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { state } from "../src/state.js";
 import { createCredentialSetup } from "../src/credential-setup.js";
+import { outcome } from "./support/outcome.mjs";
 
 const FIRST = { id: "34db18b6-9903-4e9f-8854-15648e19e4f3", kind: "trojan_password" };
 const SECOND = { id: "5d1f4e9c-1c1a-4a2b-8f3d-2b6f9c0a7e11", kind: "vmess_uuid" };
@@ -11,7 +12,7 @@ const PREVIEW = "8f14e45f-ceea-4670-a91e-2f0f1d5e6a7b";
 const lastLog = () => state.logs[0];
 
 function setup(overrides = {}) {
-  const d = { renderPage: spy(), renderGlassOverlays: spy(), closeGlassOverlays: spy(), ...overrides };
+  const d = { renderPage: spy(), renderGlassOverlays: spy(), closeGlassOverlays: spy(), closeGlassDialog: spy(), ...overrides };
   return { d, credentials: createCredentialSetup(d) };
 }
 
@@ -88,12 +89,15 @@ test("the credentials dialog asks only for missing values, and only with the cor
 test("stored credentials leave the renderer whether or not the vault accepted them", async () => {
   const { d, credentials } = setup();
   state.credentialSetup = { profileId: "work", profileName: "Work", requiredCount: 1, presentCount: 0, missing: [FIRST], vaultAvailable: true, error: null };
+  const dialog = { kind: "credentials", id: "work" };
+  state.glassDialog = dialog;
   const confirm = element("button", { dataset: { glassCredentialsConfirm: "work" } });
   const other = element("button", { dataset: { glassCredentialsConfirm: "home" } });
   dom.setAll("[data-glass-credentials-confirm]", [confirm, other]);
-  const secret = element("input", { dataset: { credentialIndex: "0" }, value: "hunter2" });
+  const secret = element("input", { dataset: { credentialIndex: "0" } });
   dom.setAll("[data-credential-secret]", [secret]);
   credentials.dialogs.bind();
+  secret.value = "hunter2";
   await other.fire("click");
   assert.deepEqual(host.commands(), [], "a button for another profile does nothing");
 
@@ -106,7 +110,7 @@ test("stored credentials leave the renderer whether or not the vault accepted th
   assert.deepEqual(provisioned, { profileId: "work", credentials: [{ reference: FIRST, secret: "hunter2" }] });
   assert.equal(secret.value, "", "the field is cleared");
   assert.equal(state.credentialSetup, null);
-  assert.equal(d.closeGlassOverlays.count(), 1);
+  assert.deepEqual(d.closeGlassDialog.calls.map(([closed]) => closed === dialog), [true], "the dialog it was confirmed in closes");
   assert.equal(lastLog().message, "Stored 1 credential reference(s) for Work");
 
   state.credentialSetup = { profileId: "work", profileName: "Work", requiredCount: 1, presentCount: 0, missing: [FIRST], vaultAvailable: true, error: null };
@@ -120,6 +124,40 @@ test("stored credentials leave the renderer whether or not the vault accepted th
   await confirm.fire("click");
   assert.equal(lastLog().message, "Trojan Password is required");
   assert.equal(d.renderPage.count(), 3);
+});
+
+test("credentials stored once the dialog of another profile opened leave that dialog as the vault answered it", async () => {
+  state.profiles = [{ id: "work", name: "Work", active: true }, { id: "home", name: "Home", active: false }];
+  const { d, credentials } = setup({ closeGlassDialog: spy() });
+  host.respond("profile_credential_requirements", [FIRST]);
+  host.respond("profile_credential_presence", [{ reference: FIRST, present: false }]);
+  await credentials.openCredentialSetup("work");
+  const work = state.glassDialog;
+  const confirm = element("button", { dataset: { glassCredentialsConfirm: "work" } });
+  const secret = element("input", { dataset: { credentialIndex: "0" } });
+  dom.setAll("[data-glass-credentials-confirm]", [confirm]);
+  dom.setAll("[data-credential-secret]", [secret]);
+  credentials.dialogs.bind();
+  secret.value = "hunter2";
+  await secret.fire("input");
+  let stored;
+  host.respond("provision_profile_credentials", () => new Promise((resolve) => { stored = resolve; }));
+  const pressed = confirm.fire("click");
+  await settle();
+  // The dialog is dismissed while the vault stores, and the one of Home opens.
+  state.glassDialog = null;
+  host.respond("profile_credential_requirements", [SECOND]);
+  host.respond("profile_credential_presence", [{ reference: SECOND, present: false }]);
+  await credentials.openCredentialSetup("home");
+  const home = state.glassDialog;
+  const shown = state.credentialSetup;
+  assert.equal(shown.profileId, "home");
+  stored({ profile_id: "work" });
+  assert.notEqual(await outcome(pressed), "still waiting");
+  assert.equal(lastLog().message, "Stored 1 credential reference(s) for Work");
+  assert.equal(state.glassDialog, home);
+  assert.equal(state.credentialSetup, shown, "the dialog of Home keeps what the vault answered for it");
+  assert.deepEqual(d.closeGlassDialog.calls, [[work]], "the store closes the dialog it was confirmed in");
 });
 
 test("credential cleanup previews unused entries, deletes them once and cancels a preview", async () => {
@@ -145,6 +183,7 @@ test("credential cleanup previews unused entries, deletes them once and cancels 
   dom.setAll("[data-glass-credential-gc-confirm]", [confirm]);
   dom.setAll("[data-glass-credential-gc-cancel]", [cancel]);
   credentials.dialogs.bind();
+  const cleanup = state.glassDialog;
   await confirm.fire("click");
   assert.deepEqual(host.argsOf("commit_credential_gc"), [], "no preview, no deletion");
 
@@ -170,7 +209,8 @@ test("credential cleanup previews unused entries, deletes them once and cancels 
   assert.equal(lastLog().message, "already expired");
   await cancel.fire("click");
   assert.equal(host.argsOf("cancel_credential_gc").length, 2, "a closed cleanup has nothing to cancel");
-  assert.equal(d.closeGlassOverlays.count(), 5);
+  assert.deepEqual(d.closeGlassDialog.calls.map(([closed]) => closed === cleanup), [true, true], "each commit closes the dialog it was confirmed in");
+  assert.equal(d.closeGlassOverlays.count(), 3, "Close closes the overlays as it is clicked");
 });
 
 test("on Windows the credential dialogs name protected storage, as Settings does, and never the Keychain", async () => {

@@ -15,7 +15,7 @@ export function showsUpdateOffer(page) {
   return page === "general" || page === "feedback";
 }
 
-export function createUpdateController({ renderPage, renderGlassOverlays, overlayOpen, closeGlassOverlays }) {
+export function createUpdateController({ renderPage, renderGlassOverlays, overlayOpen, closeGlassDialog }) {
   /// Takes what a check found as what the app offers. Answers whether
   /// `payload` says that: anything else changes nothing.
   function applyUpdateInfo(payload) {
@@ -302,7 +302,7 @@ export function createUpdateController({ renderPage, renderGlassOverlays, overla
           // The host has taken the update it opened. A check begun since offers
           // what it found, which stays.
           if (later === "nothing") invalidateUpdateAuthorization();
-          closeGlassOverlays();
+          closeGlassDialog(dialog);
         } else if (later === "nothing") {
           showInProductAboutDialog(dialog, { autoCheck: true, phase: "idle", result: invalidateUpdateAuthorization(failure) });
         }

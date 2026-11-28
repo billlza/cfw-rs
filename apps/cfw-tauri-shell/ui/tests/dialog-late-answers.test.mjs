@@ -22,7 +22,7 @@ import { outcome } from "./support/outcome.mjs";
 const WORK = Object.freeze({ id: "34db18b6-9903-4e9f-8854-15648e19e4f3", kind: "trojan_password" });
 const HOME = Object.freeze({ id: "5d1f4e9c-1c1a-4a2b-8f3d-2b6f9c0a7e11", kind: "vmess_uuid" });
 const PREVIEW = "8f14e45f-ceea-4670-a91e-2f0f1d5e6a7b";
-const page = () => ({ renderPage: spy(), renderGlassOverlays: spy(), closeGlassOverlays: spy() });
+const page = () => ({ renderPage: spy(), renderGlassOverlays: spy(), closeGlassOverlays: spy(), closeGlassDialog: spy() });
 const logged = () => state.logs.map((entry) => entry.message);
 
 /// A command the host answers once the test says so.
@@ -113,6 +113,49 @@ test("a DNS answer that ends once its query was closed opens nothing, and a dial
     assert.deepEqual(state.glassDialog, { kind: "preview-config", payload: "{}" }, `failed: ${failed}`);
   }
   assert.deepEqual(logged(), ["DNS query failed: NXDOMAIN"], "a failure is still logged");
+});
+
+test("the answer of a DNS query keeps what was typed since, and one asked before another answers nothing", async () => {
+  runEngine();
+  const dialogs = createDiagnosticsDialogs({ ...page(), runtimeProjectionActionAllowed: () => true });
+  const answers = [];
+  host.respond("dns_query", () => new Promise((resolve, reject) => { answers.push({ resolve, reject }); }));
+  for (const [later, earlier] of [[{ Answer: ["2001:db8::1"] }, new Error("timeout")], [new Error("NXDOMAIN"), { Answer: ["192.0.2.1"] }]]) {
+    answers.length = 0;
+    await dialogs.actions["dns-query"]();
+    const query = state.glassDialog;
+    const confirm = element("button");
+    const name = element("input");
+    const type = element("input", { value: "A" });
+    dom.setAll("[data-glass-dns-confirm]", [confirm]);
+    dom.setAll("[data-glass-dns-name]", [dom.set("[data-glass-dns-name]", name)]);
+    dom.setAll("[data-glass-dns-type]", [dom.set("[data-glass-dns-type]", type)]);
+    dialogs.dialogs.bind();
+    const typed = async (field, value) => { field.value = value; await field.fire("input"); };
+    await typed(name, "first.example");
+    const first = confirm.fire("click");
+    await settle();
+    await typed(name, "second.example");
+    await typed(type, "AAAA");
+    const second = confirm.fire("click");
+    await settle();
+    await typed(name, "third.exa");
+    assert.deepEqual(host.argsOf("dns_query").slice(-2).map((args) => [args.name, args.recordType]),
+      [["first.example", "A"], ["second.example", "AAAA"]]);
+    const shown = later instanceof Error ? later.message : JSON.stringify(later, null, 2);
+    if (later instanceof Error) answers[1].reject(later);
+    else answers[1].resolve(later);
+    assert.notEqual(await outcome(second), "still waiting");
+    assert.equal(query.payload.result, shown, "the query asked last answers");
+    assert.deepEqual([query.payload.name, query.payload.type], ["third.exa", "AAAA"], "what was typed since stays");
+    if (earlier instanceof Error) answers[0].reject(earlier);
+    else answers[0].resolve(earlier);
+    assert.notEqual(await outcome(first), "still waiting");
+    assert.equal(query.payload.result, shown, `the query asked before answers nothing (${shown})`);
+    assert.deepEqual([query.payload.name, query.payload.type], ["third.exa", "AAAA"]);
+    assert.equal(state.glassDialog, query);
+  }
+  assert.deepEqual(logged(), ["DNS query failed: NXDOMAIN", "DNS query failed: timeout"], "every failure is logged");
 });
 
 test("a check for updates that ends once the About dialog was closed, or another took its place, opens nothing", async () => {

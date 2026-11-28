@@ -269,9 +269,10 @@ test("dropped files import only profiles and say when nothing could be imported"
 function pageShell(overrides = {}) {
   const renderers = Object.fromEntries(PAGES.map(({ id }) => [id, () => `<p>${id}</p>`]));
   const d = {
-    editingRender: { render: (keys, render) => render() }, replacePageMarkup: spy((node, markup) => { node.innerHTML = markup; }),
+    editingRender: { render: spy((view, render) => render()) }, shownView: () => ["the page shown"],
+    replacePageMarkup: spy((node, markup) => { node.innerHTML = markup; }),
     windowGlass: { refresh: spy() }, nativeGeneralSwitches: { beforeRender: spy(), refresh: spy() },
-    renderGlassOverlays: spy(), bindPageEvents: spy(), pageRenderers: renderers, ...overrides,
+    drawGlassOverlays: spy(), bindPageEvents: spy(), pageRenderers: renderers, ...overrides,
   };
   return { d, shell: createPageShell(d) };
 }
@@ -295,7 +296,8 @@ test("rendering a page fills the shell, binds it and refreshes the native layers
   assert.equal(document.getElementById("sidebar-status").textContent, "Disconnected");
   assert.match(document.getElementById("nav").innerHTML, /data-page="general"/u);
   assert.equal(d.bindPageEvents.count(), 1);
-  assert.equal(d.renderGlassOverlays.count(), 1);
+  assert.equal(d.drawGlassOverlays.count(), 1);
+  assert.deepEqual(d.editingRender.render.calls.map(([view]) => view), [["the page shown"]], "the page is drawn for what is shown");
   runEngine();
   state.mode = null;
   shell.renderPage();

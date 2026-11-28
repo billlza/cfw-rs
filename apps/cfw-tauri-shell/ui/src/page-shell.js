@@ -6,7 +6,8 @@ import { t } from "./i18n.js";
 import { navIcon } from "./nav-icons.js";
 
 export function createPageShell({
-  editingRender, replacePageMarkup, windowGlass, nativeGeneralSwitches, renderGlassOverlays, bindPageEvents, pageRenderers,
+  editingRender, shownView, replacePageMarkup, windowGlass, nativeGeneralSwitches, drawGlassOverlays, bindPageEvents,
+  pageRenderers,
 }) {
   const declaredPageIds = PAGES.map(({ id }) => id).sort();
   const rendererPageIds = Object.keys(pageRenderers).sort();
@@ -48,10 +49,7 @@ export function createPageShell({
   }
 
   function renderPage() {
-    editingRender.render([
-      state.activePage, state.glassDialog, state.runtimeSettingsDialog,
-      state.automationDialog, state.profileInspector,
-    ], renderPageContent);
+    editingRender.render(shownView(), renderPageContent);
   }
 
   function renderPageContent() {
@@ -78,7 +76,7 @@ export function createPageShell({
     renderNav();
     replacePageMarkup(document.getElementById("page"), renderer(), [page.id]);
     bindPageEvents();
-    renderGlassOverlays();
+    drawGlassOverlays();
     nativeGeneralSwitches.refresh();
     windowGlass.refresh();
   }

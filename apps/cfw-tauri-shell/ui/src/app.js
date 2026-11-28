@@ -111,6 +111,13 @@ const nativePromptDialog = createNativePromptDialog({
 
 const editingRender = createEditingRender({ document,
   requestFrame: (callback) => window.requestAnimationFrame(callback), rerender: () => renderPage() });
+/// What is shown, by identity: the page, and the dialog, forms and inspector
+/// open on it. While it stays the same, a render of the page or of its
+/// overlays keeps the field being typed in; a change of it is navigation, or
+/// one of them opened or closed.
+const shownView = () => [
+  state.activePage, state.glassDialog, state.runtimeSettingsDialog, state.automationDialog, state.profileInspector,
+];
 // A page keeps its scroll offsets across dialogs; a dialog keeps them while it stays open.
 const replacePageMarkup = createScrollKeeper();
 const replaceOverlayMarkup = createScrollKeeper();
@@ -206,6 +213,7 @@ const legacyMigrationDialog = createLegacyMigrationDialog({
 });
 const overlays = createGlassOverlays({
   nativeGeneralSwitches, nativePromptDialog, runtimeSettingsUI, automationSettingsUI, replaceOverlayMarkup, profileMenu,
+  editingRender, shownView,
   providers: [
     profileDialogs.dialogs,
     credentialSetup.dialogs,
@@ -275,7 +283,8 @@ const pageRenderers = {
 };
 
 const pageShell = createPageShell({
-  editingRender, replacePageMarkup, windowGlass, nativeGeneralSwitches, renderGlassOverlays, bindPageEvents, pageRenderers,
+  editingRender, shownView, replacePageMarkup, windowGlass, nativeGeneralSwitches,
+  drawGlassOverlays: overlays.drawGlassOverlays, bindPageEvents, pageRenderers,
 });
 const { followWindowResize, startStatusClock } = pageShell;
 

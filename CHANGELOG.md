@@ -120,6 +120,13 @@
   it for a dialog just opened or closed, so the field being typed in lost the
   focus. A dialog now waits for a composition in its field to end, as the page
   does.
+- Open the profile inspector for the profile asked for last, and show what a
+  save or an update stored only in the inspector it was pressed in. Each
+  inspector opened when its own read ended, so one asked for earlier took the
+  place of one asked for later, and a save or an update that ended after its
+  inspector was closed, or another was opened, opened it again: in place of
+  the one opened since, with what had been typed there. What is typed in the
+  editor while a save runs now stays in it.
 - Open the dialog that was asked for last when several are asked for while one
   still reads. The network settings form, the shortcuts and network rules, the
   review of unused credentials, the network interfaces, the configuration

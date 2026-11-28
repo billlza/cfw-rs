@@ -138,16 +138,19 @@ export function createProfileMenu({ renderPage, renderGlassOverlays, resolveProf
         await selectProfileById(id);
         return;
       case "edit":
-        await openProfileInspector(id, "edit");
-        appendLog("info", "profile", t("edit editor opened for {name}", { name: profile.name }));
+        if (await openProfileInspector(id, "edit")) {
+          appendLog("info", "profile", t("edit editor opened for {name}", { name: profile.name }));
+        }
         return;
       case "outbounds":
-        await openProfileInspector(id, "edit", "outbounds");
-        appendLog("info", "profile", t("outbounds section editor opened for {name}", { name: profile.name }));
+        if (await openProfileInspector(id, "edit", "outbounds")) {
+          appendLog("info", "profile", t("outbounds section editor opened for {name}", { name: profile.name }));
+        }
         return;
       case "route":
-        await openProfileInspector(id, "edit", "route");
-        appendLog("info", "profile", t("route section editor opened for {name}", { name: profile.name }));
+        if (await openProfileInspector(id, "edit", "route")) {
+          appendLog("info", "profile", t("route section editor opened for {name}", { name: profile.name }));
+        }
         return;
       case "edit-external":
         await invoke("open_profile_externally", { id });
@@ -175,8 +178,9 @@ export function createProfileMenu({ renderPage, renderGlassOverlays, resolveProf
         renderGlassOverlays();
         return;
       case "qrcode":
-        await openProfileInspector(id, "qrcode");
-        appendLog("info", "profile", t("QRCode opened for {name}", { name: profile.name }));
+        if (await openProfileInspector(id, "qrcode")) {
+          appendLog("info", "profile", t("QRCode opened for {name}", { name: profile.name }));
+        }
         return;
       case "credentials":
         await openCredentialSetup(id);

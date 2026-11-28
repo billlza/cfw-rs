@@ -173,7 +173,8 @@ test("Update All updates subscriptions, skips local profiles and counts every ou
 });
 
 test("the inspector saves its JSON, updates from its subscription and closes", async () => {
-  const d = actionDeps();
+  // The host answers a save with the profile it saved.
+  const d = actionDeps({ invokeProfileChange: spy(async (command, args) => ({ id: args.id, name: "Work", bytes: 2048, command })) });
   const { actions, bindPage } = createProfileActions(d);
   await actions["save-profile-editor"]();
   assert.match(lastLog().message, /No profile editor is open/u);
@@ -189,9 +190,9 @@ test("the inspector saves its JSON, updates from its subscription and closes", a
   assert.deepEqual(d.invokeProfileChange.calls[0], ["save_profile_text", { id: "work", expectedDigest: "d1", body: "{\"outbounds\":[]}" }]);
   assert.equal(state.profileInspector.profile.digest, "d2");
   assert.equal(state.profileInspector.draft, undefined, "the saved profile opens with nothing typed");
-  assert.deepEqual(d.openCredentialSetup.calls, [["new"]]);
+  assert.deepEqual(d.openCredentialSetup.calls, [["work"]]);
   await actions["save-profile-editor"]();
-  assert.deepEqual(d.invokeProfileChange.calls[1], ["save_profile_text", { id: "new", expectedDigest: "d2", body: "{}" }], "an editor left as it opened saves what is stored");
+  assert.deepEqual(d.invokeProfileChange.calls[1], ["save_profile_text", { id: "work", expectedDigest: "d2", body: "{}" }], "an editor left as it opened saves what is stored");
 
   state.profileInspector = { id: "work", mode: "qrcode", profile: { id: "work", body: "{}", digest: "d" } };
   await actions["save-profile-editor"]();

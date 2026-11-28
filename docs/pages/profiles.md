@@ -170,9 +170,17 @@ import or a save is refused, and Paste URL puts the clipboard's text in the
 box. The link is kept out of the page's state and markup, as the secrets
 typed for a profile's credentials are. An import empties the box of the link
 it imported and keeps one typed while it ran. Edits stay in the editor until
-it is saved, updated from the subscription or closed. Edit outbounds section
-and Edit route section go to their section as the editor opens, and only
-then: a later draw of the page leaves the caret where the user put it.
+it is saved, updated from the subscription, closed or opened again. What is
+typed while a save runs stays after it; an update replaces what was typed,
+also while it ran. Edit outbounds section and Edit route section go to their
+section as the editor opens, and only then: a later draw of the page leaves
+the caret where the user put it.
+
+The inspector opens for the profile asked for last: one asked for earlier,
+whose read ends later, opens nothing, also when the later one fails. A save
+or an update shows the profile as it stored it only in the inspector it was
+pressed in, while that one is open: an inspector closed since stays closed,
+and one opened since keeps its place and what is typed in it.
 
 Profile cards show the stored display name, source type (`local file` or
 `subscription`), and time since the document was saved in this application.

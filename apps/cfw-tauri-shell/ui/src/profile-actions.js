@@ -4,7 +4,7 @@ import { errorText, formatBytes } from "./text-format.js";
 import { t } from "./i18n.js";
 import { appendLog } from "./app-log.js";
 import { isSubscriptionSource, readProfileSourceFile } from "./profile-import.js";
-import { focusProfileEditorSection, openProfileInspector } from "./profile-inspector.js";
+import { focusProfileEditorSection, openProfileInspector, refreshProfileInspector } from "./profile-inspector.js";
 
 export function createProfileActions({
   renderPage, renderGlassOverlays, scheduleRender, runProfileMenuAction, invokeProfileChange, loadProfilesSnapshot,
@@ -19,13 +19,16 @@ export function createProfileActions({
   let typedLink = "";
 
   const actions = {
+    // An update replaces what the editor shows, and what was typed there,
+    // also while it ran: that was typed over the profile it replaced.
     "update-profile-from-inspector": async () => {
-      const id = state.profileInspector?.profile?.id ?? state.profileInspector?.id;
+      const inspector = state.profileInspector;
+      const id = inspector?.profile?.id ?? inspector?.id;
       if (!id) {
         appendLog("warning", "profile", t("No profile is open"));
       } else {
         await runProfileMenuAction("update", id);
-        await openProfileInspector(id, "edit");
+        if (await refreshProfileInspector(inspector, id)) delete inspector.draft;
       }
       renderPage();
     },
@@ -119,12 +122,14 @@ export function createProfileActions({
       if (inspector?.mode !== "edit" || !inspector.profile?.id) {
         appendLog("warning", "profile", t("No profile editor is open"));
       } else {
-        const result = await invokeProfileChange("save_profile_text", {
-          id: inspector.profile.id, expectedDigest: inspector.profile.digest, body: inspector.draft ?? inspector.profile.body ?? "",
-        });
+        const { id, digest, body } = inspector.profile;
+        const pressed = inspector.draft;
+        const result = await invokeProfileChange("save_profile_text", { id, expectedDigest: digest, body: pressed ?? body ?? "" });
         await loadProfilesSnapshot();
         appendLog("info", "profile", t("Profile JSON saved: {value1}", { value1: formatBytes(result.bytes ?? 0) }));
-        await openProfileInspector(result.id, "edit");
+        // What was typed while the save ran was typed over what it saved,
+        // and stays.
+        if (await refreshProfileInspector(inspector, id) && inspector.draft === pressed) delete inspector.draft;
         await openCredentialSetup(result.id);
       }
       renderPage();
@@ -137,8 +142,9 @@ export function createProfileActions({
 
   /// What is typed in the editor of the open profile is kept in its inspector
   /// until it is saved, and put back into the editor as the page draws it
-  /// again. The editor goes to the section it was opened at as it is first
-  /// drawn, and only then: a later draw leaves the caret where the user put it.
+  /// again; what is typed while a save runs stays after it. The editor goes
+  /// to the section it was opened at as it is first drawn, and only then: a
+  /// later draw leaves the caret where the user put it.
   function bindEditor() {
     const editor = document.querySelector("[data-profile-editor]");
     if (!editor) return;
@@ -196,8 +202,9 @@ export function createProfileActions({
         const action = event.currentTarget.dataset.profileAction;
         const id = event.currentTarget.dataset.profileId;
         try {
-          await openProfileInspector(id, action);
-          appendLog("info", "profile", t("{action} opened for {id}", { action: action, id: id }));
+          if (await openProfileInspector(id, action)) {
+            appendLog("info", "profile", t("{action} opened for {id}", { action: action, id: id }));
+          }
         } catch (error) {
           appendLog("error", "profile", t("{action} failed for {id}: {error}", { action: action, id: id, error: errorText(error) }));
         }

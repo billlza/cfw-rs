@@ -81,6 +81,14 @@
   they are applied as they are or corrected first, and the controls are free
   again once they are in use. The switches that the form does not show stay
   as the core runs them.
+- Send a change of one network setting as it is clicked: a switch, the log
+  level, or Allow LAN turned off. The page read the settings before it sent
+  the change: while an update of a subscription held the profiles, that read
+  waited and the click was refused after three seconds, and a start that was
+  retrying meanwhile lost its retries to the change. The change is now counted
+  as it is clicked, and the settings are read for it once it is counted. While
+  the page holds these controls, a click is refused with the reason they are
+  held for and changes nothing.
 - Open the dialog that was asked for last when several are asked for while one
   still reads. The network settings form, the shortcuts and network rules, the
   review of unused credentials, the network interfaces, the configuration

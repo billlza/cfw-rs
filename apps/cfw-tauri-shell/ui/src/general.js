@@ -1,6 +1,6 @@
 import { t } from "./i18n.js";
 import { platformPresentation } from "./platform-presentation.js";
-import { networkSettingsKnown, networkSettingsReason } from "./reasons.js";
+import { networkSettingsKnown, networkSettingsReason } from "./runtime-settings.js";
 // General page rendering has no native side effects. Runtime controls use the
 // same transaction commands as the settings page.
 export function createGeneralView({ state, escapeHtml, engineStateLabel, engineToggleCapability, launchAtLoginPresentation, modeHasTunnel, modeHasSystemProxy, renderMigrationBanner, renderRowReason, renderStartupRecoveryNotice, renderObservationRecheckNotice, renderCatLogo, generalIconButton, renderRowNote, renderInlineSwitch, tunnelValueLabel, systemProxyValueLabel, REASONS, RUNTIME_LOG_LEVELS }) {

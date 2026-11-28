@@ -57,14 +57,18 @@ settings are not known, before they are read and after a read that failed. A
 change of one setting writes all of the saved ones back, so it would bring
 every other difference of the file into force with it, unasked: a page could
 show DNS leak protection on, and turning on Mainland China direct would turn
-the protection off. A click made before the page has read the changed file is
-refused for the same reason and writes nothing. A click whose own read ends
-after the page has read the changed file, or after a read the page asked for
-later has failed, is refused with the reason the page holds the controls for,
-whatever its own read found: it writes nothing, and the network settings form
-does not open for it. Every write also says whether it was built on settings
-in force, and the transaction refuses one that was once they are not, the
-app's commands that change one setting included. The revision of the file does
+the protection off. A click on a switch, on the log level or to turn sharing off
+sends its change at once, with nothing read before it, and the change is refused
+unless the saved settings are in force as they are read for it: a click
+made before the page has read the changed file writes nothing. While the page
+holds the controls, a click is refused with the reason they are held for and
+sends nothing. The network settings form reads the settings as it opens, and
+does not open once that read ends after the page has read the changed file, or
+after a read the page asked for later has failed: the reason the page holds the
+controls for is given, whatever its own read found. Every write also says
+whether it was built on settings in force, and the transaction refuses one that
+was once they are not, the app's commands that change one setting included. The
+revision of the file does
 not say that: it is the same again after a file is removed that did not exist
 before, or is put back as it was. A change is settled on what is known of it
 before it takes its place among the changes of the network mode, and once more
@@ -96,14 +100,9 @@ it before that read, and a mode request made meanwhile, by the user or by a
 network rule, is not superseded when the change takes its turn after it, so a
 start keeps its retries; nor is a switch that a network rule asks for once the
 change has taken its turn, on a network it observed after the change was asked
-for. A click on a switch, on the log level or to turn sharing off asks for its
-change once its own read has ended: a start asked for during that read is
-registered before the change and loses its retries when the change takes its
-turn.
-The commands that set the log level or the
-address of the LAN listener read the text they are given as part of the
-change, so a pending cleanup and saved settings that are not in force are said
-before a value they cannot read.
+for. The commands that set the log level or the address of the LAN listener read
+the text they are given as part of the change, so a pending cleanup and saved
+settings that are not in force are said before a value they cannot read.
 
 Reload From Disk shows the saved settings in the network settings form, which
 says that they are not in use. Its Apply puts in use what the form shows,

@@ -6,11 +6,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  PROFILE_ID, appModule, emit, interactiveElement, invocationDetails, querySelectorAllElements, renderPage, responses, state,
+  PROFILE_ID, appModule, emit, interactiveElement, invocationDetails, querySelectorAllElements, rejected, renderPage, responses, state,
 } from "./support/render-harness.mjs";
 import { readRuntimeSettings, readRuntimeSettingsNotInForce, refuseRuntimeSettingsRead } from "./support/runtime-settings-reads.mjs";
 
 const REASON = "The saved network settings are not the ones in use. Reload From Disk in Settings shows them, and Apply puts them in use.";
+// What the host refuses a change of one setting with while the saved
+// settings are not in force.
+const NOT_IN_USE = "the saved network settings are not the ones in use; Reload From Disk in Settings shows them to be applied, and a single setting can be changed after that";
 // What the host refuses every write with while a legacy cleanup is pending.
 const LOCKED = "settings cannot change until the legacy cleanup completes: the unfinished migration fixed the engine settings until then, so finish the legacy cleanup first";
 // The file as something else left it: no LAN sharing and no protection.
@@ -52,6 +55,7 @@ async function withHost(body) {
   } finally {
     if (hadWrite) responses.write_runtime_settings_snapshot = previousWrite;
     else delete responses.write_runtime_settings_snapshot;
+    delete rejected.set_runtime_switch;
     querySelectorAllElements.delete("[data-toggle]");
     querySelectorAllElements.delete("[data-runtime-save]");
     state.runtimeSettingsDialog = null;
@@ -127,13 +131,18 @@ test("a click on a page that has not read the changed file writes nothing, and t
   querySelectorAllElements.set("[data-toggle]", [input]);
   let settings = await renderPage("settings");
   assert.doesNotMatch(attributes(settings, "dnsLeakProtection"), /disabled/u);
-  // The file changes behind the page, which still shows free controls.
+  // The file changes behind the page, which still shows free controls. The
+  // host reads it in the turn of the change and refuses the change, which
+  // would have applied the rest of the file with it.
   responses.read_runtime_settings_snapshot = { ...running, settings: RESTORED, revision: "restored", in_force: false };
+  rejected.set_runtime_switch = NOT_IN_USE;
   invocationDetails.length = 0;
   input.checked = true;
   await input.trigger("change");
-  assert.deepEqual(writes(), [], "the click would have applied the rest of the file with it");
-  assert.equal(state.logs[0].message, `mainlandChinaDirect refused: ${REASON}`);
+  assert.deepEqual(invocationDetails.filter((entry) => entry.command === "set_runtime_switch").map((entry) => entry.args),
+    [{ setting: "mainland_china_direct", enabled: true }]);
+  assert.deepEqual(writes(), []);
+  assert.equal(state.logs[0].message, `Runtime settings were not applied: ${NOT_IN_USE}`);
   settings = await renderPage("settings");
   for (const toggle of SWITCHES) assert.match(attributes(settings, toggle), /disabled/u, toggle);
   assert.match(attributes(settings, "dnsLeakProtection"), /checked/u, "the protection is still on, and shown on");

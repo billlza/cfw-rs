@@ -2,7 +2,7 @@ import { t, LANGUAGE_OPTIONS } from "./i18n.js";
 import { networkDiagnosticsView } from "./network-diagnostics.js";
 import { platformFontOptions } from "./font-preferences.js";
 import { UPDATE_INTERVAL_OPTIONS } from "./subscription-updates.js";
-import { networkSettingsKnown, networkSettingsReason } from "./reasons.js";
+import { networkSettingsKnown, networkSettingsReason } from "./runtime-settings.js";
 // Settings and read-only network diagnostics rendering. Commands and
 // transactional settings dialogs own all mutations.
 export function createSettingsView({ state, defaultSettingsSnapshot, defaultSettings, engineIsOff, launchAtLoginPresentation, escapeHtml, renderToggle, THEME_OPTIONS, REASONS, engineStateLabel, serviceProxyLabel }) {

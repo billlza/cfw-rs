@@ -178,9 +178,11 @@ what it found. A check of the app menu is made apart from those, and one asked
 for on the page while it is under way is refused as one already in progress,
 as it is the other way round. The update the app offers is what the check that
 ended last found. General, with its badge, and the About page show it, and are
-drawn again as the app hears what a check found and as a check in the About
-dialog or a button of a page cannot reach the releases and withdraws the offer,
-which nothing announces; Settings shows nothing of it. An opening of its
+drawn again as the app hears what a check found and as the offer is withdrawn,
+which nothing announces: as a check in the About dialog, a button of a page or
+the automatic check at startup cannot reach the releases, and as an opening of
+the download page ends, opened or not. Settings shows nothing of it. An
+opening of its
 download page takes it from the app, and withdraws the offer as it ends unless a
 check or another opening began since:
 one that ends late takes nothing from what a later check found. The app hears

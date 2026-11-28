@@ -49,6 +49,9 @@ export function createGlassOverlays({
     return openOverlays(state).length > 0;
   }
 
+  /// Closes every overlay, as the user dismisses them: Escape, a backdrop, a
+  /// Close button or the native panel. An action that ends later closes only
+  /// the dialog it was confirmed in, with `closeGlassDialog`.
   function closeGlassOverlays() {
     profileMenu.dismissNativeProfileMenu();
     runtimeSettingsUI.close();

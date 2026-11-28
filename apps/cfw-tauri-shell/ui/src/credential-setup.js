@@ -18,7 +18,7 @@ import { engineIsOff } from "./engine-identity.js";
 import { REASONS } from "./reasons.js";
 import { askForDialog } from "./dialog-requests.js";
 
-export function createCredentialSetup({ renderPage, renderGlassOverlays, closeGlassOverlays }) {
+export function createCredentialSetup({ renderPage, renderGlassOverlays, closeGlassOverlays, closeGlassDialog }) {
   // The secrets typed in the dialog of credentials that is open, each for the
   // reference it was typed for. The page draws a dialog again from its state,
   // as every render of the page does while it is open, and a secret is kept
@@ -177,8 +177,11 @@ export function createCredentialSetup({ renderPage, renderGlassOverlays, closeGl
           });
           normalizeCredentialReceipt(receipt, profileId);
           appendLog("info", "credentials", t("Stored {count} credential reference(s) for {profileName}", { count: batch.length, profileName: setup.profileName }));
-          closeGlassOverlays();
-          state.credentialSetup = null;
+          // The dialog it was confirmed in closes. One opened since stays as
+          // it is, the dialog of another profile with what the vault answered
+          // for it among them.
+          closeGlassDialog(typedIn);
+          if (state.credentialSetup === setup) state.credentialSetup = null;
         } catch (error) {
           appendLog("error", "credentials", errorText(error));
         } finally {
@@ -195,6 +198,7 @@ export function createCredentialSetup({ renderPage, renderGlassOverlays, closeGl
       button.addEventListener("click", async () => {
         const preview = state.credentialGcPreview;
         if (!preview) return;
+        const dialog = state.glassDialog;
         try {
           const receipt = await invoke("commit_credential_gc", { previewId: preview.previewId });
           normalizeGcReceipt(receipt, preview.orphanCount);
@@ -203,8 +207,9 @@ export function createCredentialSetup({ renderPage, renderGlassOverlays, closeGl
           appendLog("error", "credentials", errorText(error));
         } finally {
           // A preview is one-shot on the server: any rejection needs a new one.
+          // The host refuses another while this one is committed.
           state.credentialGcPreview = null;
-          closeGlassOverlays();
+          closeGlassDialog(dialog);
         }
         renderPage();
       });

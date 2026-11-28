@@ -18,6 +18,8 @@ export function createDiagnosticsDialogs({ renderPage, renderGlassOverlays, runt
   // in its editor for one.
   const settingsShown = () => state.activePage === "settings";
   const logsShown = () => state.activePage === "logs";
+  // The DNS queries asked, counted: only the one asked last answers.
+  let queriesAsked = 0;
 
   function renderConfigPreview(dialog) {
     return (`
@@ -85,32 +87,35 @@ export function createDiagnosticsDialogs({ renderPage, renderGlassOverlays, runt
         field.addEventListener("input", () => { query.payload[key] = field.value; });
       });
     }
-    // Its answer is shown in it while it is open, where it keeps its place.
-    // Once it was closed, or another dialog took its place, the answer opens
-    // nothing: it would open the query again over what the user opened since.
-    const answer = (name, type, result) => {
-      if (state.glassDialog !== query) return;
-      query.payload = { name, type, result };
+    // Its answer is shown in it while it is open, where it keeps its place
+    // and what was typed in it since. Once it was closed, or another dialog
+    // took its place, the answer opens nothing: it would open the query again
+    // over what the user opened since. A query asked before another answers
+    // nothing either: it would put an older answer over the newer one.
+    const answerOf = (asked) => (result) => {
+      if (state.glassDialog !== query || queriesAsked !== asked) return;
+      query.payload.result = result;
       renderGlassOverlays();
     };
     document.querySelectorAll("[data-glass-dns-confirm]").forEach((button) => {
       button.addEventListener("click", async () => {
         const name = document.querySelector("[data-glass-dns-name]")?.value?.trim() ?? "";
         const type = document.querySelector("[data-glass-dns-type]")?.value?.trim() || "A";
+        const answer = answerOf(++queriesAsked);
         if (!controllerActionAllowed(t("DNS query"), "dns")) {
-          answer(name, type, t("Engine is Off; start the engine before querying DNS."));
+          answer(t("Engine is Off; start the engine before querying DNS."));
           return;
         }
         const token = captureEngineIdentityToken();
         try {
           const result = await invoke("dns_query", { name, record_type: type, recordType: type });
           if (!engineIdentityTokenIsCurrent(token)) return;
-          answer(name, type, JSON.stringify(result, null, 2));
+          answer(JSON.stringify(result, null, 2));
         } catch (error) {
           if (!engineIdentityTokenIsCurrent(token)) return;
           const message = errorText(error);
           appendLog("error", "dns", t("DNS query failed: {message}", { message: message }));
-          answer(name, type, message);
+          answer(message);
         }
       });
     });

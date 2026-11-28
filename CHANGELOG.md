@@ -89,6 +89,18 @@
   as it is clicked, and the settings are read for it once it is counted. While
   the page holds these controls, a click is refused with the reason they are
   held for and changes nothing.
+- Close only the dialog an action was confirmed in when that action succeeds:
+  the copy of a profile, its name and URL, the credentials it is missing, the
+  cleanup of unused credentials, the migration of a legacy profile and the
+  opening of the download page of an update. Each closed every dialog, form
+  and menu that was open as it ended, so one the user had opened while it ran
+  closed with what had been entered in it: another dialog, the network
+  settings form, or the shortcuts and network rules. A deletion and a reset of
+  the preferences already closed only theirs.
+- Keep what was typed in the DNS query when an answer arrives, and show the
+  answer of the query asked last. An answer wrote the name and type it was
+  asked for back over what had been typed since, and a query that answered
+  after a later one replaced that one's answer.
 - Open the dialog that was asked for last when several are asked for while one
   still reads. The network settings form, the shortcuts and network rules, the
   review of unused credentials, the network interfaces, the configuration

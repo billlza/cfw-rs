@@ -270,7 +270,7 @@ function legacyDialog(overrides = {}) {
   return createLegacyMigrationDialog({
     renderPage: spy(),
     renderGlassOverlays: spy(),
-    closeGlassOverlays: spy(),
+    closeGlassDialog: spy(),
     loadProfilesSnapshot: spy(async () => true),
     applyActiveProfile: spy(async () => ({ applied: true })),
     ...overrides,

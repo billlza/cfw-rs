@@ -161,8 +161,17 @@ neither is what an open dialog reads later for itself. That is shown in the
 dialog it was read for while that one is open, which keeps its place, and
 nowhere once it was closed or another took its place: the answer of a DNS
 query, a check for updates in the About dialog, the failure of a migration of
-a legacy profile, and the credentials that the vault says a profile is
-missing. The app makes one check for updates at a time: a check asked for on
+a legacy profile, and the credentials that the vault says a profile is missing.
+A DNS query keeps what was typed in it since it was asked, and one asked before
+another answers nothing. A dialog whose action succeeds closes as the action
+ends while it is the dialog that is open, and closes nothing else: the copy of a
+profile, its name and URL, the credentials it is missing, the cleanup of unused
+credentials, the migration of a legacy profile and the opening of the download
+page of an update, as a deletion and a reset of the preferences do. A dialog,
+form or menu that the user opened while the action ran stays open with what was
+entered in it, and the dialog of credentials of another profile keeps what the
+vault answered for it. The app makes one check for updates at a time: a check
+asked for on
 the page while one is under way, from the About dialog, a button of a page or
 the automatic check at startup, joins it, and each dialog that asked shows
 what it found. A check of the app menu is made apart from those, and one asked

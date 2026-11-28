@@ -370,7 +370,6 @@ function dialogDeps(overrides = {}) {
   return {
     renderPage: spy(),
     renderGlassOverlays: spy(),
-    closeGlassOverlays: spy(),
     closeGlassDialog: spy(),
     loadProfilesSnapshot: spy(async () => true),
     invokeProfileChange: spy(async () => ({ name: "Work copy" })),
@@ -381,6 +380,8 @@ function dialogDeps(overrides = {}) {
 
 test("copying a profile needs a name and imports the original's text under it", async () => {
   const d = dialogDeps();
+  const dialog = { kind: "copy", id: "work" };
+  state.glassDialog = dialog;
   const dialogs = createProfileDialogs(d);
   const confirm = element("button", { dataset: { glassCopyConfirm: "work" } });
   dom.setAll("[data-glass-copy-confirm]", [confirm]);
@@ -392,7 +393,7 @@ test("copying a profile needs a name and imports the original's text under it", 
   host.respond("read_profile_text", { id: "work", body: "{\"x\":1}" });
   await confirm.fire("click");
   assert.deepEqual(d.invokeProfileChange.calls, [["import_profile_text", { name: "Work copy", body: "{\"x\":1}" }]]);
-  assert.equal(d.closeGlassOverlays.count(), 1);
+  assert.deepEqual(d.closeGlassDialog.calls.map(([closed]) => closed === dialog), [true], "the copy closes its dialog");
   assert.equal(lastLog().message, "Copied profile to Work copy; select it to make it active");
   host.respond("read_profile_text", new Error("locked"));
   await confirm.fire("click");
@@ -402,6 +403,8 @@ test("copying a profile needs a name and imports the original's text under it", 
 
 test("editing a profile's name and URL saves both and reports a refusal", async () => {
   const d = dialogDeps();
+  const dialog = { kind: "settings", id: "work" };
+  state.glassDialog = dialog;
   const confirm = element("button", { dataset: { glassSettingsConfirm: "work" } });
   dom.setAll("[data-glass-settings-confirm]", [confirm]);
   createProfileDialogs(d).dialogs.bind();
@@ -416,7 +419,7 @@ test("editing a profile's name and URL saves both and reports a refusal", async 
   host.respond("update_profile_info", new Error("invalid URL"));
   await confirm.fire("click");
   assert.equal(lastLog().message, "Settings failed: invalid URL");
-  assert.equal(d.closeGlassOverlays.count(), 2);
+  assert.deepEqual(d.closeGlassDialog.calls.map(([closed]) => closed === dialog), [true, true], "each saved change closes its dialog");
   assert.deepEqual(d.forgetProfileSource.calls, [["work"], ["work"]], "only a saved change drops the URL read before");
 });
 

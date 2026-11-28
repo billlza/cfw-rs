@@ -15,7 +15,7 @@ const TYPED_FIELDS = new Map([
 ]);
 
 export function createProfileDialogs({
-  renderPage, renderGlassOverlays, closeGlassOverlays, closeGlassDialog, loadProfilesSnapshot, invokeProfileChange, forgetProfileSource,
+  renderPage, renderGlassOverlays, closeGlassDialog, loadProfilesSnapshot, invokeProfileChange, forgetProfileSource,
 }) {
   /// A refused deletion keeps its dialog open and is reported in the log.
   async function confirmProfileDeletion(dialog, id) {
@@ -166,11 +166,12 @@ export function createProfileDialogs({
         const id = event.currentTarget.dataset.glassCopyConfirm;
         const name = document.querySelector("[data-glass-copy-name]")?.value?.trim();
         if (!name) return;
+        const dialog = state.glassDialog;
         try {
           const text = await invoke("read_profile_text", { id });
           const result = await invokeProfileChange("import_profile_text", { name, body: text.body });
           await loadProfilesSnapshot();
-          closeGlassOverlays();
+          closeGlassDialog(dialog);
           appendLog("info", "profile", t("Copied profile to {name}; select it to make it active", { name: result.name }));
         } catch (error) {
           appendLog("error", "profile", t("Copy failed: {error}", { error: errorText(error) }));
@@ -184,11 +185,12 @@ export function createProfileDialogs({
         const id = event.currentTarget.dataset.glassSettingsConfirm;
         const name = document.querySelector("[data-glass-settings-name]")?.value?.trim() ?? "";
         const url = document.querySelector("[data-glass-settings-url]")?.value?.trim() ?? "";
+        const dialog = state.glassDialog;
         try {
           await invoke("update_profile_info", { id, name, url });
           forgetProfileSource(id);
           await loadProfilesSnapshot();
-          closeGlassOverlays();
+          closeGlassDialog(dialog);
           appendLog("info", "profile", t("Profile settings saved: {name}", { name: name }));
         } catch (error) {
           appendLog("error", "profile", t("Settings failed: {error}", { error: errorText(error) }));

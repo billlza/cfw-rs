@@ -371,7 +371,7 @@ test("SOCKS5 links, local YAML, and dropped text use native conversion and never
     { id: "11111111-1111-4111-8111-111111111111", kind: "socks5_username" },
     { id: "22222222-2222-4222-8222-222222222222", kind: "socks5_password" },
   ];
-  const input = element("input");
+  const input = interactiveElement("textarea");
   querySelectorElements.set("[data-profile-url]", input);
   responses.import_profile_text = () => {
     responses.profiles_snapshot = { profiles: [{ ...importedRecord, active: false }], invalid_profiles: [] };
@@ -397,6 +397,7 @@ test("SOCKS5 links, local YAML, and dropped text use native conversion and never
     assert.match(html, /<textarea data-profile-url rows="1"/u);
     assert.doesNotMatch(html, /<input data-profile-url/u);
     input.value = link;
+    await input.trigger("input");
     let before = invocationDetails.length;
     await appModule.handleAction("import-profile");
     let calls = invocationDetails.slice(before);
@@ -427,6 +428,7 @@ test("SOCKS5 links, local YAML, and dropped text use native conversion and never
 
     await setEngine(RUNNING_ENGINE);
     input.value = link;
+    await input.trigger("input");
     before = invocationDetails.length;
     await appModule.handleAction("import-profile");
     const onlineCalls = invocationDetails.slice(before);
@@ -436,6 +438,7 @@ test("SOCKS5 links, local YAML, and dropped text use native conversion and never
 
     const links = `${link}\nsocks://second-user:second-secret@proxy.example.com:29178`;
     input.value = links;
+    await input.trigger("input");
     before = invocationDetails.length;
     await appModule.handleAction("import-profile");
     const pastedCalls = invocationDetails.slice(before);

@@ -164,6 +164,16 @@ The file picker and drag-drop accept `.json`, `.yaml`, `.yml`, `.conf`
 (WireGuard), and `.txt`.
 Excel is not a profile format: use its node link or accompanying YAML/JSON.
 
+What is typed in the import box and in the editor of a profile stays as the
+page draws itself again, as it does at a change of the engine and after an
+import or a save is refused, and Paste URL puts the clipboard's text in the
+box. The link is kept out of the page's state and markup, as the secrets
+typed for a profile's credentials are. An import empties the box of the link
+it imported and keeps one typed while it ran. Edits stay in the editor until
+it is saved, updated from the subscription or closed. Edit outbounds section
+and Edit route section go to their section as the editor opens, and only
+then: a later draw of the page leaves the caret where the user put it.
+
 Profile cards show the stored display name, source type (`local file` or
 `subscription`), and time since the document was saved in this application.
 The green marker identifies the selected profile. Source type is derived from

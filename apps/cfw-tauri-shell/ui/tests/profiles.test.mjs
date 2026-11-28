@@ -1,4 +1,5 @@
 import { dom, element, host, clipboard, settle, spy } from "./support/fake-host.mjs";
+import { outcome } from "./support/outcome.mjs";
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { state, runtime } from "../src/state.js";
@@ -11,6 +12,19 @@ import { renderProfiles } from "../src/profiles-view.js";
 
 const lastLog = () => state.logs[0];
 const messages = () => state.logs.map((entry) => entry.message);
+
+async function type(field, text) {
+  field.value = text;
+  await field.fire("input");
+}
+
+/// Draws the import box as the page does, a new one at each draw, and binds
+/// the page.
+function drawBox(bindPage) {
+  const box = dom.set("[data-profile-url]", element("textarea"));
+  bindPage();
+  return box;
+}
 
 beforeEach(() => {
   host.reset();
@@ -51,40 +65,56 @@ function actionDeps(overrides = {}) {
 
 test("importing needs a link; a subscription is imported active, a node link is selected after import", async () => {
   const d = actionDeps();
-  const { actions } = createProfileActions(d);
+  const { actions, bindPage } = createProfileActions(d);
   await actions["import-profile"]();
   assert.match(lastLog().message, /required before import/u);
   assert.equal(d.invokeProfileChange.count(), 0);
 
-  const input = dom.set("[data-profile-url]", element("textarea", { value: "  https://example.test/sub  " }));
+  await type(drawBox(bindPage), "  https://example.test/sub  ");
   await actions["import-profile"]();
   assert.deepEqual(d.invokeProfileChange.calls[0], ["import_profile_url", { url: "https://example.test/sub", name: null, activate: true }]);
-  assert.equal(input.value, "");
+  assert.equal(drawBox(bindPage).value, "", "the box is drawn empty once its link is imported");
   assert.equal(d.selectProfileById.count(), 0, "a subscription import activates itself");
   assert.deepEqual(d.openCredentialSetup.calls, [["new"]]);
   assert.match(messages().find((message) => message.startsWith("Profile imported")), /New \(2\.0 KB\)/u);
 
-  input.value = "socks5://127.0.0.1:1080";
+  await type(drawBox(bindPage), "socks5://127.0.0.1:1080");
   await actions["import-profile"]();
   assert.deepEqual(d.invokeProfileChange.calls[1], ["import_profile_text", { name: null, body: "socks5://127.0.0.1:1080" }]);
   assert.deepEqual(d.selectProfileById.calls, [["new"]]);
   assert.equal(d.renderPage.count(), 3);
 });
 
-test("pasting fills the link box or reports a refused clipboard", async () => {
+test("a refused import keeps its link in the box, and an import keeps a link typed while it ran", async () => {
+  const refused = actionDeps({ invokeProfileChange: spy(async () => { throw new Error("invalid link"); }) });
+  const refusing = createProfileActions(refused);
+  await type(drawBox(refusing.bindPage), "vmess://synthetic");
+  await assert.rejects(() => refusing.actions["import-profile"](), /invalid link/u);
+  assert.equal(drawBox(refusing.bindPage).value, "vmess://synthetic");
+
+  let answer;
+  const d = actionDeps({ invokeProfileChange: spy(() => new Promise((resolve) => { answer = resolve; })) });
+  const { actions, bindPage } = createProfileActions(d);
+  await type(drawBox(bindPage), "https://example.test/first");
+  const importing = actions["import-profile"]();
+  assert.deepEqual(d.invokeProfileChange.calls, [["import_profile_url", { url: "https://example.test/first", name: null, activate: true }]]);
+  await type(drawBox(bindPage), "https://example.test/second");
+  answer({ id: "new", name: "New", bytes: 2 });
+  assert.equal(await outcome(importing), undefined, "the import ends");
+  assert.equal(drawBox(bindPage).value, "https://example.test/second");
+});
+
+test("pasting puts the link in the box as the page draws it again, or reports a refused clipboard", async () => {
   const d = actionDeps();
-  const { actions } = createProfileActions(d);
-  const input = dom.set("[data-profile-url]", element("textarea"));
+  const { actions, bindPage } = createProfileActions(d);
   clipboard.text = " https://example.test/pasted \n";
   await actions["paste-profile-url"]();
-  assert.equal(input.value, "https://example.test/pasted");
+  assert.equal(d.renderPage.count(), 1);
+  assert.equal(drawBox(bindPage).value, "https://example.test/pasted");
   clipboard.readError = new Error("denied");
   await actions["paste-profile-url"]();
   assert.match(lastLog().message, /Clipboard read was refused/u);
-  dom.reset();
-  clipboard.readError = null;
-  await actions["paste-profile-url"]();
-  assert.match(lastLog().message, /pasted from clipboard/u, "no box to fill is not an error");
+  assert.equal(drawBox(bindPage).value, "https://example.test/pasted", "a refused read leaves the box as it was");
 });
 
 test("a local file import asks for a file first, then imports, selects and always clears the picker", async () => {
@@ -144,27 +174,65 @@ test("Update All updates subscriptions, skips local profiles and counts every ou
 
 test("the inspector saves its JSON, updates from its subscription and closes", async () => {
   const d = actionDeps();
-  const { actions } = createProfileActions(d);
+  const { actions, bindPage } = createProfileActions(d);
   await actions["save-profile-editor"]();
   assert.match(lastLog().message, /No profile editor is open/u);
   await actions["update-profile-from-inspector"]();
   assert.match(lastLog().message, /No profile is open/u);
 
   host.respond("read_profile_text", ({ id }) => ({ id, name: "New", body: "{}", digest: "d2" }));
-  state.profileInspector = { id: "work", mode: "edit", profile: { id: "work", digest: "d1" } };
-  dom.set("[data-profile-editor]", element("textarea", { value: "{\"outbounds\":[]}" }));
+  state.profileInspector = { id: "work", mode: "edit", profile: { id: "work", body: "{\"outbounds\":[{}]}", digest: "d1" } };
+  const editor = dom.set("[data-profile-editor]", element("textarea"));
+  bindPage();
+  await type(editor, "{\"outbounds\":[]}");
   await actions["save-profile-editor"]();
   assert.deepEqual(d.invokeProfileChange.calls[0], ["save_profile_text", { id: "work", expectedDigest: "d1", body: "{\"outbounds\":[]}" }]);
   assert.equal(state.profileInspector.profile.digest, "d2");
+  assert.equal(state.profileInspector.draft, undefined, "the saved profile opens with nothing typed");
   assert.deepEqual(d.openCredentialSetup.calls, [["new"]]);
+  await actions["save-profile-editor"]();
+  assert.deepEqual(d.invokeProfileChange.calls[1], ["save_profile_text", { id: "new", expectedDigest: "d2", body: "{}" }], "an editor left as it opened saves what is stored");
 
-  state.profileInspector = { id: "work", mode: "qrcode" };
+  state.profileInspector = { id: "work", mode: "qrcode", profile: { id: "work", body: "{}", digest: "d" } };
+  await actions["save-profile-editor"]();
+  assert.match(lastLog().message, /No profile editor is open/u, "a QR code has no editor");
   await actions["update-profile-from-inspector"]();
   assert.deepEqual(d.runProfileMenuAction.calls, [["update", "work"]]);
   assert.equal(state.profileInspector.mode, "edit");
 
   await actions["close-profile-inspector"]();
   assert.equal(state.profileInspector, null);
+});
+
+test("the editor keeps what is typed in it as the page draws it again, and goes to its section once", async () => {
+  const { bindPage } = createProfileActions(actionDeps());
+  const body = "{\"outbounds\": [], \"route\": {}}";
+  const typed = "{\"outbounds\": [], \"route\": {\"final\": \"direct\"}}";
+  const draw = () => {
+    const editor = dom.set("[data-profile-editor]", Object.setPrototypeOf(element("textarea", { value: body }), HTMLTextAreaElement.prototype));
+    bindPage();
+    return editor;
+  };
+  const opened = { id: "work", mode: "edit", profile: { id: "work", body, digest: "d" }, focusKey: "route" };
+  state.profileInspector = opened;
+  const first = draw();
+  await settle();
+  const start = body.indexOf("\"route\":");
+  assert.deepEqual([first.focused, first.selection], [true, [start, start + 8]], "the section is selected after the frame");
+  await type(first, typed);
+  const second = draw();
+  await settle();
+  assert.equal(second.value, typed);
+  assert.deepEqual([second.focused, second.selection], [false, null], "a later draw leaves the caret where the user put it");
+  await type(second, "");
+  assert.equal(draw().value, "", "an emptied editor stays empty");
+
+  state.profileInspector = { ...opened, draft: undefined, focusKey: "outbounds" };
+  const replaced = draw();
+  state.profileInspector = { ...opened, draft: undefined, focusKey: null };
+  await settle();
+  assert.equal(replaced.value, body);
+  assert.equal(replaced.focused, false, "a section is not looked for in an editor opened since");
 });
 
 test("a profile card selects on click, opens its menu on right click and ignores its own buttons", async () => {

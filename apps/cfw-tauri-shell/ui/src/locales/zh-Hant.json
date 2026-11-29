@@ -135,6 +135,7 @@
   "Credential cleanup": "清理憑證資料",
   "Credential presence could not be verified, so nothing is being requested and nothing is assumed missing: {error}": "無法確認憑證資料是否存在，因此不會要求密鑰，也不會假定憑證資料缺失：{error}",
   "Credentials": "憑證資料",
+  "The credentials of {name} were not checked, as another dialog was asked for or is open. Open its context menu → Credentials to check them.": "因為已要求或開啟了另一個對話框，未檢查 {name} 的憑證資料。請開啟它的快顯選單 → 憑證資料進行檢查。",
   "Current build v{value1} — the menu bar Clash for Mac → Check for Update… also works.": "目前版本 v{value1}，也可透過選單列 Clash for Mac → 檢查更新…檢查新版本。",
   "Current network: {network}": "目前網路：{network}",
   "Cut": "剪下",

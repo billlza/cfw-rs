@@ -16,7 +16,7 @@ import { showsUpdateOffer } from "./update-controller.js";
 export function createHostEvents({
   renderPage, scheduleRender, updateStatusBar, applyPersistedSettings, loadSettingsSnapshot,
   resetPersistedSettingsToSafeState, loadEngineStatus, loadRuntimeProjection, takeAnnouncedUpdate, openProductAboutDialog,
-  updateInstall, scheduleConnectionsPatch, scheduleLogStreamPatch, importProfileFromPath,
+  updateInstall, scheduleConnectionsPatch, scheduleLogStreamPatch, importDroppedProfiles,
 }) {
   const onPage = (event) => {
     state.activePage = event.payload;
@@ -145,9 +145,7 @@ export function createHostEvents({
       }
       return;
     }
-    for (const path of profilePaths) {
-      await importProfileFromPath(path);
-    }
+    await importDroppedProfiles(profilePaths);
   };
 
   return {

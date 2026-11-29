@@ -137,7 +137,7 @@ function hostEvents(overrides = {}) {
     loadSettingsSnapshot: spy(async () => undefined), resetPersistedSettingsToSafeState: spy(),
     loadEngineStatus: spy(async () => true), loadRuntimeProjection: spy(async () => true), takeAnnouncedUpdate: spy(),
     openProductAboutDialog: spy(), updateInstall: { onProgress: spy() }, scheduleConnectionsPatch: spy(),
-    scheduleLogStreamPatch: spy(), importProfileFromPath: spy(async () => undefined), ...overrides,
+    scheduleLogStreamPatch: spy(), importDroppedProfiles: spy(async () => undefined), ...overrides,
   };
   return { d, events: createHostEvents(d) };
 }
@@ -263,7 +263,7 @@ test("dropped files import only profiles and say when nothing could be imported"
   await events.onDragDrop({ payload: { paths: ["/tmp/photo.png"] } });
   assert.equal(lastLog().message, "Drag-drop requires a JSON, YAML, or node-link text profile");
   await events.onDragDrop({ payload: { paths: ["/tmp/a.yaml", "/tmp/b.png", "/tmp/c.json"] } });
-  assert.deepEqual(d.importProfileFromPath.calls, [["/tmp/a.yaml"], ["/tmp/c.json"]]);
+  assert.deepEqual(d.importDroppedProfiles.calls, [[["/tmp/a.yaml", "/tmp/c.json"]]]);
 });
 
 function pageShell(overrides = {}) {

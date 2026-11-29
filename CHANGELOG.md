@@ -140,6 +140,14 @@
   start of its installation now wait for a check under way before they check
   the update again, and a check asked for meanwhile waits for them and is then
   made anew, where either was refused as well.
+- Open the credentials of a profile that an import, a save of its editor or a
+  drop brought only where they take the place of no other dialog. They opened
+  as the import or the save ended, over a settings form open then and in place
+  of a dialog opened meanwhile, with what was typed there, and a dialog asked
+  for meanwhile then did not open; a drop of several profiles opened them for
+  each in turn, each in place of the last. They now open only while no dialog
+  was asked for since and none is open, and the log otherwise says how to open
+  them from the profile's context menu.
 - Open the dialog that was asked for last when several are asked for while one
   still reads. The network settings form, the shortcuts and network rules, the
   review of unused credentials, the network interfaces, the configuration

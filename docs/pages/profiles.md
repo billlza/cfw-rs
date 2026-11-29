@@ -145,9 +145,15 @@ The safe schema is intentionally closed:
   scripts, executable paths, and unknown fields fail validation.
 
 This does not represent full sing-box protocol support. After import, the app
-checks the native vault and requests only missing references. All missing
-values are submitted atomically; they are never added to the profile, renderer
-store, App Group, logs, or configuration digest. Credential references are
+checks the native vault and requests only missing references. It asks for
+them in a dialog that opens as the import, a save of the editor or a drop
+ends, unless a dialog was asked for since it began or one is open by then,
+whose place it would take: the log then says that they were not checked, and
+the profile's context menu → Credentials checks them. A drop of several
+profiles opens the dialog for one of them, and for another only once no
+dialog is open. All missing values are submitted atomically; they are never
+added to the profile, renderer store, App Group, logs, or configuration
+digest. Credential references are
 immutable across profile audiences: changing a secret requires a new UUID and
 profile update, while an identical retry is idempotent. Explicit cleanup previews unused references and
 revalidates both the full managed-profile snapshot and Keychain revision before

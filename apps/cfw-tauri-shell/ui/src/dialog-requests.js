@@ -17,6 +17,13 @@
 /// those overlays while the Connections page shows it, also once the page
 /// shows it again after another page or panel was shown.
 ///
+/// A dialog that an action opens of its own as it ends is not asked for at
+/// the press either: the credentials of a profile that an import, a save
+/// of its editor or a drop brought. It opens only while no dialog was asked
+/// for since the action began, other than one the action opened itself,
+/// and none is open, and it is asked for as it opens. Otherwise the action
+/// opens nothing, and the log says how to open it.
+///
 /// The count is kept in the state of the page, which those dialogs share.
 
 /// The overlays of the page that are open: the menu of a profile, a dialog of
@@ -53,4 +60,18 @@ function openDialogs(state) {
 export function watchDialogRequests(state) {
   const seen = state.dialogRequests ?? 0;
   return () => (state.dialogRequests ?? 0) === seen;
+}
+
+/// For an action that opens a dialog of its own as it ends. It asks for
+/// none yet. The answer says whether one may open now, and asks for it
+/// then: no dialog was asked for since, other than one this answer let
+/// open, and none is open, whose place it would take.
+export function offerDialog(state) {
+  let seen = state.dialogRequests ?? 0;
+  return () => {
+    if ((state.dialogRequests ?? 0) !== seen || openDialogs(state).length > 0) return false;
+    seen += 1;
+    state.dialogRequests = seen;
+    return true;
+  };
 }

@@ -260,7 +260,7 @@ const profileActions = createProfileActions({
   renderPage, renderGlassOverlays, scheduleRender, runProfileMenuAction, invokeProfileChange, loadProfilesSnapshot,
   selectProfileById, openCredentialSetup, resolveProfileSource, openProfileContextMenu, showInvalidProfileSource,
 });
-const { importProfileFromPath } = profileActions;
+const { importDroppedProfiles } = profileActions;
 const subscriptionUpdates = createSubscriptionUpdates({ renderPage, loadProfilesSnapshot, loadRuntimeProjection, runProfileMenuAction });
 
 /// Run once per page load. What the previous installation attempt left behind
@@ -304,7 +304,7 @@ const {
 } = createHostEvents({
   renderPage, scheduleRender, updateStatusBar, applyPersistedSettings, loadSettingsSnapshot,
   resetPersistedSettingsToSafeState, loadEngineStatus, loadRuntimeProjection, takeAnnouncedUpdate, openProductAboutDialog,
-  updateInstall, scheduleConnectionsPatch, scheduleLogStreamPatch, importProfileFromPath,
+  updateInstall, scheduleConnectionsPatch, scheduleLogStreamPatch, importDroppedProfiles,
 });
 
 /// Every page binds its own controls after it renders.

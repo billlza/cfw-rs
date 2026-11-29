@@ -292,13 +292,13 @@ test("an invalid profile offers deletion and its subscription URL, and rejects a
 
 test("a dropped profile is imported, set up and rendered, or its failure reported", async () => {
   const d = actionDeps();
-  const { importProfileFromPath } = createProfileActions(d);
-  await importProfileFromPath("/tmp/node.yaml");
+  const { importDroppedProfiles } = createProfileActions(d);
+  await importDroppedProfiles(["/tmp/node.yaml"]);
   assert.deepEqual(d.invokeProfileChange.calls[0], ["import_profile_file", { path: "/tmp/node.yaml", name: null, activate: true }]);
   assert.deepEqual(d.openCredentialSetup.calls, [["new"]]);
   assert.equal(d.scheduleRender.count(), 1);
   d.invokeProfileChange = spy(async () => { throw new Error("not a profile"); });
-  await createProfileActions(d).importProfileFromPath("/tmp/x");
+  await createProfileActions(d).importDroppedProfiles(["/tmp/x"]);
   assert.equal(lastLog().message, "Drag-drop import failed: not a profile");
 });
 

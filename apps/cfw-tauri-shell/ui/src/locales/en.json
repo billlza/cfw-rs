@@ -135,6 +135,7 @@
   "Credential cleanup": "Credential cleanup",
   "Credential presence could not be verified, so nothing is being requested and nothing is assumed missing: {error}": "Credential presence could not be verified, so nothing is being requested and nothing is assumed missing: {error}",
   "Credentials": "Credentials",
+  "The credentials of {name} were not checked, as another dialog was asked for or is open. Open its context menu → Credentials to check them.": "The credentials of {name} were not checked, as another dialog was asked for or is open. Open its context menu → Credentials to check them.",
   "Current build v{value1} — the menu bar Clash for Mac → Check for Update… also works.": "Current build v{value1} — the menu bar Clash for Mac → Check for Update… also works.",
   "Current network: {network}": "Current network: {network}",
   "Cut": "Cut",

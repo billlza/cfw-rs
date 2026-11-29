@@ -5,6 +5,7 @@ import { t } from "./i18n.js";
 import { appendLog } from "./app-log.js";
 import { isSubscriptionSource, readProfileSourceFile } from "./profile-import.js";
 import { focusProfileEditorSection, openProfileInspector, refreshProfileInspector } from "./profile-inspector.js";
+import { offerDialog } from "./dialog-requests.js";
 
 export function createProfileActions({
   renderPage, renderGlassOverlays, scheduleRender, runProfileMenuAction, invokeProfileChange, loadProfilesSnapshot,
@@ -17,6 +18,18 @@ export function createProfileActions({
   // as the secrets typed for a profile's credentials are, and let go once it
   // is imported.
   let typedLink = "";
+
+  /// Asks for the credentials of the profile `result` that an action
+  /// imported or saved, in the dialog that checks the vault for them, if
+  /// the action may still open a dialog of its own (`offered`). Otherwise
+  /// the log says how to check them.
+  async function checkCredentials(offered, result) {
+    if (offered()) {
+      await openCredentialSetup(result.id);
+    } else {
+      appendLog("warning", "credentials", t("The credentials of {name} were not checked, as another dialog was asked for or is open. Open its context menu → Credentials to check them.", { name: result.name }));
+    }
+  }
 
   const actions = {
     // An update replaces what the editor shows, and what was typed there,
@@ -33,6 +46,7 @@ export function createProfileActions({
       renderPage();
     },
     "import-profile": async () => {
+      const offered = offerDialog(state);
       const typed = typedLink;
       const url = typed.trim();
       if (!url) {
@@ -49,7 +63,7 @@ export function createProfileActions({
         if (!subscription) {
           await selectProfileById(result.id);
         }
-        await openCredentialSetup(result.id);
+        await checkCredentials(offered, result);
       }
       renderPage();
     },
@@ -63,6 +77,7 @@ export function createProfileActions({
       renderPage();
     },
     "import-profile-file": async () => {
+      const offered = offerDialog(state);
       const input = document.querySelector("[data-profile-file]");
       const file = input?.files?.[0];
       if (!file) {
@@ -75,7 +90,7 @@ export function createProfileActions({
         await loadProfilesSnapshot();
         appendLog("info", "profile", t("Local profile imported: {name} ({value2})", { name: result.name, value2: formatBytes(result.bytes ?? 0) }));
         await selectProfileById(result.id);
-        await openCredentialSetup(result.id);
+        await checkCredentials(offered, result);
       } finally {
         input.value = "";
       }
@@ -118,6 +133,7 @@ export function createProfileActions({
       renderPage();
     },
     "save-profile-editor": async () => {
+      const offered = offerDialog(state);
       const inspector = state.profileInspector;
       if (inspector?.mode !== "edit" || !inspector.profile?.id) {
         appendLog("warning", "profile", t("No profile editor is open"));
@@ -130,7 +146,7 @@ export function createProfileActions({
         // What was typed while the save ran was typed over what it saved,
         // and stays.
         if (await refreshProfileInspector(inspector, id) && inspector.draft === pressed) delete inspector.draft;
-        await openCredentialSetup(result.id);
+        await checkCredentials(offered, result);
       }
       renderPage();
     },
@@ -239,17 +255,24 @@ export function createProfileActions({
     });
   }
 
-  async function importProfileFromPath(path) {
-    try {
-      const result = await invokeProfileChange("import_profile_file", { path, name: null, activate: true });
-      await loadProfilesSnapshot();
-      appendLog("info", "profile", t("Dropped profile imported: {name} ({value2})", { name: result.name, value2: formatBytes(result.bytes ?? 0) }));
-      await openCredentialSetup(result.id);
-      scheduleRender();
-    } catch (error) {
-      appendLog("error", "profile", t("Drag-drop import failed: {error}", { error: errorText(error) }));
+  /// Imports the profiles dropped on the window, one after another. The
+  /// credentials of one it imported open only where no dialog was asked
+  /// for since the drop and none is open, so those of one stay open as
+  /// the next is imported.
+  async function importDroppedProfiles(paths) {
+    const offered = offerDialog(state);
+    for (const path of paths) {
+      try {
+        const result = await invokeProfileChange("import_profile_file", { path, name: null, activate: true });
+        await loadProfilesSnapshot();
+        appendLog("info", "profile", t("Dropped profile imported: {name} ({value2})", { name: result.name, value2: formatBytes(result.bytes ?? 0) }));
+        await checkCredentials(offered, result);
+        scheduleRender();
+      } catch (error) {
+        appendLog("error", "profile", t("Drag-drop import failed: {error}", { error: errorText(error) }));
+      }
     }
   }
 
-  return { actions, bindPage, importProfileFromPath };
+  return { actions, bindPage, importDroppedProfiles };
 }

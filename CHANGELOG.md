@@ -132,6 +132,14 @@
   automatic check at startup that fails. Each withdrew the offer and drew
   neither page, so General kept the badge of an update no longer offered
   until it was drawn again for something else.
+- Join a check for updates from the app menu and one from the page while the
+  other is under way. The later one was refused as one already in progress:
+  the About dialog said that its check had failed and withdrew the offer of an
+  update until the check of the app menu ended, or the app menu reported that
+  its check had failed. An opening of the download page of an update and the
+  start of its installation now wait for a check under way before they check
+  the update again, and a check asked for meanwhile waits for them and is then
+  made anew, where either was refused as well.
 - Open the dialog that was asked for last when several are asked for while one
   still reads. The network settings form, the shortcuts and network rules, the
   review of unused credentials, the network interfaces, the configuration
@@ -178,13 +186,12 @@
 - Join a check for updates that is asked for on the page while one is under
   way, the automatic check at startup included. The app makes one check at a
   time, and the About dialog asked for meanwhile said that its check had
-  failed, as one was already in progress, until the first one ended. The check
-  of the app menu is not one of those. An opening of the download page that
-  ends once a later check has begun no longer withdraws the update that check
-  found, whose download could not be opened then. One that ends once a check
-  of the app menu has ended checks again, and the app offers what that finds:
-  the app hears of that check only as it ends, and cannot tell whether the
-  opening took the update it found.
+  failed, as one was already in progress, until the first one ended. An
+  opening of the download page that ends once a later check has begun no
+  longer withdraws the update that check found, whose download could not be
+  opened then. One that ends once a check of the app menu has ended checks
+  again, and the app offers what that finds: the app hears of that check only
+  as it ends, and cannot tell whether the opening took the update it found.
 - Start the core, and apply a change, with a LAN listener at a port the core
   would take otherwise. A start checked the LAN listener against the first
   ports the core tries, 7890 for the proxy and 9090 for the controller, before

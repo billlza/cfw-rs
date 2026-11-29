@@ -502,22 +502,3 @@ async fn cancellation_wakes_a_registered_waiter_and_stays_set() {
         .await
         .expect("a later waiter returns immediately");
 }
-
-#[test]
-fn concurrent_checks_are_rejected_instead_of_queued() {
-    let state = UpdaterSecurityState::default();
-    let first = state.try_serialize_checks().expect("first check");
-    assert!(matches!(
-        state.try_serialize_checks(),
-        Err(UpdateError::Busy)
-    ));
-    drop(first);
-    let second = state
-        .try_serialize_checks()
-        .expect("capacity returns after the active check");
-    assert!(matches!(
-        state.try_serialize_checks(),
-        Err(UpdateError::Busy)
-    ));
-    drop(second);
-}

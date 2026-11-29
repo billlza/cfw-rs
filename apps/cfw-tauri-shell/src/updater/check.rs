@@ -1,11 +1,20 @@
 //! Checking for an update, the installation it offers, and opening or
 //! rechecking the release it presented.
 
+use super::check_line::CheckAnswer;
 use super::*;
 
-pub(super) async fn check_for_updates_inner(app: AppHandle) -> Result<serde_json::Value> {
+/// What a check for updates found. One asked for while another is under way
+/// joins it, as `CheckLine` says.
+pub(super) async fn check_for_updates_inner(app: AppHandle) -> CheckAnswer {
     let security = app.state::<UpdaterSecurityState>();
-    let _serialized_check = security.try_serialize_checks()?;
+    security.checks().check(published_update(app.clone())).await
+}
+
+/// Checks which release is published, authorizes it, and announces what
+/// was found to the dashboard.
+async fn published_update(app: AppHandle) -> Result<serde_json::Value> {
+    let security = app.state::<UpdaterSecurityState>();
     security.clear_authorization()?;
     let update = check_bounded_update().await?;
     let payload = match update {
@@ -86,7 +95,7 @@ pub(super) async fn recheck_presented_update(
     security: &UpdaterSecurityState,
     expected_version: &str,
 ) -> Result<UpdateAuthorization> {
-    let _serialized_check = security.try_serialize_checks()?;
+    let _turn = security.checks().recheck_turn().await?;
     let authorized = security.authorization(expected_version)?;
     let update = match check_bounded_update().await {
         Ok(Some(update)) => update,

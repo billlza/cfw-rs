@@ -2,6 +2,7 @@ mod admission;
 #[cfg(target_os = "macos")]
 mod archive;
 mod check;
+mod check_line;
 mod contract;
 mod download;
 mod error;

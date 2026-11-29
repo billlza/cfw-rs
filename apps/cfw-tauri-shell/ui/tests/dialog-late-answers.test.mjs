@@ -32,21 +32,22 @@ function held(command) {
   return answer;
 }
 
-/// The checks for updates of a host that makes one at a time and refuses
-/// another meanwhile, as `check_for_updates` does. Each is answered once the
-/// test says so.
+/// The checks for updates of the host, which makes one at a time, as
+/// `check_for_updates` does: a check asked for while one is under way joins
+/// it and is answered as it is. Each check made is answered once the test
+/// says so.
 function heldChecks() {
   const checks = [];
   host.respond("check_for_updates", () => {
-    if (checks.some((check) => !check.ended)) {
-      return Promise.reject(new Error("an update check or release-page authorization is already in progress"));
-    }
-    return new Promise((resolve, reject) => {
-      const check = { ended: false };
+    const underWay = checks.find((check) => !check.ended);
+    if (underWay) return underWay.answer;
+    const check = { ended: false };
+    check.answer = new Promise((resolve, reject) => {
       check.resolve = (value) => { check.ended = true; resolve(value); };
       check.reject = (error) => { check.ended = true; reject(error); };
-      checks.push(check);
     });
+    checks.push(check);
+    return check.answer;
   });
   return checks;
 }
@@ -332,23 +333,35 @@ test("an opening of the download page that ends once a later check has begun tak
   assert.ok(logged().includes("Could not open update: no browser"), "a failure is still logged");
 });
 
-test("a check that ends once an opening of the download page began says what is offered, as the host refused that opening", async () => {
+test("an opening of the download page asked for during a check is taken up as the check ends, and the app offers what it found", async () => {
   const controller = createUpdateController({ ...page(), overlayOpen: () => false });
   host.respond("check_for_updates", { available: true, version: "0.5.2", current: "0.5.1" });
   await controller.actions["check-for-updates"]();
+  const about = state.glassDialog;
   const open = element("button");
   dom.setAll("[data-glass-open-update]", [open]);
   controller.dialogs.bind();
   const checks = heldChecks();
   const checked = controller.actions["check-for-updates"]();
   await settle();
-  // The host makes no recheck while it checks.
-  host.respond("open_available_update", new Error("an update check or release-page authorization is already in progress"));
+  const opening = held("open_available_update");
   const opened = open.fire("click");
   await settle();
-  assert.notEqual(await outcome(opened), "still waiting", "the refused opening ends at once and checks nothing again");
-  checks[0].resolve({ available: true, version: "0.5.3", current: "0.5.1" });
+  // The host takes the opening up as the check ends. That check found another
+  // release, which it announces, and the host's recheck finds that the update
+  // opened changed.
+  const later = { available: true, version: "0.5.3", current: "0.5.1" };
+  controller.takeAnnouncedUpdate(later);
+  checks[0].resolve(later);
   await checked;
+  opening.reject(new Error("the update changed after it was presented; check for updates again"));
+  await settle();
+  assert.equal(checks.length, 2, "the opening checks again");
+  controller.takeAnnouncedUpdate(later);
+  checks[1].resolve(later);
+  assert.notEqual(await outcome(opened), "still waiting", "the opening ends");
   assert.equal(state.updateInfo.version, "0.5.3", "what the check found is offered");
-  assert.equal(state.glassDialog.payload.update.version, "0.5.3");
+  assert.equal(state.glassDialog, about, "in the About dialog it was opened from");
+  assert.deepEqual([about.payload.phase, about.payload.update.version], ["idle", "0.5.3"]);
+  assert.ok(logged().includes("Could not open update: the update changed after it was presented; check for updates again"));
 });

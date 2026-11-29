@@ -59,19 +59,21 @@ export function createUpdateController({ renderPage, renderGlassOverlays, overla
 
   // The update the app offers is what the check that ended last found. The
   // host makes one check, or recheck of an update before its download page
-  // opens, at a time and refuses another meanwhile, so a check asked for while
-  // one is under way joins it, and each dialog that asked for it shows what it
-  // found. An opening of the download page takes the update from the host and
-  // withdraws the offer as it ends, unless a check or another opening began
-  // since, which says what is offered then. The host announces what each check
-  // found as the check ends, that of the app menu among them, which the page
-  // learns of only then: an opening may have taken an update announced while
-  // it was under way, if the check that found it ended before the host
-  // rechecked the update opened, or not, if it ended while the download page
-  // opened. The page cannot tell which, so an opening that ends once the host
-  // announced an update, and nothing else began since, checks again, and that
-  // check says what is offered. The checks, the openings and the announcements
-  // are counted in the order they began.
+  // opens, at a time, in the order they were asked for: a check asked for
+  // while another is under way joins it, unless a recheck was asked for
+  // since. The page, too, joins a check it asks for to its own under way, and
+  // each dialog that asked for it shows what it found. An opening of the
+  // download page takes the update from the host and withdraws the offer as
+  // it ends, unless a check or another opening began since, which says what
+  // is offered then. The host announces what each check found as the check
+  // ends, that of the app menu among them, which the page learns of only
+  // then: an opening may have taken an update announced while it was under
+  // way, if the check that found it ended before the host rechecked the
+  // update opened, or not, if it ended while the download page opened. The
+  // page cannot tell which, so an opening that ends once the host announced
+  // an update, and nothing else began since, checks again, and that check
+  // says what is offered. The checks, the openings and the announcements are
+  // counted in the order they began.
   let begun = 0;
   let asked = 0;
   let sharedCheck = null;

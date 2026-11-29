@@ -203,6 +203,12 @@
   recovery of the background services, the rows of the log and their
   fields, the summary of an event of the core, the short names of groups on
   the Proxies page and the release notes in the About dialog.
+- Show the connections and the lines of a core that already runs when the
+  dashboard loads without waiting for the automatic check for updates. After
+  a reload of the dashboard with the core running, the Connections page and
+  the core's lines on the Logs page stayed empty, and the runtime in the
+  status bar stood still, until that check had ended, which takes up to a
+  minute when the update server is slow to answer. They now start first.
 
 ### Network
 

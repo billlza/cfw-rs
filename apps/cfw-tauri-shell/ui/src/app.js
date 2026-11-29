@@ -500,6 +500,14 @@ async function bootstrap() {
   window.__CFM_STARTUP__?.ready();
   void startupSettings.then(refreshStartupLoginItemStatus);
 
+  // An engine that already runs, as after a reload of the dashboard, streams
+  // its connections and request logs, and the status bar counts its runtime,
+  // before the updates below: the automatic check can wait on the network
+  // for up to a minute.
+  await startLiveStreams();
+
+  startStatusClock();
+
   // The migration handoff instance has no update surface and never asks.
   if (!state.migrationHandoff) await reportPreviousUpdateInstall();
 
@@ -507,10 +515,6 @@ async function bootstrap() {
   // used to race this subscription and could lose the only availability event.
   // A check asked for meanwhile joins it.
   if (state.toggles.checkForUpdates) await updates.checkAtStartup();
-
-  await startLiveStreams();
-
-  startStatusClock();
 }
 
 export function renderFatalBootstrap() {

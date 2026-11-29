@@ -11,6 +11,8 @@ use automation::{read_automation_settings, request_wifi_name_access, write_autom
 use diagnostics::{Diagnostics, report_dashboard_startup};
 mod engine;
 mod engine_controls;
+#[cfg(unix)]
+mod file_open;
 mod i18n;
 mod launch;
 #[cfg(target_os = "macos")]
@@ -36,6 +38,8 @@ mod shell;
 mod startup;
 mod startup_state;
 mod subscription_import;
+#[cfg(all(test, unix))]
+mod test_fifo;
 mod transport_security;
 mod tunnel_approval;
 mod updater;

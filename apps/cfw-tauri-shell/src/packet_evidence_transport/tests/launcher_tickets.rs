@@ -93,3 +93,18 @@ fn expired_launcher_ticket_is_durably_swept_before_session_reuse() {
     assert_eq!(record.binding.issued_at_unix_ms, later);
     assert_eq!(record.ticket_id, "f".repeat(64));
 }
+
+#[test]
+fn a_fifo_in_the_place_of_a_consumed_ticket_is_refused_without_waiting_for_a_writer() {
+    let root = tempdir().expect("ticket root");
+    let store = ticket_store(root.path());
+    let name = format!("consumed-{}.json", "6".repeat(64));
+    let fifo = root.path().join(LAUNCHER_TICKET_DIRECTORY).join(&name);
+    crate::test_fifo::make(&fifo);
+    let _lock = store.lock().expect("ticket read lock");
+    let read = crate::test_fifo::without_waiting(&fifo, || store.read_record_locked(&name));
+    assert!(matches!(
+        read,
+        Err(PacketEvidenceTransportError::LauncherTicketUnsafe)
+    ));
+}

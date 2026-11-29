@@ -58,3 +58,30 @@ pub(crate) enum LockFileError {
     Busy,
     Lock(std::io::Error),
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    const DOCUMENT: PrivateDocument = PrivateDocument {
+        subject: "test document",
+        file: "document.json",
+        temporary: "document.json.tmp",
+        maximum_bytes: 1024,
+    };
+
+    #[test]
+    fn a_fifo_in_the_place_of_a_document_is_refused_without_waiting_for_a_writer() {
+        let root = tempfile::tempdir().expect("private root");
+        let directory =
+            PrivateDirectory::open_or_create(root.path(), DOCUMENT).expect("private directory");
+        let fifo = root.path().join(DOCUMENT.file);
+        crate::test_fifo::make(&fifo);
+        assert_eq!(
+            crate::test_fifo::without_waiting(&fifo, || directory.read()),
+            Err(PrivateReadError::Unusable(
+                "test document has unsafe metadata".into()
+            ))
+        );
+    }
+}

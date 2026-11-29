@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
 use crate::SettingsStoreError;
-use crate::test_support::symlink;
+use crate::test_support::{make_fifo, symlink, without_waiting};
 
 const MAXIMUM: usize = 64;
 
@@ -215,6 +215,18 @@ fn files_are_read_only_under_their_policy() {
         directory.read_optional("settings.json", MAXIMUM, FilePolicy::Private),
         Err(SettingsStoreError::Io(error)) if error.kind() == std::io::ErrorKind::PermissionDenied
     ));
+}
+
+#[test]
+fn a_fifo_in_the_place_of_a_file_is_refused_without_waiting_for_a_writer() {
+    let scratch = Scratch::new("fifo");
+    let (path, directory) = private_directory(&scratch, "app");
+    let fifo = path.join("settings.json");
+    make_fifo(&fifo);
+    let read = without_waiting(&fifo, || {
+        directory.read_optional("settings.json", MAXIMUM, FilePolicy::Private)
+    });
+    assert!(matches!(read, Err(SettingsStoreError::UnsafeFile)));
 }
 
 #[test]

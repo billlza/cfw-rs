@@ -1,7 +1,8 @@
 use crate::storage::{is_owned_temporary_name, remaining_directory_entry_capacity};
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::{self, File};
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::io;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -183,67 +184,37 @@ impl RepositoryDirectory {
     pub(crate) fn open_profile_file(&self, id: &str) -> Result<File, ProfileError> {
         let file_name = profile_file_name(id);
         let name = CString::new(file_name).expect("UUID profile filename never contains NUL");
-        let descriptor = unsafe {
-            libc::openat(
-                self.file.as_raw_fd(),
-                name.as_ptr(),
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            )
-        };
-        if descriptor == -1 {
-            let error = std::io::Error::last_os_error();
+        open_read_only_at(self.file.as_fd(), &name).map_err(|error| {
             if error.raw_os_error() == Some(libc::ELOOP) {
-                Err(ProfileError::UnsafeProfileFile(id.to_string()))
+                ProfileError::UnsafeProfileFile(id.to_string())
             } else {
-                Err(ProfileError::Io(error))
+                ProfileError::Io(error)
             }
-        } else {
-            Ok(unsafe { File::from_raw_fd(descriptor) })
-        }
+        })
     }
 
     pub(crate) fn open_selection_file(&self) -> Result<File, ProfileError> {
         let name =
             CString::new(SELECTION_FILE_NAME).expect("selection filename never contains NUL");
-        let descriptor = unsafe {
-            libc::openat(
-                self.file.as_raw_fd(),
-                name.as_ptr(),
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            )
-        };
-        if descriptor == -1 {
-            let error = std::io::Error::last_os_error();
+        open_read_only_at(self.file.as_fd(), &name).map_err(|error| {
             if error.raw_os_error() == Some(libc::ELOOP) {
-                Err(ProfileError::UnsafeSelectionFile)
+                ProfileError::UnsafeSelectionFile
             } else {
-                Err(ProfileError::Io(error))
+                ProfileError::Io(error)
             }
-        } else {
-            Ok(unsafe { File::from_raw_fd(descriptor) })
-        }
+        })
     }
 
     pub(crate) fn open_selected_replace_file(&self) -> Result<File, ProfileError> {
         let name = CString::new(SELECTED_REPLACE_FILE_NAME)
             .expect("selected replacement filename never contains NUL");
-        let descriptor = unsafe {
-            libc::openat(
-                self.file.as_raw_fd(),
-                name.as_ptr(),
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            )
-        };
-        if descriptor == -1 {
-            let error = std::io::Error::last_os_error();
+        open_read_only_at(self.file.as_fd(), &name).map_err(|error| {
             if error.raw_os_error() == Some(libc::ELOOP) {
-                Err(ProfileError::UnsafeSelectedReplaceFile)
+                ProfileError::UnsafeSelectedReplaceFile
             } else {
-                Err(ProfileError::Io(error))
+                ProfileError::Io(error)
             }
-        } else {
-            Ok(unsafe { File::from_raw_fd(descriptor) })
-        }
+        })
     }
 
     pub(crate) fn unlink(&self, name: &str) -> Result<(), ProfileError> {
@@ -295,6 +266,38 @@ impl RepositoryDirectory {
             Err(ProfileError::Io(std::io::Error::last_os_error()))
         }
     }
+}
+
+/// Opens `name` in `directory` for reading, never through a symbolic link.
+/// A plain open of a FIFO or of a device in a file's place waits until
+/// another process opens it too, or until the device is ready; this one
+/// returns at once, so that the caller's check of what it opened can refuse
+/// anything but a regular file. The descriptor's reads block as those of a
+/// plain open do.
+fn open_read_only_at(directory: BorrowedFd<'_>, name: &CStr) -> io::Result<File> {
+    // SAFETY: `directory` is open and `name` is NUL-terminated for the call.
+    let descriptor = unsafe {
+        libc::openat(
+            directory.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+        )
+    };
+    if descriptor == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the descriptor was just opened, and nothing else owns it.
+    let file = unsafe { File::from_raw_fd(descriptor) };
+    // SAFETY: fcntl reads and sets the status flags of the descriptor `file` owns.
+    let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+    if flags == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: as above.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(file)
 }
 
 pub(crate) fn effective_user_id() -> u32 {

@@ -9,7 +9,7 @@
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -20,6 +20,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use zeroize::Zeroize;
+
+use crate::file_open::open_read_only_at;
 
 const LEGACY_CONTROL_SESSION_DIR: &str = "/Library/Application Support/com.bill.clashformac";
 const LEGACY_CONTROL_SESSION_FILE: &str = "active-session.json";
@@ -297,17 +299,7 @@ fn read_observation(
     directory: &SessionDirectory,
 ) -> Result<LegacyControlSessionObservation, LegacyControlSessionError> {
     let name = c_string(LEGACY_CONTROL_SESSION_FILE)?;
-    let descriptor = unsafe {
-        libc::openat(
-            directory.file.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        )
-    };
-    if descriptor == -1 {
-        return Err(io::Error::last_os_error().into());
-    }
-    let mut file = unsafe { File::from_raw_fd(descriptor) };
+    let mut file = open_read_only_at(directory.file.as_fd(), &name)?;
     let metadata = file.metadata()?;
     let uid = unsafe { libc::geteuid() };
     if !metadata.file_type().is_file()

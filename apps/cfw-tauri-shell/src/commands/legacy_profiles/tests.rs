@@ -294,6 +294,22 @@ fn symlinks_hard_links_ambiguous_extensions_and_oversize_fail_closed() {
     assert!(read_candidate_from_directory(&file, "active-profile").is_err());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_fifo_in_the_place_of_a_legacy_entry_is_refused_without_waiting_for_a_writer() {
+    let directory = legacy_directory();
+    let fifo = directory.path().join("active-profile.yaml");
+    crate::test_fifo::make(&fifo);
+    let file = open_owned_directory(directory.path(), false).expect("open directory");
+    let read = crate::test_fifo::without_waiting(&fifo, || {
+        read_optional_legacy_entry(&file, "active-profile.yaml", MAX_LEGACY_SUBSCRIPTION_BYTES)
+    });
+    assert_eq!(
+        read.expect_err("a FIFO"),
+        "legacy profile entry is not an effective-user-owned regular non-writable file"
+    );
+}
+
 #[test]
 fn deterministic_profile_namespace_and_identity_are_uuid_v5() {
     let namespace = migration_namespace("active-profile");

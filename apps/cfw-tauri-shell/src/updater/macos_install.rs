@@ -220,7 +220,8 @@ impl LeaseWatch {
     }
 }
 
-/// Opens the installer's private log for appending, never through a link.
+/// Opens the installer's private log for appending, never through a link and
+/// never anything but a regular file.
 /// Earlier attempts stay readable until the log outgrows its bound; then it
 /// starts over.
 #[cfg(target_os = "macos")]
@@ -233,14 +234,24 @@ pub(super) fn open_installer_log(app_home: &Path) -> std::io::Result<File> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => return Err(error),
     };
-    std::fs::OpenOptions::new()
+    // A FIFO in the log's place would hold a plain open until a reader came;
+    // this one returns at once, and only a regular file is taken for the log.
+    let log = std::fs::OpenOptions::new()
         .write(true)
         .append(!outgrown)
         .truncate(outgrown)
         .create(true)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&path)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)?;
+    if !log.metadata()?.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "the installer log is not a regular file",
+        ));
+    }
+    crate::file_open::restore_blocking(&log)?;
+    Ok(log)
 }
 
 /// Starts the installer mode of the installed executable in its own process

@@ -194,7 +194,7 @@ fn the_hand_off_opens_the_installer_log_before_it_owns_the_lifecycle() {
         .next()
         .expect("log opening body");
     assert!(opening.contains(".mode(0o600)"));
-    assert!(opening.contains(".custom_flags(libc::O_NOFOLLOW)"));
+    assert!(opening.contains(".custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)"));
     assert!(opening.contains(".append(!outgrown)"));
 }
 
@@ -237,6 +237,45 @@ fn the_installer_log_is_appended_to_until_it_outgrows_its_bound_and_never_a_link
     std::os::unix::fs::symlink(&elsewhere, &path).expect("link in place");
     assert!(open_installer_log(home.path()).is_err());
     assert_eq!(std::fs::read(&elsewhere).expect("untouched"), b"");
+}
+
+#[test]
+fn the_installer_writes_its_log_as_through_a_plain_open() {
+    use std::os::fd::AsRawFd as _;
+
+    let home = tempfile::tempdir().expect("app home");
+    let log = open_installer_log(home.path()).expect("log");
+    // SAFETY: fcntl reads the status flags of the descriptor `log` owns.
+    let flags = unsafe { libc::fcntl(log.as_raw_fd(), libc::F_GETFL) };
+    assert_eq!(flags & libc::O_NONBLOCK, 0, "{flags:#x}");
+}
+
+#[test]
+fn a_fifo_in_the_place_of_the_installer_log_is_refused_without_waiting_for_a_reader() {
+    use std::os::unix::fs::{FileTypeExt as _, OpenOptionsExt as _};
+
+    let home = tempfile::tempdir().expect("app home");
+    let fifo = home.path().join(INSTALLER_LOG);
+    crate::test_fifo::make(&fifo);
+    let alone = crate::test_fifo::without_waiting(&fifo, || open_installer_log(home.path()));
+    assert_eq!(
+        alone.expect_err("no reader").raw_os_error(),
+        Some(libc::ENXIO)
+    );
+    // With a reader the open does not wait, and only a regular file is a log.
+    let _reader = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&fifo)
+        .expect("a reader");
+    assert_eq!(
+        open_installer_log(home.path())
+            .expect_err("a reader")
+            .kind(),
+        std::io::ErrorKind::InvalidInput
+    );
+    let left = fifo.symlink_metadata().expect("what is in the log's place");
+    assert!(left.file_type().is_fifo(), "the FIFO is left as it was");
 }
 
 #[test]

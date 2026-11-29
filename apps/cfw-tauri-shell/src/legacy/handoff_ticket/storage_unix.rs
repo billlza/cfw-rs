@@ -2,7 +2,7 @@ use super::{HANDOFF_DIRECTORY, MAX_DOCUMENT_BYTES, MAX_HANDOFF_DOCUMENTS, WriteN
 use std::ffi::{CStr, CString};
 use std::fs::File;
 use std::io::{Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -241,21 +241,11 @@ impl PrivateDirectory {
         writer_busy_is_pending: bool,
     ) -> Result<Option<(File, Vec<u8>)>, String> {
         let name = safe_name(name)?;
-        let descriptor = unsafe {
-            libc::openat(
-                self.file.as_raw_fd(),
-                name.as_ptr(),
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            )
+        let mut file = match crate::file_open::open_read_only_at(self.file.as_fd(), &name) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("failed to open handoff document: {error}")),
         };
-        if descriptor == -1 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::NotFound {
-                return Ok(None);
-            }
-            return Err(format!("failed to open handoff document: {error}"));
-        }
-        let mut file = unsafe { File::from_raw_fd(descriptor) };
         validate_private_file(&file)?;
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == -1 {
             let error = std::io::Error::last_os_error();

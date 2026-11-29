@@ -3,6 +3,8 @@
 #[cfg(target_os = "macos")]
 mod control_session;
 mod diagnostics;
+#[cfg(target_os = "macos")]
+mod file_open;
 mod legacy_settings;
 #[cfg(windows)]
 mod paths_windows;

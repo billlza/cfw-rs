@@ -231,3 +231,99 @@ fn a_panic_before_the_mode_is_set_removes_the_new_entry() {
     drop(directory);
     fs::remove_dir_all(root).expect("remove test directory");
 }
+
+/// Makes a FIFO at `path`. A plain open of a FIFO waits until another process
+/// opens it too: one for reading waits for a writer, one for writing for a
+/// reader.
+#[cfg(target_os = "macos")]
+fn make_fifo(path: &std::path::Path) {
+    use std::os::unix::ffi::OsStrExt as _;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("FIFO path");
+    // SAFETY: `name` is a NUL-terminated path for the duration of the call.
+    let made = unsafe { libc::mkfifo(name.as_ptr(), 0o600) };
+    assert_eq!(made, 0, "make a FIFO: {}", std::io::Error::last_os_error());
+}
+
+/// Answers what `call` returned, which opens the FIFO at `fifo`. The test
+/// fails if the call still waits on the FIFO after five seconds; the FIFO is
+/// then opened here for reading and writing, so that the call's open goes on
+/// and the call returns before the test fails.
+#[cfg(target_os = "macos")]
+fn without_waiting<T: Send>(fifo: &std::path::Path, call: impl FnOnce() -> T + Send) -> T {
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    let (returned, answer) = channel();
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(move || {
+            let value = call();
+            returned.send(()).expect("the test waits for the call");
+            value
+        });
+        let waited = matches!(
+            answer.recv_timeout(std::time::Duration::from_secs(5)),
+            Err(RecvTimeoutError::Timeout)
+        );
+        let other_end = waited.then(|| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(fifo)
+                .expect("open the FIFO here")
+        });
+        let value = worker
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        drop(other_end);
+        assert!(!waited, "the call waited on the FIFO at {}", fifo.display());
+        value
+    })
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn an_entry_opens_for_reads_that_block() {
+    use std::os::fd::AsRawFd as _;
+
+    let (root, directory) = test_directory("blocking");
+    let id = Uuid::new_v4().to_string();
+    let entry = root
+        .join("profiles")
+        .join(crate::envelope::profile_file_name(&id));
+    fs::write(entry, b"{}").expect("an entry");
+    let file = directory.open_profile_file(&id).expect("open the entry");
+    // SAFETY: fcntl reads the status flags of the descriptor `file` owns.
+    let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+    assert_eq!(flags & libc::O_NONBLOCK, 0, "{flags:#x}");
+    drop(directory);
+    fs::remove_dir_all(root).expect("remove test directory");
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn a_fifo_in_the_place_of_an_entry_is_opened_without_waiting_and_refused() {
+    let (root, directory) = test_directory("fifo");
+    let entries = root.join("profiles");
+    let id = Uuid::new_v4().to_string();
+    let profile = entries.join(crate::envelope::profile_file_name(&id));
+    make_fifo(&profile);
+    let file = without_waiting(&profile, || directory.open_profile_file(&id));
+    assert!(matches!(
+        crate::envelope::decode(&id, file.expect("open the profile")),
+        Err(ProfileError::UnsafeProfileFile(refused)) if refused == id
+    ));
+    let selection = entries.join(crate::SELECTION_FILE_NAME);
+    make_fifo(&selection);
+    let file = without_waiting(&selection, || directory.open_selection_file());
+    assert!(matches!(
+        crate::selection::decode(file.expect("open the selection")),
+        Err(ProfileError::UnsafeSelectionFile)
+    ));
+    let replacement = entries.join(crate::SELECTED_REPLACE_FILE_NAME);
+    make_fifo(&replacement);
+    let file = without_waiting(&replacement, || directory.open_selected_replace_file());
+    assert!(matches!(
+        crate::selected_replace::decode(file.expect("open the replacement")),
+        Err(ProfileError::UnsafeSelectedReplaceFile)
+    ));
+    drop(directory);
+    fs::remove_dir_all(root).expect("remove test directory");
+}

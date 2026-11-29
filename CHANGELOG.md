@@ -192,6 +192,17 @@
   the window stayed open, also after the settings had been read again. The
   macOS switch now gets the beginning of such a text, and the tooltips of
   the notes on the page still show all of it.
+- Keep the macOS switches of the General page when a reason is cut in the
+  middle of a character. The page keeps 512 code units of a reason of the
+  core, and an emoji, or another character outside the basic plane, takes
+  two of them: one that the bound cut in two left its first half at the
+  end, which the app cannot read as text. It refused the switches then, and
+  General drew all six itself for as long as the window stayed open. The
+  page now leaves such a character out whole wherever it bounds a text: the
+  reasons of the core, the messages of a refused switch and of a refused
+  recovery of the background services, the rows of the log and their
+  fields, the summary of an event of the core, the short names of groups on
+  the Proxies page and the release notes in the About dialog.
 
 ### Network
 

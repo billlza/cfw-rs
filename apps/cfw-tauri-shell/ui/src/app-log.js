@@ -1,7 +1,7 @@
 // The session log every part of the dashboard writes to: bounded, redacted
 // rows kept per level.
 import { MAX_LOG_ROWS, state } from "./state.js";
-import { redactDiagnosticText } from "./text-format.js";
+import { boundedText, redactDiagnosticText } from "./text-format.js";
 
 export function appendLog(level, source, message) {
   state.logs = withLogRow(state.logs, logEntry(level, source, message));
@@ -31,13 +31,13 @@ export function normalizeLevel(level) {
 export function logEntry(level, source, message, time = null, fields = []) {
   const reportedTime = time === "live" ? null : time;
   return {
-    time: String(reportedTime ?? new Date().toTimeString().slice(0, 8)).slice(0, 64),
+    time: boundedText(String(reportedTime ?? new Date().toTimeString().slice(0, 8)), 64),
     level: normalizeLevel(level),
-    source: String(source ?? "shell").slice(0, 64),
-    message: redactDiagnosticText(message ?? "").slice(0, 4096),
+    source: boundedText(String(source ?? "shell"), 64),
+    message: boundedText(redactDiagnosticText(message ?? ""), 4096),
     fields: (Array.isArray(fields) ? fields : []).slice(0, 32).map((field) => ({
-      key: String(field?.key ?? "").slice(0, 64),
-      value: redactDiagnosticText(String(field?.value ?? "")).slice(0, 512),
+      key: boundedText(String(field?.key ?? ""), 64),
+      value: boundedText(redactDiagnosticText(String(field?.value ?? "")), 512),
     })),
   };
 }

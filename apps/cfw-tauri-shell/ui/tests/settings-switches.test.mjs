@@ -111,6 +111,10 @@ test("a refused network switch restores its state, records the reason and re-rea
   const failing = toggleDeps({ loadEngineStatus: spy(async () => { throw new Error("status unreadable"); }) });
   await assert.rejects(() => createToggles(failing).applyToggle("tunMode", true, "ui"));
   assert.equal(lastLog().message, "Could not refresh mode state after refusal: status unreadable");
+  // A reason is kept to 512 code units, and U+1F600 would take the 512th and 513th.
+  host.respond("set_tun_enabled", new Error(`${"x".repeat(511)}\u{1F600}`));
+  await assert.rejects(() => createToggles(d).applyToggle("tunMode", true, "ui"));
+  assert.deepEqual([state.engineMutationError.length, state.engineMutationError.isWellFormed()], [511, true]);
 });
 
 test("a stored switch reports its new state in the display language", async () => {

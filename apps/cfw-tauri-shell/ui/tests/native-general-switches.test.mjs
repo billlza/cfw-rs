@@ -6,6 +6,7 @@ import {
   createGeneralSwitchTransport, GENERAL_SWITCH_FRAME_LIMIT, GENERAL_SWITCH_HELP_LIMIT, GENERAL_SWITCH_KEYS,
   GENERAL_SWITCH_LABEL_LIMIT, generalSwitchFrame, resolvedGeneralAppearance,
 } from "../src/native-general-switches.js";
+import { normalizeEngineStatus } from "../src/engine-status-model.js";
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 test("initial boot waits for the resolved appearance without selecting a different theme", () => {
@@ -257,6 +258,20 @@ test("a reason longer than the host takes as help is cut for the native switch",
   const cut = ipv6Switch(wide.repeat(1025)).help;
   assert.equal(cut, `${wide.repeat(1023)}\u2026`);
   assert.equal(cut.isWellFormed(), true);
+});
+
+test("a reason that the engine status bounded reaches the native switch in whole characters", () => {
+  // The page keeps 512 code units of a reason of the engine, and U+1F600
+  // takes two. Its first half alone at the end is an unpaired surrogate in
+  // the frame's JSON, which the host cannot read as text and refuses.
+  const reason = normalizeEngineStatus({
+    snapshot: { desired_mode: "tunnel", generation: 4, config_digest: null,
+      state: { state: "failed", generation: 4, target: "tunnel", error: `${"r".repeat(511)}\u{1F600}` } },
+    capabilities: { tunnel: true },
+  }).availabilityReason;
+  const frame = generalSwitchFrame(BASE, [held(3, reason, "TUN Mode")]);
+  assert.equal(frame.items[0].help, "r".repeat(511));
+  assert.doesNotMatch(JSON.stringify(frame), /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/u);
 });
 
 test("the name of a native switch is the one the page gives it, within the host's limit", () => {

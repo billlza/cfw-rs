@@ -113,6 +113,10 @@ test("startup recovery is explicit, refused while busy or unavailable, and must 
   await assert.rejects(() => status.reconcileStartupServices(), /did not prove the engine is Off/u);
   assert.match(state.engineMutationError, /did not prove/u);
   assert.equal(state.engineMutationBusy, false);
+  // A reason is kept to 512 code units, and U+1F600 would take the 512th and 513th.
+  host.respond("reconcile_startup_services", new Error(`${"x".repeat(511)}\u{1F600}`));
+  await assert.rejects(() => status.reconcileStartupServices());
+  assert.deepEqual([state.engineMutationError.length, state.engineMutationError.isWellFormed()], [511, true]);
   await status.loadEngineStatus();
   host.respond("reconcile_startup_services", OFF_PAYLOAD);
   await status.reconcileStartupServices();

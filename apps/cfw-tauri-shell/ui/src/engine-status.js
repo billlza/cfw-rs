@@ -1,7 +1,7 @@
 // The engine status: reading it, applying it, and the startup recovery the
 // host offers while its background services restart.
 import { state, runtime, defaultEngineStatus } from "./state.js";
-import { errorText } from "./text-format.js";
+import { boundedText, errorText } from "./text-format.js";
 import { invoke } from "./ipc.js";
 import { normalizeEngineStatus } from "./engine-status-model.js";
 import { t } from "./i18n.js";
@@ -93,7 +93,7 @@ export function createEngineStatus({ renderPage, updateStatusBar, cancelDelayTes
       } catch (refreshError) {
         appendLog("error", "engine", t("Could not refresh mode state after refusal: {error}", { error: errorText(refreshError) }));
       }
-      state.engineMutationError = errorText(error).slice(0, 512);
+      state.engineMutationError = boundedText(errorText(error), 512);
       throw error;
     } finally {
       state.engineMutationBusy = false;

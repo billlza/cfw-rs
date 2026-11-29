@@ -1,5 +1,6 @@
 import { t } from "./i18n.js";
 import { CONFIGURED_NODES_GROUP } from "./profile-policy.js";
+import { boundedText } from "./text-format.js";
 // Proxy presentation and bounded latency-result updates. Network operations
 // stay in the shared command/identity pipeline.
 export const PROXY_PAGE_SIZE = 96;
@@ -302,7 +303,7 @@ function groupRailLabel(name) {
     .replace(/[|｜丨&＆/\\()[\]{}【】「」『』·•._\-:：;；,，。!！?？"'“”‘’]+/g, "")
     .replace(/\s+/g, "");
   const cjk = [...withoutFlags].filter((char) => /[\u4e00-\u9fffA-Za-z0-9]/.test(char)).join("");
-  return (cjk || withoutFlags || value).slice(0, 6);
+  return boundedText(cjk || withoutFlags || value, 6);
 }
 
 

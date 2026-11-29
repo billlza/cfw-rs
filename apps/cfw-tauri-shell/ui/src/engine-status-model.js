@@ -1,7 +1,7 @@
 // The engine status envelope the host reports: its validation and the labels
 // the dashboard shows for it.
 import { t } from "./i18n.js";
-import { redactDiagnosticText } from "./text-format.js";
+import { boundedText, redactDiagnosticText } from "./text-format.js";
 
 const ENGINE_STATE_LABELS = Object.freeze({
   off: "Off",
@@ -104,7 +104,7 @@ export function normalizeEngineStatus(value) {
   let mode = "off";
   let runtimeIdentity = null;
   let reason = typeof value.unavailable_reason === "string" && value.unavailable_reason.trim()
-    ? redactDiagnosticText(value.unavailable_reason.trim()).slice(0, 512)
+    ? boundedText(redactDiagnosticText(value.unavailable_reason.trim()), 512)
     : null;
 
   if (stateTag === "local_proxy_active" || stateTag === "proxy_active") {
@@ -124,12 +124,12 @@ export function normalizeEngineStatus(value) {
     );
     mode = stateTag === "tunnel_system_proxy_active" ? "tunnel-system-proxy" : "tunnel";
   } else if (stateTag === "failed" && typeof snapshot.state.error === "string") {
-    reason = redactDiagnosticText(snapshot.state.error).slice(0, 512);
+    reason = boundedText(redactDiagnosticText(snapshot.state.error), 512);
   }
 
   const capabilities = value.capabilities && typeof value.capabilities === "object" ? value.capabilities : {};
   const cutoverReason = typeof value.cutover_unavailable_reason === "string" && value.cutover_unavailable_reason.trim()
-    ? redactDiagnosticText(value.cutover_unavailable_reason.trim()).slice(0, 512)
+    ? boundedText(redactDiagnosticText(value.cutover_unavailable_reason.trim()), 512)
     : null;
   return {
     desiredMode,
@@ -192,7 +192,7 @@ export function summarizeEngineEvent(payload) {
   if (!payload || typeof payload !== "object") return "invalid engine event payload";
   const type = typeof payload.type === "string" ? payload.type : "event";
   const message = typeof payload.message === "string" ? payload.message : "engine state changed";
-  return redactDiagnosticText(`${type}: ${message}`).slice(0, 2048);
+  return boundedText(redactDiagnosticText(`${type}: ${message}`), 2048);
 }
 
 export function formatGeoipLabel(status) {

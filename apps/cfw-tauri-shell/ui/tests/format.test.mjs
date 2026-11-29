@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { delayFailureLabel, latestDelay } from "../src/proxy-delay.js";
-import { errorText, formatBytes, formatRate, formatRelativeUpdated, formatRuntime, redactDiagnosticText, safeRegex } from "../src/text-format.js";
+import { boundedText, errorText, formatBytes, formatRate, formatRelativeUpdated, formatRuntime, redactDiagnosticText, safeRegex } from "../src/text-format.js";
 import { formatGeoipLabel } from "../src/engine-status-model.js";
 import { invoke, listen } from "../src/ipc.js";
 import { logEntry, normalizeLevel, withLogRow, withLogRows } from "../src/app-log.js";
@@ -111,6 +111,15 @@ test("error text is redacted and never empty", () => {
   assert.equal(errorText(undefined), "An unknown error occurred.");
 });
 
+test("a bounded text leaves out whole a character that its bound would cut in two", () => {
+  // U+1F600 takes two code units, and a bound of three ends between them.
+  assert.equal(boundedText("ab\u{1F600}", 3), "ab");
+  assert.equal(boundedText("ab\u{1F600}", 4), "ab\u{1F600}");
+  assert.equal(boundedText("a\u{1F600}b", 3), "a\u{1F600}");
+  assert.equal(boundedText("abc", 2), "ab");
+  assert.equal(boundedText("abc", 3), "abc");
+});
+
 test("log rows are bounded, levelled and redacted before display", () => {
   const entry = logEntry("WARN", "s".repeat(200), "https://example.test/p?token=abc123", "12:00:00", [
     { key: "k".repeat(200), value: "token=abc123" },
@@ -120,6 +129,12 @@ test("log rows are bounded, levelled and redacted before display", () => {
   assert.equal(entry.message.includes("abc123"), false);
   assert.equal(entry.fields[0].value.includes("abc123"), false);
   assert.equal(logEntry("info", "s", "m".repeat(5000)).message.length, 4096);
+  // A character outside the basic plane that a bound would cut in two is left out.
+  const wide = "\u{1F600}";
+  const cut = logEntry("info", `${"s".repeat(63)}${wide}`, `${"m".repeat(4095)}${wide}`, `${"t".repeat(63)}${wide}`,
+    [{ key: `${"k".repeat(63)}${wide}`, value: `${"v".repeat(511)}${wide}` }]);
+  assert.deepEqual([cut.source, cut.message, cut.time, cut.fields[0].key, cut.fields[0].value]
+    .map((text) => [text.length, text.isWellFormed()]), [[63, true], [4095, true], [63, true], [63, true], [511, true]]);
 
   let logs = [];
   for (let index = 0; index < MAX_LOG_ROWS + 50; index += 1) {

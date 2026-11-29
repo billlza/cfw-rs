@@ -387,6 +387,8 @@ test("the About dialog states checking, available, current and failed updates", 
   assert.match(html, /Update available: v0\.5\.2/u);
   assert.match(html, /data-glass-open-update>Open Download v0\.5\.2/u);
   assert.match(html, new RegExp(`<p class="product-about-notes">${"x".repeat(280)}</p>`, "u"));
+  html = render({ phase: "idle", update: { available: true, version: "0.5.2", notes: `${"x".repeat(279)}\u{1F600}` } });
+  assert.match(html, new RegExp(`<p class="product-about-notes">${"x".repeat(279)}</p>`, "u"));
   html = render({ phase: "idle", update: { available: false, current: "0.5.1" } });
   assert.match(html, /You’re up to date \(v0\.5\.1\)/u);
   html = render({ phase: "idle", update: { available: false } });

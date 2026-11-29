@@ -32,7 +32,8 @@ fn louder(basis: PreferencesBasis) -> RequestedChange {
 /// queue, with the words of the repository, as the queue refuses it: the view
 /// of the settings after a change derives effective DNS from the selected
 /// document. A start that loaded the profile before then goes on with it, and
-/// a change refused only in the queue would have ended its retry for nothing.
+/// a change refused only in the queue would have waited for it, only to be
+/// refused.
 /// The reader of the engine, with which the commands admit a change, reads
 /// the selection of the repository it is given.
 #[tokio::test]

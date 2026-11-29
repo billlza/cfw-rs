@@ -200,10 +200,11 @@ pub(crate) struct RequestedChange {
 }
 
 /// A requested change that nothing known beforehand refuses. Only such a
-/// change takes a place in the queue of mode changes: there it supersedes
-/// what is under way, and a change that is refused only there has ended the
-/// retry of a start for nothing. [`admit_requested_change`] makes one, and
-/// the transaction settles it again where it has its turn.
+/// change takes a place in the queue of mode changes: there it waits for the
+/// changes ahead of it, a start that retries among them, and makes stale a
+/// switch that a network rule observed before it, which a change refused only
+/// there has done for nothing. [`admit_requested_change`] makes one, and the
+/// transaction settles it again where it has its turn.
 #[derive(Debug)]
 pub(crate) struct AdmissibleChange(RequestedChange);
 

@@ -36,8 +36,8 @@ fn louder() -> RuntimePreferences {
 /// A file that was put back turns sharing on at the port the controller of
 /// the engine listens on. The settings of the engine refuse that, which is
 /// known before the change is made: it is not admitted to the queue of mode
-/// changes, where it would end the retry of a start, and the queue refuses
-/// it of the same engine as well.
+/// changes, where it would wait for the changes ahead of it only to be
+/// refused, and the queue refuses it of the same engine as well.
 #[test]
 fn a_change_the_engine_settings_refuse_is_not_admitted() {
     let (_root, store) = temporary_store();

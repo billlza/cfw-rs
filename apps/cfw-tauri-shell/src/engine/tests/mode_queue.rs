@@ -379,12 +379,11 @@ async fn a_reapplication_is_counted_from_its_press_and_is_no_intent_before_its_t
 }
 
 /// The turn of a change of the runtime preferences is a new intent asked for
-/// at its press. One pressed before a start leaves the start its retry, as the
-/// start was asked for later; one pressed after the start supersedes it, as
-/// any later operation does. An automatic request observed before either is
-/// stale.
+/// at its press, which ends no retry of a start: one pressed before the start
+/// leaves it its retry, and so does one pressed after it, which waits for the
+/// start's outcome. An automatic request observed before either is stale.
 #[tokio::test]
-async fn a_reapplication_supersedes_only_what_was_registered_before_its_press() {
+async fn a_reapplication_ends_no_retry_and_makes_what_was_observed_before_it_stale() {
     let gate = EngineMaintenanceGate::default();
     let earlier = gate.register_reapply().expect("the earlier press");
     let start = gate
@@ -415,11 +414,7 @@ async fn a_reapplication_supersedes_only_what_was_registered_before_its_press() 
             .is_err(),
         "the later change waits for the earlier one"
     );
-    assert_eq!(
-        retry(),
-        Err(EngineMaintenanceError::StaleIntent),
-        "one pressed after the start supersedes it"
-    );
+    assert_eq!(retry(), Ok(()), "and so does one pressed after the start");
     drop(start);
     let earlier_lease = tokio::time::timeout(Duration::from_secs(1), &mut earlier_turn)
         .await
@@ -446,8 +441,7 @@ async fn a_reapplication_supersedes_only_what_was_registered_before_its_press() 
 
 /// An automatic request that waits for its turn is stale once an intent asked
 /// for after it has been registered: a change of the runtime preferences
-/// pressed after it supersedes it, and one pressed before it does not, as it
-/// would not end its retries.
+/// pressed after it supersedes it, and one pressed before it does not.
 #[tokio::test]
 async fn an_automatic_request_is_superseded_only_by_a_change_pressed_after_it() {
     let gate = EngineMaintenanceGate::default();

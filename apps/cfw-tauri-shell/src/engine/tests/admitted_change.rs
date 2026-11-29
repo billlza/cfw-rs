@@ -324,9 +324,9 @@ fn a_change_that_leaves_ipv6_dns_to_the_profile_needs_it_as_the_form_showed_it()
 }
 
 /// A change takes a place among the mode changes only when nothing that is
-/// known of it refuses it: there it supersedes what is under way, the retry
-/// of a start among it. It is admitted on what is read then, and nothing is
-/// written or counted for that.
+/// known of it refuses it: there it waits for what is under way, and makes
+/// stale a switch that a network rule observed before it. It is admitted on
+/// what is read then, and nothing is written or counted for that.
 #[test]
 fn a_requested_change_is_admitted_on_what_is_read_before_it_is_queued() {
     let (_root, store) = temporary_store();

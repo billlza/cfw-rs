@@ -8,7 +8,15 @@ pub(super) const MAX_PENDING_MODE_CHANGES: usize = 32;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(crate) enum EngineModeChangeIntent {
+    /// A start, a stop or a switch of the mode. It ends the automatic retries
+    /// of the leases registered before it, and supersedes the automatic
+    /// requests that observed an earlier intent.
     Set(EngineMode),
+    /// A change that reapplies the desired mode its turn finds: of a profile,
+    /// of the runtime preferences, of the selected proxy or of the proxy mode.
+    /// It supersedes the automatic requests that observed an earlier intent,
+    /// and ends no automatic retry, as it reapplies the mode that the retry
+    /// brings up: it waits for the outcome of a start under way.
     ReapplyCurrent,
     /// Storage work that leaves the runtime and its mode as they are. It
     /// takes its turn like the others, so maintenance and mode changes see
@@ -28,13 +36,17 @@ struct EngineMaintenanceInner {
     maintenance_active: bool,
     intent_revision: u64,
     /// The latest revision at which a registered intent was asked for, none
-    /// until one is. That intent supersedes the leases of that revision or an
-    /// earlier one, whose automatic retries end, and an automatic request
-    /// that expects such a revision, which is stale. An intent is asked for
-    /// as it is registered, and a change of the runtime preferences at its
-    /// press, before what it asks is read. Each moves the revision on as it is
-    /// asked for, so a revision observed after that is later than the intent.
+    /// until one is: an automatic request that expects that revision or an
+    /// earlier one is stale. An intent is asked for as it is registered, and a
+    /// change of the runtime preferences at its press, before what it asks is
+    /// read. Each moves the revision on as it is asked for, so a revision
+    /// observed after that is later than the intent.
     superseded_through: Option<u64>,
+    /// The latest revision at which a registered start, stop or switch of the
+    /// mode was asked for, none until one is: the leases of that revision or
+    /// an earlier one end their automatic retries. A reapplication of the
+    /// current mode ends none ([`EngineModeChangeIntent::ReapplyCurrent`]).
+    retries_end_through: Option<u64>,
 }
 
 impl EngineMaintenanceInner {
@@ -59,24 +71,51 @@ impl EngineMaintenanceInner {
         Ok(asked_at)
     }
 
-    /// Registers a new intent that was asked for at revision `asked_at`: it
-    /// supersedes every intent registered by then. The registration moves the
-    /// revision on, and its lease takes the revision it moved to.
-    fn register_intent(&mut self, asked_at: u64) -> Result<(), EngineMaintenanceError> {
+    /// Registers `intent`, asked for at revision `asked_at`. Each intent makes
+    /// stale the automatic requests that expect a revision given by then, and
+    /// a start, a stop or a switch of the mode also ends the automatic retries
+    /// of the leases registered by then. Storage work that keeps the runtime
+    /// is no intent. The registration of an intent moves the revision on, and
+    /// its lease takes the revision it moved to.
+    fn register_intent(
+        &mut self,
+        intent: EngineModeChangeIntent,
+        asked_at: u64,
+    ) -> Result<(), EngineMaintenanceError> {
+        let ends_retries = match intent {
+            EngineModeChangeIntent::Set(_) => true,
+            EngineModeChangeIntent::ReapplyCurrent => false,
+            EngineModeChangeIntent::KeepRuntime => return Ok(()),
+        };
         self.ask()?;
-        self.superseded_through = Some(
-            self.superseded_through
-                .map_or(asked_at, |through| through.max(asked_at)),
-        );
+        raise(&mut self.superseded_through, asked_at);
+        if ends_retries {
+            raise(&mut self.retries_end_through, asked_at);
+        }
         Ok(())
     }
 
     /// Whether an intent asked for at `revision` or after it was registered:
-    /// a lease of that revision, or an expectation of it, is superseded.
+    /// an automatic request that expects that revision is stale.
     fn superseded(&self, revision: u64) -> bool {
         self.superseded_through
             .is_some_and(|through| through >= revision)
     }
+
+    /// Whether a start, a stop or a switch of the mode asked for at `revision`
+    /// or after it was registered: a lease of that revision ends its
+    /// automatic retries.
+    fn retries_end(&self, revision: u64) -> bool {
+        self.retries_end_through
+            .is_some_and(|through| through >= revision)
+    }
+}
+
+/// Raises `through` to `revision`, which it may already be past: an intent
+/// registered late, as a change is once what it asks has been read, gives
+/// back nothing that a later one superseded.
+fn raise(through: &mut Option<u64>, revision: u64) {
+    *through = Some(through.map_or(revision, |reached| reached.max(revision)));
 }
 
 pub(crate) struct EngineModeChangeLease {
@@ -159,10 +198,8 @@ impl EngineMaintenanceGate {
             if expected.is_some_and(|revision| inner.superseded(revision)) {
                 return Err(EngineMaintenanceError::StaleIntent);
             }
-            if intent != EngineModeChangeIntent::KeepRuntime {
-                let asked_at = inner.intent_revision;
-                inner.register_intent(asked_at)?;
-            }
+            let asked_at = inner.intent_revision;
+            inner.register_intent(intent, asked_at)?;
             inner.active_mode_changes += 1;
             (
                 EngineModeChangeRegistration {
@@ -178,8 +215,8 @@ impl EngineMaintenanceGate {
         // removes the pending count instead of leaking a permanent busy state.
         let serial = self.mode_serial.clone().lock_owned().await;
         // An intent asked for after this automatic request supersedes it while
-        // it waits, as it would end its retries; a change of the runtime
-        // preferences pressed before it does not.
+        // it waits; a change of the runtime preferences pressed before it does
+        // not.
         if expected.is_some()
             && self
                 .inner
@@ -241,10 +278,10 @@ impl EngineMaintenanceGate {
 
 impl PendingReapply {
     /// Takes the turn of the change as a reapplication of the current mode, a
-    /// new intent asked for at its press: it supersedes the intents registered,
-    /// and the revisions given, before the press, and not an intent asked for
-    /// while the change was read, whose automatic retries go on, nor a revision
-    /// given since the press.
+    /// new intent asked for at its press: an automatic request that expects a
+    /// revision given before the press is stale, and one that expects a
+    /// revision given since is not. Like every reapplication it ends no
+    /// automatic retry.
     pub(super) async fn begin(self) -> Result<EngineModeChangeLease, EngineMaintenanceError> {
         let revision = {
             let mut inner = self
@@ -252,7 +289,7 @@ impl PendingReapply {
                 .inner
                 .lock()
                 .map_err(|_| EngineMaintenanceError::StateLock)?;
-            inner.register_intent(self.pressed)?;
+            inner.register_intent(EngineModeChangeIntent::ReapplyCurrent, self.pressed)?;
             inner.intent_revision
         };
         let serial = self.serial.lock_owned().await;
@@ -266,10 +303,11 @@ impl PendingReapply {
 }
 
 impl EngineModeChangeLease {
-    /// A user operation asked for after this one was registered supersedes
-    /// its automatic retry even though it cannot take the serial permit until
-    /// this accepted attempt has settled. One asked for before, and registered
-    /// only once what it asks was read, does not.
+    /// A start, a stop or a switch of the mode asked for after this one was
+    /// registered ends its automatic retry, even though it cannot take the
+    /// serial permit until this accepted attempt has settled. A reapplication
+    /// of the current mode does not, whenever it was asked for: it reapplies
+    /// the mode that this attempt brings up, so it waits for its outcome.
     pub(super) fn retry_guard(
         &self,
     ) -> impl Fn() -> Result<(), EngineMaintenanceError> + Send + 'static {
@@ -279,7 +317,7 @@ impl EngineModeChangeLease {
             let current = inner
                 .lock()
                 .map_err(|_| EngineMaintenanceError::StateLock)?;
-            if current.superseded(revision) {
+            if current.retries_end(revision) {
                 return Err(EngineMaintenanceError::StaleIntent);
             }
             Ok(())

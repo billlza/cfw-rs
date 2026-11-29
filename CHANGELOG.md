@@ -127,6 +127,11 @@
   inspector was closed, or another was opened, opened it again: in place of
   the one opened since, with what had been typed there. What is typed in the
   editor while a save runs now stays in it.
+- Draw General and the About page again as the offer of an update is
+  withdrawn by an opening of its download page, opened or not, or by an
+  automatic check at startup that fails. Each withdrew the offer and drew
+  neither page, so General kept the badge of an update no longer offered
+  until it was drawn again for something else.
 - Open the dialog that was asked for last when several are asked for while one
   still reads. The network settings form, the shortcuts and network rules, the
   review of unused credentials, the network interfaces, the configuration

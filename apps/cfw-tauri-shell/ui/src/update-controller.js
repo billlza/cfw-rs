@@ -113,12 +113,14 @@ export function createUpdateController({ renderPage, renderGlassOverlays, overla
   }
 
   /// The automatic check at startup, which a check asked for meanwhile joins.
-  /// A failure is logged, and no update is offered then.
+  /// A failure is logged, and no update is offered then: nobody announces
+  /// the offer it withdrew, so it draws the pages that show it.
   async function checkAtStartup() {
     try {
       await checkForUpdates();
     } catch (error) {
       appendLog("error", "updater", t("Automatic update check failed: {error}", { error: errorText(error) }));
+      drawUpdateOffer();
     }
   }
 
@@ -306,6 +308,9 @@ export function createUpdateController({ renderPage, renderGlassOverlays, overla
         } else if (later === "nothing") {
           showInProductAboutDialog(dialog, { autoCheck: true, phase: "idle", result: invalidateUpdateAuthorization(failure) });
         }
+        // Nobody announces an offer withdrawn: the pages that show it are
+        // drawn here.
+        if (later === "nothing") drawUpdateOffer();
         if (later === "announcements") {
           showInProductAboutDialog(dialog, { autoCheck: true, phase: "checking", result: state.updateInfo });
           await checkIn(dialog);

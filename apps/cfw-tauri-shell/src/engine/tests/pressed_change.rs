@@ -1,7 +1,9 @@
 //! What a change of the runtime preferences is among the mode changes while
 //! it is read before its turn: it is counted among them from its press, until
 //! the read has ended, and its turn leaves an operation asked for meanwhile its
-//! retries and a revision observed meanwhile current.
+//! retries and a revision observed meanwhile current. A start asked for before
+//! the press keeps its retries as well, and nothing that a start superseded is
+//! current again.
 use super::restoration::{RestorationRightsBridge, engine_with_rights_bridge};
 use super::saved_preferences::temporary_store;
 use super::*;
@@ -94,6 +96,91 @@ async fn a_start_asked_for_while_a_change_is_read_keeps_its_retry() {
     assert_eq!(requested.preferences.log_level, EngineLogLevel::Debug);
     drop(lease);
     engine.coordinator.shutdown().await.expect("shutdown");
+}
+
+/// A change pressed while a start is under way leaves the start its retries
+/// as it takes its turn: it reapplies the mode the start brings up, so it
+/// waits for the start's outcome. That turn reads the desired mode once it has
+/// come, as the start left it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_pressed_during_a_start_leaves_it_its_retry() {
+    let (_root, store) = temporary_store();
+    let profiles = tempfile::tempdir().expect("temporary repository");
+    let repository = ProfileRepository::new(profiles.path().join("profiles"));
+    let engine = engine_with_rights_bridge(Arc::new(RestorationRightsBridge::default()));
+    let start = engine
+        .begin_mode_change(EngineMode::LocalProxy)
+        .await
+        .expect("the start");
+    let retry = start.retry_guard();
+    let change = tokio::time::timeout(
+        Duration::from_secs(5),
+        admit_runtime_preferences_change(&engine, store, repository, |_| Ok(louder())),
+    )
+    .await
+    .expect("read")
+    .expect("admitted");
+    let turn = change.begin(&engine);
+    tokio::pin!(turn);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), &mut turn)
+            .await
+            .is_err(),
+        "the change takes its turn after the start"
+    );
+    assert_eq!(
+        retry(),
+        Ok(()),
+        "the change pressed after the start leaves it its retry"
+    );
+    engine
+        .coordinator
+        .set_mode(
+            EngineMode::LocalProxy,
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into(),
+            ValidatedSingBoxProfile::direct(),
+            EngineSettings::default(),
+        )
+        .await
+        .expect("the start");
+    drop(start);
+    let (mode, lease, requested) = tokio::time::timeout(Duration::from_secs(1), &mut turn)
+        .await
+        .expect("its turn")
+        .expect("the change");
+    assert_eq!(mode, EngineMode::LocalProxy, "the mode the start left");
+    assert_eq!(requested.preferences.log_level, EngineLogLevel::Debug);
+    drop(lease);
+    engine.coordinator.shutdown().await.expect("shutdown");
+}
+
+/// A change pressed before a start takes its turn after the start as an
+/// intent asked for at its press, which gives back nothing the start
+/// superseded: an automatic request observed before the start stays stale.
+#[tokio::test]
+async fn a_change_pressed_before_a_start_gives_back_nothing_the_start_superseded() {
+    let gate = EngineMaintenanceGate::default();
+    let pressed = gate.register_reapply().expect("the press");
+    let observed = gate
+        .intent_revision()
+        .expect("the revision before the start");
+    drop(
+        gate.begin_mode_change(EngineModeChangeIntent::Set(EngineMode::Tunnel))
+            .await
+            .expect("the start"),
+    );
+    drop(pressed.begin().await.expect("the change"));
+    assert!(
+        matches!(
+            gate.begin_mode_change_if_current(
+                EngineModeChangeIntent::Set(EngineMode::SystemProxy),
+                Some(observed)
+            )
+            .await,
+            Err(EngineMaintenanceError::StaleIntent)
+        ),
+        "an automatic request observed before the start stays stale"
+    );
 }
 
 /// A full queue of mode changes refuses a change before anything is read for

@@ -1,7 +1,8 @@
 //! A profile transaction by hand: a new mode intent whose activating
 //! candidate passes the start admission of a running mode and the system's
 //! authorization, and then replaces what the engine runs. A transaction that
-//! leaves the engine as it is succeeds whatever state the engine is in.
+//! leaves the engine as it is succeeds whatever state the engine is in, and
+//! one asked for while a start is under way waits for the start's outcome.
 
 use std::sync::atomic::AtomicBool;
 
@@ -143,6 +144,75 @@ async fn an_engine_that_is_off_is_asked_for_no_start_admission_and_no_authorizat
     assert!(committed.load(Ordering::Acquire));
     assert_eq!(engine.coordinator.snapshot().state, EngineState::Off);
     assert!(bridge.requests().is_empty());
+}
+
+/// A change by hand asked for while a start is under way waits for the
+/// start's outcome, and ends none of its retries: it reapplies the mode that
+/// the start brings up. The first attempt of the start finds its endpoint
+/// taken, the start retries it in place and runs, and the change then replaces
+/// what it runs.
+#[tokio::test]
+async fn a_change_by_hand_asked_for_during_a_start_waits_for_its_retry() {
+    let backend = Arc::new(EndpointRetryBackend::new(1));
+    let engine = ManagedEngine {
+        coordinator: endpoint_retry_coordinator(backend.clone()),
+        ..engine_with_rights_bridge(Arc::new(RestorationRightsBridge::default()))
+    };
+    let start = engine
+        .begin_mode_change(EngineMode::SystemProxy)
+        .await
+        .expect("the start");
+    let committed = Arc::new(AtomicBool::new(false));
+    let change = candidate(PROFILE, true, &committed);
+    let by_hand = apply_profile_change_admitted_by(
+        &engine,
+        |_mode| Ok(()),
+        move |_settings| async move { Ok(change) },
+    );
+    tokio::pin!(by_hand);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(25), &mut by_hand)
+            .await
+            .is_err(),
+        "the change waits for the start"
+    );
+    let retry = start.retry_guard();
+    let started = tokio::time::timeout(
+        Duration::from_secs(5),
+        set_mode_with_endpoint_rebind(
+            &engine.coordinator,
+            &engine.endpoints,
+            EngineMode::SystemProxy,
+            PROFILE,
+            &ValidatedSingBoxProfile::direct(),
+            || retry().map_err(|error| error.to_string()),
+            |_conflict| Err("the first conflict is retried in place".into()),
+        ),
+    )
+    .await
+    .expect("the start ends")
+    .map(|snapshot| snapshot.state);
+    let port = EngineSettings::default().mixed_port;
+    assert_eq!(
+        backend.starts(),
+        vec![(1, port), (2, port)],
+        "the start is retried: {started:?}"
+    );
+    assert!(
+        matches!(started, Ok(EngineState::ProxyActive { .. })),
+        "the start runs: {started:?}"
+    );
+    drop(start);
+    let result = tokio::time::timeout(Duration::from_secs(5), &mut by_hand)
+        .await
+        .expect("the change's turn");
+    assert_eq!(result, Ok(()), "the change replaces what the start runs");
+    assert!(committed.load(Ordering::Acquire));
+    assert_eq!(
+        backend.starts().len(),
+        3,
+        "the engine was restarted for the change"
+    );
 }
 
 /// An engine whose start failed: nothing runs, and its state names no runtime

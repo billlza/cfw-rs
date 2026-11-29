@@ -82,7 +82,8 @@ given up, and not one that the core keeps or that the change names. A start,
 and a change that selects the ports again, select the port of the controller
 clear of the LAN listener as well, so the listener may have the port the
 controller would take first. One that is refused only there
-would have ended the retry of a start that is under way, for nothing. The
+would have waited for the changes ahead of it, a start that is under way among
+them, only to be refused. The
 selected profile is read for every change once everything else is settled, since
 the view of the settings after a change derives effective DNS from the selected
 document: a selected profile that cannot be read, one that fails validation
@@ -100,7 +101,13 @@ it before that read, and a mode request made meanwhile, by the user or by a
 network rule, is not superseded when the change takes its turn after it, so a
 start keeps its retries; nor is a switch that a network rule asks for once the
 change has taken its turn, on a network it observed after the change was asked
-for. The commands that set the log level or the address of the LAN listener read
+for. A start whose first attempt fails in a way it may retry, such as a port it
+listens on that is still taken, tries again, and a change asked for once the
+start is under way ends none of those retries: it reapplies the mode that the
+start brings up, so it takes its turn once the start has ended and is applied
+to what the start runs. A stop, a start or a switch of the mode asked for
+meanwhile ends them. The commands that set the log level or the address of the
+LAN listener read
 the text they are given as part of the change, so a pending cleanup and saved
 settings that are not in force are said before a value they cannot read.
 

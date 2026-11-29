@@ -211,6 +211,17 @@
   projections carry the switch like any other projection. Earlier builds
   refuse a settings file saved with the switch off, so turn it on again
   before installing one.
+- Let a start keep its retries when a change other than one of the mode
+  comes after it. A start whose first attempt fails in a way it may retry,
+  such as a local port that is still taken, tries again. A change of the
+  network settings, an edit, import, update, selection or application of a
+  profile, an update of a provider's resources, or a choice of a proxy or of
+  the proxy mode that came after the start ended that retry: the start failed
+  with "a newer network operation superseded this automatic request", and a
+  change that had to be applied to the engine was then refused with "the
+  current runtime is not ready for an online change". Each now waits for the
+  start's outcome and is applied to what the start runs. A stop, a start or a
+  switch of the mode asked for meanwhile still ends the retry at once.
 
 ### Profiles
 

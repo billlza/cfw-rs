@@ -47,6 +47,7 @@ fn controller_access_is_bound_to_the_exact_active_generation_and_digest() {
         cursor: EndpointCandidateCursor::from_persisted(settings).expect("cursor"),
         active: None,
         preference_writes: 0,
+        saved_preferences_unreadable: None,
     });
     assert!(read_active_controller_access(&endpoints, 7, "digest-a").is_err());
 
@@ -84,6 +85,7 @@ fn controller_access_is_bound_to_the_exact_active_generation_and_digest() {
             .expect("replacement cursor"),
         active: None,
         preference_writes: 0,
+        saved_preferences_unreadable: None,
     };
     let staged = StagedEndpointRebind {
         expected: expected.clone(),
@@ -118,6 +120,7 @@ fn invalid_active_snapshot_cannot_bind_controller_access() {
             config_digest: "prior".into(),
         }),
         preference_writes: 0,
+        saved_preferences_unreadable: None,
     });
     let invalid = EngineSnapshot {
         desired_mode: EngineMode::SystemProxy,

@@ -1,6 +1,7 @@
 #[cfg(any(target_os = "macos", test))]
 use std::env;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -66,6 +67,8 @@ pub enum SettingsStoreError {
     CleanupFailed { operation: String, cleanup: String },
     #[error("legacy settings source changed after it was parsed")]
     LegacySourceChanged,
+    #[error("the settings file can be read, or there is none, so nothing was replaced")]
+    NothingToReplace,
     #[error("legacy settings are invalid at line {line}: {message}")]
     InvalidLegacySettings { line: usize, message: String },
     #[error("legacy settings contain duplicate or aliased values for {key}")]
@@ -437,6 +440,26 @@ impl SettingsStore {
         )
     }
 
+    /// Replaces preferences that cannot be read with `replacement`, and
+    /// returns the name that the file is kept under beside it. It is
+    /// refused when the file can be read, or there is none.
+    pub fn replace_unreadable_preferences(
+        &self,
+        replacement: &UiPreferences,
+        at: SystemTime,
+    ) -> Result<String, SettingsStoreError> {
+        self.ensure_layout()?;
+        let bytes = serde_json::to_vec(&AppPreferences::new(replacement.clone()))?;
+        crate::unreadable_settings::replace_unreadable(
+            &SecureDirectory::open_or_create(&self.paths.app_home)?,
+            PREFERENCES_FILE_NAME,
+            MAX_PREFERENCES_BYTES,
+            at,
+            |stored| decode_preferences(stored).map(drop),
+            &bytes,
+        )
+    }
+
     pub fn window_bounds(&self) -> Result<Option<WindowBounds>, SettingsStoreError> {
         let directory = SecureDirectory::open_or_create(&self.paths.app_home)?;
         let Some(stored) = directory.read_optional(
@@ -498,12 +521,18 @@ impl SettingsStore {
         else {
             return Ok((None, false));
         };
-        let application = serde_json::from_slice::<StoredPreferences>(&stored.bytes)?;
-        if serde_json::to_vec(&application)? != stored.bytes {
-            return Err(SettingsStoreError::NonCanonicalJson);
-        }
-        Ok((Some(application.into_preferences()?), true))
+        Ok((Some(decode_preferences(&stored.bytes)?), true))
     }
+}
+
+/// The preferences of a stored document of this schema or of the first,
+/// which must be its exact canonical bytes.
+fn decode_preferences(bytes: &[u8]) -> Result<UiPreferences, SettingsStoreError> {
+    let application = serde_json::from_slice::<StoredPreferences>(bytes)?;
+    if serde_json::to_vec(&application)? != bytes {
+        return Err(SettingsStoreError::NonCanonicalJson);
+    }
+    application.into_preferences()
 }
 
 #[cfg(test)]

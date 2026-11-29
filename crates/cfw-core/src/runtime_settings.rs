@@ -1,5 +1,7 @@
 //! Private application settings storage. The data-plane crate owns the typed
 //! runtime preferences; this layer only owns bounded canonical storage and CAS.
+use std::time::SystemTime;
+
 use crate::{
     SettingsStore, SettingsStoreError,
     settings_storage::{FilePolicy, SecureDirectory},
@@ -58,19 +60,55 @@ impl SettingsStore {
                 revision: None,
             });
         };
-        let document: RuntimeDocument<T> = serde_json::from_slice(&stored.bytes)?;
-        if document.schema_version != 1 {
-            return Err(SettingsStoreError::UnsupportedSchema(
-                document.schema_version,
-            ));
-        }
-        if serde_json::to_vec(&document)? != stored.bytes {
-            return Err(SettingsStoreError::NonCanonicalJson);
-        }
         Ok(RuntimeSettingsSnapshot {
-            settings: document.settings,
+            settings: decode_document(&stored.bytes)?,
             revision: Some(stored.identity.revision()),
         })
+    }
+
+    /// Replaces runtime settings that cannot be read as `T` with its
+    /// defaults, and returns the name that the file is kept under beside it.
+    /// It is refused when the file can be read, or there is none.
+    pub fn replace_unreadable_runtime_settings<T: Serialize + DeserializeOwned + Default>(
+        &self,
+        at: SystemTime,
+    ) -> Result<String, SettingsStoreError> {
+        self.replace_unreadable_structured_settings::<T>(FILE_NAME, at)
+    }
+
+    /// [`Self::replace_unreadable_runtime_settings`] of the automation file.
+    pub fn replace_unreadable_automation_settings<T: Serialize + DeserializeOwned + Default>(
+        &self,
+        at: SystemTime,
+    ) -> Result<String, SettingsStoreError> {
+        self.replace_unreadable_structured_settings::<T>(AUTOMATION_FILE_NAME, at)
+    }
+
+    /// [`Self::replace_unreadable_runtime_settings`] of the subscription file.
+    pub fn replace_unreadable_subscription_settings<T: Serialize + DeserializeOwned + Default>(
+        &self,
+        at: SystemTime,
+    ) -> Result<String, SettingsStoreError> {
+        self.replace_unreadable_structured_settings::<T>(SUBSCRIPTION_FILE_NAME, at)
+    }
+
+    fn replace_unreadable_structured_settings<T: Serialize + DeserializeOwned + Default>(
+        &self,
+        file_name: &str,
+        at: SystemTime,
+    ) -> Result<String, SettingsStoreError> {
+        let bytes = serde_json::to_vec(&RuntimeDocument {
+            schema_version: 1,
+            settings: T::default(),
+        })?;
+        crate::unreadable_settings::replace_unreadable(
+            &SecureDirectory::open_or_create(&self.paths().app_home)?,
+            file_name,
+            MAX_BYTES,
+            at,
+            |stored| decode_document::<T>(stored).map(drop),
+            &bytes,
+        )
     }
 
     pub fn compare_and_swap_runtime_settings<T: Serialize>(
@@ -119,4 +157,19 @@ impl SettingsStore {
             MAX_BYTES,
         )
     }
+}
+
+/// The settings of a stored document of the first schema, which must be its
+/// exact canonical bytes.
+fn decode_document<T: Serialize + DeserializeOwned>(bytes: &[u8]) -> Result<T, SettingsStoreError> {
+    let document: RuntimeDocument<T> = serde_json::from_slice(bytes)?;
+    if document.schema_version != 1 {
+        return Err(SettingsStoreError::UnsupportedSchema(
+            document.schema_version,
+        ));
+    }
+    if serde_json::to_vec(&document)? != bytes {
+        return Err(SettingsStoreError::NonCanonicalJson);
+    }
+    Ok(document.settings)
 }

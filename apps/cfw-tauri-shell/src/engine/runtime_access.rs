@@ -173,6 +173,7 @@ pub(super) fn stage_endpoint_rebind(
     let controller = EngineControllerAccess::resolve(settings)
         .map_err(|error| format!("replacement engine settings are unusable: {error}"))?;
     let preference_writes = expected.preference_writes;
+    let saved_preferences_unreadable = expected.saved_preferences_unreadable.clone();
     Ok(StagedEndpointRebind {
         expected,
         replacement: EngineEndpointBinding {
@@ -180,6 +181,7 @@ pub(super) fn stage_endpoint_rebind(
             cursor,
             active: None,
             preference_writes,
+            saved_preferences_unreadable,
         },
     })
 }

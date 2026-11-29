@@ -70,6 +70,42 @@ impl SecureDirectory {
         Ok(transaction.replace(name, bytes, maximum)?)
     }
 
+    /// Renames `name` to `kept_as`, which must not exist, and writes
+    /// `replacement` in its place, in one write transaction of the
+    /// directory, once `admit` has taken what a read of `name` found: its
+    /// bytes, its absence or why the read refused it. When the replacement
+    /// cannot be written, the file is renamed back.
+    pub(crate) fn set_aside_and_replace(
+        &self,
+        name: &str,
+        maximum: usize,
+        kept_as: &str,
+        replacement: &[u8],
+        admit: impl FnOnce(
+            Result<Option<Vec<u8>>, SettingsStoreError>,
+        ) -> Result<(), SettingsStoreError>,
+    ) -> Result<(), SettingsStoreError> {
+        let mut transaction = self.directory.write()?;
+        admit(
+            transaction
+                .read(name, maximum, FilePolicy::Private)
+                .map(|found| found.map(|snapshot| snapshot.bytes))
+                .map_err(SettingsStoreError::from),
+        )?;
+        transaction.set_aside(name, kept_as)?;
+        let Err(error) = transaction.replace(name, replacement, maximum) else {
+            return Ok(());
+        };
+        let error = SettingsStoreError::from(error);
+        Err(match transaction.set_aside(kept_as, name) {
+            Ok(()) => error,
+            Err(restore) => SettingsStoreError::CleanupFailed {
+                operation: error.to_string(),
+                cleanup: SettingsStoreError::from(restore).to_string(),
+            },
+        })
+    }
+
     pub(crate) fn remove_matching(
         &self,
         name: &str,

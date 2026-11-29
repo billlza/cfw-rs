@@ -22,4 +22,5 @@ fn test_store(name: &str) -> (PathBuf, SettingsStore) {
 mod paths;
 mod preferences;
 mod runtime_documents;
+mod unreadable;
 mod window_bounds;

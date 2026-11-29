@@ -5,6 +5,7 @@ mod registered;
 mod saved;
 
 use std::sync::{Arc, RwLock};
+use std::time::SystemTime;
 
 use cfw_application::{EngineCoordinatorError, ProfileChange};
 use cfw_core::{RuntimeSettingsSnapshot, SettingsStore, SettingsStoreError};
@@ -62,6 +63,33 @@ impl ManagedEngine {
 impl SavedRuntimePreferencesReader {
     pub(crate) fn read(&self, store: &SettingsStore) -> Result<SavedRuntimePreferences, String> {
         read_saved_runtime_preferences(&self.endpoints, || store.runtime_settings())
+    }
+
+    /// Replaces saved preferences that cannot be read with their defaults,
+    /// and returns the name that the file is kept under beside it. The write
+    /// is counted as a change counts its own, so that no read returns the
+    /// file beside settings it does not belong to. Settings that the startup
+    /// made of the defaults in place of the file are then those it saved, and
+    /// a start is made on them again; an engine that runs keeps what it runs,
+    /// beside saved preferences that are not in force.
+    pub(crate) fn replace_unreadable(
+        &self,
+        store: &SettingsStore,
+        at: SystemTime,
+    ) -> Result<String, String> {
+        crate::platform_maintenance::require_runtime_preferences_changeable(
+            &store.paths().app_home,
+        )?;
+        let mut binding = self
+            .endpoints
+            .write()
+            .map_err(|_| "engine endpoint lock is poisoned")?;
+        binding.preference_writes = binding.preference_writes.wrapping_add(1);
+        let kept_as = store
+            .replace_unreadable_runtime_settings::<RuntimePreferences>(at)
+            .map_err(|error| error.to_string())?;
+        binding.saved_preferences_unreadable = None;
+        Ok(kept_as)
     }
 
     /// [`admit_requested_change`] of what this reads, beside the profile that
@@ -263,6 +291,8 @@ pub(super) fn prepare_runtime_settings(
             cursor,
             active: None,
             preference_writes,
+            // The change is made of preferences that were read.
+            saved_preferences_unreadable: None,
         },
         settings,
         guard,

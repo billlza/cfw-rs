@@ -1042,5 +1042,22 @@
   "Automatic subscription updates are unavailable: {error}": "Automatic subscription updates are unavailable: {error}",
   "Automatic subscription updates: {interval}": "Automatic subscription updates: {interval}",
   "Automatic subscription updates were not changed: {error}": "Automatic subscription updates were not changed: {error}",
-  "Rejected an invalid subscription update report: {error}": "Rejected an invalid subscription update report: {error}"
+  "Rejected an invalid subscription update report: {error}": "Rejected an invalid subscription update report: {error}",
+  "Appearance, language, silent start, window bounds and update checks return to their defaults. Start at Login keeps the registration that the system reports.": "Appearance, language, silent start, window bounds and update checks return to their defaults. Start at Login keeps the registration that the system reports.",
+  "The network settings return to their defaults, and the core can start again.": "The network settings return to their defaults, and the core can start again.",
+  "Global shortcuts and network rules are cleared.": "Global shortcuts and network rules are cleared.",
+  "Automatic subscription updates are turned off.": "Automatic subscription updates are turned off.",
+  "Saved settings could not be checked": "Saved settings could not be checked",
+  "Replace…": "Replace…",
+  "Not replaced here: the read was refused for something other than what the file holds, such as its owner, permissions or links. The reason above says which.": "Not replaced here: the read was refused for something other than what the file holds, such as its owner, permissions or links. The reason above says which.",
+  "Saved settings cannot be read": "Saved settings cannot be read",
+  "This version of the app cannot read the files below, so their settings cannot be changed. A replacement keeps the file in its folder under a new name and saves the defaults in its place.": "This version of the app cannot read the files below, so their settings cannot be changed. A replacement keeps the file in its folder under a new name and saves the defaults in its place.",
+  "Saved settings could not be checked: {error}": "Saved settings could not be checked: {error}",
+  "{settings} were replaced with their defaults. The file that could not be read is kept beside them as {name}.": "{settings} were replaced with their defaults. The file that could not be read is kept beside them as {name}.",
+  "Replacing {settings} failed: {error}": "Replacing {settings} failed: {error}",
+  "Replace {settings}?": "Replace {settings}?",
+  "{settings} cannot be read: {reason}": "{settings} cannot be read: {reason}",
+  "Replace them with their defaults? {replacement} The file that cannot be read is kept in its folder under a new name.": "Replace them with their defaults? {replacement} The file that cannot be read is kept in its folder under a new name.",
+  "Replace": "Replace",
+  "The saved preferences cannot be read: {error}": "The saved preferences cannot be read: {error}"
 }

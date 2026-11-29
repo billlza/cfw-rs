@@ -1042,5 +1042,22 @@
   "Automatic subscription updates are unavailable: {error}": "訂閱自動更新無法使用：{error}",
   "Automatic subscription updates: {interval}": "訂閱自動更新：{interval}",
   "Automatic subscription updates were not changed: {error}": "訂閱自動更新未變更：{error}",
-  "Rejected an invalid subscription update report: {error}": "已拒絕無效的訂閱更新報告：{error}"
+  "Rejected an invalid subscription update report: {error}": "已拒絕無效的訂閱更新報告：{error}",
+  "Appearance, language, silent start, window bounds and update checks return to their defaults. Start at Login keeps the registration that the system reports.": "外觀、語言、靜默啟動、記住視窗位置與大小以及啟動時檢查更新將還原為預設值。「登入時啟動」保持系統回報的註冊狀態。",
+  "The network settings return to their defaults, and the core can start again.": "網路設定將還原為預設值，核心可以再次啟動。",
+  "Global shortcuts and network rules are cleared.": "全域快速鍵與網路規則將被清除。",
+  "Automatic subscription updates are turned off.": "訂閱自動更新將關閉。",
+  "Saved settings could not be checked": "無法檢查已儲存的設定",
+  "Replace…": "替換…",
+  "Not replaced here: the read was refused for something other than what the file holds, such as its owner, permissions or links. The reason above says which.": "此處不替換：讀取遭拒不是因為檔案的內容，而是因為擁有者、權限、連結等其他原因，具體見上方的原因。",
+  "Saved settings cannot be read": "無法讀取已儲存的設定",
+  "This version of the app cannot read the files below, so their settings cannot be changed. A replacement keeps the file in its folder under a new name and saves the defaults in its place.": "此版本的應用程式無法讀取以下檔案，因此無法變更其中的設定。替換後，檔案會改名保留在原資料夾中，原位置儲存預設值。",
+  "Saved settings could not be checked: {error}": "無法檢查已儲存的設定：{error}",
+  "{settings} were replaced with their defaults. The file that could not be read is kept beside them as {name}.": "{settings}已替換為預設值。無法讀取的檔案以 {name} 為名保留在同一位置。",
+  "Replacing {settings} failed: {error}": "替換{settings}失敗：{error}",
+  "Replace {settings}?": "替換{settings}？",
+  "{settings} cannot be read: {reason}": "無法讀取{settings}：{reason}",
+  "Replace them with their defaults? {replacement} The file that cannot be read is kept in its folder under a new name.": "要替換為預設值嗎？{replacement}無法讀取的檔案會改名保留在原資料夾中。",
+  "Replace": "替換",
+  "The saved preferences cannot be read: {error}": "無法讀取已儲存的偏好設定：{error}"
 }

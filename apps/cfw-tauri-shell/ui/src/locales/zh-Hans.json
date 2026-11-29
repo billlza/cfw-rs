@@ -1042,5 +1042,22 @@
   "Automatic subscription updates are unavailable: {error}": "订阅自动更新不可用：{error}",
   "Automatic subscription updates: {interval}": "订阅自动更新：{interval}",
   "Automatic subscription updates were not changed: {error}": "订阅自动更新未更改：{error}",
-  "Rejected an invalid subscription update report: {error}": "已拒绝无效的订阅更新报告：{error}"
+  "Rejected an invalid subscription update report: {error}": "已拒绝无效的订阅更新报告：{error}",
+  "Appearance, language, silent start, window bounds and update checks return to their defaults. Start at Login keeps the registration that the system reports.": "外观、语言、静默启动、记住窗口位置和大小以及启动时检查更新将恢复默认值。“登录时启动”保持系统报告的注册状态。",
+  "The network settings return to their defaults, and the core can start again.": "网络设置将恢复默认值，内核可以再次启动。",
+  "Global shortcuts and network rules are cleared.": "全局快捷键与网络规则将被清空。",
+  "Automatic subscription updates are turned off.": "订阅自动更新将关闭。",
+  "Saved settings could not be checked": "无法检查已保存的设置",
+  "Replace…": "替换…",
+  "Not replaced here: the read was refused for something other than what the file holds, such as its owner, permissions or links. The reason above says which.": "此处不替换：读取被拒绝不是因为文件的内容，而是因为所有者、权限、链接等其他原因，具体见上方的原因。",
+  "Saved settings cannot be read": "无法读取已保存的设置",
+  "This version of the app cannot read the files below, so their settings cannot be changed. A replacement keeps the file in its folder under a new name and saves the defaults in its place.": "此版本的应用无法读取以下文件，因此无法更改其中的设置。替换后，文件会改名保留在原文件夹中，原位置保存默认值。",
+  "Saved settings could not be checked: {error}": "无法检查已保存的设置：{error}",
+  "{settings} were replaced with their defaults. The file that could not be read is kept beside them as {name}.": "{settings}已替换为默认值。无法读取的文件以 {name} 为名保留在同一位置。",
+  "Replacing {settings} failed: {error}": "替换{settings}失败：{error}",
+  "Replace {settings}?": "替换{settings}？",
+  "{settings} cannot be read: {reason}": "无法读取{settings}：{reason}",
+  "Replace them with their defaults? {replacement} The file that cannot be read is kept in its folder under a new name.": "要替换为默认值吗？{replacement}无法读取的文件会改名保留在原文件夹中。",
+  "Replace": "替换",
+  "The saved preferences cannot be read: {error}": "无法读取已保存的偏好设置：{error}"
 }

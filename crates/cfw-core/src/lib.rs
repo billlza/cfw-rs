@@ -14,6 +14,7 @@ mod settings;
 mod settings_storage;
 #[cfg(test)]
 mod test_support;
+mod unreadable_settings;
 pub mod update;
 pub use diagnostics::{
     DiagnosticEntry, DiagnosticJournal, DiagnosticTopic, redact_diagnostic_text,

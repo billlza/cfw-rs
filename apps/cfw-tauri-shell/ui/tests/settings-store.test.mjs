@@ -18,7 +18,8 @@ import {
 function controller(overrides = {}) {
   const windowGlass = { refresh: spy() };
   const d = { windowGlass, renderPage: spy(), renderGlassOverlays: spy(), loadProfilesSnapshot: spy(async () => true),
-    runtimeSettingsUI: { reload: spy(async () => false) }, closeGlassDialog: spy(), ...overrides };
+    runtimeSettingsUI: { reload: spy(async () => false) }, closeGlassDialog: spy(),
+    loadUnreadableSettings: spy(async () => {}), ...overrides };
   return { d, settings: createSettingsController(d) };
 }
 
@@ -83,7 +84,7 @@ test("Reload From Disk reads the network settings again and says when that read 
   // How the read of the network settings ends.
   const network = { failure: null };
   const reload = spy(async () => { if (network.failure) throw new Error(network.failure); return false; });
-  const { settings } = controller({ runtimeSettingsUI: { reload } });
+  const { d, settings } = controller({ runtimeSettingsUI: { reload } });
   const latest = (count) => state.logs.slice(0, count).map(({ level, message }) => `${level}: ${message}`).toSorted();
   try {
     host.respond("read_settings_snapshot", snapshotOf());
@@ -101,12 +102,18 @@ test("Reload From Disk reads the network settings again and says when that read 
     network.failure = "settings store is locked";
     await settings.actions["reload-settings"]();
     assert.deepEqual(latest(2), ["error: Network settings failed: settings store is locked", "info: Preferences reloaded from disk"]);
-    // They are asked for whatever the read of the preferences comes to.
+    // They are asked for whatever the read of the preferences comes to,
+    // which holds the preferences with its reason when it fails.
     host.respond("read_settings_snapshot", new Error("preferences are unreadable"));
-    await assert.rejects(() => settings.actions["reload-settings"](), /preferences are unreadable/u);
+    await settings.actions["reload-settings"]();
     assert.equal(reload.count(), 4);
+    assert.equal(state.settingsUnavailableReason, "The saved preferences cannot be read: preferences are unreadable");
+    assert.ok(latest(2).includes("error: The saved preferences cannot be read: preferences are unreadable"));
+    // Each reload also asks which saved files cannot be read.
+    assert.equal(d.loadUnreadableSettings.count(), 4);
   } finally {
     state.runtimeSettingsError = null;
+    state.settingsUnavailableReason = null;
   }
 });
 

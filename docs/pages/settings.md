@@ -493,7 +493,8 @@ Off by default. The interval (every 6 or 12 hours, every day, every week) is
 stored in `cfw-subscription-settings.json`, apart from the preferences and
 from the runtime and automation settings, so an earlier build never reads it.
 A stored value this build does not know leaves updates off and disables the
-setting, which then shows the reason.
+setting, which then shows the reason, until the file is replaced (see Settings
+files that cannot be read).
 
 While the app runs, a subscription is due one interval after its profile was
 last saved. The app looks for due subscriptions one minute after launch, every
@@ -562,3 +563,49 @@ Limits:
   by hand;
 - a profile opened in the editor before a background update replaces it is
   refused on Save, because it is no longer the stored document.
+
+## Settings files that cannot be read
+
+The app keeps its settings in four files: the preferences
+(`cfw-preferences.json`), the network settings (`cfw-runtime-settings.json`),
+the shortcuts and network rules (`cfw-automation-settings.json`) and the
+interval of automatic subscription updates (`cfw-subscription-settings.json`).
+Each is read strictly. A file that is not JSON, that is not written as the app
+writes it, that is too large, or that has a field or a schema version this
+build does not know, as a later build may save, is refused whole. Its settings
+are never taken for their defaults without the user's word.
+
+Such a file does not stop the startup. While the preferences cannot be read,
+the app starts in the language of the system and shows its window; the
+preference controls show the defaults and are held with the reason. While the
+network settings cannot be read, no mode of the core starts, and the core's
+controls say why. Shortcuts and network rules that cannot be read do not start,
+and an interval that cannot be read leaves background updates off.
+
+General and Settings list each file that cannot be read, and why. Replace…
+asks to confirm, saying what the defaults change. Once confirmed, the app
+renames the file in its folder to `<name>.unreadable-<UTC time>`, as in
+`cfw-runtime-settings.json.unreadable-20261130T005320Z`, saves the defaults in
+its place, and brings them into force as a change of that file would:
+
+- the preferences keep the Start at Login registration that the system
+  reports, and are not replaced while that registration cannot be read;
+- the network settings let the core start again;
+- the shortcuts and network rules are cleared;
+- automatic subscription updates are turned off.
+
+The file is renamed and the defaults are written while the app holds the lock
+of its settings. A write that fails renames the file back, and a kept name
+that is taken already changes nothing. A file refused for what it is rather
+than for what it holds, such as a symbolic link, a file with a second link or
+one that other users can read, is listed without Replace…: the app leaves it
+where it is, to be put right by hand. So is a file whose read the lock of the
+settings or the disk refused. Reload From Disk on Settings and a reload of the
+dashboard check the files again.
+
+Limits:
+
+- a kept file stays in the folder until it is removed by hand;
+- the app ending between the rename and the write leaves no file in its
+  place, which the next start reads as a first start does;
+- an earlier build keeps refusing such a file and has no way to replace it.

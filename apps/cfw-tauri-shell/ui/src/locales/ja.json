@@ -1042,5 +1042,22 @@
   "Automatic subscription updates are unavailable: {error}": "サブスクリプションの自動更新を利用できません：{error}",
   "Automatic subscription updates: {interval}": "サブスクリプションの自動更新：{interval}",
   "Automatic subscription updates were not changed: {error}": "サブスクリプションの自動更新は変更されませんでした：{error}",
-  "Rejected an invalid subscription update report: {error}": "無効なサブスクリプション更新レポートを拒否しました：{error}"
+  "Rejected an invalid subscription update report: {error}": "無効なサブスクリプション更新レポートを拒否しました：{error}",
+  "Appearance, language, silent start, window bounds and update checks return to their defaults. Start at Login keeps the registration that the system reports.": "外観、言語、バックグラウンドで起動、ウインドウの位置とサイズの保存、起動時のアップデート確認が既定値に戻ります。「ログイン時に開く」は、システムが報告する登録状態のままです。",
+  "The network settings return to their defaults, and the core can start again.": "ネットワーク設定が既定値に戻り、コアを再び起動できるようになります。",
+  "Global shortcuts and network rules are cleared.": "グローバルショートカットとネットワークルールは消去されます。",
+  "Automatic subscription updates are turned off.": "サブスクリプションの自動更新はオフになります。",
+  "Saved settings could not be checked": "保存された設定を確認できませんでした",
+  "Replace…": "置き換える…",
+  "Not replaced here: the read was refused for something other than what the file holds, such as its owner, permissions or links. The reason above says which.": "ここでは置き換えません。読み込みは、ファイルの内容ではなく、所有者、アクセス権、リンクなど別の理由で拒否されました。どの理由かは上に示されています。",
+  "Saved settings cannot be read": "保存された設定を読み込めません",
+  "This version of the app cannot read the files below, so their settings cannot be changed. A replacement keeps the file in its folder under a new name and saves the defaults in its place.": "このバージョンのアプリでは以下のファイルを読み込めないため、その設定は変更できません。置き換えると、ファイルは名前を変えて同じフォルダに残り、その場所に既定値が保存されます。",
+  "Saved settings could not be checked: {error}": "保存された設定を確認できませんでした：{error}",
+  "{settings} were replaced with their defaults. The file that could not be read is kept beside them as {name}.": "{settings}を既定値に置き換えました。読み込めなかったファイルは {name} として同じ場所に残しています。",
+  "Replacing {settings} failed: {error}": "{settings}の置き換えに失敗しました：{error}",
+  "Replace {settings}?": "{settings}を置き換えますか？",
+  "{settings} cannot be read: {reason}": "{settings}を読み込めません：{reason}",
+  "Replace them with their defaults? {replacement} The file that cannot be read is kept in its folder under a new name.": "既定値に置き換えますか？{replacement}読み込めないファイルは名前を変えて同じフォルダに残ります。",
+  "Replace": "置き換える",
+  "The saved preferences cannot be read: {error}": "保存された環境設定を読み込めません：{error}"
 }

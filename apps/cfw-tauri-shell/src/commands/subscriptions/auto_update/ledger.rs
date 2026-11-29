@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
+use std::time::SystemTime;
 
 use cfw_core::{SettingsStore, SettingsStoreError};
 use cfw_profiles::{ProfileRecord, ProfileSourceKind};
@@ -43,11 +44,20 @@ impl UpdateInterval {
 
     /// The stored interval: off until one is stored. A document that cannot
     /// be read is an error, not a reason to turn updates off silently.
-    pub(super) fn stored(store: &SettingsStore) -> Result<Self, SettingsStoreError> {
+    pub(crate) fn stored(store: &SettingsStore) -> Result<Self, SettingsStoreError> {
         Ok(store
             .subscription_settings::<UpdatePreferences>()?
             .settings
             .interval)
+    }
+
+    /// Replaces a stored preference that cannot be read with the default,
+    /// off, and returns the name that the file is kept under beside it.
+    pub(super) fn replace_unreadable(
+        store: &SettingsStore,
+        at: SystemTime,
+    ) -> Result<String, SettingsStoreError> {
+        store.replace_unreadable_subscription_settings::<UpdatePreferences>(at)
     }
 
     /// Stores this interval, unless it is the stored one already.

@@ -326,6 +326,23 @@
   profile to import, and for one in the place of the log of the installer of
   an update. Such a file is now refused at once, as a symbolic link already
   is.
+- Open the dashboard when a settings file of the app cannot be read, and
+  offer to replace it with its defaults. The preferences, the network
+  settings, the shortcuts and network rules, and the interval of automatic
+  subscription updates are read strictly, so a file that a later build saved,
+  or that was edited by hand or restored from elsewhere, can be refused whole.
+  Preferences or network settings that could not be read kept the app from
+  finishing its startup; shortcuts and network rules that could not be read
+  did not start, and an interval that could not be read kept background
+  updates off. Nothing in the app could repair any of them. Now the app starts
+  in the language of the system while its preferences cannot be read, General
+  and Settings name each file that cannot be read and why, and its settings
+  stay held; no mode of the core starts while the network settings cannot be
+  read. Replace…, once confirmed, renames such a file in its folder to
+  `<name>.unreadable-<UTC time>` and saves the defaults in its place. A
+  replacement of the preferences keeps the Start at Login registration that
+  the system reports. A file that is refused for what it is rather than for
+  what it holds, such as one with a second link, is not replaced.
 
 ### Security
 

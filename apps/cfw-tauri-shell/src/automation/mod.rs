@@ -237,6 +237,53 @@ pub(crate) async fn write_automation_settings(
         .map_err(|error| format!("automation transaction ended without a response: {error}"))?
 }
 
+/// Replaces automation settings that cannot be read with their defaults,
+/// and returns the name that the file is kept under beside it. What is saved
+/// then comes into force: the controls start with it when they could not
+/// start at launch, and otherwise it replaces what they run, as a change.
+pub(crate) async fn replace_unreadable_settings(app: AppHandle) -> Result<String, String> {
+    let kept_as = {
+        let state = app.state::<ManagedAutomation>();
+        let _operation = state.operation.lock().await;
+        let store = crate::settings_store()?;
+        tauri::async_runtime::spawn_blocking(move || {
+            store.replace_unreadable_automation_settings::<AutomationPreferences>(
+                std::time::SystemTime::now(),
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?
+    };
+    let started = app
+        .try_state::<tauri_plugin_global_shortcut::GlobalShortcut<tauri::Wry>>()
+        .is_some();
+    let in_force = if started {
+        apply_saved_settings(app).await
+    } else {
+        initialize(app).await
+    };
+    in_force.map_err(|error| {
+        format!(
+            "the automation settings were replaced, and the unreadable file is kept as {kept_as}, but they are not in force: {error}"
+        )
+    })?;
+    Ok(kept_as)
+}
+
+/// Has the controls run what is saved, as a change to it would.
+async fn apply_saved_settings(app: AppHandle) -> Result<(), String> {
+    let store = crate::settings_store()?;
+    let saved: RuntimeSettingsSnapshot<AutomationPreferences> =
+        tauri::async_runtime::spawn_blocking(move || store.automation_settings())
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())?;
+    apply_settings(app, saved.settings, saved.revision)
+        .await
+        .map(drop)
+}
+
 async fn apply_settings(
     app: AppHandle,
     settings: AutomationPreferences,

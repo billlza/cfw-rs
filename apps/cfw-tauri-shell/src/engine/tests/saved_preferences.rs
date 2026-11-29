@@ -168,6 +168,7 @@ fn a_port_named_by_number_is_run_once_it_is_the_port_preference() {
         cursor,
         active: None,
         preference_writes: 0,
+        saved_preferences_unreadable: None,
     };
     assert!(holding.runs(&named));
     assert!(

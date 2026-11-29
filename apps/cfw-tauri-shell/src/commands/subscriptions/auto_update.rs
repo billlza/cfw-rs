@@ -122,6 +122,26 @@ pub(crate) async fn set_subscription_update_interval(
     updates.view()
 }
 
+/// Replaces a stored interval that cannot be read with the default, off,
+/// and has the scheduler follow that. Returns the name that the file is
+/// kept under beside it.
+pub(crate) async fn replace_unreadable_update_settings(
+    updates: &SubscriptionUpdates,
+) -> Result<String, String> {
+    let _preference = updates.preference.lock().await;
+    let store = settings_store()?;
+    let kept_as = tauri::async_runtime::spawn_blocking(move || {
+        UpdateInterval::replace_unreadable(&store, std::time::SystemTime::now())
+    })
+    .await
+    .map_err(|error| {
+        format!("subscription update preference replacement did not complete: {error}")
+    })?
+    .map_err(|error| error.to_string())?;
+    updates.follow(UpdateInterval::default())?;
+    Ok(kept_as)
+}
+
 /// The user updated profile `id` or changed where it comes from: what a
 /// background attempt reported about it no longer applies.
 pub(super) fn settled_by_user(app: &AppHandle, id: &str) {

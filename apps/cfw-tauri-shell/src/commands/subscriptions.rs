@@ -40,8 +40,8 @@ mod proxy_tests;
 mod update_transaction;
 mod validation;
 pub(crate) use auto_update::{
-    SubscriptionUpdates, set_subscription_update_interval, start_subscription_updates,
-    subscription_updates,
+    SubscriptionUpdates, UpdateInterval, replace_unreadable_update_settings,
+    set_subscription_update_interval, start_subscription_updates, subscription_updates,
 };
 pub(super) use fetch::{SubscriptionRoute, fetch_provider_resources, validate_subscription_url};
 use fetch::{fetch_subscription_bounded, resolve_provider_documents};

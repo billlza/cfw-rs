@@ -171,20 +171,20 @@ page of an update, as a deletion and a reset of the preferences do. A dialog,
 form or menu that the user opened while the action ran stays open with what was
 entered in it, and the dialog of credentials of another profile keeps what the
 vault answered for it. The app makes one check for updates at a time: a check
-asked for on
-the page while one is under way, from the About dialog, a button of a page or
-the automatic check at startup, joins it, and each dialog that asked shows
-what it found. A check of the app menu is made apart from those, and one asked
-for on the page while it is under way is refused as one already in progress,
-as it is the other way round. The update the app offers is what the check that
-ended last found. General, with its badge, and the About page show it, and are
-drawn again as the app hears what a check found and as the offer is withdrawn,
-which nothing announces: as a check in the About dialog, a button of a page or
-the automatic check at startup cannot reach the releases, and as an opening of
-the download page ends, opened or not. Settings shows nothing of it. An
-opening of its
-download page takes it from the app, and withdraws the offer as it ends unless a
-check or another opening began since:
+asked for while one is under way, from the app menu, the About dialog, a
+button of a page or the automatic check at startup, joins it, and each dialog
+that asked shows what it found. An opening of the download page of an update,
+and the start of its installation, first check again that the update is still
+the one published: one asked for while a check is under way waits for that
+check to end, and a check asked for while one of them waits or checks again
+waits for it in turn, and is then made anew. The update the app offers is what
+the check that ended last found. General, with its badge, and the About page
+show it, and are drawn again as the app hears what a check found and as the
+offer is withdrawn, which nothing announces: as a check in the About dialog, a
+button of a page or the automatic check at startup cannot reach the releases,
+and as an opening of the download page ends, opened or not. Settings shows
+nothing of it. An opening of its download page takes it from the app, and
+withdraws the offer as it ends unless a check or another opening began since:
 one that ends late takes nothing from what a later check found. The app hears
 of a check of the app menu only as it ends, and that check may have found the
 update before the app took the opening up or after: an opening that ends once

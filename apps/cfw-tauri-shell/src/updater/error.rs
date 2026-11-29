@@ -71,8 +71,6 @@ pub(super) enum UpdateError {
     StateOwnership,
     #[error("updater state counter is exhausted")]
     StateCounterExhausted,
-    #[error("an update check or release-page authorization is already in progress")]
-    Busy,
     #[error("no rustls crypto provider is available for the bounded update client")]
     TlsProviderUnavailable,
     #[error(
@@ -243,7 +241,6 @@ impl UpdateError {
             | Self::StateOwnership
             | Self::StateCounterExhausted
             | Self::PreviousAttemptUnreviewed => ("updater_state", Category::Internal),
-            Self::Busy => ("busy", Category::Busy),
             Self::TlsProviderUnavailable => ("tls_unavailable", Category::Internal),
             Self::Network { .. } => ("network", Category::Network),
             Self::HttpStatus(_) => ("http_status", Category::Network),
@@ -374,7 +371,6 @@ mod tests {
     #[test]
     fn a_held_updater_is_reported_as_busy_and_not_as_changed_state() {
         for error in [
-            UpdateError::Busy,
             UpdateError::InstallAlreadyActive,
             UpdateError::Lifecycle("shutdown".into()),
             UpdateError::PreviousAttempt(ReviewError::InstallationInProgress),
@@ -444,7 +440,6 @@ mod tests {
     fn every_failure_code_is_a_valid_diagnostic_code() {
         for error in [
             UpdateError::MissingAuthorization,
-            UpdateError::Busy,
             UpdateError::ReleaseRejected,
             UpdateError::PreviousAttemptUnreviewed,
             UpdateError::PreviousAttempt(ReviewError::Unavailable("detail".into())),

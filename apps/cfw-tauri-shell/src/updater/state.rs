@@ -6,13 +6,14 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use super::admission::BundleIdentity;
+use super::check_line::CheckLine;
 use super::contract::UpdateAuthorization;
 use super::error::{Result, UpdateError};
 use super::outcome::InstallOutcome;
 
 pub(crate) struct UpdaterSecurityState<R = super::StagedResources> {
     inner: Arc<Mutex<Inner<R>>>,
-    check_serialization: tokio::sync::Mutex<()>,
+    checks: CheckLine,
 }
 
 struct Inner<R> {
@@ -164,16 +165,16 @@ impl<R> Default for UpdaterSecurityState<R> {
                 previous_attempt: PreviousAttempt::default(),
                 install: InstallState::Idle,
             })),
-            check_serialization: tokio::sync::Mutex::new(()),
+            checks: CheckLine::default(),
         }
     }
 }
 
 impl<R> UpdaterSecurityState<R> {
-    pub(super) fn try_serialize_checks(&self) -> Result<tokio::sync::MutexGuard<'_, ()>> {
-        self.check_serialization
-            .try_lock()
-            .map_err(|_| UpdateError::Busy)
+    /// The order of the checks for updates and of the rechecks of the update
+    /// a check presented.
+    pub(super) fn checks(&self) -> &CheckLine {
+        &self.checks
     }
 
     pub(super) fn clear_authorization(&self) -> Result<()> {

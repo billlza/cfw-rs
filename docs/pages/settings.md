@@ -198,7 +198,11 @@ each secret typed in it back into the field of the reference it was typed for,
 only while the dialog shows the profile it was typed for, keeping them out of
 the state of the page, until the vault has had them or the dialog is closed or
 another takes its place: they are kept for the dialog of credentials that is
-open, and for no other. Connection Info opens at
+open, and for no other. The field being typed in keeps the focus and the caret
+as a dialog shows something it read for itself, and as the page is drawn
+again, also just after a dialog opened or closed; while an input method
+composes in it, the dialog is drawn again once the composition ends.
+Connection Info opens at
 once and is counted all the same, and while the Connections page shows it,
 also again after another page or the diagnostics of connections were shown, a
 read that ends looks for it as for the dialogs that open at once: none of these

@@ -112,6 +112,14 @@
 - Go to the section of Edit outbounds section or Edit route section only as
   the editor opens. Each draw of the page went to it again and selected its
   name, wherever the user was in the editor.
+- Keep the focus and the caret in the field being typed in as a dialog shows
+  what it read for itself, such as the answer of a DNS query, and as the page
+  is drawn again just after a dialog opened or closed. A dialog that drew
+  itself again replaced its fields without their focus and caret, and broke an
+  input method's composition in one; the render of the page that followed took
+  it for a dialog just opened or closed, so the field being typed in lost the
+  focus. A dialog now waits for a composition in its field to end, as the page
+  does.
 - Open the dialog that was asked for last when several are asked for while one
   still reads. The network settings form, the shortcuts and network rules, the
   review of unused credentials, the network interfaces, the configuration

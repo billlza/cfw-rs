@@ -209,6 +209,16 @@
   the core's lines on the Logs page stayed empty, and the runtime in the
   status bar stood still, until that check had ended, which takes up to a
   minute when the update server is slow to answer. They now start first.
+- Show what the last read found when two reads of the same state answer
+  out of order: of the configuration of the selected profile, of the list of
+  profiles and of the cleanup of the legacy app. The page reads each again
+  when it may have changed, and took the answers as they came, so an earlier
+  answer that came last put back what was before: the port General copies
+  proxy commands for, the profiles before an import or a removal, or a
+  cleanup that had ended, with the controls it holds. An earlier failure
+  that came last reported the configuration unreadable or emptied the list
+  of profiles. The page now takes the answer to the read it asked last, as
+  it does for the state of the core and the network settings.
 
 ### Network
 

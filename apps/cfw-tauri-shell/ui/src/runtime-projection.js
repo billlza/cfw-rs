@@ -7,6 +7,13 @@ import { t } from "./i18n.js";
 import { appendLog } from "./app-log.js";
 
 export function createRuntimeProjection({ runtimeSettingsUI }) {
+  // The reads of the projection are numbered as they are asked, and the page
+  // takes the answer to the last one. A read is asked for again once the
+  // selected profile or the settings may have changed, so an earlier answer
+  // that comes after it, or an earlier failure, would put back what was in
+  // use before: the port that General copies proxy commands for among it.
+  let reads = 0;
+
   /// Runtime projection is an offline operation owned by the selected profile,
   /// not by the loopback controller. Repository failure and an actually empty
   /// selection remain distinct fail-closed reasons.
@@ -36,9 +43,11 @@ export function createRuntimeProjection({ runtimeSettingsUI }) {
   /// inbound and controller endpoint instead of a remembered preference. Without a
   /// selected profile there is no projection, which is reported, not invented.
   async function loadRuntimeProjection() {
+    const read = ++reads;
     // Effective DNS may change with the selected profile even when the saved
     // user preferences have not changed.
     await runtimeSettingsUI.load();
+    if (read !== reads) return false;
     if (state.profilesUnavailableReason) {
       state.projection = {
         mixedPort: null,
@@ -72,6 +81,7 @@ export function createRuntimeProjection({ runtimeSettingsUI }) {
     }
     try {
       const document = JSON.parse(await invoke("read_runtime_config_text"));
+      if (read !== reads) return false;
       const inbound = (document.inbounds ?? []).find((entry) => entry?.type === "mixed" && entry?.tag === "cfw-system-proxy");
       state.projection = {
         mixedPort: Number.isInteger(inbound?.listen_port) ? inbound.listen_port : null,
@@ -82,6 +92,7 @@ export function createRuntimeProjection({ runtimeSettingsUI }) {
       };
       return true;
     } catch (error) {
+      if (read !== reads) return false;
       state.projection = {
         mixedPort: null,
         listenAddress: null,

@@ -192,6 +192,33 @@
   the window stayed open, also after the settings had been read again. The
   macOS switch now gets the beginning of such a text, and the tooltips of
   the notes on the page still show all of it.
+- Keep the macOS switches of the General page when a reason is cut in the
+  middle of a character. The page keeps 512 code units of a reason of the
+  core, and an emoji, or another character outside the basic plane, takes
+  two of them: one that the bound cut in two left its first half at the
+  end, which the app cannot read as text. It refused the switches then, and
+  General drew all six itself for as long as the window stayed open. The
+  page now leaves such a character out whole wherever it bounds a text: the
+  reasons of the core, the messages of a refused switch and of a refused
+  recovery of the background services, the rows of the log and their
+  fields, the summary of an event of the core, the short names of groups on
+  the Proxies page and the release notes in the About dialog.
+- Show the connections and the lines of a core that already runs when the
+  dashboard loads without waiting for the automatic check for updates. After
+  a reload of the dashboard with the core running, the Connections page and
+  the core's lines on the Logs page stayed empty, and the runtime in the
+  status bar stood still, until that check had ended, which takes up to a
+  minute when the update server is slow to answer. They now start first.
+- Show what the last read found when two reads of the same state answer
+  out of order: of the configuration of the selected profile, of the list of
+  profiles and of the cleanup of the legacy app. The page reads each again
+  when it may have changed, and took the answers as they came, so an earlier
+  answer that came last put back what was before: the port General copies
+  proxy commands for, the profiles before an import or a removal, or a
+  cleanup that had ended, with the controls it holds. An earlier failure
+  that came last reported the configuration unreadable or emptied the list
+  of profiles. The page now takes the answer to the read it asked last, as
+  it does for the state of the core and the network settings.
 
 ### Network
 

@@ -31,6 +31,16 @@ test("large subscription pagination reaches every node and selected/filter resul
   console.log(`capacity UI: 1024 nodes / 32 groups, all pages and selection in ${(performance.now()-started).toFixed(2)} ms`);
 });
 
+test("the short name of a group in the rail keeps whole characters", () => {
+  const { state, view } = fixture();
+  // A name without a letter, a digit or a CJK character is shortened to its
+  // first six code units, and U+1F600 takes the sixth and seventh of this one.
+  state.savedProfilePolicy.groups[0].name = "\u0416\u0416\u0416\u0416\u0416\u{1F600}";
+  const html = view.renderProxies();
+  assert.equal(html.isWellFormed(), true);
+  assert.match(html, /data-proxy-group-tab="\u0416{5}\u{1F600}"[^>]*>\u0416{5}<\/button>/u);
+});
+
 test("latency updates share an index and invalidate it when the profile is replaced", () => {
   const { nodes, groups, state, view } = fixture();
   const index = indexProxyNodes(groups);

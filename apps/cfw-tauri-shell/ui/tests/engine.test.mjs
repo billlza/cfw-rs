@@ -239,6 +239,21 @@ test("redacts and bounds engine boundary failures before they reach the log pane
   assert.equal(summarizeEngineEvent(null), "invalid engine event payload");
 });
 
+test("a reason or an event of the engine is bounded between characters", () => {
+  // U+1F600 takes two code units, and the bound of a reason, 512 of them,
+  // ends between the two.
+  const reason = `${"r".repeat(511)}\u{1F600} and more`;
+  const bounded = (text) => [text.length, text.isWellFormed()];
+  assert.deepEqual(bounded(normalizeEngineStatus(proxyEnvelope({ unavailable_reason: reason })).availabilityReason), [511, true]);
+  assert.deepEqual(bounded(normalizeEngineStatus(proxyEnvelope({ cutover_unavailable_reason: reason })).cutoverReason), [511, true]);
+  const failed = proxyEnvelope({ unavailable_reason: null });
+  failed.snapshot = { desired_mode: "tunnel", generation: 4, config_digest: null,
+    state: { state: "failed", generation: 4, target: "tunnel", error: reason } };
+  assert.deepEqual(bounded(normalizeEngineStatus(failed).availabilityReason), [511, true]);
+  // "state: " and 2,040 more fill 2,047 of the 2,048 an event keeps.
+  assert.deepEqual(bounded(summarizeEngineEvent({ type: "state", message: `${"x".repeat(2040)}\u{1F600}` })), [2047, true]);
+});
+
 test("a failed snapshot pending its recheck is flagged and labelled as a wait, not a verdict", () => {
   const failed = (state) => proxyEnvelope({
     snapshot: { desired_mode: "system_proxy", generation: 3, config_digest: null, state },

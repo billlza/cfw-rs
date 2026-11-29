@@ -66,15 +66,23 @@ export async function acknowledgeMigrationHandoffRendererReady() {
   migrationHandoffRendererReady = { state: "published" };
 }
 
+// The reads of the retirement status are numbered as they are asked, and the
+// page takes the answer to the last one. A read is asked for again as the
+// cleanup goes on, so an earlier answer that comes after it would put back a
+// cleanup that has ended, and the controls it holds with it.
+let retirementReads = 0;
+
 /// Reads optional maintenance and unfinished-operation status. Network start
 /// admission belongs to the engine; unreadable maintenance state remains
 /// visible rather than being represented as completed cleanup.
 export async function loadRetirementStatus() {
+  const read = ++retirementReads;
   try {
-    state.retirement = normalizeRetirementStatus(
-      await invoke("legacy_retirement_status"), state.payload.product.operating_system,
-    );
+    const status = await invoke("legacy_retirement_status");
+    if (read !== retirementReads) return;
+    state.retirement = normalizeRetirementStatus(status, state.payload.product.operating_system);
   } catch (error) {
+    if (read !== retirementReads) return;
     state.retirement = unverifiableRetirementStatus(errorText(error));
     appendLog("error", "engine", t("Unable to read the legacy retirement state: {error}", { error: errorText(error) }));
   }

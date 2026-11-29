@@ -2,7 +2,7 @@
 // runtime settings and session-only view options.
 import { state, runtime } from "./state.js";
 import { engineStateLabel } from "./engine-status-model.js";
-import { errorText } from "./text-format.js";
+import { boundedText, errorText } from "./text-format.js";
 import { invoke } from "./ipc.js";
 import { t } from "./i18n.js";
 import { appendLog } from "./app-log.js";
@@ -113,7 +113,7 @@ export function createToggles({ renderPage, scheduleLogStreamPatch, runtimeSetti
         } catch (refreshError) {
           appendLog("error", "engine", t("Could not refresh mode state after refusal: {error}", { error: errorText(refreshError) }));
         }
-        state.engineMutationError = errorText(error).slice(0, 512);
+        state.engineMutationError = boundedText(errorText(error), 512);
       }
       throw error;
     } finally {

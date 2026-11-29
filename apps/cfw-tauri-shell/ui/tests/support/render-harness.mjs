@@ -442,6 +442,10 @@ globalThis.window.__TAURI_INTERNALS__ = {
 // matrix test runs this harness in fresh Node processes for the other cases.
 const startupRaceCase = process.env.CFM_TEST_STARTUP_RACE ?? "running";
 assert.ok(["running", "off", "failed", "listen-refused", "after-subscribe", "stale-read"].includes(startupRaceCase));
+// The automatic check for updates, which the host answers only once a test
+// does in a renderer started with CFM_TEST_STARTUP_CHECK=held.
+const heldStartupCheck = process.env.CFM_TEST_STARTUP_CHECK === "held" ? deferred() : null;
+if (heldStartupCheck) responses.check_for_updates = () => heldStartupCheck.promise;
 const initialProfilesSnapshot = responses.profiles_snapshot;
 let nativeCompletionBeforeListener = false;
 let initialCompletionDelivered = false;
@@ -547,13 +551,7 @@ const dispatchDocumentEvent = async (type, event = {}) => {
 };
 
 function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
+  return Promise.withResolvers();
 }
 
 async function waitForInvocation(command, previousCount = 0) {
@@ -589,7 +587,7 @@ export {
   DIAGNOSTICS, OFF_ENGINE, OVERLAY_SLOTS, PAGES, PROFILE_ID, PROJECTION, RUNNING_ENGINE,
   UPDATE_COMMANDS, WINDOWS_PLATFORM_DESIGN, activeStreamBindings, appModule, bootstrapFailed,
   bootstrapReady, controllerSnapshotWith, deferred, dispatchDocumentEvent, documentListeners,
-  documentStub, element, emit, glassRoot, initialLiveSettings, interactiveElement,
+  documentStub, element, emit, glassRoot, heldStartupCheck, initialLiveSettings, interactiveElement,
   intervalCallbacks, invocationDetails, invoked, listeners, loginItemWasPending,
   nativeCompletionBeforeListener, nav, page, querySelectorAllElements, querySelectorElements,
   rejected, reloadButton, renderPage, responses, responsiveBeforeLoginItemReply, runtime,

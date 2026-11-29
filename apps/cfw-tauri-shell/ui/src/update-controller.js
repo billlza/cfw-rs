@@ -1,7 +1,7 @@
 // Update availability, the About dialog that offers it, and the in-app
 // installation of an update.
 import { state } from "./state.js";
-import { errorText, escapeHtml } from "./text-format.js";
+import { boundedText, errorText, escapeHtml } from "./text-format.js";
 import { invoke, sleep } from "./ipc.js";
 import { t } from "./i18n.js";
 import { appendLog } from "./app-log.js";
@@ -234,7 +234,7 @@ export function createUpdateController({ renderPage, renderGlassOverlays, overla
     const busy = phase === "checking" || installView.busy;
     const canOpen = Boolean(update?.available && update?.version && !busy && installView.offerDownloadPage);
     const installAction = phase === "checking" ? null : installView.primary;
-    const notes = update?.notes ? `<p class="product-about-notes">${escapeHtml(String(update.notes).slice(0, 280))}</p>` : "";
+    const notes = update?.notes ? `<p class="product-about-notes">${escapeHtml(boundedText(String(update.notes), 280))}</p>` : "";
     const primaryLabel = phase === "checking"
       ? t("Checking…")
       : canOpen

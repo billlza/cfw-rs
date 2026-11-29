@@ -130,9 +130,18 @@ export function createProfileData({ cancelDelayTest, loadProvidersSnapshot, prov
     return snapshot;
   }
 
+  // The reads of the profile list are numbered as they are asked, and the
+  // page takes the answer to the last one. A read is asked for again once a
+  // profile may have been imported, selected, saved or removed, so an earlier
+  // answer that comes after it would put back the list as it was before, and
+  // an earlier failure would empty it.
+  let profileReads = 0;
+
   async function loadProfilesSnapshot() {
+    const read = ++profileReads;
     try {
       const { profiles, invalid_profiles: invalidProfiles } = parseProfilesSnapshot(await invoke("profiles_snapshot"));
+      if (read !== profileReads) return false;
       const previousProfileId = state.profiles.find((profile) => profile.active)?.id ?? null;
       const known = new Map(state.profiles.map((profile) => [profile.id, profile]));
       state.profiles = profiles.map((profile) => ({
@@ -169,6 +178,7 @@ export function createProfileData({ cancelDelayTest, loadProvidersSnapshot, prov
       }
       return true;
     } catch (error) {
+      if (read !== profileReads) return false;
       state.profiles = [];
       state.invalidProfiles = [];
       providerSelectionChanged();

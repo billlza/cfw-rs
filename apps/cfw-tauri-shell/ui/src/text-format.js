@@ -19,6 +19,18 @@ export function redactDiagnosticText(value) {
     .replace(/\b(token|secret|password|authorization|sig|signature|x-amz-[a-z0-9-]+|se|sp|sv)\s*[:=]\s*[^&\s,;]+/giu, "$1=[redacted]");
 }
 
+/// The beginning of `text` in at most `limit` UTF-16 code units, which is
+/// how the dashboard bounds a text it keeps. A character outside the basic
+/// plane takes two of them, and one that the bound would cut in two is left
+/// out whole: its first half alone is no character, which a page draws as a
+/// replacement mark and the host cannot read in the help text of a macOS
+/// switch.
+export function boundedText(text, limit) {
+  if (text.length <= limit) return text;
+  const last = text.charCodeAt(limit - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? limit - 1 : limit);
+}
+
 export function errorText(error) {
   if (error instanceof Error && error.message) return redactDiagnosticText(error.message);
   if (typeof error === "string" && error.trim()) return redactDiagnosticText(error);

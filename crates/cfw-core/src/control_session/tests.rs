@@ -206,6 +206,18 @@ fn only_a_bounded_private_regular_file_of_this_user_is_read() {
 }
 
 #[test]
+fn a_fifo_in_the_place_of_the_session_is_refused_without_waiting_for_a_writer() {
+    let directory = SessionDirectoryFixture::new("fifo");
+    let fifo = directory.file();
+    crate::test_support::make_fifo(&fifo);
+    let observed = crate::test_support::without_waiting(&fifo, || observe_in(&directory.0));
+    assert_eq!(
+        unsafe_message(observed.expect_err("a FIFO")),
+        "fixed session is not a bounded current-user regular file"
+    );
+}
+
+#[test]
 fn a_session_outside_the_historical_schema_is_refused() {
     let directory = SessionDirectoryFixture::new("schema");
     directory.write(b"{not json", 0o600);

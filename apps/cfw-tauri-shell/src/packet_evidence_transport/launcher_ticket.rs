@@ -1,6 +1,7 @@
 //! The private one-use launcher tickets that bind a collector to the Host.
 
 use super::*;
+use std::os::fd::AsFd as _;
 
 pub(super) struct LauncherTicketStore {
     pub(super) directory: File,
@@ -285,17 +286,8 @@ impl LauncherTicketStore {
     ) -> Result<ConsumedLauncherTicket, PacketEvidenceTransportError> {
         let name =
             CString::new(name).map_err(|_| PacketEvidenceTransportError::LauncherTicketUnsafe)?;
-        let descriptor = unsafe {
-            libc::openat(
-                self.directory.as_raw_fd(),
-                name.as_ptr(),
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            )
-        };
-        if descriptor == -1 {
-            return Err(PacketEvidenceTransportError::LauncherTicketUnsafe);
-        }
-        let mut file = unsafe { File::from_raw_fd(descriptor) };
+        let mut file = crate::file_open::open_read_only_at(self.directory.as_fd(), &name)
+            .map_err(|_| PacketEvidenceTransportError::LauncherTicketUnsafe)?;
         let before = validate_private_ticket_file(&file)?;
         let mut bytes = Vec::new();
         Read::by_ref(&mut file)

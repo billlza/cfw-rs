@@ -259,6 +259,20 @@
   now admits the inline sets a test declares and still refuses a set it would
   have to read from a file or fetch.
 
+### Reliability
+
+- Refuse a named pipe or a device found in the place of one of the app's
+  files instead of waiting on it. The app opened such a file before it
+  looked at what it was, and opening a named pipe waits until another
+  program opens it too. A pipe left where the app keeps its settings, by
+  another program or by mistake, kept the app from finishing its startup,
+  and one where it keeps its profiles, the records of an update or what it
+  takes over from the earlier app held whatever needed that file for as
+  long as the app ran. The same held for a pipe chosen or dropped as a
+  profile to import, and for one in the place of the log of the installer of
+  an update. Such a file is now refused at once, as a symbolic link already
+  is.
+
 ### Security
 
 - Add Settings › Engine › WebRTC leak protection, off by default. In TUN Mode

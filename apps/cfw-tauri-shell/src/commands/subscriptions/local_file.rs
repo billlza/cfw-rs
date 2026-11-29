@@ -17,7 +17,10 @@ pub(super) fn open(path: &Path) -> Result<File, String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        // A FIFO or a device chosen in a file's place would hold a plain open
+        // until another process opened it too; this one returns at once, and
+        // read_opened refuses anything but a regular file.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK);
     }
     #[cfg(windows)]
     {
@@ -43,7 +46,10 @@ pub(super) fn open(path: &Path) -> Result<File, String> {
         }
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
-    options.open(path).map_err(|error| error.to_string())
+    let file = options.open(path).map_err(|error| error.to_string())?;
+    #[cfg(unix)]
+    crate::file_open::restore_blocking(&file).map_err(|error| error.to_string())?;
+    Ok(file)
 }
 
 pub(super) fn read_opened(file: File, maximum: usize) -> Result<String, String> {
@@ -117,6 +123,32 @@ mod tests {
         assert!(read(&path, 3).is_err());
         std::fs::write(&path, [0xff, 0xfe]).unwrap();
         assert!(read(&path, 16).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_opened_source_reads_as_through_a_plain_open() {
+        use std::os::fd::AsRawFd as _;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("profile.json");
+        std::fs::write(&path, b"source").unwrap();
+        let file = open(&path).unwrap();
+        // SAFETY: fcntl reads the status flags of the descriptor `file` owns.
+        let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+        assert_eq!(flags & libc::O_NONBLOCK, 0, "{flags:#x}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_chosen_as_a_source_is_refused_without_waiting_for_a_writer() {
+        let temporary = tempfile::tempdir().unwrap();
+        let fifo = temporary.path().join("profile.json");
+        crate::test_fifo::make(&fifo);
+        assert_eq!(
+            crate::test_fifo::without_waiting(&fifo, || read(&fifo, 16)),
+            Err("profile path is not a regular file".to_owned())
+        );
     }
 
     #[cfg(windows)]

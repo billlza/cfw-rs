@@ -6,7 +6,7 @@ use std::{
     fs::{File, OpenOptions},
     io::Read as _,
     os::{
-        fd::{AsRawFd as _, FromRawFd as _},
+        fd::{AsFd as _, AsRawFd as _, FromRawFd as _},
         unix::fs::{MetadataExt as _, OpenOptionsExt as _},
     },
 };
@@ -119,23 +119,15 @@ pub(super) fn read_optional_legacy_entry(
     maximum: usize,
 ) -> Result<Option<Vec<u8>>, String> {
     let name = CString::new(name).map_err(|_| "legacy profile entry name contains NUL")?;
-    let descriptor = unsafe {
-        libc::openat(
-            directory.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        )
-    };
-    if descriptor < 0 {
-        let error = std::io::Error::last_os_error();
-        if error.kind() == std::io::ErrorKind::NotFound {
-            return Ok(None);
+    let mut file = match crate::file_open::open_read_only_at(directory.as_fd(), &name) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "legacy profile entry could not be opened safely: {error}"
+            ));
         }
-        return Err(format!(
-            "legacy profile entry could not be opened safely: {error}"
-        ));
-    }
-    let mut file = unsafe { File::from_raw_fd(descriptor) };
+    };
     let before = file
         .metadata()
         .map_err(|error| format!("legacy profile entry metadata is unavailable: {error}"))?;

@@ -1,7 +1,7 @@
 use std::ffi::{CString, OsStr};
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
@@ -9,6 +9,7 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 use crate::SettingsStoreError;
+use crate::file_open::open_read_only_at;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FilePolicy {
@@ -238,24 +239,14 @@ impl SecureDirectory {
         policy: FilePolicy,
     ) -> Result<Option<StoredBytes>, SettingsStoreError> {
         let name = relative_name(name)?;
-        let descriptor = unsafe {
-            libc::openat(
-                self.file.as_raw_fd(),
-                name.as_ptr(),
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            )
-        };
-        if descriptor == -1 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::NotFound {
-                return Ok(None);
-            }
-            if error.raw_os_error() == Some(libc::ELOOP) {
+        let mut file = match open_read_only_at(self.file.as_fd(), &name) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
                 return Err(SettingsStoreError::UnsafeFile);
             }
-            return Err(error.into());
-        }
-        let mut file = unsafe { File::from_raw_fd(descriptor) };
+            Err(error) => return Err(error.into()),
+        };
         let metadata = file.metadata()?;
         validate_file(&metadata, maximum, policy)?;
 

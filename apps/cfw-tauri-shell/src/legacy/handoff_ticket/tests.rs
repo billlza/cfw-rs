@@ -464,6 +464,29 @@ fn private_documents_are_canonical_single_use_and_replay_fails() {
 }
 
 #[test]
+fn a_fifo_in_the_place_of_a_document_is_refused_without_waiting_for_a_writer() {
+    let fixture = tempfile::tempdir().expect("fixture");
+    std::fs::set_permissions(
+        fixture.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .expect("protect fixture");
+    let directory = PrivateDirectory::open_or_create(fixture.path()).expect("directory");
+    let fifo = fixture
+        .path()
+        .join(HANDOFF_DIRECTORY)
+        .join("ticket-test.json");
+    crate::test_fifo::make(&fifo);
+    let read = crate::test_fifo::without_waiting(&fifo, || {
+        directory.read_locked_optional("ticket-test.json")
+    });
+    assert_eq!(
+        read.expect_err("a FIFO"),
+        "handoff document is not a private user-owned single-link file"
+    );
+}
+
+#[test]
 fn stale_sweep_is_expiry_aware_and_bounded() {
     let fixture = tempfile::tempdir().expect("fixture");
     std::fs::set_permissions(

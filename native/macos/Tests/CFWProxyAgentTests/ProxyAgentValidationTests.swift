@@ -270,7 +270,8 @@ private final class SecondCheckGate: LibboxConfigurationChecking, @unchecked Sen
   }
 
   func awaitEntry() -> Bool { entered.wait(timeout: .now() + .seconds(5)) == .success }
-  func open() { opened.signal() }
+  /// Lets the held check go on, waking it at its own QoS.
+  func open() { runAtUserInitiated { self.opened.signal() } }
 }
 
 /// A call that returned ends after its reply. By then the next call may hold

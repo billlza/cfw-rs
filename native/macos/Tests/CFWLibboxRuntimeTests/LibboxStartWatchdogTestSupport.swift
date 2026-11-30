@@ -7,7 +7,8 @@ import Testing
 @testable import CFWLibboxRuntime
 
 // Shared by the start watchdog tests: test errors, a manual deadline, clock and
-// interrupt recorder, a gate, a background run, and the watchdog they build.
+// interrupt recorder, a gate, a background run, the watchdog they build, and
+// the way the test wakes a thread that runs libbox.
 enum WatchdogTestError: Error, Equatable {
   case start
 }
@@ -18,6 +19,21 @@ struct CloseTestFailure: LocalizedError {
 }
 
 let interruptFailure = LibboxInstanceUnclosable(closeFailure: CloseTestFailure.text)
+
+/// Runs `action` on a User-initiated thread and returns once it has run. The
+/// threads that run libbox calls, their interrupts and the watchdog's timers
+/// run at User-initiated, and so do the fake calls that wait for the test. A
+/// test thread below that, as on the hosted runners, which run tests at
+/// Utility, would invert their priorities by waking them itself, and Xcode's
+/// Thread Performance Checker reports each such wake.
+func runAtUserInitiated(_ action: @escaping @Sendable () -> Void) {
+  let ran = DispatchSemaphore(value: 0)
+  DispatchQueue.global(qos: .userInitiated).async {
+    action()
+    ran.signal()
+  }
+  ran.wait()
+}
 
 /// A timer the watchdog armed: the deadline at an instant of the continuous
 /// clock, or the interrupt limit after a duration of awake time.
@@ -62,7 +78,8 @@ final class ManualStartDeadline: @unchecked Sendable {
   /// The index of each timer cancelled, in the order of the cancels.
   var cancelled: [Int] { lock.withLock { cancelledIndices } }
 
-  /// Runs the action of the `index`-th timer armed, as that timer would.
+  /// Runs the action of the `index`-th timer armed, as that timer would: at
+  /// User-initiated. Returns once the action has run.
   func fire(_ index: Int = 0) {
     let action = lock.withLock {
       scheduled.indices.contains(index) ? scheduled[index].action : nil
@@ -71,7 +88,7 @@ final class ManualStartDeadline: @unchecked Sendable {
       Issue.record("no timer \(index) was armed")
       return
     }
-    action()
+    runAtUserInitiated(action)
   }
 }
 
@@ -120,7 +137,8 @@ final class Gate: Sendable {
   }
 
   func awaitEntry() -> Bool { entered.wait(timeout: .now() + .seconds(10)) == .success }
-  func open() { opened.signal() }
+  /// Lets the held call go on, waking it at its own QoS.
+  func open() { runAtUserInitiated { self.opened.signal() } }
   var hasStalled: Bool { stalled.load(ordering: .sequentiallyConsistent) }
   var entries: Int { entryCount.load(ordering: .sequentiallyConsistent) }
 }

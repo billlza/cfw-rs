@@ -256,8 +256,9 @@ import Testing
       _ = released.wait(timeout: .now() + .seconds(60))
     }
 
+    /// Lets the held closes go on, waking libbox's thread at its own QoS.
     func release() {
-      released.signal()
+      runAtUserInitiated { self.released.signal() }
     }
   }
 

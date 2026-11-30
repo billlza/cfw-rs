@@ -35,7 +35,8 @@ private final class FirstCallGate: @unchecked Sendable {
   func awaitEntry() -> Bool { entered.wait(timeout: .now() + .seconds(5)) == .success }
   /// Waits for the first call to enter without blocking a thread.
   func firstEntry() async throws { try await enteredLatch.wait() }
-  func open() { opened.signal() }
+  /// Lets the held call go on, waking it at no lower a QoS than its own.
+  func open() { runAtUserInitiated { self.opened.signal() } }
   var callCount: Int { lock.withLock { calls } }
 }
 

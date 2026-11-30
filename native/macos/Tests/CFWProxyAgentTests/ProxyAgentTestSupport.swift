@@ -83,6 +83,20 @@ final class ValidationOnlyProxyOwner: ProxySystemProxyOwning, @unchecked Sendabl
 
 let unclosable = LibboxInstanceUnclosable(closeFailure: "close network: monitor")
 
+/// Runs `action` on a User-initiated thread and returns once it has run. The
+/// agent checks configurations at User-initiated, and so do the fake checks
+/// that wait for the test. A test thread below that, as on the hosted runners,
+/// which run tests at Utility, would invert their priorities by waking them
+/// itself, and Xcode's Thread Performance Checker reports each such wake.
+func runAtUserInitiated(_ action: @escaping @Sendable () -> Void) {
+  let ran = DispatchSemaphore(value: 0)
+  DispatchQueue.global(qos: .userInitiated).async {
+    action()
+    ran.signal()
+  }
+  ran.wait()
+}
+
 /// Holds the first configuration check inside "libbox" until the test opens
 /// it; later checks return at once.
 final class FirstCheckGate: LibboxConfigurationChecking, @unchecked Sendable {
@@ -102,7 +116,8 @@ final class FirstCheckGate: LibboxConfigurationChecking, @unchecked Sendable {
   }
 
   func awaitEntry() -> Bool { entered.wait(timeout: .now() + .seconds(5)) == .success }
-  func open() { opened.signal() }
+  /// Lets the held check go on, waking it at its own QoS.
+  func open() { runAtUserInitiated { self.opened.signal() } }
 }
 
 /// Sends one validation request and waits for its reply, which arrives from

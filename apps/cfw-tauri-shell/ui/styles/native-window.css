@@ -252,15 +252,15 @@ html.native-window-glass .cfw-text-button {
   padding: 4px 12px;
 }
 
-html.native-window-glass .cfw-text-button:hover,
-html.native-window-glass .button:hover,
-html.native-window-glass .core-state-button:hover {
+html.native-window-glass .cfw-text-button:hover:where(:not(:disabled)),
+html.native-window-glass .button:hover:where(:not(:disabled)),
+html.native-window-glass .core-state-button:hover:where(:not(:disabled)) {
   background: #fff;
 }
 
-html.native-window-glass[data-theme="dark"] .cfw-text-button:hover,
-html.native-window-glass[data-theme="dark"] .button:hover,
-html.native-window-glass[data-theme="dark"] .core-state-button:hover {
+html.native-window-glass[data-theme="dark"] .cfw-text-button:hover:where(:not(:disabled)),
+html.native-window-glass[data-theme="dark"] .button:hover:where(:not(:disabled)),
+html.native-window-glass[data-theme="dark"] .core-state-button:hover:where(:not(:disabled)) {
   background: rgba(255, 255, 255, 0.22);
 }
 

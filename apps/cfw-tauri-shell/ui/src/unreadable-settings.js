@@ -67,7 +67,7 @@ function replaceable(file) {
 /// show beside it.
 function noticeMarkup(title, body) {
   return `
-    <div class="cfw-row cfw-row-notice cfw-row-notice-action cfw-unreadable-settings-notice" role="alert">
+    <div class="cfw-row cfw-row-notice cfw-row-notice-action" role="alert">
       <div class="cfw-row-left">
         <strong>${escapeHtml(title)}</strong>
         ${body}

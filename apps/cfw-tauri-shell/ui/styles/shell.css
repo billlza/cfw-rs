@@ -221,8 +221,8 @@
   font-weight: 500;
 }
 
-.button:hover,
-.icon-button:hover {
+.button:hover:where(:not(:disabled)),
+.icon-button:hover:where(:not(:disabled)) {
   filter: brightness(0.95);
 }
 

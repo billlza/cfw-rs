@@ -184,6 +184,15 @@ impl EngineMaintenanceGate {
             .map_err(|_| EngineMaintenanceError::StateLock)
     }
 
+    /// Whether a mode change would now be counted among the pending ones, as
+    /// [`Self::begin_mode_change`] counts it before it waits for its turn.
+    pub(super) fn admits_change(&self) -> Result<(), EngineMaintenanceError> {
+        self.inner
+            .lock()
+            .map_err(|_| EngineMaintenanceError::StateLock)?
+            .admits_another()
+    }
+
     pub(super) async fn begin_mode_change_if_current(
         &self,
         intent: EngineModeChangeIntent,

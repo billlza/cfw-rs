@@ -241,6 +241,52 @@ async fn background_work_is_not_admitted_under_maintenance_and_prepares_nothing(
 }
 
 #[tokio::test]
+async fn background_work_can_tell_beforehand_whether_the_queue_admits_it() {
+    let engine = engine_with_rights_bridge(Arc::new(RestorationRightsBridge::default()));
+    assert_eq!(engine.admits_runtime_preserving_change(), Ok(()));
+
+    let maintenance = engine.reserve_maintenance().expect("maintenance");
+    assert_eq!(
+        engine.admits_runtime_preserving_change(),
+        Err(EngineMaintenanceError::AlreadyActive)
+    );
+    assert!(matches!(
+        engine.begin_runtime_preserving_change().await,
+        Err(EngineMaintenanceError::AlreadyActive)
+    ));
+    drop(maintenance);
+
+    // A turn under way makes the next change wait for it, not refused.
+    let first = engine
+        .begin_runtime_preserving_change()
+        .await
+        .expect("first turn");
+    assert_eq!(engine.admits_runtime_preserving_change(), Ok(()));
+    let mut queued = Vec::new();
+    for _ in 1..MAX_PENDING_MODE_CHANGES {
+        let mut pending = Box::pin(engine.begin_runtime_preserving_change());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1), pending.as_mut())
+                .await
+                .is_err(),
+            "a queued change waits for the turn under way"
+        );
+        queued.push(pending);
+    }
+    assert_eq!(
+        engine.admits_runtime_preserving_change(),
+        Err(EngineMaintenanceError::QueueFull)
+    );
+    assert!(matches!(
+        engine.begin_runtime_preserving_change().await,
+        Err(EngineMaintenanceError::QueueFull)
+    ));
+    drop(queued);
+    drop(first);
+    assert_eq!(engine.admits_runtime_preserving_change(), Ok(()));
+}
+
+#[tokio::test]
 async fn an_engine_that_is_off_saves_the_selected_profile_and_stays_off() {
     let bridge = Arc::new(RestorationRightsBridge::default());
     let engine = engine_with_rights_bridge(bridge.clone());

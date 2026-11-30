@@ -280,6 +280,14 @@ impl ManagedEngine {
         Ok((self.coordinator.snapshot().desired_mode, lease))
     }
 
+    /// Whether [`Self::begin_runtime_preserving_change`] would be admitted now,
+    /// before it waits for its turn: no exclusive maintenance holds the queue
+    /// and the queue has room. Maintenance may begin right after the answer;
+    /// the turn itself decides.
+    pub(crate) fn admits_runtime_preserving_change(&self) -> Result<(), EngineMaintenanceError> {
+        self.maintenance.admits_change()
+    }
+
     pub(crate) fn reserve_maintenance(
         &self,
     ) -> Result<EngineMaintenanceLease, EngineMaintenanceError> {

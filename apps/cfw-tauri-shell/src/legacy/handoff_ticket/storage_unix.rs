@@ -247,6 +247,8 @@ impl PrivateDirectory {
             Err(error) => return Err(format!("failed to open handoff document: {error}")),
         };
         validate_private_file(&file)?;
+        #[cfg(test)]
+        crate::test_isolation::assert_alone();
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == -1 {
             let error = std::io::Error::last_os_error();
             if writer_busy_is_pending && error.kind() == std::io::ErrorKind::WouldBlock {

@@ -3,6 +3,7 @@ import { networkDiagnosticsView } from "./network-diagnostics.js";
 import { platformFontOptions } from "./font-preferences.js";
 import { UPDATE_INTERVAL_OPTIONS } from "./subscription-updates.js";
 import { networkSettingsKnown, networkSettingsReason } from "./runtime-settings.js";
+import { renderUnreadableSettingsNotice } from "./unreadable-settings.js";
 // Settings and read-only network diagnostics rendering. Commands and
 // transactional settings dialogs own all mutations.
 export function createSettingsView({ state, defaultSettingsSnapshot, defaultSettings, engineIsOff, launchAtLoginPresentation, escapeHtml, renderToggle, THEME_OPTIONS, REASONS, engineStateLabel, serviceProxyLabel }) {
@@ -77,8 +78,10 @@ function renderSettings() {
   const listenAddress = projection.mixedPort
     ? `${projection.listenAddress ?? "127.0.0.1"}:${projection.mixedPort}`
     : t("unavailable");
+  const unreadableNotice = renderUnreadableSettingsNotice();
   return `
     <div class="settings-layout">
+      ${unreadableNotice ? `<section class="panel settings-notice">${unreadableNotice}</section>` : ""}
       <section class="panel toolbar-panel settings-toolbar">
         <div>
           <p class="label">${escapeHtml(t("Preferences"))}</p>

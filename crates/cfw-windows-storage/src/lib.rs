@@ -13,6 +13,7 @@ mod locking;
 mod mutex;
 mod registry;
 mod security;
+mod set_aside;
 mod streaming;
 mod wait;
 pub use exclusive::{ExclusiveDocument, ExclusiveWriteFailure};

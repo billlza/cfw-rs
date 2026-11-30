@@ -45,6 +45,11 @@ pub(super) struct EngineEndpointBinding {
     /// file for a moment, so whoever reads the file takes this count before
     /// and after it and knows whether the file belongs to these settings.
     pub(super) preference_writes: u64,
+    /// Why the saved runtime preferences could not be read when these
+    /// settings were made of their defaults in their place. No mode but Off
+    /// starts on settings that the user never chose, until the file is
+    /// replaced or a change of the preferences replaces these settings.
+    pub(super) saved_preferences_unreadable: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,34 +80,45 @@ pub(crate) struct PreparedEngine {
 /// The engine settings and endpoints of a start: those of a cutover journal
 /// that governs it, or those the saved preferences make of the defaults, with
 /// endpoints selected clear of the LAN listener and of the ports that
-/// `reserved` observes as taken.
+/// `reserved` observes as taken. Saved preferences that cannot be read are
+/// their defaults here, with why: no start is made on those
+/// (`EngineEndpointBinding::saved_preferences_unreadable`).
 pub(super) fn configured_engine_settings(
     store: &cfw_core::SettingsStore,
     reserved: impl FnOnce()
         -> Result<std::collections::BTreeSet<u16>, endpoints::EndpointSelectionError>,
-) -> Result<(EngineSettings, EndpointCandidateCursor), String> {
+) -> Result<(EngineSettings, EndpointCandidateCursor, Option<String>), String> {
     #[cfg(target_os = "macos")]
     if let Some(settings) = load_replacement_engine_settings(&store.paths().app_home)? {
         let cursor = EndpointCandidateCursor::from_persisted(settings.clone())
             .map_err(|error| format!("persisted engine endpoints are unusable: {error}"))?;
-        return Ok((settings, cursor));
+        return Ok((settings, cursor, None));
     }
-    let preferences = store
+    let (preferences, unreadable) = match store
         .runtime_settings::<cfw_singbox_config::RuntimePreferences>()
-        .map_err(|error| error.to_string())?
-        .settings;
+    {
+        Ok(saved) => (saved.settings, None),
+        Err(error) if error.is_unreadable() => (
+            cfw_singbox_config::RuntimePreferences::default(),
+            Some(format!(
+                "the saved network settings cannot be read ({error}); no mode starts until they can be read or are replaced with their defaults"
+            )),
+        ),
+        Err(error) => return Err(error.to_string()),
+    };
     // The endpoints are selected away from the LAN listener: a port the
     // preferences leave to the engine, and the port of the controller. Only a
     // port they name is checked against the listener first.
     let settings = preferences
         .apply_before_endpoint_selection(EngineSettings::default())
         .map_err(|error| error.to_string())?;
-    endpoints::select_configured_engine_settings(
+    let (settings, cursor) = endpoints::select_configured_engine_settings(
         settings,
         preferences.preferred_mixed_port,
         reserved,
     )
-    .map_err(|error| format!("engine loopback endpoints are unavailable: {error}"))
+    .map_err(|error| format!("engine loopback endpoints are unavailable: {error}"))?;
+    Ok((settings, cursor, unreadable))
 }
 
 pub(crate) fn prepare_managed_engine(
@@ -110,7 +126,8 @@ pub(crate) fn prepare_managed_engine(
 ) -> Result<PreparedEngine, String> {
     let store = settings_store()?;
     store.ensure_layout().map_err(|error| error.to_string())?;
-    let (settings, cursor) = configured_engine_settings(&store, endpoints::observe_reserved_ports)?;
+    let (settings, cursor, saved_preferences_unreadable) =
+        configured_engine_settings(&store, endpoints::observe_reserved_ports)?;
     let controller = EngineControllerAccess::resolve(settings)
         .map_err(|error| format!("engine settings are unusable: {error}"))?;
     let crate::platform_runtime::PreparedRuntime {
@@ -147,6 +164,7 @@ pub(crate) fn prepare_managed_engine(
             cursor,
             active: None,
             preference_writes: 0,
+            saved_preferences_unreadable,
         })),
     };
     Ok(PreparedEngine { engine, task })

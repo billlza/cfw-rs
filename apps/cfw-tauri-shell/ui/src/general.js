@@ -1,6 +1,7 @@
 import { t } from "./i18n.js";
 import { platformPresentation } from "./platform-presentation.js";
 import { networkSettingsKnown, networkSettingsReason } from "./runtime-settings.js";
+import { renderUnreadableSettingsNotice } from "./unreadable-settings.js";
 // General page rendering has no native side effects. Runtime controls use the
 // same transaction commands as the settings page.
 export function createGeneralView({ state, escapeHtml, engineStateLabel, engineToggleCapability, launchAtLoginPresentation, modeHasTunnel, modeHasSystemProxy, renderMigrationBanner, renderRowReason, renderStartupRecoveryNotice, renderObservationRecheckNotice, renderCatLogo, generalIconButton, renderRowNote, renderInlineSwitch, tunnelValueLabel, systemProxyValueLabel, REASONS, RUNTIME_LOG_LEVELS }) {
@@ -90,6 +91,7 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
 
       <section class="cfw-content${migrationBanner ? " cfw-content-migration" : ""}">
         ${migrationBanner}
+        ${renderUnreadableSettingsNotice()}
         ${engine.startupRecoveryAvailable && !state.migrationHandoff
           ? renderStartupRecoveryNotice(engineReason)
           : engine.observationRecheckPending && !state.engineMutationError

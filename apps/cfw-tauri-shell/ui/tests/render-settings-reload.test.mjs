@@ -1,6 +1,6 @@
 // Reload From Disk of the Settings page. The page shows two stores, the
 // preferences and the runtime network settings, and the button reads both
-// again, each for itself.
+// again, each for itself, and which of the saved files cannot be read.
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -25,7 +25,7 @@ const shownSwitch = () => page.innerHTML.match(/<input type="checkbox" data-togg
 const failures = () => state.logs.map((entry) => entry.message).filter((message) => message.startsWith("Network settings failed"));
 const reloaded = () => state.logs.filter((entry) => entry.message === "Preferences reloaded from disk").length;
 
-test("Reload From Disk asks for the two stores of the page and for nothing else", async () => {
+test("Reload From Disk asks for the two stores of the page and the files that cannot be read, and for nothing else", async () => {
   // The projected endpoint is not among them. Its answers are taken in the
   // order they arrive, so a reload that is answered late would put an older
   // port back over the one a change has shown since.
@@ -33,7 +33,8 @@ test("Reload From Disk asks for the two stores of the page and for nothing else"
   const projection = state.projection;
   invocationDetails.length = 0;
   await appModule.handleAction("reload-settings");
-  assert.deepEqual(invocationDetails.map((entry) => entry.command).toSorted(), ["read_runtime_settings_snapshot", "read_settings_snapshot"]);
+  assert.deepEqual(invocationDetails.map((entry) => entry.command).toSorted(),
+    ["read_runtime_settings_snapshot", "read_settings_snapshot", "read_unreadable_settings"]);
   assert.equal(state.projection, projection);
 });
 

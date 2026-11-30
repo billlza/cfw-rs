@@ -66,6 +66,7 @@ import { createProfileDialogs } from "./profile-dialogs.js";
 import { createDiagnosticsDialogs } from "./diagnostics-dialogs.js";
 import { createLegacyMigrationDialog } from "./legacy-migration-dialog.js";
 import { createGlassOverlays } from "./glass-overlays.js";
+import { createUnreadableSettings } from "./unreadable-settings.js";
 import { createMigrationActions } from "./migration-actions.js";
 import { createProxyActions } from "./proxy-actions.js";
 import { createEngineActions } from "./engine-actions.js";
@@ -168,10 +169,11 @@ const {
 });
 const settings = createSettingsController({
   windowGlass, renderPage, renderGlassOverlays, loadProfilesSnapshot, runtimeSettingsUI, closeGlassDialog,
+  loadUnreadableSettings: () => unreadableSettings.loadAndRender(),
 });
 const {
   applyPersistedSettings, resetPersistedSettingsToSafeState, persistedSettingsFromUi, loadSettingsSnapshot,
-  refreshStartupLoginItemStatus,
+  loadPreferences, refreshStartupLoginItemStatus,
 } = settings;
 const { applyUiToggle, applyToggle } = createToggles({
   renderPage, scheduleLogStreamPatch, runtimeSettingsUI, applyEngineStatus, loadEngineStatus,
@@ -211,6 +213,21 @@ const diagnosticsDialogs = createDiagnosticsDialogs({ renderPage, renderGlassOve
 const legacyMigrationDialog = createLegacyMigrationDialog({
   renderPage, renderGlassOverlays, closeGlassDialog, loadProfilesSnapshot, applyActiveProfile,
 });
+const unreadableSettings = createUnreadableSettings({
+  renderPage, renderGlassOverlays, closeGlassDialog,
+  reload: {
+    preferences: () => loadPreferences(),
+    // The engine may start again on network settings that replace those it
+    // could not read, and the form shows them.
+    network: async () => {
+      await loadEngineStatus();
+      await loadRuntimeProjection();
+    },
+    // Nothing on the page shows them: their form reads them as it opens.
+    automation: async () => {},
+    subscription_updates: () => subscriptionUpdates.load(),
+  },
+});
 const overlays = createGlassOverlays({
   nativeGeneralSwitches, nativePromptDialog, runtimeSettingsUI, automationSettingsUI, replaceOverlayMarkup, profileMenu,
   editingRender, shownView,
@@ -220,6 +237,7 @@ const overlays = createGlassOverlays({
     diagnosticsDialogs.dialogs,
     legacyMigrationDialog.dialogs,
     settings.dialogs,
+    unreadableSettings.dialogs,
     updates.dialogs,
   ],
 });
@@ -311,6 +329,7 @@ const {
 function bindPageEvents() {
   engineActions.bindPage();
   settings.bindPage();
+  unreadableSettings.bindPage();
   ruleActions.bindPage();
   proxyActions.bindPage();
   profileActions.bindPage();
@@ -402,7 +421,8 @@ export async function handleAction(action) {
 async function reloadPayload() {
   if (!state.migrationHandoff) await loadBootPayload();
   state.lastRefresh = t("Just now");
-  await loadSettingsSnapshot();
+  await loadPreferences();
+  await unreadableSettings.load();
   await loadPlatformDesign();
   await loadEngineStatus();
   await loadRetirementStatus();
@@ -431,9 +451,13 @@ async function bootstrap() {
   // the WKWebView looking like a dead black window.
   renderPage();
   const networkDiagnostics = loadNetworkDiagnostics();
-  const startupSettings = loadSettingsSnapshot(false);
+  // Preferences that cannot be read hold their controls, and the dashboard
+  // opens on their defaults in the language of the system, which the host
+  // applied for the same reason, to say why and offer their replacement.
+  const startupSettings = loadPreferences(false);
   await Promise.all([
     startupSettings,
+    unreadableSettings.load(),
     loadPlatformDesign(),
     loadEngineStatus(),
     loadRetirementStatus(),

@@ -18,6 +18,8 @@ mod settings;
 mod shell_ops;
 mod subscriptions;
 mod toggles;
+mod unreadable_settings;
+pub(crate) use unreadable_settings::{read_unreadable_settings, replace_unreadable_settings};
 
 pub(crate) use controller::{
     LiveStreams, client_from_app as controller_client_for_app, close_all_connections,

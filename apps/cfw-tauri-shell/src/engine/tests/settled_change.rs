@@ -442,11 +442,12 @@ fn a_start_selects_an_automatic_port_beside_the_lan_listener() {
         .compare_and_swap_runtime_settings(None, &sharing(first))
         .expect("saved preferences");
     for (taken, selected) in [(vec![], first + 1), (vec![first + 1], first + 2)] {
-        let (settings, cursor) =
+        let (settings, cursor, unreadable) =
             crate::engine::preparation::configured_engine_settings(&store, || {
                 Ok(taken.iter().copied().collect())
             })
             .expect("a start");
+        assert_eq!(unreadable, None);
         assert_eq!(settings.mixed_port, selected, "{taken:?}");
         assert_eq!(settings.lan_proxy.as_ref().map(|lan| lan.port), Some(first));
         assert!(cursor.has_port_preference(None));
@@ -501,7 +502,7 @@ fn a_start_selects_the_controller_beside_the_lan_listener() {
     store
         .compare_and_swap_runtime_settings(None, &sharing(controller))
         .expect("saved preferences");
-    let (automatic, _) = start(&store).expect("a start that leaves the port to the engine");
+    let (automatic, _, _) = start(&store).expect("a start that leaves the port to the engine");
     assert_eq!(automatic.controller_port, controller + 1);
     let revision = store
         .runtime_settings::<RuntimePreferences>()
@@ -514,7 +515,7 @@ fn a_start_selects_the_controller_beside_the_lan_listener() {
     store
         .compare_and_swap_runtime_settings(revision.as_deref(), &named)
         .expect("the port the engine took, named");
-    let (settings, cursor) = start(&store).expect("a start that names the port the engine took");
+    let (settings, cursor, _) = start(&store).expect("a start that names the port the engine took");
     assert_eq!(
         (settings.mixed_port, settings.controller_port),
         (automatic.mixed_port, controller + 1)

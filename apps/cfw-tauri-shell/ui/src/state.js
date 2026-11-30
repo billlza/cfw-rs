@@ -62,6 +62,9 @@ export const state = {
   payload: { product: { name: "Clash", version: null } },
   settingsSnapshot: defaultSettingsSnapshot,
   settingsUnavailableReason: null,
+  // The saved settings files that the host cannot read, and why, or why that
+  // could not be checked.
+  unreadableSettings: { files: [], error: null },
   launchAtLogin: {
     persistedIntent: false,
     liveStatus: "unknown",

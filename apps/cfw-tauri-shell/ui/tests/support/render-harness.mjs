@@ -7,6 +7,7 @@
 // change what the General page is allowed to claim. A render-time crash or a
 // missing reason therefore fails in CI instead of in the app.
 import assert from "node:assert/strict";
+import { applyStartupPreferences } from "./startup-preferences.mjs";
 
 const listeners = new Map();
 const callbacks = new Map();
@@ -357,6 +358,7 @@ const responses = {
   check_for_updates: { available: false, current: "0.4.0" },
   subscription_updates: { interval: "off", profiles: [] },
   resolve_update_install: { outcome: { state: "none" }, pending: null },
+  read_unreadable_settings: [],
 };
 const BASE_CONTROLLER_SNAPSHOT = structuredClone(responses.controller_snapshot);
 
@@ -403,6 +405,7 @@ responses.read_settings_snapshot = (args) => {
   }
   return initialLiveSettings;
 };
+applyStartupPreferences(responses);
 const rejected = {
   providers_snapshot: "controller capability `provider management` is unsupported by the pinned sing-box engine",
 };

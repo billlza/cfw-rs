@@ -527,7 +527,7 @@ fn present_initial_dashboard(
         }
         Err(settings_error) => {
             // Do not strand the process as an invisible menu-bar app when
-            // startup preferences are unreadable. Present the static failure
+            // the settings store cannot be opened. Present the static failure
             // surface, then preserve the settings error for bootstrap().
             match crate::shell::prepare_migration_handoff_window(window.app_handle()) {
                 Ok(()) => Err(format!(

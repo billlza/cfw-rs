@@ -37,6 +37,37 @@
   margin-top: 4px;
 }
 
+/* Saved settings that cannot be read: each file, why, and its replacement
+ * where one is offered, across the whole row. */
+.cfw-unreadable-settings-notice {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.cfw-unreadable-settings {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cfw-unreadable-settings li {
+  margin-top: 6px;
+}
+
+.cfw-row-notice-action .cfw-unreadable-settings strong {
+  color: var(--fgc);
+}
+
+.cfw-unreadable-settings small {
+  display: block;
+  font-family: var(--mono);
+  font-size: 11px;
+  word-break: break-word;
+}
+
+.cfw-unreadable-settings .cfw-text-button {
+  font-size: 13px;
+}
+
 .cfw-notice-detail summary {
   color: var(--muted);
   font-size: 12px;

@@ -44,10 +44,13 @@ async fn initialize(app: AppHandle) -> Result<(), String> {
         let engine = diagnostics.startup_step("engine_manager", || {
             crate::engine::prepare_managed_engine(services)
         })?;
-        let language = store
-            .read_or_default()
-            .map_err(|error| error.to_string())?
-            .language;
+        let language = startup_language(&store, |reason| {
+            diagnostics.record(
+                cfw_core::DiagnosticTopic::Startup,
+                "preferences_unavailable",
+                reason,
+            )
+        });
         Ok((profiles, engine, language))
     })
     .await?;
@@ -143,6 +146,23 @@ async fn initialize(app: AppHandle) -> Result<(), String> {
         "",
     );
     Ok(())
+}
+
+/// The language the startup applies: that of the preferences, or the
+/// system's while they cannot be read, after `unavailable` is told why. They
+/// choose only how the app looks, so the dashboard opens without them, shows
+/// why they cannot be read and offers to replace a file whose contents are.
+fn startup_language(
+    store: &cfw_core::SettingsStore,
+    unavailable: impl FnOnce(&str),
+) -> cfw_core::UiLanguage {
+    match store.read_or_default() {
+        Ok(preferences) => preferences.language,
+        Err(error) => {
+            unavailable(&error.to_string());
+            cfw_core::UiLanguage::System
+        }
+    }
 }
 
 /// Only short AppKit work belongs here. The caller awaits the main queue from

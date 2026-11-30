@@ -85,6 +85,48 @@ impl SecureDirectory {
         // replacement and directory sync. write_atomic uses this same lock.
         self.write_atomic(name, bytes, maximum)
     }
+
+    /// Renames `name` to `kept_as`, which must not exist, and writes
+    /// `replacement` in its place, with the directory locked throughout,
+    /// once `admit` has taken what a read of `name` found: its bytes, its
+    /// absence or why the read refused it. When the replacement cannot be
+    /// written, the file is renamed back.
+    pub(crate) fn set_aside_and_replace(
+        &self,
+        name: &str,
+        maximum: usize,
+        kept_as: &str,
+        replacement: &[u8],
+        admit: impl FnOnce(
+            Result<Option<Vec<u8>>, SettingsStoreError>,
+        ) -> Result<(), SettingsStoreError>,
+    ) -> Result<(), SettingsStoreError> {
+        self.lock(libc::LOCK_EX)?;
+        admit(
+            self.read_optional_locked(name, maximum, FilePolicy::Private)
+                .map(|found| found.map(|stored| stored.bytes)),
+        )?;
+        self.rename_exclusive(name, kept_as)?;
+        self.file
+            .sync_all()
+            .map_err(SettingsStoreError::CommitUncertain)?;
+        // write_atomic keeps the exclusive lock of this same descriptor.
+        let Err(error) = self.write_atomic(name, replacement, maximum) else {
+            return Ok(());
+        };
+        let restored = self.rename_exclusive(kept_as, name).and_then(|()| {
+            self.file.sync_all()?;
+            Ok(())
+        });
+        Err(match restored {
+            Ok(()) => error,
+            Err(restore) => SettingsStoreError::CleanupFailed {
+                operation: error.to_string(),
+                cleanup: restore.to_string(),
+            },
+        })
+    }
+
     pub(crate) fn open_existing(path: &Path) -> Result<Option<Self>, SettingsStoreError> {
         match fs::symlink_metadata(path) {
             Ok(metadata) if !metadata.file_type().is_dir() => {
@@ -310,6 +352,26 @@ impl SecureDirectory {
                 source.as_ptr(),
                 self.file.as_raw_fd(),
                 destination.as_ptr(),
+            )
+        };
+        if result == -1 {
+            Err(std::io::Error::last_os_error().into())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Renames `source` to `destination` unless `destination` exists.
+    fn rename_exclusive(&self, source: &str, destination: &str) -> Result<(), SettingsStoreError> {
+        let source = relative_name(source)?;
+        let destination = relative_name(destination)?;
+        let result = unsafe {
+            libc::renameatx_np(
+                self.file.as_raw_fd(),
+                source.as_ptr(),
+                self.file.as_raw_fd(),
+                destination.as_ptr(),
+                libc::RENAME_EXCL,
             )
         };
         if result == -1 {

@@ -365,7 +365,21 @@ impl ManagedEngine {
         )
     }
 
+    /// Why no mode but Off may start: the saved runtime preferences could not
+    /// be read, and the engine settings are their defaults in their place.
+    fn saved_preferences_unreadable(&self) -> Result<Option<String>, String> {
+        Ok(self
+            .endpoints
+            .read()
+            .map_err(|_| "engine endpoint lock is poisoned")?
+            .saved_preferences_unreadable
+            .clone())
+    }
+
     pub(crate) fn require_capability(&self, mode: EngineMode) -> Result<(), String> {
+        if let Some(reason) = self.saved_preferences_unreadable()? {
+            return Err(reason);
+        }
         let available = match mode {
             EngineMode::Off => false,
             EngineMode::LocalProxy => self.capabilities.local_proxy,
@@ -395,8 +409,9 @@ impl ManagedEngine {
         &self,
         retirement: &PlatformMaintenanceGate,
     ) -> Result<EngineStatusPayload, String> {
-        let retirement_reason = crate::platform_maintenance::start_block_reason(retirement)?;
-        let capabilities = if retirement_reason.is_some() {
+        let start_block_reason = crate::platform_maintenance::start_block_reason(retirement)?
+            .or(self.saved_preferences_unreadable()?);
+        let capabilities = if start_block_reason.is_some() {
             EngineCapabilities {
                 local_proxy: false,
                 system_proxy: false,
@@ -425,12 +440,12 @@ impl ManagedEngine {
             snapshot: self.coordinator.snapshot(),
             capabilities,
             startup_recovery_available: self.unavailable_reason.is_none()
-                && retirement_reason.is_none()
+                && start_block_reason.is_none()
                 && self.coordinator.can_reconcile_startup(),
             cutover_ready: cutover_ready
                 && (self.capabilities.system_proxy || self.capabilities.tunnel),
             cutover_unavailable_reason: (!cutover_ready).then_some(cutover_reason).flatten(),
-            unavailable_reason: retirement_reason.or_else(|| self.unavailable_reason.clone()),
+            unavailable_reason: start_block_reason.or_else(|| self.unavailable_reason.clone()),
         })
     }
 }

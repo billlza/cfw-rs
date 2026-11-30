@@ -234,6 +234,7 @@ fn endpoint_binding(settings: EngineSettings) -> EngineEndpointBinding {
         cursor: EndpointCandidateCursor::from_persisted(settings).expect("cursor"),
         active: None,
         preference_writes: 0,
+        saved_preferences_unreadable: None,
     }
 }
 
@@ -242,6 +243,9 @@ mod runtime_settings;
 
 #[path = "tests/saved_preferences.rs"]
 mod saved_preferences;
+
+#[path = "tests/unreadable_preferences.rs"]
+mod unreadable_preferences;
 
 #[path = "tests/admitted_change.rs"]
 mod admitted_change;

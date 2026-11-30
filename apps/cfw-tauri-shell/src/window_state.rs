@@ -176,16 +176,22 @@ pub(crate) struct InitialWindowSettings {
 }
 
 pub(crate) fn load_initial_window_settings() -> Result<InitialWindowSettings, String> {
-    let store = settings_store()?;
-    let preferences = store.read_or_default().map_err(|error| error.to_string())?;
+    Ok(initial_window_settings(&settings_store()?))
+}
+
+/// The window as the preferences have it, or as their defaults do while they
+/// cannot be read: shown, so that the dashboard can say why. The startup
+/// tells the diagnostics why they cannot be read.
+fn initial_window_settings(store: &cfw_core::SettingsStore) -> InitialWindowSettings {
+    let preferences = store.read_or_default().unwrap_or_default();
     let bounds = load_retained_bounds(preferences.retain_window_bounds, || {
         store.window_bounds().map_err(|error| error.to_string())
     });
-    Ok(InitialWindowSettings {
+    InitialWindowSettings {
         silent_start: preferences.silent_start,
         retained: preferences.retain_window_bounds,
         bounds,
-    })
+    }
 }
 
 pub(crate) fn restore_initial_window_bounds(
@@ -336,6 +342,27 @@ fn publish_window_state_error(app: &AppHandle, code: &str, message: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Preferences that cannot be read show the window, as their defaults do.
+    #[test]
+    fn preferences_that_cannot_be_read_show_the_window() {
+        use cfw_core::{AppPaths, SettingsStore, UiPreferences};
+        let root = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(AppPaths::from_app_home(root.path().join("app")));
+        store
+            .write(&UiPreferences {
+                silent_start: true,
+                retain_window_bounds: false,
+                ..UiPreferences::default()
+            })
+            .unwrap();
+        let silent = initial_window_settings(&store);
+        assert!(silent.silent_start && !silent.retained);
+        std::fs::write(&store.paths().preferences_file, b"{broken}").unwrap();
+        let shown = initial_window_settings(&store);
+        assert!(!shown.silent_start && shown.retained);
+        assert_eq!(shown.bounds, Ok(None));
+    }
 
     #[tokio::test]
     async fn a_blocked_settings_write_never_holds_the_window_event_lock() {

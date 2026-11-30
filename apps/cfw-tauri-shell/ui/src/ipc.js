@@ -80,6 +80,8 @@ export const UI_COMMANDS = Object.freeze([
   "read_settings_snapshot",
   "read_runtime_settings_snapshot",
   "read_automation_settings",
+  "read_unreadable_settings",
+  "replace_unreadable_settings",
   "request_wifi_name_access",
   "recover_legacy_cutover",
   "reconcile_startup_services",

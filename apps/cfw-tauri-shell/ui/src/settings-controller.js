@@ -8,7 +8,9 @@ import { appendLog } from "./app-log.js";
 import { FONT_OPTIONS, platformFontStyles } from "./font-preferences.js";
 import { normalizeSettingsSnapshot, normalizeLaunchAtLoginState } from "./settings-snapshot.js";
 
-export function createSettingsController({ windowGlass, renderPage, renderGlassOverlays, loadProfilesSnapshot, runtimeSettingsUI, closeGlassDialog }) {
+export function createSettingsController({
+  windowGlass, renderPage, renderGlassOverlays, loadProfilesSnapshot, runtimeSettingsUI, closeGlassDialog, loadUnreadableSettings,
+}) {
   /// Applies a `SettingsSnapshot`. The preference store holds exactly seven
   /// renderer-owned fields; everything the 0.3.5 file used to carry now lives in
   /// the projected engine configuration and is read, never written, from there.
@@ -112,7 +114,26 @@ export function createSettingsController({ windowGlass, renderPage, renderGlassO
     return snapshot;
   }
 
+  /// Reads the preferences as `loadSettingsSnapshot` does, but a read that
+  /// fails holds their controls on their defaults with its reason, instead of
+  /// failing what asked for it: the dashboard works without them, and the
+  /// notice of settings that cannot be read says why and offers to replace
+  /// them. The answer is the snapshot read, or null.
+  async function loadPreferences(includeLiveStatus = true) {
+    try {
+      return await loadSettingsSnapshot(includeLiveStatus);
+    } catch (error) {
+      resetPersistedSettingsToSafeState();
+      state.settingsUnavailableReason = t("The saved preferences cannot be read: {error}", { error: errorText(error) });
+      appendLog("error", "settings", state.settingsUnavailableReason);
+      return null;
+    }
+  }
+
+  /// `expectedSettings` is the snapshot the startup read, or null when the
+  /// preferences could not be read, which have no Login Item status to show.
   async function refreshStartupLoginItemStatus(expectedSettings) {
+    if (expectedSettings === null) return;
     try {
       const snapshot = await invoke("read_settings_snapshot");
       if (state.settingsSnapshot === expectedSettings) applyPersistedSettings(snapshot);
@@ -128,8 +149,7 @@ export function createSettingsController({ windowGlass, renderPage, renderGlassO
   }
 
   async function reloadPreferences() {
-    await loadSettingsSnapshot();
-    appendLog("info", "settings", t("Preferences reloaded from disk"));
+    if (await loadPreferences()) appendLog("info", "settings", t("Preferences reloaded from disk"));
     renderPage();
   }
 
@@ -161,12 +181,13 @@ export function createSettingsController({ windowGlass, renderPage, renderGlassO
       renderPage();
     },
     // Settings shows two stores, the preferences and the runtime network
-    // settings, and this reads both again, each for itself: neither read
-    // waits for the other, and the page is drawn again as each of them ends.
-    // The projected endpoint is not read here. Its answers are taken in the
-    // order they arrive, so one that arrives late would put an older port
-    // back over the port a change has shown since.
-    "reload-settings": () => Promise.all([reloadNetworkSettings(), reloadPreferences()]),
+    // settings, and this reads both again, each for itself, and which of the
+    // saved files cannot be read: no read waits for another, and the page is
+    // drawn again as each of them ends. The projected endpoint is not read
+    // here. Its answers are taken in the order they arrive, so one that
+    // arrives late would put an older port back over the port a change has
+    // shown since.
+    "reload-settings": () => Promise.all([reloadNetworkSettings(), reloadPreferences(), loadUnreadableSettings()]),
     "reset-settings": async () => {
       if (state.settingsUnavailableReason) throw new Error(state.settingsUnavailableReason);
       // WKWebView often swallows window.confirm — use in-app glass dialog.
@@ -240,7 +261,7 @@ export function createSettingsController({ windowGlass, renderPage, renderGlassO
 
   return {
     applyPersistedSettings, resetPersistedSettingsToSafeState, persistedSettingsFromUi, loadSettingsSnapshot,
-    refreshStartupLoginItemStatus, confirmSettingsReset,
+    loadPreferences, refreshStartupLoginItemStatus, confirmSettingsReset,
     dialogs: { kinds: ["reset-settings"], prompt, render: renderResetDialog, bind: bindResetDialog },
     actions,
     bindPage,

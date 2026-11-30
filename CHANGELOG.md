@@ -305,7 +305,9 @@
   that new content is available, and Apply update restarts the core onto it.
   A background update never starts, stops or restarts the core and never asks
   macOS for authorization. A failed attempt shows its reason on the card and
-  is repeated after half an hour. The interval lives in a settings file of
+  is repeated after half an hour. After the computer wakes from sleep, the
+  next look waits a minute for the network, and nothing is downloaded while
+  the core is held for maintenance. The interval lives in a settings file of
   its own, which earlier builds do not read.
 - Report a profile change that leaves the core as it is as saved while the
   core's last start has failed. Importing or updating a profile the core

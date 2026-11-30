@@ -8,6 +8,8 @@ use cfw_profiles::ProfileSourceKind;
 use super::*;
 use crate::engine::EngineMaintenanceError;
 
+mod admission;
+mod schedule;
 mod superseded;
 
 const SAVED: u64 = 1_800_000_000;

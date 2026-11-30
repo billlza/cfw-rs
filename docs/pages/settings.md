@@ -503,6 +503,11 @@ downloaded and validated exactly as Update on the Profiles page does it, one
 after another: through the running core's local proxy port when it has one,
 and otherwise directly.
 
+After the computer has slept, the next look waits one minute, as the network
+may not be back yet; an interval chosen in that minute is looked at when it is
+over. The app notices the sleep by its clock, which has moved on further than
+the wait for the look could have lasted.
+
 What happens to a download depends on what the core runs:
 
 - the core is off, or runs another profile: the download replaces the stored
@@ -520,8 +525,9 @@ What happens to a download depends on what the core runs:
 A background update never starts, stops or restarts the core and never asks
 macOS for authorization. It is not a new mode request either, so network rules
 and a running connection diagnostic go on as before. It takes its turn with
-mode and profile changes; while maintenance holds the engine, it is left for
-the next look.
+mode and profile changes. While maintenance holds the engine, or the queue of
+changes is full, nothing is downloaded and what is due is left for the next
+look; a download during which maintenance began is dropped unsaved.
 
 A failed attempt leaves its reason on the profile's card and is repeated after
 half an hour, or after one interval when that is shorter. A waiting change is

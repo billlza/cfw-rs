@@ -7,12 +7,13 @@
 //! nothing asks the system for authorization.
 
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use cfw_application::EngineCoordinatorError;
 use cfw_engine_api::EngineMode;
 use cfw_profiles::{ProfileRecord, StoredProfile};
 use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::watch;
 
 use super::update_transaction::{RunningProfile, UpdatePreparationError, prepare_update};
 use super::*;
@@ -26,6 +27,12 @@ pub(crate) use ledger::{SubscriptionUpdates, UiSubscriptionUpdates, UpdateInterv
 const LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
 /// The first look after launch, once startup work has settled.
 const FIRST_LOOK_AFTER: Duration = Duration::from_secs(60);
+/// A look that would come right after the computer slept waits this long
+/// first, for the network to come back.
+const LOOK_AFTER_WAKE: Duration = Duration::from_secs(60);
+/// How much longer than the timer allowed a wait may seem by the wall clock
+/// before it counts as slept through.
+const WAIT_TOLERANCE: Duration = Duration::from_secs(15);
 /// What the dashboard listens for.
 const CHANGED_EVENT: &str = "cfw://subscription-updates";
 
@@ -183,30 +190,82 @@ pub(crate) fn start_subscription_updates(app: AppHandle) {
         }
         // Subscribed once the stored interval is followed, so only a later
         // change of the preference brings the first look forward.
-        let mut interval = updates.subscribe();
-        let mut timer =
-            tokio::time::interval_at(tokio::time::Instant::now() + FIRST_LOOK_AFTER, LOOK_EVERY);
-        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut previous_error = None;
-        loop {
-            tokio::select! {
-                changed = interval.changed() => if changed.is_err() { break },
-                _ = timer.tick() => {}
-            }
-            let Some(seconds) = interval.borrow_and_update().seconds() else {
-                continue;
-            };
-            match look(&app, seconds).await {
-                Ok(()) => previous_error = None,
-                Err(error) => {
-                    if previous_error.as_ref() != Some(&error) {
-                        eprintln!("subscription updates could not be looked up: {error}");
-                    }
-                    previous_error = Some(error);
+        let interval = updates.subscribe();
+        follow_schedule(interval, SystemTime::now, |seconds| look(&app, seconds)).await;
+    });
+}
+
+/// Looks for due subscriptions through `look`, which is given the followed
+/// interval in seconds: [`FIRST_LOOK_AFTER`] from now, every [`LOOK_EVERY`]
+/// after that and at once when the followed interval changes, for as long as
+/// that interval can be heard. A look that would come right after the
+/// computer slept waits [`LOOK_AFTER_WAKE`] first, as the network may not be
+/// back yet. The sleep shows on `wall_clock` as a wait longer than the timer
+/// could have made it, whether the timer counted the sleep or not: a timer
+/// that counted it comes at the wake, one that did not as long after the wake
+/// as was left of its wait.
+async fn follow_schedule<L, F>(
+    mut interval: watch::Receiver<UpdateInterval>,
+    wall_clock: impl Fn() -> SystemTime,
+    mut look: L,
+) where
+    L: FnMut(u64) -> F,
+    F: Future<Output = Result<(), String>>,
+{
+    let mut timer =
+        tokio::time::interval_at(tokio::time::Instant::now() + FIRST_LOOK_AFTER, LOOK_EVERY);
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // The longest the timer can make a wait last before its next tick.
+    let mut longest_wait = FIRST_LOOK_AFTER;
+    // From a sleep to the tick that ends the wait after it: an interval
+    // chosen in that time is looked at with that tick.
+    let mut waking = false;
+    let mut previous_error = None;
+    loop {
+        let waiting_since = wall_clock();
+        let ticked = tokio::select! {
+            changed = interval.changed() => {
+                if changed.is_err() {
+                    break;
                 }
+                false
+            }
+            _ = timer.tick() => true,
+        };
+        if slept_through(waiting_since, wall_clock(), longest_wait) {
+            timer.reset_after(LOOK_AFTER_WAKE);
+            longest_wait = LOOK_AFTER_WAKE;
+            waking = true;
+            continue;
+        }
+        if ticked {
+            longest_wait = LOOK_EVERY;
+            waking = false;
+        } else if waking {
+            continue;
+        }
+        let Some(seconds) = interval.borrow_and_update().seconds() else {
+            continue;
+        };
+        match look(seconds).await {
+            Ok(()) => previous_error = None,
+            Err(error) => {
+                if previous_error.as_ref() != Some(&error) {
+                    eprintln!("subscription updates could not be looked up: {error}");
+                }
+                previous_error = Some(error);
             }
         }
-    });
+    }
+}
+
+/// Whether a wait that began at `since` by the wall clock, and that the timer
+/// could make last `longest` at most, ended at `now` only after a sleep of the
+/// computer: the wall clock went further than the wait could. A clock set back
+/// shows nothing.
+fn slept_through(since: SystemTime, now: SystemTime, longest: Duration) -> bool {
+    now.duration_since(since)
+        .is_ok_and(|waited| waited > longest.saturating_add(WAIT_TOLERANCE))
 }
 
 /// Fetches every subscription that is due and tells the dashboard what
@@ -294,14 +353,19 @@ where
 }
 
 /// The first half of an attempt: the due profile as it is stored now and,
-/// from its address, the subscription's current document. A profile that is
-/// no longer the one the look read ends the attempt before anything is
-/// downloaded.
+/// from its address, the subscription's current document. Nothing is
+/// downloaded while the engine queue would refuse the save its turn, as
+/// exclusive maintenance holds it or it is full: the download would only be
+/// dropped, and the next look tries again. A profile that is no longer the one
+/// the look read ends the attempt before anything is downloaded too.
 async fn download(
     engine: &ManagedEngine,
     repository: &ProfileRepository,
     due: ProfileRecord,
 ) -> Result<Downloaded, Refresh> {
+    engine
+        .admits_runtime_preserving_change()
+        .map_err(|_refused| Refresh::NotAdmitted)?;
     let before_fetch = stored_now(repository, due).await?;
     let document = fetch_subscription_of(engine, &before_fetch).await;
     Ok(Downloaded {

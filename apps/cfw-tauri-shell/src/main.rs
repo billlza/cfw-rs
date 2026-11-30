@@ -40,6 +40,8 @@ mod startup_state;
 mod subscription_import;
 #[cfg(all(test, unix))]
 mod test_fifo;
+#[cfg(all(test, unix))]
+mod test_isolation;
 mod transport_security;
 mod tunnel_approval;
 mod updater;

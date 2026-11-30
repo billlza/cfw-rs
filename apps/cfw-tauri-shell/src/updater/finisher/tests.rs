@@ -5,6 +5,7 @@ use cfw_engine_api::NativeServiceRegistrationStatus;
 
 use super::super::journal::tests::{dashboard, record};
 use super::*;
+use crate::test_isolation::ran_alone_elsewhere;
 
 #[derive(Default)]
 struct Machine {

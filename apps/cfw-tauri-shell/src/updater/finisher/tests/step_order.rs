@@ -6,6 +6,9 @@ use super::*;
 
 #[test]
 fn a_registered_installation_is_decommissioned_exchanged_and_started_in_order() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let attempt = attempt();
     let mut machine = Machine::registered();
     assert_eq!(finish(&attempt, &mut machine), FinishOutcome::Installed);
@@ -19,6 +22,9 @@ fn a_registered_installation_is_decommissioned_exchanged_and_started_in_order() 
 
 #[test]
 fn the_lease_covers_every_step_up_to_the_exchange_and_no_started_application() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let installed = attempt();
     let mut machine = Machine {
         lease_home: Some(installed.app_home.clone()),
@@ -55,6 +61,9 @@ fn the_lease_covers_every_step_up_to_the_exchange_and_no_started_application() {
 
 #[test]
 fn services_that_were_never_registered_are_not_touched() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let attempt = attempt();
     let mut machine = Machine {
         statuses: vec![pair(ABSENT, ABSENT), pair(ABSENT, ABSENT)],

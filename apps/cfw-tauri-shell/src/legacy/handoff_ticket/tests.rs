@@ -3,6 +3,7 @@ use super::cleanup::{
     terminate_exact_process_with,
 };
 use super::*;
+use crate::test_isolation::ran_alone_elsewhere;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -228,31 +229,9 @@ fn ready_v2_binds_main_window_exact_child_and_parent_committed_challenge() {
 
 #[test]
 fn ambiguous_ready_write_failure_retains_the_exclusive_file_lock() {
-    // Other tests spawn processes. Between fork and exec, their inherited
-    // open descriptions can retain flock even after this thread drops its
-    // descriptor (CLOEXEC closes only at exec). Verify the same lock/drop
-    // contract in a process that runs this test alone.
-    if std::env::var_os("CFM_HANDOFF_LOCK_TEST_CHILD").is_none() {
-        // The test is named from this module's path, so a moved module cannot
-        // turn the isolated run into one that runs no test and passes.
-        let test = concat!(
-            module_path!(),
-            "::ambiguous_ready_write_failure_retains_the_exclusive_file_lock"
-        )
-        .split_once("::")
-        .expect("crate-qualified test path")
-        .1;
-        let output = Command::new(std::env::current_exe().expect("test executable"))
-            .args(["--exact", test, "--nocapture"])
-            .env("CFM_HANDOFF_LOCK_TEST_CHILD", "1")
-            .output()
-            .expect("isolated file-lock test");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && stdout.contains("test result: ok. 1 passed;"),
-            "{stdout}\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+    // It takes its locks with flock itself, without waiting, so it runs alone
+    // as `crate::test_isolation` describes although no lock function is used.
+    if ran_alone_elsewhere() {
         return;
     }
     let fixture = tempfile::NamedTempFile::new().expect("fixture");
@@ -437,6 +416,9 @@ fn child_termination_uses_exact_identity_and_test_process_operations() {
 
 #[test]
 fn private_documents_are_canonical_single_use_and_replay_fails() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let fixture = tempfile::tempdir().expect("fixture");
     std::fs::set_permissions(
         fixture.path(),
@@ -464,6 +446,22 @@ fn private_documents_are_canonical_single_use_and_replay_fails() {
 }
 
 #[test]
+#[should_panic(expected = "must run alone")]
+fn a_document_lock_is_refused_in_the_process_that_runs_the_suite() {
+    let fixture = tempfile::tempdir().expect("fixture");
+    std::fs::set_permissions(
+        fixture.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .expect("protect fixture");
+    let directory = PrivateDirectory::open_or_create(fixture.path()).expect("directory");
+    directory
+        .write_new("ticket-test.json", br#"{"a":1}"#)
+        .expect("write");
+    let _refused = directory.read_locked_optional("ticket-test.json");
+}
+
+#[test]
 fn a_fifo_in_the_place_of_a_document_is_refused_without_waiting_for_a_writer() {
     let fixture = tempfile::tempdir().expect("fixture");
     std::fs::set_permissions(
@@ -488,6 +486,9 @@ fn a_fifo_in_the_place_of_a_document_is_refused_without_waiting_for_a_writer() {
 
 #[test]
 fn stale_sweep_is_expiry_aware_and_bounded() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let fixture = tempfile::tempdir().expect("fixture");
     std::fs::set_permissions(
         fixture.path(),

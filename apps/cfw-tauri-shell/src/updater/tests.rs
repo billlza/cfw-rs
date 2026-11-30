@@ -4,6 +4,7 @@ use super::{
     check::{install_support, release_page_url},
     *,
 };
+use crate::test_isolation::ran_alone_elsewhere;
 
 fn authorization(version: &str) -> UpdateAuthorization {
     UpdateAuthorization {
@@ -79,6 +80,9 @@ fn one_passing_probe_of_the_lease_is_not_an_admitted_installer() {
 
 #[tokio::test]
 async fn the_dashboard_exits_only_for_a_running_installer_that_holds_the_lease() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let home = tempfile::tempdir().expect("app home");
     let admitted = UpdateInstallLease::acquire(home.path()).expect("the installer's lease");
     let mut running = installer("/bin/sleep", "30");
@@ -92,6 +96,9 @@ async fn the_dashboard_exits_only_for_a_running_installer_that_holds_the_lease()
 
 #[tokio::test]
 async fn an_installer_that_never_takes_the_lease_is_not_waited_for_forever() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let home = tempfile::tempdir().expect("app home");
     let mut idle = installer("/bin/sleep", "30");
     let waited = Instant::now();
@@ -106,6 +113,9 @@ async fn an_installer_that_never_takes_the_lease_is_not_waited_for_forever() {
 
 #[tokio::test]
 async fn an_installer_that_ended_is_not_mistaken_for_an_admitted_one() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let home = tempfile::tempdir().expect("app home");
     // Something else holds the lease, as a second installer would.
     let other = UpdateInstallLease::acquire(home.path()).expect("another holder");

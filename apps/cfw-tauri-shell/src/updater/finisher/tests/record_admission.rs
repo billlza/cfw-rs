@@ -5,6 +5,9 @@ use super::*;
 
 #[test]
 fn a_record_that_stopped_naming_the_transaction_never_lets_the_exchange_happen() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     /// Replaces the record underneath the installer once the services
     /// are gone, as another process clearing and reusing it would.
     struct RecordReplaced<'a> {
@@ -67,6 +70,9 @@ fn a_record_that_stopped_naming_the_transaction_never_lets_the_exchange_happen()
 
 #[test]
 fn a_record_for_another_transaction_or_phase_is_never_acted_on() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let attempt = attempt();
     let mut machine = Machine::registered();
     let lease = UpdateInstallLease::acquire(&attempt.app_home).expect("lease");
@@ -111,6 +117,9 @@ fn a_record_for_another_transaction_or_phase_is_never_acted_on() {
 
 #[test]
 fn a_briefly_held_lease_is_retried_and_a_lasting_one_refuses_the_installer() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let home = tempfile::tempdir().expect("app home");
     let probe = UpdateInstallLease::acquire(home.path()).expect("a dashboard probe");
     let release = std::thread::spawn(move || {

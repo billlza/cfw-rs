@@ -2,6 +2,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 
 use super::*;
+use crate::test_isolation::ran_alone_elsewhere;
 
 pub(in crate::updater) fn dashboard() -> ProcessIdentity {
     serde_json::from_value(serde_json::json!({
@@ -302,6 +303,9 @@ fn a_record_file_this_process_may_not_use_is_discardable_but_a_failed_read_is_no
 
 #[test]
 fn the_lease_excludes_a_second_holder_until_it_is_dropped() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let home = tempfile::tempdir().expect("app home");
     let held = UpdateInstallLease::acquire(home.path()).expect("first holder");
     assert_eq!(
@@ -310,4 +314,11 @@ fn the_lease_excludes_a_second_holder_until_it_is_dropped() {
     );
     drop(held);
     UpdateInstallLease::acquire(home.path()).expect("released lease");
+}
+
+#[test]
+#[should_panic(expected = "must run alone")]
+fn the_lease_is_refused_in_the_process_that_runs_the_suite() {
+    let home = tempfile::tempdir().expect("app home");
+    let _refused = UpdateInstallLease::acquire(home.path());
 }

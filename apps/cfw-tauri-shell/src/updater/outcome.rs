@@ -163,6 +163,7 @@ mod tests {
     use super::super::journal::tests::{identity, record};
     use super::super::staging::StagingArea;
     use super::*;
+    use crate::test_isolation::ran_alone_elsewhere;
 
     struct Attempt {
         home: tempfile::TempDir,
@@ -223,6 +224,9 @@ mod tests {
 
     #[test]
     fn the_new_version_reports_success_whatever_phase_was_last_recorded() {
+        if ran_alone_elsewhere() {
+            return;
+        }
         for phases in [
             &[][..],
             &[InstallPhase::Decommissioned][..],
@@ -250,6 +254,9 @@ mod tests {
 
     #[test]
     fn the_old_version_reports_why_it_is_still_running() {
+        if ran_alone_elsewhere() {
+            return;
+        }
         let aborted = attempt();
         aborted
             .journal
@@ -285,6 +292,9 @@ mod tests {
 
     #[test]
     fn an_interrupted_same_version_update_reports_failure() {
+        if ran_alone_elsewhere() {
+            return;
+        }
         let attempt = attempt();
         attempt
             .journal
@@ -343,6 +353,9 @@ mod tests {
 
     #[test]
     fn an_attempt_whose_dashboard_is_still_running_is_left_untouched() {
+        if ran_alone_elsewhere() {
+            return;
+        }
         for phases in [&[][..], &[InstallPhase::Decommissioned][..]] {
             let attempt = attempt();
             advance(&attempt, phases);
@@ -392,6 +405,9 @@ mod tests {
 
     #[test]
     fn a_running_installer_keeps_the_record_and_its_staging() {
+        if ran_alone_elsewhere() {
+            return;
+        }
         let attempt = attempt();
         let installer = UpdateInstallLease::acquire(attempt.home.path()).expect("installer lease");
         assert_eq!(
@@ -409,6 +425,9 @@ mod tests {
 
     #[test]
     fn an_unrelated_running_version_discards_the_obsolete_record_silently() {
+        if ran_alone_elsewhere() {
+            return;
+        }
         let attempt = attempt();
         assert_eq!(
             review(attempt.home.path(), "0.6.0", 60001),
@@ -420,6 +439,9 @@ mod tests {
 
     #[test]
     fn without_a_record_only_abandoned_staging_is_removed() {
+        if ran_alone_elsewhere() {
+            return;
+        }
         let home = tempfile::tempdir().expect("app home");
         let installed = home.path().join("Installed.app");
         fs::create_dir(&installed).expect("installed bundle");
@@ -435,6 +457,9 @@ mod tests {
 
     #[test]
     fn a_record_this_version_cannot_interpret_is_discarded_and_reported_once() {
+        if ran_alone_elsewhere() {
+            return;
+        }
         let attempt = attempt();
         let path = attempt.home.path().join("update-install-v1.json");
         fs::write(&path, br#"{"schema_version":2}"#).expect("a record of another schema");
@@ -457,6 +482,9 @@ mod tests {
 
     #[test]
     fn staging_that_cannot_be_removed_keeps_the_record_for_the_next_review() {
+        if ran_alone_elsewhere() {
+            return;
+        }
         let attempt = attempt();
         let updates = attempt.home.path().join("updates");
         let moved = attempt.home.path().join("moved");

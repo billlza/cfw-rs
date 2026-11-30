@@ -245,6 +245,8 @@ impl PrivateDirectory {
         {
             return Err(LockFileError::UnsafeMetadata);
         }
+        #[cfg(test)]
+        crate::test_isolation::assert_alone();
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == -1 {
             let error = std::io::Error::last_os_error();
             return Err(if error.kind() == std::io::ErrorKind::WouldBlock {

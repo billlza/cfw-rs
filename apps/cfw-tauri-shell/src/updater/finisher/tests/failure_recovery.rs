@@ -5,6 +5,9 @@ use super::*;
 
 #[test]
 fn every_failure_before_the_exchange_leaves_the_application_and_restarts_it() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let cases: Vec<(&str, Machine, Vec<&str>)> = vec![
         (
             "application_reopened",
@@ -113,6 +116,9 @@ fn every_failure_before_the_exchange_leaves_the_application_and_restarts_it() {
 
 #[test]
 fn a_failed_exchange_is_recorded_after_decommissioning_and_restarts_the_old_application() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let attempt = attempt();
     let mut machine = Machine {
         exchange_failure: Some(std::io::ErrorKind::PermissionDenied),
@@ -135,6 +141,9 @@ fn a_failed_exchange_is_recorded_after_decommissioning_and_restarts_the_old_appl
 
 #[test]
 fn starting_the_application_is_retried_before_it_is_given_up() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let attempt = attempt();
     let mut machine = Machine {
         failing_starts: START_ATTEMPTS - 1,
@@ -153,6 +162,9 @@ fn starting_the_application_is_retried_before_it_is_given_up() {
 
 #[test]
 fn a_completed_exchange_stays_recorded_when_the_application_cannot_be_started() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let attempt = attempt();
     let mut machine = Machine {
         failing_starts: START_ATTEMPTS,

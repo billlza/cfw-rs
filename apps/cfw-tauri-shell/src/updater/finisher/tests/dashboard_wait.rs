@@ -5,6 +5,9 @@ use super::*;
 
 #[test]
 fn the_installer_waits_for_the_dashboard_and_gives_up_without_touching_anything() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let attempt = attempt();
     let mut machine = Machine {
         dashboard_polls_until_exit: 3,
@@ -55,6 +58,9 @@ fn the_installer_waits_for_the_dashboard_and_gives_up_without_touching_anything(
 
 #[test]
 fn a_dashboard_seen_only_once_is_not_a_reopened_application() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     for (passing_at, extra) in [(1, 1), (2, 7)] {
         let attempt = attempt();
         let mut machine = Machine {
@@ -78,6 +84,9 @@ fn a_dashboard_seen_only_once_is_not_a_reopened_application() {
 
 #[test]
 fn an_opened_application_that_is_not_running_afterwards_is_started_again() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let attempt = attempt();
     let mut machine = Machine {
         starts_without_a_dashboard: 1,
@@ -100,6 +109,9 @@ fn an_opened_application_that_is_not_running_afterwards_is_started_again() {
 
 #[test]
 fn the_dashboard_that_handed_off_never_counts_as_the_started_application() {
+    if ran_alone_elsewhere() {
+        return;
+    }
     let attempt = attempt();
     let mut machine = Machine {
         previous_dashboard_listed_from: Some(3),

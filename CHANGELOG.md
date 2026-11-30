@@ -246,6 +246,23 @@
   that came last reported the configuration unreadable or emptied the list
   of profiles. The page now takes the answer to the read it asked last, as
   it does for the state of the core and the network settings.
+- Give a notice on the General page the whole row. The notices of the
+  background services, while the core is being checked again, while they
+  restart and when they need the user, and the reason under a row whose
+  control is refused kept their text in the 190-pixel column of the rows'
+  names beside an empty one, so a few sentences made a tall, narrow column.
+  Every row with nothing beside its text now spans the row, as the notice of
+  settings files that cannot be read already did.
+- Draw a button that cannot be used as disabled: dimmed, with the cursor
+  that says so. Reset Preferences and Save Preferences while the preferences
+  cannot be read, Update All and Health Check All on the Providers page, the
+  buttons of a dialog while it is busy, those of the migration banner and
+  Close All while connections close looked as they do when they can be used.
+  The buttons of the pages and the items of a menu also changed under the
+  pointer while disabled; they no longer do, and a usable button looks as
+  before. Previous and Next on the Proxies and Rules pages at the first or
+  last page, and nodes that cannot be chosen, were dimmed already and now
+  show that cursor too.
 
 ### Network
 

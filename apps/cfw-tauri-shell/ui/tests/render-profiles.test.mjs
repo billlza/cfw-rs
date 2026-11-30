@@ -7,7 +7,7 @@ import {
   interactiveElement, invocationDetails, invoked, querySelectorAllElements, querySelectorElements,
   rejected, reloadButton, renderPage, responses, setEngine, state,
 } from "./support/render-harness.mjs";
-import { readStylesheet } from "./support/stylesheet.mjs";
+import { declarations, readStylesheet } from "./support/stylesheet.mjs";
 
 test("runtime configuration preview is offline and depends only on repository-backed selection", async () => {
   const originalEngine = responses.engine_snapshot;
@@ -462,9 +462,7 @@ test("the single-row import box shows its first line whole and no part of the ne
   const styles = await readStylesheet();
   const body = styles.match(/^\.cfw-url-box textarea\s*\{(?<body>[^}]*)\}/mu)?.groups.body;
   assert.ok(body, "the import box rule exists");
-  const rule = Object.fromEntries(
-    body.split(";").map((declaration) => declaration.split(":").map((part) => part.trim())).filter(([property]) => property),
-  );
+  const rule = declarations(body);
   // Overflow clips at the padding box: vertical padding would show the top of a
   // pasted second line, so one line fills the box inside its 1px borders.
   assert.equal(rule.overflow, "hidden");

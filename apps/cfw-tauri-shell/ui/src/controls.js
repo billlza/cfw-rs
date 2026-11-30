@@ -47,11 +47,11 @@ export function renderInlineSwitch(key, label, options = {}) {
 }
 
 /// Explanation line under a General row whose control the backend refuses.
+/// It has nothing beside it, so it takes the whole row.
 export function renderRowReason(reason) {
   return `
     <div class="cfw-row cfw-row-reason">
       <div class="cfw-row-left"><small>${escapeHtml(reason)}</small></div>
-      <div class="cfw-row-right"></div>
     </div>
   `;
 }

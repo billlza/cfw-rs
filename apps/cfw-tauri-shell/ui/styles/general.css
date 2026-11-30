@@ -24,6 +24,12 @@
   font-weight: 700;
 }
 
+/* A row with nothing beside its text, such as a notice or the reason a
+ * control is refused, gives the text the whole row. */
+.cfw-row > .cfw-row-left:only-child {
+  grid-column: 1 / -1;
+}
+
 .general-icons {
   display: inline-flex;
   align-items: center;

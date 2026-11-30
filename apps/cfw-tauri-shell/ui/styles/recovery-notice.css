@@ -38,11 +38,7 @@
 }
 
 /* Saved settings that cannot be read: each file, why, and its replacement
- * where one is offered, across the whole row. */
-.cfw-unreadable-settings-notice {
-  grid-template-columns: minmax(0, 1fr);
-}
-
+ * where one is offered. */
 .cfw-unreadable-settings {
   margin: 6px 0 0;
   padding: 0;

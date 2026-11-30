@@ -67,14 +67,14 @@
   cursor: default;
 }
 
-.glass-menu-item:hover,
+.glass-menu-item:hover:where(:not(:disabled)),
 .glass-menu-item:focus-visible {
   background: rgba(0, 122, 255, 0.88);
   color: #fff;
   outline: none;
 }
 
-.glass-menu-item.danger:hover,
+.glass-menu-item.danger:hover:where(:not(:disabled)),
 .glass-menu-item.danger:focus-visible {
   background: rgba(255, 69, 58, 0.92);
 }

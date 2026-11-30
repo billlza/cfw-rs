@@ -18,7 +18,7 @@ import {
   normalizeRetirementStatus,
   unverifiableRetirementStatus,
 } from "../src/migration.js";
-import { readStylesheet } from "./support/stylesheet.mjs";
+import { declarations, readStylesheet } from "./support/stylesheet.mjs";
 
 const RECEIPT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const PROFILE = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -421,19 +421,6 @@ test("confirmation never accepts a checkbox from another receipt", () => {
   };
   assert.throws(() => cutoverConfirmArguments(cutover, 2000), /confirmation/u);
 });
-
-function declarations(body) {
-  return Object.fromEntries(
-    body
-      .split(";")
-      .map((entry) => entry.trim())
-      .filter(Boolean)
-      .map((entry) => {
-        const separator = entry.indexOf(":");
-        return [entry.slice(0, separator).trim(), entry.slice(separator + 1).trim()];
-      }),
-  );
-}
 
 function compactMigrationButtonStyle(styles) {
   const matching = new Set([

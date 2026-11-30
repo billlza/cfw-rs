@@ -29,8 +29,7 @@
   line-height: 1.4;
 }
 
-.cfw-row-right .cfw-select:disabled,
-.cfw-row-right .cfw-text-button:disabled {
+.cfw-row-right .cfw-select:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }

@@ -17,7 +17,6 @@ export function renderObservationRecheckNotice(reason) {
         <span>${escapeHtml(t("The background services did not answer in time. The core and your network settings were left as they are; this notice clears by itself once they answer."))}</span>
         ${detail}
       </div>
-      <div class="cfw-row-right"></div>
     </div>
   `;
 }
@@ -38,7 +37,6 @@ export function renderStartupRecoveryNotice(reason) {
           <span>${escapeHtml(t("This happens after an installation or update. The dashboard retries by itself in a few seconds."))}</span>
           ${detail}
         </div>
-        <div class="cfw-row-right"></div>
       </div>
     `;
   }
@@ -53,7 +51,6 @@ export function renderStartupRecoveryNotice(reason) {
         </ol>
         ${detail}
       </div>
-      <div class="cfw-row-right"></div>
     </div>
   `;
 }

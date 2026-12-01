@@ -3933,10 +3933,10 @@ index 0000000000000000000000000000000000000000..2c37d0d90d8b9446f655ebd814f8a242
 +}
 diff --git a/dns/runtime_policy_test.go b/dns/runtime_policy_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..4e24be8f544f609d868e9933710a0dc29d8c6417
+index 0000000000000000000000000000000000000000..4b7aa9c42fa35cab1a83f6e2e86cfcb396c53b0d
 --- /dev/null
 +++ b/dns/runtime_policy_test.go
-@@ -0,0 +1,610 @@
+@@ -0,0 +1,613 @@
 +package dns_test
 +
 +import (
@@ -4479,9 +4479,12 @@ index 0000000000000000000000000000000000000000..4e24be8f544f609d868e9933710a0dc2
 +	if err == nil || time.Since(started) > time.Second {
 +		t.Fatalf("unbounded deadline: %v", err)
 +	}
++	// The handler runs on the stub server's goroutines once they have read
++	// the query or the TCP transport's reuse probe, which the deadline does
++	// not cancel, so on a busy machine Exchange can return first.
 +	select {
 +	case <-entered:
-+	default:
++	case <-time.After(5 * time.Second):
 +		t.Fatal("stalled server was not reached")
 +	}
 +	if _, ok := seen.Load("deadline.example."); ok {

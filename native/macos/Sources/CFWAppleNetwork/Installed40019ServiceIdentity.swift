@@ -342,7 +342,7 @@ package struct Installed40019ServiceProcessObserver: Sendable {
     return requirement
   }
 
-  private func readRegularFile(
+  func readRegularFile(
     _ path: String,
     maximumBytes: off_t,
     expectedUID: uid_t

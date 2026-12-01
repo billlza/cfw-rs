@@ -20,20 +20,23 @@ from scripts.release_artifact_set import (
     RELEASE_VERIFIER_VENDOR_ROOT,
     _compiled_release_verifier,
 )
+from scripts.tests.updater_ml_dsa_tool_fixture import KEYGEN_TOOL, MlDsaToolFixture
+from scripts.tests.updater_signature_vectors import (
+    MINISIGN_PUBLIC_KEY_ENVELOPE,
+    ML_DSA_COMMENT_PREFIX,
+    ML_DSA_PUBLIC_KEY,
+    ML_DSA_SIGNATURE,
+    RELEASE_ARCHIVE_NAME,
+    RELEASE_MINISIGN_PUBLIC_KEY_ENVELOPE,
+    signature_envelope,
+    tauri_configuration,
+)
 
 
 REPOSITORY = Path(__file__).resolve().parents[2]
-PUBLIC_KEY_ENVELOPE = (
-    "untrusted comment: minisign public key E7620F1842B4E81F\n"
-    "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3"
-)
-SIGNATURE_ENVELOPE = (
-    "untrusted comment: signature from minisign secret key\n"
-    "RUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/"
-    "z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=\n"
-    "trusted comment: timestamp:1556193335\tfile:test\n"
-    "y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1"
-    "FkZZSNCisQbuQY+bHwhEBg=="
+PUBLIC_KEY_ENVELOPE = MINISIGN_PUBLIC_KEY_ENVELOPE
+SIGNATURE_ENVELOPE = signature_envelope(
+    f"{ML_DSA_COMMENT_PREFIX}{ML_DSA_SIGNATURE}"
 )
 
 
@@ -44,9 +47,9 @@ class ReleaseVerifierReproducibilityTests(unittest.TestCase):
             "CFW_RELEASE_RUSTC_EXECUTABLE",
             "DEVELOPER_DIR",
         ):
-            self.assertIn(
-                variable,
-                os.environ,
+            # Not assertIn: its failure message would print the whole environment.
+            self.assertTrue(
+                variable in os.environ,
                 f"release test environment omitted {variable}",
             )
         self.temporary = tempfile.TemporaryDirectory(
@@ -67,21 +70,7 @@ class ReleaseVerifierReproducibilityTests(unittest.TestCase):
         self.configuration = self.fixture / "tauri.conf.json"
         self.archive = self.fixture / "test"
         self.signature = self.fixture / "test.sig"
-        configuration = json.dumps(
-            {
-                "plugins": {
-                    "updater": {
-                        "pubkey": base64.b64encode(
-                            PUBLIC_KEY_ENVELOPE.encode("utf-8")
-                        ).decode("ascii")
-                    }
-                }
-            },
-            ensure_ascii=True,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        self.configuration.write_bytes(configuration)
+        self.configuration.write_bytes(tauri_configuration())
         self.archive.write_bytes(b"test")
         self.signature.write_bytes(
             base64.b64encode(SIGNATURE_ENVELOPE.encode("utf-8")) + b"\n"
@@ -130,6 +119,26 @@ class ReleaseVerifierReproducibilityTests(unittest.TestCase):
         changed_global = bytes([global_signature[0] ^ 1]) + global_signature[1:]
         changed_comment = list(signature_lines)
         changed_comment[2] = "trusted comment: timestamp:1556193336\tfile:test"
+        # Minisign does not authenticate its first line, so each of these keeps
+        # a valid minisign signature and only the ML-DSA-65 half is refused.
+        legacy_comment = list(signature_lines)
+        legacy_comment[0] = "untrusted comment: signature from minisign secret key"
+        ml_dsa_signature = base64.b64decode(ML_DSA_SIGNATURE, validate=True)
+        ml_dsa_public_key = base64.b64decode(ML_DSA_PUBLIC_KEY, validate=True)
+        self.assertEqual(len(ml_dsa_signature), 3309)
+        self.assertEqual(len(ml_dsa_public_key), 1952)
+        changed_ml_dsa_signature = list(signature_lines)
+        changed_ml_dsa_signature[0] = ML_DSA_COMMENT_PREFIX + base64.b64encode(
+            bytes([ml_dsa_signature[0] ^ 1]) + ml_dsa_signature[1:]
+        ).decode("ascii")
+        ml_dsa_keys = {
+            "ml-dsa-public-key": base64.b64encode(
+                ml_dsa_public_key[:-1] + bytes([ml_dsa_public_key[-1] ^ 1])
+            ).decode("ascii"),
+        }
+        invalid_ml_dsa_signature = (
+            "updater archive does not match its ML-DSA-65 signature"
+        )
         invalid_signature = (
             "updater signature does not match the embedded public key: "
             "The signature verification failed"
@@ -170,6 +179,20 @@ class ReleaseVerifierReproducibilityTests(unittest.TestCase):
                 SIGNATURE_ENVELOPE, "different",
                 "updater signature names a different archive",
             ),
+            (
+                "ml-dsa-missing", b"test", PUBLIC_KEY_ENVELOPE,
+                "\n".join(legacy_comment), "test",
+                "updater signature carries no well-formed ML-DSA-65 signature",
+            ),
+            (
+                "ml-dsa-signature", b"test", PUBLIC_KEY_ENVELOPE,
+                "\n".join(changed_ml_dsa_signature), "test",
+                invalid_ml_dsa_signature,
+            ),
+            (
+                "ml-dsa-public-key", b"test", PUBLIC_KEY_ENVELOPE,
+                SIGNATURE_ENVELOPE, "test", invalid_ml_dsa_signature,
+            ),
         )
         for name, data, key, signature_text, archive_name, error in cases:
             with self.subTest(rejection=name):
@@ -184,6 +207,9 @@ class ReleaseVerifierReproducibilityTests(unittest.TestCase):
                 config["plugins"]["updater"]["pubkey"] = base64.b64encode(
                     key.encode("utf-8")
                 ).decode("ascii")
+                config["plugins"]["updater"]["mlDsa65Pubkey"] = ml_dsa_keys.get(
+                    name, ML_DSA_PUBLIC_KEY
+                )
                 config_path.write_text(
                     json.dumps(config, sort_keys=True, separators=(",", ":")),
                     encoding="utf-8",
@@ -203,6 +229,56 @@ class ReleaseVerifierReproducibilityTests(unittest.TestCase):
                 self.assertEqual(rejected.returncode, 1, rejected.stderr.decode())
                 self.assertEqual(rejected.stdout, b"")
                 self.assertEqual(rejected.stderr.decode("utf-8"), f"error: {error}\n")
+
+    def _assert_release_tool_signatures(self, executable: Path) -> None:
+        """What the release signing tools write is what this verifier accepts."""
+
+        tools = MlDsaToolFixture(self.root / "release-tools")
+
+        def verify(archive: Path = tools.archive) -> subprocess.CompletedProcess[bytes]:
+            return self._run(
+                [
+                    str(executable), str(tools.configuration), str(archive),
+                    f"{archive}.sig", "--json",
+                ]
+            )
+
+        tools.sign()
+        accepted = verify()
+        self.assertEqual(accepted.returncode, 0, accepted.stderr.decode())
+        self.assertEqual(json.loads(accepted.stdout)["result"], "verified")
+
+        # The tool signs the name of the archive it is given, and that is the
+        # name the verifier checks: an archive named as a release names it.
+        release_archive = tools.stage_release_archive()
+        tools.write_configuration(
+            ML_DSA_PUBLIC_KEY, RELEASE_MINISIGN_PUBLIC_KEY_ENVELOPE
+        )
+        tools.sign(release_archive)
+        accepted = verify(release_archive)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr.decode())
+        self.assertEqual(
+            json.loads(accepted.stdout)["archive_filename"], RELEASE_ARCHIVE_NAME
+        )
+        tools.write_configuration(ML_DSA_PUBLIC_KEY)
+
+        # A key the key generation tool made, embedded as its output says.
+        tools.set_keychain(item=None)
+        generated = tools.run_tool(KEYGEN_TOOL)
+        self.assertEqual(generated.returncode, 0, generated.stderr.decode())
+        public_key = generated.stdout.decode("ascii").splitlines()[2]
+        tools.write_signature(tools.legacy_signature)
+        tools.write_configuration(public_key)
+        tools.sign()
+        accepted = verify()
+        self.assertEqual(accepted.returncode, 0, accepted.stderr.decode())
+        tools.write_configuration(ML_DSA_PUBLIC_KEY)
+        refused = verify()
+        self.assertEqual(refused.returncode, 1)
+        self.assertEqual(
+            refused.stderr.decode("utf-8"),
+            "error: updater archive does not match its ML-DSA-65 signature\n",
+        )
 
     def _build_and_inspect(
         self, parent: Path, *, check_rejections: bool = False
@@ -267,6 +343,7 @@ class ReleaseVerifierReproducibilityTests(unittest.TestCase):
 
             if check_rejections:
                 self._assert_rejected_fixtures(executable)
+                self._assert_release_tool_signatures(executable)
 
             return {
                 "apple_toolchain": build.apple_toolchain,

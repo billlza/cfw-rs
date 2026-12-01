@@ -36,6 +36,10 @@ strip = true
 [workspace.dependencies]
 anyhow = "1.0.104"
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
+# ML-DSA-65 (FIPS 204) verification of the second update signature. Only
+# that parameter set is compiled, and the application never signs, so the
+# OS random number generator feature stays off.
+fips204 = { version = "0.5.0", default-features = false, features = ["ml-dsa-65"] }
 futures-util = "0.3.34"
 libc = "0.2.189"
 minisign-verify = "0.3.0"

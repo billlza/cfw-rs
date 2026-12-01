@@ -23,8 +23,9 @@ impl Staging {
         fs::create_dir(&root).expect("staging directory");
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).expect("private");
         let config = format!(
-            r#"{{"plugins":{{"updater":{{"pubkey":"{}"}}}}}}"#,
-            fixture::PUBLIC_KEY
+            r#"{{"plugins":{{"updater":{{"pubkey":"{}","mlDsa65Pubkey":"{}"}}}}}}"#,
+            fixture::PUBLIC_KEY,
+            fixture::ML_DSA_PUBLIC_KEY
         );
         fs::write(root.join("tauri.conf.json"), config).expect("configuration");
         fs::write(root.join(fixture::ARCHIVE_NAME), fixture::ARCHIVE).expect("archive");

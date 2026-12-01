@@ -40,6 +40,7 @@ cfw-platform = { path = "../../crates/cfw-platform" }
 cfw-profiles = { path = "../../crates/cfw-profiles" }
 cfw-singbox-config = { path = "../../crates/cfw-singbox-config" }
 base64.workspace = true
+fips204.workspace = true
 futures-util.workspace = true
 libc.workspace = true
 minisign-verify.workspace = true

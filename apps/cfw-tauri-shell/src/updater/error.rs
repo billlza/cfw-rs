@@ -128,14 +128,20 @@ pub(super) enum UpdateError {
     Redirect(String),
     #[error("the embedded update public key is invalid")]
     InvalidPublicKey,
+    #[error("the embedded ML-DSA-65 update public key is invalid")]
+    InvalidMlDsaPublicKey,
     #[error("the update signature envelope is invalid")]
     InvalidSignature,
     #[error("the update signature trusted comment is invalid")]
     InvalidSignatureComment,
+    #[error("the update signature carries no well-formed ML-DSA-65 signature")]
+    InvalidMlDsaSignature,
     #[error("the update signature names a different archive")]
     SignatureArchiveMismatch,
     #[error("the update archive does not match its signature")]
     SignatureVerification,
+    #[error("the update archive does not match its ML-DSA-65 signature")]
+    MlDsaSignatureVerification,
     #[error("update staging failed during {stage} ({kind:?})")]
     Staging {
         stage: &'static str,
@@ -265,13 +271,18 @@ impl UpdateError {
             Self::ArchiveLengthMismatch { .. } => ("archive_truncated", Category::Network),
             Self::Redirect(_) => ("redirect_rejected", Category::Network),
             Self::InvalidPublicKey => ("public_key_invalid", Category::Internal),
+            Self::InvalidMlDsaPublicKey => ("ml_dsa_public_key_invalid", Category::Internal),
             Self::InvalidSignature | Self::InvalidSignatureComment => {
                 ("signature_invalid", Category::Authenticity)
             }
+            Self::InvalidMlDsaSignature => ("ml_dsa_signature_invalid", Category::Authenticity),
             Self::SignatureArchiveMismatch => {
                 ("signature_archive_mismatch", Category::Authenticity)
             }
             Self::SignatureVerification => ("signature_mismatch", Category::Authenticity),
+            Self::MlDsaSignatureVerification => {
+                ("ml_dsa_signature_mismatch", Category::Authenticity)
+            }
             Self::Staging { .. } => ("staging_io", Category::Storage),
             #[cfg(windows)]
             Self::WindowsStorage { .. } => ("staging_io", Category::Storage),
@@ -332,8 +343,10 @@ mod tests {
         for error in [
             UpdateError::InvalidSignature,
             UpdateError::InvalidSignatureComment,
+            UpdateError::InvalidMlDsaSignature,
             UpdateError::SignatureArchiveMismatch,
             UpdateError::SignatureVerification,
+            UpdateError::MlDsaSignatureVerification,
             UpdateError::ReleaseRejected,
             #[cfg(target_os = "macos")]
             UpdateError::StagedBundle(StagedBundleError::SignatureRejected("codesign".into())),
@@ -343,6 +356,45 @@ mod tests {
                 FailureCategory::Authenticity,
                 "{error}"
             );
+        }
+    }
+
+    #[test]
+    fn each_half_of_the_update_signature_reports_its_own_code() {
+        use FailureCategory::{Authenticity, Internal};
+        for (error, code, category) in [
+            (
+                UpdateError::InvalidPublicKey,
+                "public_key_invalid",
+                Internal,
+            ),
+            (
+                UpdateError::InvalidMlDsaPublicKey,
+                "ml_dsa_public_key_invalid",
+                Internal,
+            ),
+            (
+                UpdateError::InvalidSignature,
+                "signature_invalid",
+                Authenticity,
+            ),
+            (
+                UpdateError::InvalidMlDsaSignature,
+                "ml_dsa_signature_invalid",
+                Authenticity,
+            ),
+            (
+                UpdateError::SignatureVerification,
+                "signature_mismatch",
+                Authenticity,
+            ),
+            (
+                UpdateError::MlDsaSignatureVerification,
+                "ml_dsa_signature_mismatch",
+                Authenticity,
+            ),
+        ] {
+            assert_eq!(error.failure(), UpdateFailure { code, category }, "{error}");
         }
     }
 
@@ -440,6 +492,9 @@ mod tests {
     fn every_failure_code_is_a_valid_diagnostic_code() {
         for error in [
             UpdateError::MissingAuthorization,
+            UpdateError::InvalidMlDsaPublicKey,
+            UpdateError::InvalidMlDsaSignature,
+            UpdateError::MlDsaSignatureVerification,
             UpdateError::ReleaseRejected,
             UpdateError::PreviousAttemptUnreviewed,
             UpdateError::PreviousAttempt(ReviewError::Unavailable("detail".into())),

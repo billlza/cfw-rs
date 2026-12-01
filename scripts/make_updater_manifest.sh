@@ -2,9 +2,10 @@
 # Create a Tauri updater archive only from the fully verified release app.
 # The URL origin, target, identity, and updater public key are not configurable.
 
-# Release secrets are acquired only by updater_signing_launcher.py after every
-# preflight. This script rejects legacy caller injection and traced/startup-hook
-# execution before invoking any release logic.
+# Release secrets are acquired only by updater_signing_launcher.py and
+# updater_ml_dsa_sign.swift after every preflight. This script rejects legacy
+# caller injection and traced/startup-hook execution before invoking any
+# release logic.
 case "$-" in
   *x*)
     set +x
@@ -246,6 +247,22 @@ set +a
   "$artifact_repository/scripts/updater_signing_launcher.py" \
   "$staged_archive"
 cfw_verify_tauri_toolchain_tree "$artifact_repository" "$toolchain_root"
+require_regular_file "$staged_signature"
+
+# An update is accepted only with both signatures. The second one is made by
+# the Swift of the Xcode the release gate selected, from the frozen source.
+echo "==> adding the ML-DSA-65 signature to the updater signature"
+require_xtrace_disabled
+set +a
+/usr/bin/env -i \
+  PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+  LC_ALL=C \
+  LANG=C \
+  DEVELOPER_DIR="$DEVELOPER_DIR" \
+  /usr/bin/xcrun swift \
+  "$artifact_repository/scripts/updater_ml_dsa_sign.swift" \
+  "$artifact_repository/apps/cfw-tauri-shell/tauri.conf.json" \
+  "$staged_archive"
 require_regular_file "$staged_signature"
 
 download_url="$official_release_origin/v${update_version}/${archive_name}"

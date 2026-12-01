@@ -199,11 +199,15 @@ cfw_verify_tauri_toolchain_tree() {
 }
 SH
 
+# The production gate validates the pinned Xcode and exports its Developer
+# directory. The release CI gate hands this test that same selection.
+fixture_developer_directory="${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p)}"
 cat >"$fixture_repo/scripts/release_publication_gate.sh" <<SH
 export LANG=C
 export LC_ALL=C
 CFW_RELEASE_PYTHON_EXECUTABLE="$trusted_python"
 export CFW_RELEASE_PYTHON_EXECUTABLE
+export DEVELOPER_DIR="$fixture_developer_directory"
 readonly publication_artifact_repository="$fixture_artifact_repository"
 
 cfw_run_release_python_script() {
@@ -288,6 +292,62 @@ archive.with_name(f"{archive.name}.sig").write_text(
 )
 PY
 
+fixture_configuration="$fixture_artifact_repository/apps/cfw-tauri-shell/tauri.conf.json"
+/bin/mkdir -p "$fixture_artifact_repository/apps/cfw-tauri-shell"
+printf '%s\n' '{}' >"$fixture_configuration"
+{
+  printf '%s\n' 'import Foundation' ''
+  printf 'let expectedConfiguration = "%s"\n' "$fixture_configuration"
+  printf 'let expectedDeveloperDirectory = "%s"\n' "$fixture_developer_directory"
+  cat <<'SWIFT'
+
+func refuse(_ message: String) -> Never {
+  FileHandle.standardError.write(Data("fixture ML-DSA-65 signer: \(message)\n".utf8))
+  exit(1)
+}
+
+let arguments = CommandLine.arguments
+guard arguments.count == 3, arguments[1] == expectedConfiguration else {
+  refuse("it must receive the frozen configuration and one archive path")
+}
+let environment = ProcessInfo.processInfo.environment
+guard
+  environment["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin", environment["HOME"] == nil,
+  environment["DEVELOPER_DIR"] == expectedDeveloperDirectory
+else {
+  refuse("it did not run in the closed environment of the selected Xcode")
+}
+guard !environment.keys.contains(where: { name in name.hasPrefix("TAURI_") }) else {
+  refuse("a caller signing secret reached it")
+}
+let archive = arguments[2]
+let signature = archive + ".sig"
+guard
+  archive.hasPrefix("/"), FileManager.default.fileExists(atPath: archive),
+  FileManager.default.fileExists(atPath: expectedConfiguration)
+else {
+  refuse("the archive or the configuration is unavailable")
+}
+guard
+  let minisign = try? String(contentsOfFile: signature, encoding: .utf8),
+  minisign == "fixture-signature\n"
+else {
+  refuse("the signature of the Tauri signer is unavailable")
+}
+let scripts = URL(fileURLWithPath: arguments[0]).deletingLastPathComponent()
+let failure = scripts.appendingPathComponent("fail-ml-dsa-signing").path
+guard !FileManager.default.fileExists(atPath: failure) else {
+  refuse("synthetic failure")
+}
+do {
+  try "fixture-signature+ml-dsa-65\n".write(
+    toFile: signature, atomically: true, encoding: .utf8)
+} catch {
+  refuse("the signature file cannot be replaced")
+}
+SWIFT
+} >"$fixture_artifact_repository/scripts/updater_ml_dsa_sign.swift"
+
 {
   printf '%s\n' 'from __future__ import annotations' ''
   printf 'FIXTURE_GA_BUILD = "%s"\n' "$CFW_GA_BUILD"
@@ -364,6 +424,24 @@ do
     exit 1
   }
 done
+# The manifest is written from the signature file as the second signer left it.
+PYTHONDONTWRITEBYTECODE=1 "$trusted_python" -I -S -B -W error - \
+  "$final_set" \
+  "Clash.for.Mac_${CFW_PRODUCT_VERSION}-build.${CFW_GA_BUILD}_aarch64.app.tar.gz.sig" \
+  <<'PY'
+import json
+from pathlib import Path
+import sys
+
+final_set = Path(sys.argv[1])
+expected = "fixture-signature+ml-dsa-65"
+if (final_set / sys.argv[2]).read_text(encoding="utf-8") != f"{expected}\n":
+    raise SystemExit("error: published signature lacks the ML-DSA-65 signature")
+manifest = json.loads((final_set / "latest-macos.json").read_text(encoding="utf-8"))
+signatures = {name: entry["signature"] for name, entry in manifest["platforms"].items()}
+if signatures != {"darwin-aarch64": expected, "darwin-arm64": expected}:
+    raise SystemExit("error: update manifest lacks the ML-DSA-65 signature")
+PY
 
 /bin/rm -rf "$final_set"
 touch "$fixture_artifact_repository/scripts/fail-signing"
@@ -379,6 +457,24 @@ if find "$ga_root/packages/updater" -name 'updater-stage.*' -print -quit 2>/dev/
 fi
 [[ ! -e "$final_set" ]] || {
   echo "error: failed signer published a final updater set" >&2
+  exit 1
+}
+
+/bin/rm "$fixture_artifact_repository/scripts/fail-signing"
+touch "$fixture_artifact_repository/scripts/fail-ml-dsa-signing"
+ml_dsa_failure_log="$temporary_root/ml-dsa-failure.log"
+if run_fixture >"$ml_dsa_failure_log" 2>&1; then
+  echo "error: synthetic ML-DSA-65 signer failure unexpectedly passed" >&2
+  exit 1
+fi
+/usr/bin/grep -Fq "fixture ML-DSA-65 signer: synthetic failure" "$ml_dsa_failure_log"
+if find "$ga_root/packages/updater" -name 'updater-stage.*' -print -quit 2>/dev/null | \
+  /usr/bin/grep -q .; then
+  echo "error: failed ML-DSA-65 signer left updater staging material" >&2
+  exit 1
+fi
+[[ ! -e "$final_set" ]] || {
+  echo "error: failed ML-DSA-65 signer published a final updater set" >&2
   exit 1
 }
 

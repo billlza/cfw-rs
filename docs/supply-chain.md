@@ -528,15 +528,34 @@ hooks, caller secret variables,
 repository-local key material, symlinks, hard links, ACL grants, path drift,
 and ambient signer-process inheritance are release failures.
 
+From 0.5.2 the updater trust root has a second half: an ML-DSA-65 (FIPS 204)
+key whose public key is embedded as `plugins.updater.mlDsa65Pubkey`. An
+update needs both signatures over the same archive, and neither verifier
+treats one as a fallback for the other. The second signature is there for
+the years an installed client keeps its trust root: an adversary who learns
+to forge Ed25519 signatures in that time, with a quantum computer for
+example, still cannot forge an update. The first signature stays because
+lattice signatures and their implementations are young. The key seed lives
+only in the release Mac's login Keychain and in its offline copy, in a
+non-synchronized item under service `com.bill.clashformac.release.updater`,
+account `updater-mldsa65-v1`, that trusts no application, so each read is
+approved at a prompt. `scripts/updater_ml_dsa_keygen.swift` creates it and
+`scripts/updater_ml_dsa_sign.swift` signs with it through Apple CryptoKit;
+the application and the release verifier verify with the `fips204` crate,
+built for ML-DSA-65 only and without a random number generator. The seed is
+never printed, written to a file or placed on a command line, and signing
+fails unless it derives the embedded public key. `RELEASE.md` gives the
+signature format and the key procedure.
+
 The private half of the updater key embedded in 0.3.5 is unavailable. Therefore
 0.3.5 cannot authenticate the 0.4.0 archive: the supported transition is a
 manual installation from the signed, notarized, stapled 0.4.0 DMG. No second
 signature, legacy key fallback, or unsigned compatibility archive is allowed.
 From 0.4.0 an installation the user owns in `/Applications` can install a
 later release in place. Installed clients accept an archive only if it is
-signed with the release key above and contains a bundle signed by the release
-Developer ID, so the custody of both and a tested backup of the key are
-release-critical. `RELEASE.md` describes the installation transaction and the
+signed with the release key above, from 0.5.2 also with the ML-DSA-65 key,
+and contains a bundle signed by the release Developer ID, so the custody of
+all three and tested backups of both update keys are release-critical. `RELEASE.md` describes the installation transaction and the
 contract installed clients depend on.
 
 The physical-evidence collector uses a separate trust domain from Apple

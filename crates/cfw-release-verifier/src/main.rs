@@ -7,14 +7,22 @@ use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use fips204::ml_dsa_65;
+use fips204::traits::{SerDes as _, Verifier as _};
 use minisign_verify::{PublicKey, Signature};
 use serde_json::json;
-use sha2::{Digest as _, Sha256};
+use sha2::{Digest as _, Sha256, Sha512};
 
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 const MAX_SIGNATURE_BYTES: u64 = 16 * 1024;
 const MAX_TRUSTED_COMMENT_BYTES: usize = 1024;
 const MAX_ARCHIVE_NAME_BYTES: usize = 255;
+// The ML-DSA-65 (FIPS 204) half of the update signature. Keep the context,
+// the comment line and the statement identical to the runtime verifier in
+// apps/cfw-tauri-shell/src/updater/download/ml_dsa.rs and to the signing tool
+// scripts/updater_ml_dsa_sign.swift.
+const ML_DSA_CONTEXT: &[u8] = b"cfw-rs update archive v1";
+const ML_DSA_COMMENT_PREFIX: &str = "untrusted comment: cfw-rs ml-dsa-65 v1 ";
 
 fn main() {
     match run(&env::args_os().skip(1).collect::<Vec<_>>()) {
@@ -46,8 +54,10 @@ fn run(arguments: &[OsString]) -> Result<Option<serde_json::Value>, String> {
     let config = read_bounded_regular_file(Path::new(config_path), MAX_CONFIG_BYTES)?;
     let signature_envelope =
         read_bounded_regular_file(Path::new(signature_path), MAX_SIGNATURE_BYTES)?;
-    let encoded_public_key = extract_updater_public_key(&config)?;
+    let updater = updater_configuration(&config)?;
+    let encoded_public_key = extract_updater_public_key(&updater)?;
     let public_key_envelope = decode_base64_utf8(&encoded_public_key, "public key")?;
+    let ml_dsa_public_key = extract_updater_ml_dsa_public_key(&updater)?;
     let signature = decode_base64_utf8(
         std::str::from_utf8(&signature_envelope)
             .map_err(|error| format!("signature envelope is not UTF-8: {error}"))?
@@ -59,6 +69,7 @@ fn run(arguments: &[OsString]) -> Result<Option<serde_json::Value>, String> {
         .map_err(|error| format!("embedded updater public key is invalid: {error}"))?;
     let signature = Signature::decode(&signature)
         .map_err(|error| format!("updater signature is invalid: {error}"))?;
+    let ml_dsa_signature = decode_ml_dsa_signature(&signature)?;
     let expected_archive_name = archive_file_name(Path::new(archive_path))?;
     let mut verifier = public_key
         .verify_stream(&signature)
@@ -69,6 +80,7 @@ fn run(arguments: &[OsString]) -> Result<Option<serde_json::Value>, String> {
         .map_err(|error| format!("inspect updater archive: {error}"))?
         .len();
     let mut archive_sha256 = Sha256::new();
+    let mut archive_sha512 = Sha512::new();
     let mut bytes_read = 0_u64;
     let mut buffer = [0_u8; 64 * 1024];
     loop {
@@ -82,6 +94,7 @@ fn run(arguments: &[OsString]) -> Result<Option<serde_json::Value>, String> {
             .checked_add(count as u64)
             .ok_or_else(|| "updater archive size overflowed".to_owned())?;
         archive_sha256.update(&buffer[..count]);
+        archive_sha512.update(&buffer[..count]);
         verifier.update(&buffer[..count]);
     }
     if bytes_read != archive_size {
@@ -91,6 +104,10 @@ fn run(arguments: &[OsString]) -> Result<Option<serde_json::Value>, String> {
         format!("updater signature does not match the embedded public key: {error}")
     })?;
     validate_signature_archive(&signature, expected_archive_name)?;
+    let statement = ml_dsa_statement(expected_archive_name, archive_sha512.finalize().as_ref());
+    if !ml_dsa_public_key.verify(statement.as_bytes(), &ml_dsa_signature, ML_DSA_CONTEXT) {
+        return Err("updater archive does not match its ML-DSA-65 signature".into());
+    }
     if !emit_json {
         return Ok(None);
     }
@@ -202,15 +219,50 @@ fn validate_archive_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn extract_updater_public_key(config: &[u8]) -> Result<String, String> {
-    let value: serde_json::Value = serde_json::from_slice(config)
-        .map_err(|error| format!("Tauri configuration is invalid JSON: {error}"))?;
-    value
+/// The statement the ML-DSA-65 signature covers: the archive's name, which
+/// carries its version and target, and the SHA-512 of its bytes.
+fn ml_dsa_statement(archive_name: &str, sha512: &[u8]) -> String {
+    format!("file={archive_name}\nsha512={}\n", encode_hex(sha512))
+}
+
+/// Reads the ML-DSA-65 signature from the untrusted comment, the one line of
+/// a signature file that minisign does not authenticate.
+fn decode_ml_dsa_signature(signature: &Signature) -> Result<[u8; ml_dsa_65::SIG_LEN], String> {
+    signature
+        .untrusted_comment()
+        .strip_prefix(ML_DSA_COMMENT_PREFIX)
+        .and_then(|encoded| STANDARD.decode(encoded).ok())
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| "updater signature carries no well-formed ML-DSA-65 signature".into())
+}
+
+fn updater_configuration(config: &[u8]) -> Result<serde_json::Value, String> {
+    serde_json::from_slice(config)
+        .map_err(|error| format!("Tauri configuration is invalid JSON: {error}"))
+}
+
+fn extract_updater_public_key(config: &serde_json::Value) -> Result<String, String> {
+    config
         .pointer("/plugins/updater/pubkey")
         .and_then(serde_json::Value::as_str)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
         .ok_or_else(|| "Tauri updater public key is missing".into())
+}
+
+fn extract_updater_ml_dsa_public_key(
+    config: &serde_json::Value,
+) -> Result<ml_dsa_65::PublicKey, String> {
+    let encoded = config
+        .pointer("/plugins/updater/mlDsa65Pubkey")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("Tauri updater ML-DSA-65 public key is missing")?;
+    STANDARD
+        .decode(encoded)
+        .ok()
+        .and_then(|bytes| <[u8; ml_dsa_65::PK_LEN]>::try_from(bytes).ok())
+        .and_then(|bytes| ml_dsa_65::PublicKey::try_from_bytes(bytes).ok())
+        .ok_or_else(|| "embedded updater ML-DSA-65 public key is invalid".into())
 }
 
 fn decode_base64_utf8(value: &str, label: &str) -> Result<String, String> {
@@ -269,362 +321,4 @@ fn read_bounded_regular_file(path: &Path, maximum: u64) -> Result<Vec<u8>, Strin
 mod fixture;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::fixture::{
-        ARCHIVE as FIXTURE_ARCHIVE, ARCHIVE_NAME as FIXTURE_ARCHIVE_NAME,
-        PUBLIC_KEY as FIXTURE_PUBLIC_KEY, SIGNATURE as FIXTURE_SIGNATURE,
-    };
-
-    const V035_SIGNATURE: &str = concat!(
-        "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
-        "UlVUZElOVklSNGhuUVgrL3NFZk9VN0NkckJxbmxiVmFUcXl2QnQyUU9NYTVidm5MZjBD",
-        "K2tIeTM5Yzd6YzZ2U3JuVU1zcFRxZ3dBZ2gwV256bUM1UnVhc0Jnek90eGl2Q0FrPQp0",
-        "cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzg0NjM5ODc0CWZpbGU6Q2xhc2guZm9y",
-        "Lk1hY18wLjMuNV9hYXJjaDY0LmFwcC50YXIuZ3oKckhKallPaXFqTjJIUDVxTDdYZzRI",
-        "dldMNWl0akhqMGwxZkU4Yi8rZDMxNXBlUVBxVjgwejdxbDBIMm5kb0JaSW9vWDBRZW5v",
-        "Y1U5UFVGMHJNMXRZQnc9PQo="
-    );
-
-    #[test]
-    fn extracts_only_the_expected_public_key_location() {
-        let config = br#"{"plugins":{"updater":{"pubkey":"encoded"}}}"#;
-        assert_eq!(extract_updater_public_key(config), Ok("encoded".into()));
-        assert!(extract_updater_public_key(br#"{"pubkey":"wrong"}"#).is_err());
-        assert!(extract_updater_public_key(br#"{"plugins":{"updater":{"pubkey":""}}}"#).is_err());
-    }
-
-    #[test]
-    fn rejects_non_base64_envelopes() {
-        assert!(decode_base64_utf8("%%%", "test").is_err());
-    }
-
-    #[test]
-    fn receipt_digests_use_fixed_lowercase_hex() {
-        assert_eq!(
-            sha256_hex(b"fixture"),
-            "f16d05ec6b29248d2c61adb1e9263f78e4f7bace1b955014a2d17872cfe4064d"
-        );
-    }
-
-    #[test]
-    fn signed_archive_filename_must_match_the_staged_archive() {
-        let envelope =
-            decode_base64_utf8(V035_SIGNATURE, "signature").expect("historical signature envelope");
-        let signature = Signature::decode(&envelope).expect("historical signature");
-        validate_signature_archive(&signature, "Clash.for.Mac_0.3.5_aarch64.app.tar.gz")
-            .expect("matching staged archive");
-        assert!(
-            validate_signature_archive(&signature, "Clash.for.Mac_0.4.0_aarch64.app.tar.gz")
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn trusted_comment_requires_one_canonical_timestamp_and_safe_basename() {
-        assert_eq!(
-            parse_trusted_comment("timestamp:1784639874\tfile:archive.tar.gz")
-                .expect("canonical trusted comment"),
-            "archive.tar.gz"
-        );
-        for comment in [
-            "file:archive.tar.gz\ttimestamp:1784639874",
-            "timestamp:now\tfile:archive.tar.gz",
-            "timestamp:01784639874\tfile:archive.tar.gz",
-            "timestamp:18446744073709551616\tfile:archive.tar.gz",
-            "timestamp:1784639874\tfile:../archive.tar.gz",
-            "timestamp:1784639874\tfile:archive.tar.gz\tfile:second.tar.gz",
-            "timestamp:1784639874\tfile:archive.tar.gz\nfile:second.tar.gz",
-        ] {
-            assert!(
-                parse_trusted_comment(comment).is_err(),
-                "malformed trusted comment was accepted: {comment:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_trusted_comment_needs_a_bounded_timestamp_and_a_file_field() {
-        assert_eq!(
-            parse_trusted_comment("timestamp:123456789012345678901\tfile:archive.tar.gz"),
-            Err("updater signature timestamp field is too long".into())
-        );
-        for comment in [
-            "timestamp:1784639874",
-            "timestamp:1784639874\tname:archive.tar.gz",
-        ] {
-            assert_eq!(
-                parse_trusted_comment(comment),
-                Err("updater signature trusted comment lacks a canonical file field".into()),
-                "{comment:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_staged_path_without_a_utf8_file_name_is_refused() {
-        use std::os::unix::ffi::OsStrExt as _;
-
-        for path in [
-            Path::new("/"),
-            Path::new(std::ffi::OsStr::from_bytes(b"/tmp/archive-\xff.tar.gz")),
-        ] {
-            let error = archive_file_name(path).expect_err("no UTF-8 file name");
-            assert!(
-                error.starts_with("updater archive path has no canonical UTF-8 file name: "),
-                "{error}"
-            );
-        }
-    }
-
-    #[test]
-    fn staged_archive_path_must_have_a_safe_utf8_basename() {
-        assert_eq!(
-            archive_file_name(Path::new("/tmp/archive.tar.gz")),
-            Ok("archive.tar.gz")
-        );
-        assert!(archive_file_name(Path::new("/tmp/archive:name.tar.gz")).is_err());
-    }
-
-    #[test]
-    fn trusted_comment_diagnostics_do_not_echo_untrusted_names() {
-        let secret = "must-not-reach-diagnostics";
-        let oversized = format!("timestamp:1784639874\tfile:{secret}{}", "a".repeat(1024));
-        let diagnostic =
-            parse_trusted_comment(&oversized).expect_err("oversized comment must fail");
-        assert!(!diagnostic.contains(secret));
-
-        let mismatch = validate_signature_archive_for_names(secret, "expected.tar.gz")
-            .expect_err("mismatched names must fail");
-        assert!(!mismatch.contains(secret));
-    }
-
-    fn validate_signature_archive_for_names(actual: &str, expected: &str) -> Result<(), String> {
-        if actual == expected {
-            Ok(())
-        } else {
-            Err("updater signature names a different archive".into())
-        }
-    }
-
-    /// A private staging directory with a configuration, an archive and its
-    /// signature, removed at the end of the test.
-    struct Staging(std::path::PathBuf);
-
-    impl Staging {
-        fn new(label: &str) -> Self {
-            use std::os::unix::fs::PermissionsExt as _;
-
-            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let root = std::env::temp_dir().join(format!(
-                "cfw-release-verifier-{label}-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
-            fs::create_dir(&root).expect("staging directory");
-            fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).expect("private");
-            let staging = Self(root);
-            staging.write_config(FIXTURE_PUBLIC_KEY);
-            fs::write(staging.archive(), FIXTURE_ARCHIVE).expect("archive");
-            fs::write(staging.signature(), FIXTURE_SIGNATURE).expect("signature");
-            staging
-        }
-
-        fn write_config(&self, public_key: &str) {
-            let config = json!({ "plugins": { "updater": { "pubkey": public_key } } });
-            fs::write(self.config(), config.to_string()).expect("configuration");
-        }
-
-        fn config(&self) -> std::path::PathBuf {
-            self.0.join("tauri.conf.json")
-        }
-
-        fn archive(&self) -> std::path::PathBuf {
-            self.0.join(FIXTURE_ARCHIVE_NAME)
-        }
-
-        fn signature(&self) -> std::path::PathBuf {
-            self.0.join(format!("{FIXTURE_ARCHIVE_NAME}.sig"))
-        }
-
-        fn arguments(&self, extra: &[&str]) -> Vec<OsString> {
-            [self.config(), self.archive(), self.signature()]
-                .into_iter()
-                .map(OsString::from)
-                .chain(extra.iter().map(OsString::from))
-                .collect()
-        }
-
-        fn rejection(&self) -> String {
-            run(&self.arguments(&[])).expect_err("verification must fail")
-        }
-    }
-
-    impl Drop for Staging {
-        fn drop(&mut self) {
-            fs::remove_dir_all(&self.0).expect("remove staging directory");
-        }
-    }
-
-    #[test]
-    fn a_signed_archive_verifies_and_reports_every_digest() {
-        let staging = Staging::new("verified");
-        assert_eq!(run(&staging.arguments(&[])), Ok(None));
-
-        let receipt = run(&staging.arguments(&["--json"]))
-            .expect("verified")
-            .expect("a receipt");
-        let config = fs::read(staging.config()).expect("configuration");
-        let public_key = decode_base64_utf8(FIXTURE_PUBLIC_KEY, "public key").expect("key");
-        assert_eq!(
-            receipt,
-            json!({
-                "archive_filename": FIXTURE_ARCHIVE_NAME,
-                "archive_sha256": sha256_hex(FIXTURE_ARCHIVE),
-                "archive_size": FIXTURE_ARCHIVE.len(),
-                "document": "cfw-updater-embedded-pubkey-verification-v1",
-                "embedded_public_key_sha256": sha256_hex(public_key.as_bytes()),
-                "result": "verified",
-                "schema_version": 1,
-                "signature_filename": format!("{FIXTURE_ARCHIVE_NAME}.sig"),
-                "signature_sha256": sha256_hex(FIXTURE_SIGNATURE.as_bytes()),
-                "signature_size": FIXTURE_SIGNATURE.len(),
-                "tauri_config_sha256": sha256_hex(&config),
-            })
-        );
-    }
-
-    #[test]
-    fn usage_is_three_paths_and_an_optional_json_flag() {
-        let staging = Staging::new("usage");
-        let usage =
-            "usage: cfw-release-verifier <tauri.conf.json> <archive> <archive.sig> [--json]";
-        assert_eq!(run(&[]), Err(usage.into()));
-        assert_eq!(run(&staging.arguments(&["--text"])), Err(usage.into()));
-        assert_eq!(
-            run(&staging.arguments(&["--json", "--json"])),
-            Err(usage.into())
-        );
-    }
-
-    #[test]
-    fn altered_bytes_or_a_renamed_archive_fail_verification() {
-        let staging = Staging::new("altered");
-        fs::write(staging.archive(), b"cfw-release-verifier fixture archivE\n").expect("tamper");
-        let error = staging.rejection();
-        assert!(
-            error.starts_with("updater signature does not match the embedded public key: "),
-            "{error}"
-        );
-
-        let staging = Staging::new("renamed");
-        let renamed = staging.0.join("Clash.for.Mac_9.9.8_aarch64.app.tar.gz");
-        fs::rename(staging.archive(), &renamed).expect("rename");
-        let arguments = [staging.config(), renamed, staging.signature()].map(OsString::from);
-        assert_eq!(
-            run(&arguments),
-            Err("updater signature names a different archive".into())
-        );
-    }
-
-    #[test]
-    fn a_signature_by_another_key_cannot_start_verification() {
-        let staging = Staging::new("other-key");
-        fs::write(staging.signature(), V035_SIGNATURE).expect("signature by the product key");
-        let error = staging.rejection();
-        assert!(
-            error.starts_with("cannot initialize updater signature verification: "),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn malformed_keys_and_signatures_are_refused() {
-        let staging = Staging::new("malformed");
-        staging.write_config("%%%");
-        assert!(
-            staging
-                .rejection()
-                .starts_with("public key envelope is invalid base64: ")
-        );
-        staging.write_config(&STANDARD.encode("not a minisign key"));
-        assert!(
-            staging
-                .rejection()
-                .starts_with("embedded updater public key is invalid: ")
-        );
-        staging.write_config(FIXTURE_PUBLIC_KEY);
-
-        fs::write(staging.signature(), b"\xff").expect("signature");
-        assert!(
-            staging
-                .rejection()
-                .starts_with("signature envelope is not UTF-8: ")
-        );
-        fs::write(staging.signature(), "%%%").expect("signature");
-        assert!(
-            staging
-                .rejection()
-                .starts_with("signature envelope is invalid base64: ")
-        );
-        fs::write(staging.signature(), STANDARD.encode("not a signature")).expect("signature");
-        assert!(
-            staging
-                .rejection()
-                .starts_with("updater signature is invalid: ")
-        );
-    }
-
-    #[test]
-    fn every_input_must_be_a_bounded_single_link_regular_file() {
-        let staging = Staging::new("inputs");
-        fs::write(staging.signature(), b"").expect("empty signature");
-        assert_eq!(
-            staging.rejection(),
-            format!(
-                "{} size is outside the accepted 1..=16384 byte range",
-                staging.signature().display()
-            )
-        );
-        fs::write(staging.signature(), FIXTURE_SIGNATURE).expect("signature");
-
-        let oversized = vec![b' '; MAX_CONFIG_BYTES as usize + 1];
-        fs::write(staging.config(), &oversized).expect("oversized configuration");
-        assert_eq!(
-            staging.rejection(),
-            format!(
-                "{} size is outside the accepted 1..=1048576 byte range",
-                staging.config().display()
-            )
-        );
-        staging.write_config(FIXTURE_PUBLIC_KEY);
-
-        let linked = staging.0.join("linked.json");
-        fs::rename(staging.config(), &linked).expect("move the configuration");
-        std::os::unix::fs::symlink(&linked, staging.config()).expect("link");
-        assert_eq!(
-            staging.rejection(),
-            format!("{} is not a regular file", staging.config().display())
-        );
-        fs::remove_file(staging.config()).expect("remove link");
-        fs::rename(&linked, staging.config()).expect("restore the configuration");
-
-        let second = staging.0.join("second-link.tar.gz");
-        fs::hard_link(staging.archive(), &second).expect("hard link");
-        assert_eq!(
-            staging.rejection(),
-            format!(
-                "{} must have exactly one hard link",
-                staging.archive().display()
-            )
-        );
-        fs::remove_file(&second).expect("remove hard link");
-
-        fs::remove_file(staging.archive()).expect("remove the archive");
-        let error = staging.rejection();
-        assert!(
-            error.starts_with(&format!("inspect {}: ", staging.archive().display())),
-            "{error}"
-        );
-    }
-}
+mod tests;

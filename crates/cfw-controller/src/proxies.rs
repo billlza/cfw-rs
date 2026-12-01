@@ -140,7 +140,9 @@ impl From<&ControllerError> for ProxyDelayFailureKind {
             ControllerError::Json(_)
             | ControllerError::ResponseBodyRead { .. }
             | ControllerError::ResponseTooLarge { .. }
-            | ControllerError::PayloadLimit { .. } => Self::InvalidResponse,
+            | ControllerError::PayloadLimit { .. }
+            | ControllerError::DnsResponseCode { .. }
+            | ControllerError::MalformedDnsAnswer { .. } => Self::InvalidResponse,
             ControllerError::InvalidEndpoint(_) => Self::InvalidRequest,
             ControllerError::UnsupportedByPinnedEngine { .. } => Self::Unsupported,
         }

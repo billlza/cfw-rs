@@ -135,6 +135,14 @@ fn delay_failures_keep_their_distinct_contract() {
             },
             ProxyDelayFailureKind::Unsupported,
         ),
+        (
+            ControllerError::DnsResponseCode { code: 2 },
+            ProxyDelayFailureKind::InvalidResponse,
+        ),
+        (
+            ControllerError::MalformedDnsAnswer { record: "A" },
+            ProxyDelayFailureKind::InvalidResponse,
+        ),
     ];
 
     for (error, expected) in cases {

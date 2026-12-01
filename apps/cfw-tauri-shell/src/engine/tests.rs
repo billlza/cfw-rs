@@ -286,4 +286,7 @@ mod profile_change;
 #[path = "tests/restoration.rs"]
 mod restoration;
 /// For tests of the commands that run in the engine queue.
-pub(crate) use restoration::{RestorationRightsBridge, engine_with_rights_bridge};
+pub(crate) use restoration::{
+    RestorationRightsBridge, bind_controller, engine_with_rights_bridge,
+    engine_with_rights_bridge_and_settings,
+};

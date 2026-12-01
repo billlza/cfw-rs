@@ -8,6 +8,9 @@
           "mode": "and",
           "rules": [
             {
+              "inbound": [
+                "cfw-tunnel"
+              ],
               "query_type": [
                 "A",
                 "AAAA"

@@ -153,7 +153,7 @@ pub(crate) async fn import_profile_url(
     let body = fetch_subscription_bounded(
         &target,
         MAX_SUBSCRIPTION_DOCUMENT_BYTES,
-        SubscriptionRoute::for_engine(&engine)?,
+        &SubscriptionRoute::for_engine(&engine)?,
     )
     .await?;
     import_online(
@@ -206,7 +206,7 @@ async fn import_online(
     source_url: Option<String>,
     activate: bool,
 ) -> Result<ProfileImportResult, String> {
-    let body = resolve_provider_documents(body, SubscriptionRoute::for_engine(engine)?).await?;
+    let body = resolve_provider_documents(body, &SubscriptionRoute::for_engine(engine)?).await?;
     let repository = profiles.repository().clone();
     let vault = profiles.credential_vault().clone();
     apply_profile_change(engine, retirement, move |settings| async move {
@@ -263,8 +263,8 @@ async fn fetch_subscription_of(
     })?;
     let target = validate_subscription_url(source_url)?;
     let route = SubscriptionRoute::for_engine(engine)?;
-    let body = fetch_subscription_bounded(&target, MAX_SUBSCRIPTION_DOCUMENT_BYTES, route).await?;
-    let body = resolve_provider_documents(body, route).await?;
+    let body = fetch_subscription_bounded(&target, MAX_SUBSCRIPTION_DOCUMENT_BYTES, &route).await?;
+    let body = resolve_provider_documents(body, &route).await?;
     Ok((target, body))
 }
 

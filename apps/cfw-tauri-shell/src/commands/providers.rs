@@ -295,7 +295,7 @@ async fn update_resources(
     }
     let operation = async {
         let route = super::subscriptions::SubscriptionRoute::for_engine(engine)?;
-        let resources = fetch_provider_resources(requests.clone(), 0, route).await?;
+        let resources = fetch_provider_resources(requests.clone(), 0, &route).await?;
         let repository = profiles.repository().clone();
         let vault = profiles.credential_vault().clone();
         let before = stored.clone();

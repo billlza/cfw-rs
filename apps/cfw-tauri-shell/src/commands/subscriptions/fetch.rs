@@ -11,9 +11,11 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
+mod engine_resolver;
 mod route;
+pub(super) use engine_resolver::EngineSubscriptionDnsResolver;
 pub(in crate::commands) use route::{
-    SubscriptionAnswers, SubscriptionRoute, SubscriptionTransport,
+    SubscriptionResolver, SubscriptionRoute, SubscriptionTransport,
 };
 
 pub(super) const SUBSCRIPTION_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -247,6 +249,7 @@ pub(super) fn ipv6_has_prefix(address: Ipv6Addr, network: [u8; 16], prefix: u8) 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SubscriptionResolutionError {
     LookupFailed,
+    EngineQueryFailed,
     EmptyAnswer,
     TooManyAnswers,
     NonPublicAnswer,
@@ -256,6 +259,7 @@ impl fmt::Display for SubscriptionResolutionError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::LookupFailed => "DNS lookup failed",
+            Self::EngineQueryFailed => "DNS query to the engine failed",
             Self::EmptyAnswer => "DNS answer was empty",
             Self::TooManyAnswers => "DNS answer was too large",
             Self::NonPublicAnswer => "DNS answer was not globally reachable",
@@ -267,7 +271,6 @@ impl StdError for SubscriptionResolutionError {}
 
 pub(super) fn validate_resolved_addresses(
     addresses: &[SocketAddr],
-    answers: SubscriptionAnswers,
 ) -> Result<(), SubscriptionResolutionError> {
     if addresses.is_empty() {
         return Err(SubscriptionResolutionError::EmptyAnswer);
@@ -275,7 +278,7 @@ pub(super) fn validate_resolved_addresses(
     if addresses.len() > MAX_SUBSCRIPTION_DNS_ADDRESSES {
         return Err(SubscriptionResolutionError::TooManyAnswers);
     }
-    if addresses.iter().any(|address| !answers.admit(address.ip())) {
+    if addresses.iter().any(|address| !is_public_ip(address.ip())) {
         return Err(SubscriptionResolutionError::NonPublicAnswer);
     }
     Ok(())
@@ -304,12 +307,11 @@ impl Resolve for SystemSubscriptionDnsResolver {
 #[derive(Debug)]
 pub(super) struct PublicSubscriptionDnsResolver<R> {
     inner: R,
-    answers: SubscriptionAnswers,
 }
 
 impl<R> PublicSubscriptionDnsResolver<R> {
-    pub(super) fn new(inner: R, answers: SubscriptionAnswers) -> Self {
-        Self { inner, answers }
+    pub(super) fn new(inner: R) -> Self {
+        Self { inner }
     }
 }
 
@@ -319,13 +321,12 @@ where
 {
     fn resolve(&self, name: Name) -> Resolving {
         let resolving = self.inner.resolve(name);
-        let answers = self.answers;
         Box::pin(async move {
             let addresses = resolving
                 .await?
                 .take(MAX_SUBSCRIPTION_DNS_ADDRESSES + 1)
                 .collect::<Vec<_>>();
-            validate_resolved_addresses(&addresses, answers)
+            validate_resolved_addresses(&addresses)
                 .map_err(|error| Box::new(error) as Box<dyn StdError + Send + Sync>)?;
             Ok(Box::new(addresses.into_iter()) as Addrs)
         })
@@ -334,7 +335,7 @@ where
 
 pub(super) async fn resolve_provider_documents(
     body: String,
-    route: SubscriptionRoute,
+    route: &SubscriptionRoute,
 ) -> Result<String, String> {
     let requests = crate::subscription_import::provider_requests(&body)?;
     if requests.is_empty() {
@@ -351,7 +352,7 @@ pub(super) async fn resolve_provider_documents(
 pub(in crate::commands) async fn fetch_provider_resources(
     requests: Vec<crate::subscription_import::ProviderRequest>,
     existing_bytes: usize,
-    route: SubscriptionRoute,
+    route: &SubscriptionRoute,
 ) -> Result<Vec<(crate::subscription_import::ProviderRequest, String)>, String> {
     let operation = async {
         // Preserve source order even when requests finish out of order. Node
@@ -388,7 +389,7 @@ pub(in crate::commands) async fn fetch_provider_resources(
 pub(super) async fn fetch_subscription_bounded(
     url: &Url,
     maximum_bytes: usize,
-    route: SubscriptionRoute,
+    route: &SubscriptionRoute,
 ) -> Result<String, String> {
     let client = subscription_client(route)?;
     let response = client
@@ -428,12 +429,20 @@ pub(super) async fn fetch_subscription_bounded(
     String::from_utf8(body).map_err(|_| "subscription document is not UTF-8".to_owned())
 }
 
-pub(super) fn subscription_client(route: SubscriptionRoute) -> Result<Client, String> {
-    subscription_client_with_resolver(route, SystemSubscriptionDnsResolver)
+pub(super) fn subscription_client(route: &SubscriptionRoute) -> Result<Client, String> {
+    match &route.resolver {
+        SubscriptionResolver::System => {
+            subscription_client_with_resolver(route.transport, SystemSubscriptionDnsResolver)
+        }
+        SubscriptionResolver::Engine(controller) => subscription_client_with_resolver(
+            route.transport,
+            EngineSubscriptionDnsResolver::new(controller.clone()),
+        ),
+    }
 }
 
 pub(super) fn subscription_client_with_resolver<R: Resolve + 'static>(
-    route: SubscriptionRoute,
+    transport: SubscriptionTransport,
     resolver: R,
 ) -> Result<Client, String> {
     let mut headers = HeaderMap::new();
@@ -446,9 +455,8 @@ pub(super) fn subscription_client_with_resolver<R: Resolve + 'static>(
         .connect_timeout(SUBSCRIPTION_CONNECT_TIMEOUT)
         .timeout(SUBSCRIPTION_REQUEST_TIMEOUT)
         // Ignore ambient proxies. The only optional proxy is the exact owned
-        // loopback listener, using local DNS so the resolver's address checks
-        // (SubscriptionAnswers) stay authoritative before a numeric SOCKS
-        // CONNECT. TLS keeps the hostname.
+        // loopback listener, using local DNS so public-address checks remain
+        // authoritative before a numeric SOCKS CONNECT. TLS keeps the hostname.
         .no_proxy()
         // Bound the exact bytes the importer receives,
         // even if another workspace crate enables reqwest compression later.
@@ -456,7 +464,7 @@ pub(super) fn subscription_client_with_resolver<R: Resolve + 'static>(
         .no_brotli()
         .no_deflate()
         .no_zstd()
-        .dns_resolver(PublicSubscriptionDnsResolver::new(resolver, route.answers))
+        .dns_resolver(PublicSubscriptionDnsResolver::new(resolver))
         .redirect(Policy::custom(|attempt| {
             if subscription_redirect_budget_exhausted(&attempt) {
                 return attempt.error("too many subscription redirects");
@@ -466,7 +474,7 @@ pub(super) fn subscription_client_with_resolver<R: Resolve + 'static>(
                 Err(error) => attempt.error(error),
             }
         }));
-    let builder = match route.transport {
+    let builder = match transport {
         SubscriptionTransport::Direct => builder,
         SubscriptionTransport::LocalProxy(port) => builder.proxy(
             reqwest::Proxy::all(format!("socks5://127.0.0.1:{port}"))

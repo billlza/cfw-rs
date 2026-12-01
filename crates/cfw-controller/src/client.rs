@@ -9,14 +9,16 @@ use reqwest::redirect::Policy;
 use serde::{Deserialize, Serialize};
 
 use crate::config::ConfigReloadRequest;
+use crate::dns::{DNS_LOOKUP_TIMEOUT, DnsQueryReply};
 use crate::error::unsupported_provider_subsystem;
 use crate::proxies::{DelayResponse, ProxiesResponse, SelectProxyRequest};
 use crate::response::{decode_empty, decode_response, validate_connections};
 use crate::{
-    ClashConfig, ConfigPatch, ConnectionsSnapshot, ControllerEndpoint, ControllerError,
-    ControllerSnapshot, ControllerVersion, MAX_CONTROLLER_LOG_FIELDS, MAX_CONTROLLER_PROXIES,
-    MAX_CONTROLLER_RULES, ProviderBatchResult, ProviderEntry, ProvidersSnapshot, ProxiesSnapshot,
-    ProxyDelayFailureKind, ProxyDelayResult, RulesSnapshot, StructuredLogEntry,
+    AddressRecord, ClashConfig, ConfigPatch, ConnectionsSnapshot, ControllerEndpoint,
+    ControllerError, ControllerSnapshot, ControllerVersion, MAX_CONTROLLER_LOG_FIELDS,
+    MAX_CONTROLLER_PROXIES, MAX_CONTROLLER_RULES, ProviderBatchResult, ProviderEntry,
+    ProvidersSnapshot, ProxiesSnapshot, ProxyDelayFailureKind, ProxyDelayResult, RulesSnapshot,
+    StructuredLogEntry,
 };
 
 #[derive(Clone)]
@@ -116,6 +118,30 @@ impl ControllerClient {
             urlencoding::encode(record_type)
         );
         self.get_json(&path).await
+    }
+
+    /// The `record` addresses the engine's own resolver gives for `name`. The
+    /// query arrives through none of the engine's inbounds, so a DNS rule that
+    /// names an inbound does not match it.
+    pub async fn lookup(
+        &self,
+        name: &str,
+        record: AddressRecord,
+    ) -> Result<Vec<std::net::IpAddr>, ControllerError> {
+        let path = format!(
+            "/dns/query?name={}&type={}",
+            urlencoding::encode(name),
+            record.query_type()
+        );
+        let response = self
+            .http
+            .get(self.url(&path)?)
+            .timeout(DNS_LOOKUP_TIMEOUT)
+            .send()
+            .await?;
+        decode_response::<DnsQueryReply>(response)
+            .await?
+            .addresses(record)
     }
 
     pub async fn patch_configs(&self, patch: ConfigPatch) -> Result<(), ControllerError> {

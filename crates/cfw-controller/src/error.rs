@@ -27,6 +27,10 @@ pub enum ControllerError {
     },
     #[error("controller capability `{capability}` is unsupported by the pinned sing-box engine")]
     UnsupportedByPinnedEngine { capability: &'static str },
+    #[error("controller DNS lookup answered with response code {code}")]
+    DnsResponseCode { code: u16 },
+    #[error("controller DNS lookup returned a malformed {record} record")]
+    MalformedDnsAnswer { record: &'static str },
 }
 
 pub(crate) fn unsupported_provider_subsystem<T>() -> Result<T, ControllerError> {

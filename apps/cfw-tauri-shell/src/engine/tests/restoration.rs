@@ -120,6 +120,15 @@ impl cfw_engine_api::ProfileDelayBackend for RestorationRightsBridge {
 pub(crate) fn engine_with_rights_bridge(
     bridge: Arc<RestorationRightsBridge>,
 ) -> crate::engine::ManagedEngine {
+    engine_with_rights_bridge_and_settings(bridge, EngineSettings::default())
+}
+
+/// An engine whose rights requests reach `bridge` and whose engine settings,
+/// the listener and controller ports among them, are `settings`.
+pub(crate) fn engine_with_rights_bridge_and_settings(
+    bridge: Arc<RestorationRightsBridge>,
+    settings: EngineSettings,
+) -> crate::engine::ManagedEngine {
     crate::engine::ManagedEngine {
         coordinator: endpoint_retry_coordinator(Arc::new(EndpointRetryBackend::new(0))),
         capabilities: crate::engine::EngineCapabilities {
@@ -137,10 +146,19 @@ pub(crate) fn engine_with_rights_bridge(
         #[cfg(target_os = "macos")]
         cutover: crate::engine::cutover::CutoverPreparationGate::default(),
         maintenance: EngineMaintenanceGate::default(),
-        endpoints: Arc::new(std::sync::RwLock::new(endpoint_binding(
-            EngineSettings::default(),
-        ))),
+        endpoints: Arc::new(std::sync::RwLock::new(endpoint_binding(settings))),
     }
+}
+
+/// Binds controller access to the runtime `snapshot` shows, as a mode switch
+/// does once the coordinator answers.
+pub(crate) fn bind_controller(engine: &crate::engine::ManagedEngine, snapshot: &EngineSnapshot) {
+    record_endpoint_runtime(
+        &engine.endpoints,
+        engine.coordinator.runtime_platform(),
+        snapshot,
+    )
+    .expect("bind the controller to the running engine");
 }
 
 /// Each integration on its own does not admit their combination: the

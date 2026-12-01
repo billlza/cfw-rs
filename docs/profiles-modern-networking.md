@@ -167,11 +167,13 @@ Exclusions and hosts get real answers. `dns.ipv6: false` returns an empty
 successful AAAA answer. Fake-IP mappings persist in the tunnel owner's cache;
 System Proxy alone does not publish fake addresses it cannot intercept.
 
-The tunnel answers the app's own lookups too. Subscription and provider
-downloads accept only globally reachable addresses, and while a tunnel runs
-also an address from these two pools, which the tunnel maps back to the name
-and routes like any other connection. Outside a running tunnel a pool address
-is refused like any other address that is not public.
+Fake addresses answer only lookups that arrive through the tunnel, whose
+connections come back through it. Lookups through the proxy listeners and the
+controller's DNS query get real answers. The tunnel answers the app's own
+system lookups too, so while a tunnel runs, subscription and provider
+downloads ask the engine's resolver through the controller instead. As in
+every mode, they connect only to globally reachable addresses, so a pool
+address is always refused.
 
 ## Reproduce protocol checks
 

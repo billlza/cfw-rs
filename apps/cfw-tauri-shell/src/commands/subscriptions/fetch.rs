@@ -11,6 +11,11 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
+mod route;
+pub(in crate::commands) use route::{
+    SubscriptionAnswers, SubscriptionRoute, SubscriptionTransport,
+};
+
 pub(super) const SUBSCRIPTION_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) const SUBSCRIPTION_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Subscription panels negotiate the response format on this header. The
@@ -237,8 +242,11 @@ pub(super) fn ipv6_has_prefix(address: Ipv6Addr, network: [u8; 16], prefix: u8) 
     u128::from_be_bytes(address.octets()) & mask == u128::from_be_bytes(network) & mask
 }
 
+/// Why the resolver refused a name. The message names no host, so it may be
+/// shown as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SubscriptionResolutionError {
+    LookupFailed,
     EmptyAnswer,
     TooManyAnswers,
     NonPublicAnswer,
@@ -246,13 +254,12 @@ pub(super) enum SubscriptionResolutionError {
 
 impl fmt::Display for SubscriptionResolutionError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyAnswer => formatter.write_str("subscription DNS answer was empty"),
-            Self::TooManyAnswers => formatter.write_str("subscription DNS answer was too large"),
-            Self::NonPublicAnswer => {
-                formatter.write_str("subscription DNS answer was not globally reachable")
-            }
-        }
+        formatter.write_str(match self {
+            Self::LookupFailed => "DNS lookup failed",
+            Self::EmptyAnswer => "DNS answer was empty",
+            Self::TooManyAnswers => "DNS answer was too large",
+            Self::NonPublicAnswer => "DNS answer was not globally reachable",
+        })
     }
 }
 
@@ -260,6 +267,7 @@ impl StdError for SubscriptionResolutionError {}
 
 pub(super) fn validate_resolved_addresses(
     addresses: &[SocketAddr],
+    answers: SubscriptionAnswers,
 ) -> Result<(), SubscriptionResolutionError> {
     if addresses.is_empty() {
         return Err(SubscriptionResolutionError::EmptyAnswer);
@@ -267,7 +275,7 @@ pub(super) fn validate_resolved_addresses(
     if addresses.len() > MAX_SUBSCRIPTION_DNS_ADDRESSES {
         return Err(SubscriptionResolutionError::TooManyAnswers);
     }
-    if addresses.iter().any(|address| !is_public_ip(address.ip())) {
+    if addresses.iter().any(|address| !answers.admit(address.ip())) {
         return Err(SubscriptionResolutionError::NonPublicAnswer);
     }
     Ok(())
@@ -282,7 +290,10 @@ impl Resolve for SystemSubscriptionDnsResolver {
         Box::pin(async move {
             let addresses = tokio::net::lookup_host((host.as_str(), 0))
                 .await
-                .map_err(|error| Box::new(error) as Box<dyn StdError + Send + Sync>)?
+                .map_err(|_| {
+                    Box::new(SubscriptionResolutionError::LookupFailed)
+                        as Box<dyn StdError + Send + Sync>
+                })?
                 .take(MAX_SUBSCRIPTION_DNS_ADDRESSES + 1)
                 .collect::<Vec<_>>();
             Ok(Box::new(addresses.into_iter()) as Addrs)
@@ -293,11 +304,12 @@ impl Resolve for SystemSubscriptionDnsResolver {
 #[derive(Debug)]
 pub(super) struct PublicSubscriptionDnsResolver<R> {
     inner: R,
+    answers: SubscriptionAnswers,
 }
 
 impl<R> PublicSubscriptionDnsResolver<R> {
-    pub(super) fn new(inner: R) -> Self {
-        Self { inner }
+    pub(super) fn new(inner: R, answers: SubscriptionAnswers) -> Self {
+        Self { inner, answers }
     }
 }
 
@@ -307,49 +319,16 @@ where
 {
     fn resolve(&self, name: Name) -> Resolving {
         let resolving = self.inner.resolve(name);
+        let answers = self.answers;
         Box::pin(async move {
             let addresses = resolving
                 .await?
                 .take(MAX_SUBSCRIPTION_DNS_ADDRESSES + 1)
                 .collect::<Vec<_>>();
-            validate_resolved_addresses(&addresses)
+            validate_resolved_addresses(&addresses, answers)
                 .map_err(|error| Box::new(error) as Box<dyn StdError + Send + Sync>)?;
             Ok(Box::new(addresses.into_iter()) as Addrs)
         })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::commands) enum SubscriptionRoute {
-    Direct,
-    LocalProxy(u16),
-}
-
-impl SubscriptionRoute {
-    pub(in crate::commands) fn for_engine(
-        engine: &crate::engine::ManagedEngine,
-    ) -> Result<Self, String> {
-        use cfw_engine_api::EngineState;
-        let snapshot = engine.coordinator.snapshot();
-        match snapshot.state {
-            EngineState::LocalProxyActive { .. }
-            | EngineState::ProxyActive { .. }
-            | EngineState::TunnelSystemProxyActive { .. } => {
-                let identity = crate::commands::controller::running_runtime_identity(
-                    engine.coordinator.runtime_platform(),
-                    &snapshot,
-                )
-                .map_err(|_| "subscription download cannot bind an inconsistent active engine")?;
-                let access = engine.active_controller_access(
-                    identity.context.generation,
-                    &identity.config_digest,
-                )?;
-                Ok(Self::LocalProxy(access.settings().mixed_port))
-            }
-            // Pure TUN captures the ordinary socket. Off/failed configurations
-            // can still download repairs without starting a network owner.
-            _ => Ok(Self::Direct),
-        }
     }
 }
 
@@ -467,8 +446,9 @@ pub(super) fn subscription_client_with_resolver<R: Resolve + 'static>(
         .connect_timeout(SUBSCRIPTION_CONNECT_TIMEOUT)
         .timeout(SUBSCRIPTION_REQUEST_TIMEOUT)
         // Ignore ambient proxies. The only optional proxy is the exact owned
-        // loopback listener, using local DNS so public-address checks remain
-        // authoritative before a numeric SOCKS CONNECT. TLS keeps the hostname.
+        // loopback listener, using local DNS so the resolver's address checks
+        // (SubscriptionAnswers) stay authoritative before a numeric SOCKS
+        // CONNECT. TLS keeps the hostname.
         .no_proxy()
         // Bound the exact bytes the importer receives,
         // even if another workspace crate enables reqwest compression later.
@@ -476,7 +456,7 @@ pub(super) fn subscription_client_with_resolver<R: Resolve + 'static>(
         .no_brotli()
         .no_deflate()
         .no_zstd()
-        .dns_resolver(PublicSubscriptionDnsResolver::new(resolver))
+        .dns_resolver(PublicSubscriptionDnsResolver::new(resolver, route.answers))
         .redirect(Policy::custom(|attempt| {
             if subscription_redirect_budget_exhausted(&attempt) {
                 return attempt.error("too many subscription redirects");
@@ -486,9 +466,9 @@ pub(super) fn subscription_client_with_resolver<R: Resolve + 'static>(
                 Err(error) => attempt.error(error),
             }
         }));
-    let builder = match route {
-        SubscriptionRoute::Direct => builder,
-        SubscriptionRoute::LocalProxy(port) => builder.proxy(
+    let builder = match route.transport {
+        SubscriptionTransport::Direct => builder,
+        SubscriptionTransport::LocalProxy(port) => builder.proxy(
             reqwest::Proxy::all(format!("socks5://127.0.0.1:{port}"))
                 .map_err(|error| sanitized_fetch_error("local proxy", &error))?,
         ),
@@ -526,7 +506,12 @@ pub(super) fn subscription_redirect_budget_exhausted(attempt: &Attempt<'_>) -> b
 
 /// Transport failures are reported by category only. A subscription URL can
 /// carry an access token, and reqwest errors quote the URL they failed on.
+/// The resolver's own refusal, which reqwest reports as a connect error, is
+/// named as it is: it carries no host.
 pub(super) fn sanitized_fetch_error(stage: &str, error: &reqwest::Error) -> String {
+    if let Some(resolution) = resolution_failure(error) {
+        return format!("subscription {stage} {resolution}");
+    }
     let category = if error.is_timeout() {
         "timed out"
     } else if error.is_connect() {
@@ -541,4 +526,15 @@ pub(super) fn sanitized_fetch_error(stage: &str, error: &reqwest::Error) -> Stri
         "request failed"
     };
     format!("subscription {stage} {category}")
+}
+
+fn resolution_failure(error: &reqwest::Error) -> Option<SubscriptionResolutionError> {
+    let mut source = StdError::source(error);
+    while let Some(cause) = source {
+        if let Some(resolution) = cause.downcast_ref::<SubscriptionResolutionError>() {
+            return Some(*resolution);
+        }
+        source = cause.source();
+    }
+    None
 }

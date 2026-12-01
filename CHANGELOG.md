@@ -309,6 +309,15 @@
   next look waits a minute for the network, and nothing is downloaded while
   the core is held for maintenance. The interval lives in a settings file of
   its own, which earlier builds do not read.
+- Download subscriptions and providers while a Tunnel mode runs a profile
+  with fake-IP DNS. The tunnel answers the app's own lookups from its fake-IP
+  pool, and the download refused such an answer as not a public address, so
+  updating by hand, importing from a URL, refreshing providers and the
+  automatic updates all failed, reported as `secure connection failed (TLS
+  1.2 or newer is required)`. While a tunnel runs, an answer from its own pool
+  is now accepted and the tunnel routes the connection by name; the download
+  stays HTTPS-only with certificate checks. A DNS lookup that fails or is
+  refused now says so instead of naming TLS.
 - Report a profile change that leaves the core as it is as saved while the
   core's last start has failed. Importing or updating a profile the core
   does not run then ended with `profile committed, but controller identity

@@ -293,9 +293,22 @@ async fn resolver_rejects_empty_and_mixed_public_private_answers() {
                 .expect("mapped loopback socket address"),
         ],
     ] {
-        let resolver = PublicSubscriptionDnsResolver::new(FixedDnsResolver { addresses });
-        let name = "subscription.example".parse::<Name>().expect("DNS name");
-        assert!(resolver.resolve(name).await.is_err());
+        for answers in [
+            SubscriptionAnswers::Public,
+            SubscriptionAnswers::PublicOrTunnelFakeIp,
+        ] {
+            let resolver = PublicSubscriptionDnsResolver::new(
+                FixedDnsResolver {
+                    addresses: addresses.clone(),
+                },
+                answers,
+            );
+            let name = "subscription.example".parse::<Name>().expect("DNS name");
+            assert!(
+                resolver.resolve(name).await.is_err(),
+                "{addresses:?} {answers:?}"
+            );
+        }
     }
 }
 
@@ -307,9 +320,12 @@ async fn resolver_returns_the_exact_validated_public_answer_set() {
             .parse()
             .expect("public IPv6 socket address"),
     ];
-    let resolver = PublicSubscriptionDnsResolver::new(FixedDnsResolver {
-        addresses: expected.clone(),
-    });
+    let resolver = PublicSubscriptionDnsResolver::new(
+        FixedDnsResolver {
+            addresses: expected.clone(),
+        },
+        SubscriptionAnswers::Public,
+    );
     let actual = resolver
         .resolve("subscription.example".parse::<Name>().expect("DNS name"))
         .await
@@ -335,4 +351,192 @@ async fn fetch_errors_never_echo_the_subscription_url() {
     assert!(!rendered.contains(secret));
     assert!(!rendered.contains(host));
     assert!(rendered.starts_with("subscription request "));
+}
+
+const DIRECT_PUBLIC: SubscriptionRoute = SubscriptionRoute {
+    transport: SubscriptionTransport::Direct,
+    answers: SubscriptionAnswers::Public,
+};
+
+#[tokio::test]
+async fn a_refused_dns_answer_is_reported_as_dns_not_as_tls() {
+    let oversized =
+        vec![SocketAddr::from(([93, 184, 216, 34], 0)); MAX_SUBSCRIPTION_DNS_ADDRESSES + 1];
+    for (addresses, expected) in [
+        (
+            vec![SocketAddr::from(([198, 19, 0, 9], 0))],
+            "subscription request DNS answer was not globally reachable",
+        ),
+        (vec![], "subscription request DNS answer was empty"),
+        (oversized, "subscription request DNS answer was too large"),
+    ] {
+        let client =
+            subscription_client_with_resolver(DIRECT_PUBLIC, FixedDnsResolver { addresses })
+                .expect("subscription client");
+        let error = client
+            .get("https://subscription.example/sub?token=t")
+            .send()
+            .await
+            .expect_err("a refused answer ends the request before any connection");
+        assert_eq!(sanitized_fetch_error("request", &error), expected);
+    }
+}
+
+#[derive(Debug)]
+struct FailedLookup;
+
+impl Resolve for FailedLookup {
+    fn resolve(&self, _name: Name) -> Resolving {
+        Box::pin(async {
+            Err(Box::new(SubscriptionResolutionError::LookupFailed)
+                as Box<dyn std::error::Error + Send + Sync>)
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_failed_lookup_is_reported_as_dns_not_as_tls() {
+    let client = subscription_client_with_resolver(DIRECT_PUBLIC, FailedLookup)
+        .expect("subscription client");
+    let error = client
+        .get("https://subscription.example/sub?token=t")
+        .send()
+        .await
+        .expect_err("a failed lookup ends the request");
+    assert_eq!(
+        sanitized_fetch_error("request", &error),
+        "subscription request DNS lookup failed"
+    );
+}
+
+#[tokio::test]
+async fn the_system_resolver_reports_a_failed_lookup_as_its_own_error() {
+    // A NUL byte fails inside the standard library, before any query is sent.
+    let name = "subscription\0.example".parse::<Name>().expect("DNS name");
+    let Err(error) = SystemSubscriptionDnsResolver.resolve(name).await else {
+        panic!("a name with a NUL byte must not resolve");
+    };
+    assert_eq!(
+        error.downcast_ref::<SubscriptionResolutionError>(),
+        Some(&SubscriptionResolutionError::LookupFailed)
+    );
+}
+
+#[tokio::test]
+async fn only_a_running_tunnel_admits_the_engines_fake_ip_pools() {
+    let pool_answers: [Vec<SocketAddr>; 4] = [
+        vec![SocketAddr::from(([198, 19, 0, 9], 0))],
+        vec!["[2001:2:ffff::9]:0".parse().expect("IPv6 pool address")],
+        vec![
+            "[::ffff:198.19.0.9]:0"
+                .parse()
+                .expect("mapped pool address"),
+        ],
+        vec![
+            SocketAddr::from(([93, 184, 216, 34], 0)),
+            SocketAddr::from(([198, 19, 255, 255], 0)),
+        ],
+    ];
+    for addresses in pool_answers {
+        let name = || "subscription.example".parse::<Name>().expect("DNS name");
+        let tunnel = PublicSubscriptionDnsResolver::new(
+            FixedDnsResolver {
+                addresses: addresses.clone(),
+            },
+            SubscriptionAnswers::PublicOrTunnelFakeIp,
+        );
+        let admitted = tunnel
+            .resolve(name())
+            .await
+            .map_err(|error| error.to_string())
+            .expect("a running tunnel admits its own fake-IP answer")
+            .collect::<Vec<_>>();
+        assert_eq!(admitted, addresses);
+        let outside = PublicSubscriptionDnsResolver::new(
+            FixedDnsResolver {
+                addresses: addresses.clone(),
+            },
+            SubscriptionAnswers::Public,
+        );
+        assert!(outside.resolve(name()).await.is_err(), "{addresses:?}");
+    }
+    // The addresses right below both pools are not public either, so the
+    // tunnel must not admit them. The addresses right above are public
+    // (198.20.0.0, and 2001:3::/32 for AMT); the exact bounds of the pools
+    // are tested in cfw-singbox-config.
+    for neighbour in ["198.18.255.255", "2001:2:fffe:ffff:ffff:ffff:ffff:ffff"] {
+        let address: std::net::IpAddr = neighbour.parse().expect("neighbour address");
+        let tunnel = PublicSubscriptionDnsResolver::new(
+            FixedDnsResolver {
+                addresses: vec![SocketAddr::from((address, 0))],
+            },
+            SubscriptionAnswers::PublicOrTunnelFakeIp,
+        );
+        let name = "subscription.example".parse::<Name>().expect("DNS name");
+        assert!(tunnel.resolve(name).await.is_err(), "{neighbour}");
+    }
+}
+
+#[test]
+fn the_fake_ip_pools_count_only_while_a_tunnel_runs() {
+    use cfw_engine_api::{
+        EngineCommandContext, EngineMode, EngineOwner, EngineState, RuntimeIdentity,
+    };
+    let runtime = || RuntimeIdentity {
+        owner: EngineOwner::PacketTunnelSystemExtension,
+        context: EngineCommandContext {
+            installation_id: "installation".to_owned(),
+            config_epoch: 1,
+            generation: 7,
+        },
+        config_digest: "digest".to_owned(),
+        ready: true,
+    };
+    let states = [
+        EngineState::Off,
+        EngineState::LocalProxyStarting { generation: 7 },
+        EngineState::ProxyStarting { generation: 7 },
+        EngineState::ProxyActive { runtime: runtime() },
+        EngineState::LocalProxyActive { runtime: runtime() },
+        EngineState::LocalProxyStopping { generation: 7 },
+        EngineState::ProxyStopping { generation: 7 },
+        EngineState::TunnelInstalling { generation: 7 },
+        EngineState::AwaitingApproval { generation: 7 },
+        EngineState::TunnelStarting { generation: 7 },
+        EngineState::TunnelActive { runtime: runtime() },
+        EngineState::TunnelSystemProxyActive { runtime: runtime() },
+        EngineState::TunnelStopping { generation: 7 },
+        EngineState::Failed {
+            generation: 7,
+            target: EngineMode::Tunnel,
+            error: "failed".to_owned(),
+            recheck_pending: true,
+        },
+    ];
+    for state in states {
+        // Exhaustive on purpose: a new state must decide whether its tunnel
+        // answers this process's lookups.
+        let expected = match &state {
+            EngineState::TunnelActive { .. } | EngineState::TunnelSystemProxyActive { .. } => {
+                SubscriptionAnswers::PublicOrTunnelFakeIp
+            }
+            EngineState::Off
+            | EngineState::LocalProxyStarting { .. }
+            | EngineState::ProxyStarting { .. }
+            | EngineState::ProxyActive { .. }
+            | EngineState::LocalProxyActive { .. }
+            | EngineState::LocalProxyStopping { .. }
+            | EngineState::ProxyStopping { .. }
+            | EngineState::TunnelInstalling { .. }
+            | EngineState::AwaitingApproval { .. }
+            | EngineState::TunnelStarting { .. }
+            | EngineState::TunnelStopping { .. }
+            | EngineState::Failed { .. } => SubscriptionAnswers::Public,
+        };
+        assert_eq!(
+            SubscriptionAnswers::for_state(&state),
+            expected,
+            "{state:?}"
+        );
+    }
 }

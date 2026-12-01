@@ -511,3 +511,45 @@ async fn a_download_that_is_no_profile_fails_and_is_told_apart_from_a_waiting_ch
     assert_eq!(stored(&background.repository), background.before);
     assert_eq!(background.engine.coordinator.snapshot(), running);
 }
+
+/// A download takes the tunnel's fake-IP pools from the engine's state: only
+/// while a tunnel runs. (A mode with the engine's mixed listener also needs
+/// the runtime the controller binding records, which this test engine never
+/// reports; the answers come from the same snapshot.)
+#[tokio::test]
+async fn a_download_admits_the_fake_ip_pools_only_while_the_tunnel_runs() {
+    let background = Background::new();
+    let route = || SubscriptionRoute::for_engine(&background.engine).expect("route");
+    assert_eq!(
+        route(),
+        SubscriptionRoute {
+            transport: SubscriptionTransport::Direct,
+            answers: SubscriptionAnswers::Public,
+        }
+    );
+    let snapshot = background
+        .engine
+        .coordinator
+        .set_mode(
+            EngineMode::Tunnel,
+            background.before.record.id.clone(),
+            background.before.profile.clone(),
+            background
+                .engine
+                .engine_settings()
+                .expect("engine settings"),
+        )
+        .await
+        .expect("running tunnel");
+    assert!(
+        matches!(snapshot.state, EngineState::TunnelActive { .. }),
+        "{snapshot:?}"
+    );
+    assert_eq!(
+        route(),
+        SubscriptionRoute {
+            transport: SubscriptionTransport::Direct,
+            answers: SubscriptionAnswers::PublicOrTunnelFakeIp,
+        }
+    );
+}

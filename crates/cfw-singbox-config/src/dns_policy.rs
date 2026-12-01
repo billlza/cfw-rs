@@ -8,9 +8,11 @@ use std::net::IpAddr;
 use crate::{ConfigError, profile::OutboundTls};
 
 mod bootstrap;
+mod fake_ip_pool;
 mod matcher;
 mod project;
 pub(crate) use bootstrap::{BootstrapDnsServer, validate_bootstrap_pool};
+pub use fake_ip_pool::is_fake_ip_pool_address;
 pub(crate) use matcher::dns_datasets;
 pub(crate) use project::{
     add_connection_dns_rules, append_evaluated_server, append_pool_rules, project_profile_dns,
@@ -76,8 +78,6 @@ pub(crate) struct FakeIpPolicy {
 
 pub(crate) const HOSTS_DNS_TAG: &str = "cfw-profile-hosts";
 const FAKE_IP_DNS_TAG: &str = "cfw-fake-ip";
-const FAKE_IP_RANGE: &str = "198.19.0.0/16";
-const FAKE_IP_V6_RANGE: &str = "2001:2:ffff::/48";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -386,9 +386,10 @@ pub(crate) fn augment_dns(
         .and_then(|dns| dns.fake_ip.as_ref())
         .filter(|_| tunnel);
     if let Some(fake) = fake_ip {
-        let mut server = json!({"type":"fakeip","tag":FAKE_IP_DNS_TAG,"inet4_range":FAKE_IP_RANGE});
+        let mut server = json!({"type":"fakeip","tag":FAKE_IP_DNS_TAG,
+            "inet4_range":fake_ip_pool::ipv4_range()});
         if ipv6 {
-            server["inet6_range"] = json!(FAKE_IP_V6_RANGE);
+            server["inet6_range"] = json!(fake_ip_pool::ipv6_range());
         }
         dns["servers"]
             .as_array_mut()

@@ -13,6 +13,7 @@ mod credentials;
 mod datasets;
 mod dns_leak;
 mod dns_policy;
+pub use dns_policy::is_fake_ip_pool_address;
 mod domain_pattern;
 mod engine_settings;
 mod lan;

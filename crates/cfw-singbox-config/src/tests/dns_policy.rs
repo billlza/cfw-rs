@@ -4,6 +4,7 @@ use crate::{ConfigError, EngineSettings, ProjectionMode, ValidatedSingBoxProfile
 use serde_json::{Value, json};
 
 mod datasets;
+mod fake_ip;
 mod latency_probes;
 mod resolvers;
 mod roles;

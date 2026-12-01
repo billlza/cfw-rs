@@ -292,10 +292,20 @@ async fn resolver_rejects_empty_and_mixed_public_private_answers() {
                 .parse()
                 .expect("mapped loopback socket address"),
         ],
+        // The engine's fake-IP pools: an address there names no server.
+        vec![SocketAddr::from(([198, 19, 0, 9], 0))],
+        vec!["[2001:2:ffff::9]:0".parse().expect("IPv6 pool address")],
+        vec![
+            "[::ffff:198.19.0.9]:0"
+                .parse()
+                .expect("mapped pool address"),
+        ],
     ] {
-        let resolver = PublicSubscriptionDnsResolver::new(FixedDnsResolver { addresses });
+        let resolver = PublicSubscriptionDnsResolver::new(FixedDnsResolver {
+            addresses: addresses.clone(),
+        });
         let name = "subscription.example".parse::<Name>().expect("DNS name");
-        assert!(resolver.resolve(name).await.is_err());
+        assert!(resolver.resolve(name).await.is_err(), "{addresses:?}");
     }
 }
 
@@ -335,4 +345,70 @@ async fn fetch_errors_never_echo_the_subscription_url() {
     assert!(!rendered.contains(secret));
     assert!(!rendered.contains(host));
     assert!(rendered.starts_with("subscription request "));
+}
+
+#[tokio::test]
+async fn a_refused_dns_answer_is_reported_as_dns_not_as_tls() {
+    let oversized =
+        vec![SocketAddr::from(([93, 184, 216, 34], 0)); MAX_SUBSCRIPTION_DNS_ADDRESSES + 1];
+    for (addresses, expected) in [
+        (
+            vec![SocketAddr::from(([198, 19, 0, 9], 0))],
+            "subscription request DNS answer was not globally reachable",
+        ),
+        (vec![], "subscription request DNS answer was empty"),
+        (oversized, "subscription request DNS answer was too large"),
+    ] {
+        let client = subscription_client_with_resolver(
+            SubscriptionTransport::Direct,
+            FixedDnsResolver { addresses },
+        )
+        .expect("subscription client");
+        let error = client
+            .get("https://subscription.example/sub?token=t")
+            .send()
+            .await
+            .expect_err("a refused answer ends the request before any connection");
+        assert_eq!(sanitized_fetch_error("request", &error), expected);
+    }
+}
+
+#[derive(Debug)]
+struct FailedLookup;
+
+impl Resolve for FailedLookup {
+    fn resolve(&self, _name: Name) -> Resolving {
+        Box::pin(async {
+            Err(Box::new(SubscriptionResolutionError::LookupFailed)
+                as Box<dyn std::error::Error + Send + Sync>)
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_failed_lookup_is_reported_as_dns_not_as_tls() {
+    let client = subscription_client_with_resolver(SubscriptionTransport::Direct, FailedLookup)
+        .expect("subscription client");
+    let error = client
+        .get("https://subscription.example/sub?token=t")
+        .send()
+        .await
+        .expect_err("a failed lookup ends the request");
+    assert_eq!(
+        sanitized_fetch_error("request", &error),
+        "subscription request DNS lookup failed"
+    );
+}
+
+#[tokio::test]
+async fn the_system_resolver_reports_a_failed_lookup_as_its_own_error() {
+    // A NUL byte fails inside the standard library, before any query is sent.
+    let name = "subscription\0.example".parse::<Name>().expect("DNS name");
+    let Err(error) = SystemSubscriptionDnsResolver.resolve(name).await else {
+        panic!("a name with a NUL byte must not resolve");
+    };
+    assert_eq!(
+        error.downcast_ref::<SubscriptionResolutionError>(),
+        Some(&SubscriptionResolutionError::LookupFailed)
+    );
 }

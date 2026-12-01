@@ -2,6 +2,7 @@ use super::*;
 use crate::test_support::FakeController;
 
 mod delays;
+mod dns;
 mod limits;
 mod requests;
 mod transport;

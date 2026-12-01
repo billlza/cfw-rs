@@ -158,7 +158,9 @@ pub(super) fn running_runtime_identity(
     crate::engine::ready_runtime(platform, snapshot).ok_or(ControllerCommandError::EngineNotRunning)
 }
 
-fn client_for_endpoint(
+/// The cached client of `endpoint`, which must come from the controller access
+/// bound to the running engine.
+pub(super) fn client_for_endpoint(
     endpoint: ControllerEndpoint,
 ) -> Result<ControllerClient, ControllerCommandError> {
     let mut cache = controller_client_cache()

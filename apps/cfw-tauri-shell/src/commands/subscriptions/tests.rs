@@ -306,6 +306,7 @@ fn selected_direct_profile(repository: &ProfileRepository) -> StoredProfile {
         .expect("stored original profile")
 }
 
+mod engine_resolver;
 mod import_audience;
 mod kept_engine_updates;
 mod local_sources;

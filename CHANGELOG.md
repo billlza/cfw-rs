@@ -354,8 +354,11 @@
   takes over from the earlier app held whatever needed that file for as
   long as the app ran. The same held for a pipe chosen or dropped as a
   profile to import, and for one in the place of the log of the installer of
-  an update. Such a file is now refused at once, as a symbolic link already
-  is.
+  an update. On macOS a pipe in the place of the folder where the core keeps
+  its working files in System Proxy or Tunnel mode held the start of the
+  core, and one in the place of a file of the earlier app's background
+  services held the check made before taking over from them. Such a file is
+  now refused at once, as a symbolic link already is.
 - Open the dashboard when a settings file of the app cannot be read, and
   offer to replace it with its defaults. The preferences, the network
   settings, the shortcuts and network rules, and the interval of automatic

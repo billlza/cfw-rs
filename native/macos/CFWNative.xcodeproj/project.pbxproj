@@ -250,6 +250,7 @@
 		9637349A459768D62A8B09EB /* AuthorityV1Sensitive.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00644A47AC4FFD8CE6DD476 /* AuthorityV1Sensitive.swift */; };
 		96B78DE710F7C1A27D14C0ED /* TicketOnlyStartupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F810BFA06C702E1E7372201 /* TicketOnlyStartupTests.swift */; };
 		99A20F532921504F3001D030 /* NetworkExtensionFailure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74786A1AC6FFC043CA12EB79 /* NetworkExtensionFailure.swift */; };
+		9A4CCB0BB49133659364AC4B /* SpecialFileRefusalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7EF30888622068C8B27E65A /* SpecialFileRefusalTests.swift */; };
 		9ADAB57C708AEE3C41675872 /* NativeBridgeCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D9AB858A84F1720EDC114E /* NativeBridgeCommand.swift */; };
 		9B2106F740E784814A249E65 /* NativeBridgeStartupRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC7187741CF8A7CAB48E0BF2 /* NativeBridgeStartupRecoveryTests.swift */; };
 		9B3EC7CB1CEAF4388EF1DE5D /* TunnelManagerIO.swift in Sources */ = {isa = PBXBuildFile; fileRef = 780F614F691D64E3FB5D5EFA /* TunnelManagerIO.swift */; };
@@ -1174,6 +1175,7 @@
 		A499F5929B081DA13698546D /* CFWLibboxObjC.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = CFWLibboxObjC.m; sourceTree = "<group>"; };
 		A54CA6F896ECF92A1AF25A8C /* CredentialVaultStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialVaultStorage.swift; sourceTree = "<group>"; };
 		A599F022076399B5B2D7CFDC /* CFWNativeBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CFWNativeBridge.h; sourceTree = "<group>"; };
+		A7EF30888622068C8B27E65A /* SpecialFileRefusalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpecialFileRefusalTests.swift; sourceTree = "<group>"; };
 		A8823AD70E7698BBEC5D4EFC /* NetworkExtension.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = NetworkExtension.framework; path = System/Library/Frameworks/NetworkExtension.framework; sourceTree = SDKROOT; };
 		A965BF014FA4185DA6B7F5D2 /* CodeIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeIdentity.swift; sourceTree = "<group>"; };
 		A981BAD6F08DE9AEFAB8670D /* TunnelManagerInventoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelManagerInventoryTests.swift; sourceTree = "<group>"; };
@@ -1597,6 +1599,7 @@
 				5E44B3DE1EB0AD41B7D6ECE1 /* ReleaseObservationTests.swift */,
 				648FFFF2B9583C604BA9C27D /* SandboxAcceptanceStoreTests.swift */,
 				2D3F30C708341085CA5DB41E /* ServiceCodeHashTests.swift */,
+				A7EF30888622068C8B27E65A /* SpecialFileRefusalTests.swift */,
 				8417065D3B67D2B50263CD01 /* TunnelStartPayloadTests.swift */,
 				8A8781957532D08A5AB5AE5D /* TunnelStartupFailureTests.swift */,
 				9596FFAAFEEE04BFFAD05FA1 /* VersionedJournalQueryContractTests.swift */,
@@ -3164,6 +3167,7 @@
 				591D1BD5E9F10FEF4CB973AF /* ReleaseObservationTests.swift in Sources */,
 				6BCC3006DF57517C283F6432 /* SandboxAcceptanceStoreTests.swift in Sources */,
 				CE4FE90915834A4488982EEB /* ServiceCodeHashTests.swift in Sources */,
+				9A4CCB0BB49133659364AC4B /* SpecialFileRefusalTests.swift in Sources */,
 				0F7A8914DA83F0FF23B82662 /* TunnelStartPayloadTests.swift in Sources */,
 				31304B4A591A7AD8A04B0628 /* TunnelStartupFailureTests.swift in Sources */,
 				8BEB6EC7DD58B8D0E4B0610D /* VersionedJournalQueryContractTests.swift in Sources */,

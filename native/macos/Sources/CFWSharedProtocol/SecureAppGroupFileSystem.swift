@@ -57,12 +57,13 @@ public enum SecureAppGroupFileSystem {
     at url: URL,
     expectedOwner: uid_t = geteuid()
   ) throws -> Int32 {
-    let directoryFD = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+    let directoryFD = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
     guard directoryFD >= 0 else {
       throw AppGroupFileSecurityError.io(operation: "open-directory", code: errno)
     }
     do {
       try validateAndSecureDirectory(directoryFD, expectedOwner: expectedOwner)
+      try restoreBlocking(directoryFD)
       return directoryFD
     } catch {
       Darwin.close(directoryFD)
@@ -103,12 +104,15 @@ public enum SecureAppGroupFileSystem {
     expectedOwner: uid_t = geteuid()
   ) throws -> Int32 {
     try validateRelativeName(name)
-    let fileFD = openat(directoryFD, name, flags | O_CLOEXEC | O_NOFOLLOW)
+    let fileFD = openat(directoryFD, name, flags | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
     guard fileFD >= 0 else {
       throw AppGroupFileSecurityError.io(operation: "open-file", code: errno)
     }
     do {
       try validatePrivateRegularFile(fileFD, expectedOwner: expectedOwner)
+      if flags & O_NONBLOCK == 0 {
+        try restoreBlocking(fileFD)
+      }
       return fileFD
     } catch {
       Darwin.close(fileFD)
@@ -239,9 +243,28 @@ public enum SecureAppGroupFileSystem {
     }
   }
 
+  /// The state directory and state files are opened with `O_NONBLOCK`, so a
+  /// pipe in their place is refused at once (see `clearNonBlocking`).
+  private static func restoreBlocking(_ descriptor: Int32) throws {
+    guard clearNonBlocking(descriptor) else {
+      throw AppGroupFileSecurityError.io(operation: "restore-blocking", code: errno)
+    }
+  }
+
   private static func validateRelativeName(_ name: String) throws {
     guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else {
       throw AppGroupFileSecurityError.invalidRelativeName(name)
     }
   }
+}
+
+/// Opening a named pipe for reading waits until another program opens it for
+/// writing, before the caller can look at what it opened. Code that accepts
+/// only a regular file or a directory opens it with `O_NONBLOCK`, so its type
+/// check refuses a pipe at once, and calls this on a descriptor that passed
+/// the check: it blocks again, as if it had been opened without the flag.
+/// False, with `errno` set, when the flag could not be cleared.
+package func clearNonBlocking(_ descriptor: Int32) -> Bool {
+  let flags = fcntl(descriptor, F_GETFL)
+  return flags >= 0 && fcntl(descriptor, F_SETFL, flags & ~O_NONBLOCK) == 0
 }

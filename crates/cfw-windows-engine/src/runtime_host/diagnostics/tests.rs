@@ -1,28 +1,46 @@
 use super::*;
 use std::{
+    collections::BTreeSet,
     io,
     sync::atomic::{AtomicUsize, Ordering},
     thread,
 };
 
 const BUSY: &str = "record store busy";
+const BLOCKED: &str = "record file in use";
 
-/// Keeps written records in memory. While a failure is set, every write fails
-/// with it.
+/// Keeps written records in memory. While the directory is busy, every
+/// transaction fails before it writes a file. A blocked file fails only its
+/// own writes.
 #[derive(Default)]
 struct Store {
     files: Mutex<BTreeMap<String, Vec<u8>>>,
-    failure: Mutex<Option<String>>,
-    attempts: AtomicUsize,
+    busy: Mutex<Option<String>>,
+    blocked: Mutex<BTreeSet<String>>,
+    transactions: AtomicUsize,
+    writes: AtomicUsize,
 }
 
+struct Transaction<'a>(&'a Store);
+
 impl RecordStore for Store {
-    fn replace(&self, name: &str, bytes: &[u8]) -> Result<()> {
-        self.attempts.fetch_add(1, Ordering::SeqCst);
-        if let Some(failure) = self.failure.lock().unwrap().clone() {
+    fn transaction(&self) -> Result<impl RecordTransaction> {
+        self.transactions.fetch_add(1, Ordering::SeqCst);
+        if let Some(failure) = self.busy.lock().unwrap().clone() {
             return Err(io::Error::other(failure).into());
         }
-        self.files
+        Ok(Transaction(self))
+    }
+}
+
+impl RecordTransaction for Transaction<'_> {
+    fn replace_record(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
+        self.0.writes.fetch_add(1, Ordering::SeqCst);
+        if self.0.blocked.lock().unwrap().contains(name) {
+            return Err(io::Error::other(format!("{BLOCKED}: {name}")).into());
+        }
+        self.0
+            .files
             .lock()
             .unwrap()
             .insert(name.to_owned(), bytes.to_vec());
@@ -31,12 +49,31 @@ impl RecordStore for Store {
 }
 
 impl Store {
-    fn fail_with(&self, failure: Option<&str>) {
-        *self.failure.lock().unwrap() = failure.map(str::to_owned);
+    /// Fails every transaction with the failure, as a directory whose lock
+    /// stays busy does.
+    fn busy_with(&self, failure: Option<&str>) {
+        *self.busy.lock().unwrap() = failure.map(str::to_owned);
     }
 
-    fn attempts(&self) -> usize {
-        self.attempts.load(Ordering::SeqCst)
+    /// Fails every write of one stage's file, as a reader that holds the file
+    /// without delete sharing does.
+    fn block(&self, stage: &str, blocked: bool) {
+        let mut files = self.blocked.lock().unwrap();
+        if blocked {
+            files.insert(file_name(stage));
+        } else {
+            files.remove(&file_name(stage));
+        }
+    }
+
+    /// Transactions started, each one wait for the directory's lock.
+    fn transactions(&self) -> usize {
+        self.transactions.load(Ordering::SeqCst)
+    }
+
+    /// Record files the store was asked to replace.
+    fn writes(&self) -> usize {
+        self.writes.load(Ordering::SeqCst)
     }
 
     fn bytes(&self, stage: &str) -> Option<Vec<u8>> {
@@ -55,6 +92,10 @@ fn diagnostics() -> Diagnostics<Store> {
 
 fn busy_deferral() -> String {
     format!("Windows runtime I/O: {BUSY}")
+}
+
+fn blocked_deferral(stage: &str) -> String {
+    format!("Windows runtime I/O: {BLOCKED}: {}", file_name(stage))
 }
 
 /// Closes on every exit, so a failed assertion ends the writer instead of
@@ -105,7 +146,9 @@ fn only_the_latest_unwritten_failure_of_each_stage_is_written() {
     diagnostics.note("reply", "reply failed").unwrap();
     diagnostics.close();
     diagnostics.persist().unwrap();
-    assert_eq!(diagnostics.store.attempts(), 2);
+    // Both stages are written under one lock of the directory.
+    assert_eq!(diagnostics.store.transactions(), 1);
+    assert_eq!(diagnostics.store.writes(), 2);
     assert_eq!(
         diagnostics.store.record("connection").unwrap()["error"],
         "second"
@@ -119,15 +162,15 @@ fn only_the_latest_unwritten_failure_of_each_stage_is_written() {
 #[test]
 fn a_busy_store_defers_the_record_while_the_writer_keeps_running() {
     let diagnostics = diagnostics();
-    diagnostics.store.fail_with(Some(BUSY));
+    diagnostics.store.busy_with(Some(BUSY));
     thread::scope(|scope| {
         let _close = CloseOnDrop(&diagnostics);
         let writer = scope.spawn(|| diagnostics.persist());
         diagnostics.note("connection", "pipe ended").unwrap();
-        wait_until(|| diagnostics.store.attempts() >= 1);
+        wait_until(|| diagnostics.store.transactions() >= 1);
         // The writer pauses and tries again instead of ending.
         assert!(!writer.is_finished());
-        diagnostics.store.fail_with(None);
+        diagnostics.store.busy_with(None);
         wait_until(|| diagnostics.store.record("connection").is_some());
         diagnostics.close();
         writer.join().unwrap().unwrap();
@@ -163,10 +206,10 @@ fn a_newer_failure_keeps_the_deferred_attempts_of_the_unwritten_one() {
     let diagnostics = diagnostics();
     diagnostics.note("connection", "older").unwrap();
     let (batch, _) = diagnostics.next_batch().unwrap().unwrap();
-    diagnostics.store.fail_with(Some(BUSY));
+    diagnostics.store.busy_with(Some(BUSY));
     assert!(diagnostics.write(batch).unwrap().is_some());
     diagnostics.note("connection", "newer").unwrap();
-    diagnostics.store.fail_with(None);
+    diagnostics.store.busy_with(None);
     diagnostics.close();
     diagnostics.persist().unwrap();
     let record = diagnostics.store.record("connection").unwrap();
@@ -176,21 +219,69 @@ fn a_newer_failure_keeps_the_deferred_attempts_of_the_unwritten_one() {
 }
 
 #[test]
-fn closing_with_a_busy_store_returns_why_a_record_is_unwritten() {
+fn closing_with_a_busy_store_returns_why_the_records_are_unwritten() {
     let diagnostics = diagnostics();
-    diagnostics.store.fail_with(Some(BUSY));
+    diagnostics.store.busy_with(Some(BUSY));
     diagnostics.note("supervision", "lease expired").unwrap();
+    diagnostics.note("reply", "reply failed").unwrap();
     diagnostics.close();
     let error = diagnostics.persist().unwrap_err();
     assert_eq!(error.to_string(), busy_deferral());
-    assert_eq!(diagnostics.store.attempts(), 1);
-    assert!(diagnostics.store.record("supervision").is_none());
-    // The record stays pending; another call makes one more attempt.
-    diagnostics.store.fail_with(None);
+    // One wait for the directory's lock, not one for each stage.
+    assert_eq!(diagnostics.store.transactions(), 1);
+    assert_eq!(diagnostics.store.writes(), 0);
+    // The records stay pending; another call makes one more attempt.
+    diagnostics.store.busy_with(None);
     diagnostics.persist().unwrap();
-    let record = diagnostics.store.record("supervision").unwrap();
-    assert_eq!(record["error"], "lease expired");
-    assert_eq!(record["deferred_attempts"], 1);
+    for (stage, error) in [("supervision", "lease expired"), ("reply", "reply failed")] {
+        let record = diagnostics.store.record(stage).unwrap();
+        assert_eq!(record["error"], error);
+        assert_eq!(record["deferred_attempts"], 1, "{stage}");
+        assert_eq!(record["deferral"], busy_deferral(), "{stage}");
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_replaced_holds_back_no_other_stage() {
+    let diagnostics = diagnostics();
+    diagnostics.store.block("connection", true);
+    // Records are written in stage order, and "connection" comes first.
+    diagnostics.note("reply", "reply failed").unwrap();
+    diagnostics.note("connection", "pipe ended").unwrap();
+    let (batch, _) = diagnostics.next_batch().unwrap().unwrap();
+    let failure = diagnostics.write(batch).unwrap().unwrap();
+    assert_eq!(failure.to_string(), blocked_deferral("connection"));
+    let reply = diagnostics.store.record("reply").unwrap();
+    assert_eq!(reply["error"], "reply failed");
+    assert_eq!(reply["deferred_attempts"], 0);
+    assert!(diagnostics.store.record("connection").is_none());
+    // The blocked stage stays pending and counts the failed attempt.
+    diagnostics.store.block("connection", false);
+    diagnostics.close();
+    diagnostics.persist().unwrap();
+    let connection = diagnostics.store.record("connection").unwrap();
+    assert_eq!(connection["deferred_attempts"], 1);
+    assert_eq!(connection["deferral"], blocked_deferral("connection"));
+}
+
+#[test]
+fn closing_attempts_every_stage_after_one_fails() {
+    let diagnostics = diagnostics();
+    diagnostics.store.block("connection", true);
+    diagnostics.store.block("reply", true);
+    diagnostics.note("connection", "pipe ended").unwrap();
+    diagnostics.note("lease_ending", "lease lost").unwrap();
+    diagnostics.note("reply", "reply failed").unwrap();
+    diagnostics.close();
+    // The first failure in stage order says why records are unwritten.
+    let error = diagnostics.persist().unwrap_err();
+    assert_eq!(error.to_string(), blocked_deferral("connection"));
+    assert_eq!(
+        diagnostics.store.record("lease_ending").unwrap()["error"],
+        "lease lost"
+    );
+    assert!(diagnostics.store.record("connection").is_none());
+    assert!(diagnostics.store.record("reply").is_none());
 }
 
 #[test]
@@ -199,7 +290,7 @@ fn a_failure_noted_after_close_is_refused() {
     diagnostics.close();
     assert!(diagnostics.note("connection", "late").is_err());
     diagnostics.persist().unwrap();
-    assert_eq!(diagnostics.store.attempts(), 0);
+    assert_eq!(diagnostics.store.transactions(), 0);
 }
 
 #[test]
@@ -215,7 +306,7 @@ fn the_final_record_is_written_at_once() {
     diagnostics.record_now("service", &long).unwrap();
     let record = diagnostics.store.record("service").unwrap();
     assert_eq!(record["error"], long[..ERROR_CHARACTERS]);
-    diagnostics.store.fail_with(Some(BUSY));
+    diagnostics.store.busy_with(Some(BUSY));
     assert_eq!(
         diagnostics
             .record_now("service", "again")
@@ -232,9 +323,9 @@ fn texts_are_bounded_so_the_largest_record_fits_its_file() {
     let diagnostics = diagnostics();
     diagnostics.note("request_admission", &text).unwrap();
     let (batch, _) = diagnostics.next_batch().unwrap().unwrap();
-    diagnostics.store.fail_with(Some(text.as_str()));
+    diagnostics.store.busy_with(Some(text.as_str()));
     assert!(diagnostics.write(batch).unwrap().is_some());
-    diagnostics.store.fail_with(None);
+    diagnostics.store.busy_with(None);
     diagnostics.close();
     diagnostics.persist().unwrap();
     let bytes = diagnostics.store.bytes("request_admission").unwrap();

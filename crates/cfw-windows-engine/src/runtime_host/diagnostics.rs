@@ -2,13 +2,15 @@
 //! has its own file, so a later rejection or reply failure of the same episode
 //! cannot overwrite the error that caused it.
 //!
-//! Failures are noted in memory and written by one writer thread. A write takes
-//! the diagnostics directory's transaction lock, which waits at most 3 s, and
-//! flushes the file and the directory. A slow or busy directory therefore
-//! delays a record but never stops the service. A record that could not be
-//! written stays pending and is retried; when it is written, it carries the
-//! number of deferred attempts and why the last one failed. A record still
-//! unwritten when the service ends becomes part of the service's error.
+//! Failures are noted in memory and written by one writer thread. It writes
+//! every pending record under one hold of the diagnostics directory's
+//! transaction lock, which waits at most 3 s, and flushes each file and the
+//! directory. A slow or busy directory therefore delays the records but never
+//! stops the service, and a file that cannot be replaced holds back only its
+//! own stage. A record that could not be written stays pending and is retried;
+//! when it is written, it carries the number of deferred attempts and why the
+//! last one failed. A record still unwritten when the service ends becomes part
+//! of the service's error.
 use super::{HostError, Result};
 use std::{
     collections::BTreeMap,
@@ -29,9 +31,18 @@ pub(super) const RECORD_BYTES: usize = 16384;
 /// Pause after a failed write before the next attempt.
 const RETRY: Duration = Duration::from_secs(1);
 
-/// Replaces one stage's record file.
+/// The directory that holds the record files.
 pub(super) trait RecordStore: Send + Sync {
-    fn replace(&self, name: &str, bytes: &[u8]) -> Result<()>;
+    /// Locks the directory for writing. Fails before any file is written when
+    /// it cannot be locked.
+    fn transaction(&self) -> Result<impl RecordTransaction>;
+}
+
+/// Replaces record files while the directory stays locked.
+pub(super) trait RecordTransaction {
+    /// Replaces one stage's record file. After a failure the transaction still
+    /// writes the other files.
+    fn replace_record(&mut self, name: &str, bytes: &[u8]) -> Result<()>;
 }
 
 pub(super) struct Diagnostics<S> {
@@ -61,6 +72,17 @@ struct Record {
 }
 
 type Batch = Vec<(&'static str, Record)>;
+
+impl Pending {
+    /// Counts a failed attempt against the stage's pending record, which may
+    /// be a newer failure noted during the attempt.
+    fn defer(&mut self, stage: &str, error: &HostError) {
+        if let Some(current) = self.records.get_mut(stage) {
+            current.deferred_attempts = current.deferred_attempts.saturating_add(1);
+            current.deferral = Some(truncate(&error.to_string(), DEFERRAL_CHARACTERS));
+        }
+    }
+}
 
 impl<S: RecordStore> Diagnostics<S> {
     pub(super) fn new(store: S) -> Self {
@@ -135,8 +157,10 @@ impl<S: RecordStore> Diagnostics<S> {
             deferred_attempts: 0,
             deferral: None,
         };
+        let bytes = encode(stage, &record)?;
         self.store
-            .replace(&file_name(stage), &encode(stage, &record)?)
+            .transaction()?
+            .replace_record(&file_name(stage), &bytes)
     }
 
     /// Waits for a pending record, or returns None once closed with nothing
@@ -157,12 +181,26 @@ impl<S: RecordStore> Diagnostics<S> {
         Ok(Some((batch, pending.closed)))
     }
 
-    /// Writes the batch in order and stops at the first failure, which the
-    /// stage's pending record counts and the caller receives.
+    /// Writes the batch under one lock of the directory and attempts every
+    /// record, so one stage's failure holds back no other. Each failure is
+    /// counted against its stage's pending record, and the first is returned.
+    /// When the directory cannot be locked, no file is attempted and every
+    /// record of the batch counts that failure.
     fn write(&self, batch: Batch) -> Result<Option<HostError>> {
+        let mut transaction = match self.store.transaction() {
+            Ok(transaction) => transaction,
+            Err(error) => {
+                let mut pending = self.lock()?;
+                for (stage, _) in &batch {
+                    pending.defer(stage, &error);
+                }
+                return Ok(Some(error));
+            }
+        };
+        let mut failure = None;
         for (stage, record) in batch {
             let written = encode(stage, &record)
-                .and_then(|bytes| self.store.replace(&file_name(stage), &bytes));
+                .and_then(|bytes| transaction.replace_record(&file_name(stage), &bytes));
             let mut pending = self.lock()?;
             match written {
                 Ok(()) => {
@@ -176,15 +214,14 @@ impl<S: RecordStore> Diagnostics<S> {
                     }
                 }
                 Err(error) => {
-                    if let Some(current) = pending.records.get_mut(stage) {
-                        current.deferred_attempts = current.deferred_attempts.saturating_add(1);
-                        current.deferral = Some(truncate(&error.to_string(), DEFERRAL_CHARACTERS));
+                    pending.defer(stage, &error);
+                    if failure.is_none() {
+                        failure = Some(error);
                     }
-                    return Ok(Some(error));
                 }
             }
         }
-        Ok(None)
+        Ok(failure)
     }
 
     /// Pauses before the next attempt; closing ends the pause early.

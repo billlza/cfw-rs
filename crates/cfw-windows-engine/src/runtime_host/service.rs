@@ -1,11 +1,11 @@
-use super::diagnostics::{Diagnostics, RECORD_BYTES, RecordStore};
+use super::diagnostics::{Diagnostics, RECORD_BYTES, RecordStore, RecordTransaction};
 use super::*;
 use crate::{
     LocalServiceConnection, LocalServiceListener, ServiceClientRole, ServiceTransportError,
     authority::WindowsAuthority,
 };
 use cfw_engine_api::authority_v1::AuthorityState;
-use cfw_windows_storage::PrivateDirectory;
+use cfw_windows_storage::{PrivateDirectory, WriteTransaction};
 use std::{
     ffi::c_void,
     ptr::{null, null_mut},
@@ -39,8 +39,13 @@ impl Drop for WakeOnExit {
 /// service's private diagnostics directory.
 type ServiceDiagnostics = Diagnostics<PrivateDirectory>;
 impl RecordStore for PrivateDirectory {
-    fn replace(&self, name: &str, bytes: &[u8]) -> Result<()> {
-        self.write()?.replace(name, bytes, RECORD_BYTES)?;
+    fn transaction(&self) -> Result<impl RecordTransaction> {
+        Ok(self.write()?)
+    }
+}
+impl RecordTransaction for WriteTransaction {
+    fn replace_record(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
+        self.replace(name, bytes, RECORD_BYTES)?;
         Ok(())
     }
 }

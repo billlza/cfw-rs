@@ -111,7 +111,7 @@ REQUIRED_RELEASE_CI_GATE_SHA256 = (
     "56abb71aaee8427212eba16a9ffdb1c59ff96dd982ccdc661041d5352c1c4916"
 )
 REQUIRED_WORKFLOW_SHA256 = (
-    "2a9815410000157c0f8a75c78e73342e4dbec6546079ba0e9f545f6009aa1bf8"
+    "e470e8dc9f25745084240e855ed870ae8c1bec17ca1bd0113c3fea49a2a22332"
 )
 
 # Constructs that swallow a failure, suppress warnings, or conditionally skip a

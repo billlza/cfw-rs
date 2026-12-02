@@ -266,6 +266,8 @@
 
 ### Network
 
+- Allow 3000 ms per node in a manual latency test on the Proxies page,
+  including for a saved profile while the core is off.
 - Add Settings › Engine › TCP concurrency, on by default. When a name has
   several addresses, the core connects to them at once and keeps the first
   connection that opens. It used to try one address after another and move
@@ -390,9 +392,10 @@
   where a browser's WebRTC traffic never passes through the app, and nothing
   in release evidence projections. It does not hide an address a browser
   reads from the Mac's own interfaces once a page has camera or microphone
-  permission. Connection diagnostics reports a UDP check that finds no exit
-  as the expected refusal, and one that finds an exit as STUN that left
-  outside TUN. Earlier builds refuse a settings file saved with it on, so
+  permission. Connection diagnostics preserves UDP exits observed before a
+  timeout and reports incomplete verification. An observed exit under
+  protection raises a warning even if gathering later times out. Earlier
+  builds refuse a settings file saved with it on, so
   turn it off before installing one.
 - Refuse a node, a DNS server or a WireGuard address written as an
   IPv4-mapped IPv6 address, such as `::ffff:127.0.0.1`, when the IPv4

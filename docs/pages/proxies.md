@@ -5,7 +5,7 @@
   profile that declares no final route; a choice made there applies at the
   next start
 - Current selection badge
-- Delay/liveness indicator
+- Manual latency tests allow 3000 ms per proxy node, including while the core is off.
 - Quick switch actions
 - Tray parity hooks
 

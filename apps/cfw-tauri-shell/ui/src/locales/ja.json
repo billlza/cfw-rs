@@ -908,7 +908,7 @@
   "Look up {name}": "{name} を調べる",
   "No comparable HTTPS result; run connectivity checks first.": "比較できる HTTPS 結果がありません。先に接続診断を実行してください。",
   "No public UDP candidate was observed; this does not prove protection.": "公開 UDP アドレスは観測されませんでした。保護されている証明にはなりません。",
-  "No UDP exit was observed, as expected: WebRTC leak protection refuses STUN in TUN Mode.": "UDP の出口は観測されませんでした。想定どおりです。WebRTC リーク防止が TUN モードで STUN を拒否しています。",
+  "UDP check timed out. Verification is incomplete.": "UDP の確認がタイムアウトしました。検証は完了していません。",
   "WebRTC leak protection is on, but this window still observed a UDP exit. STUN may have left outside TUN.": "WebRTC リーク防止は有効ですが、このウィンドウでは UDP の出口が観測されました。STUN が TUN を通らなかった可能性があります。",
   "No resolver was observed; the test is inconclusive.": "リゾルバーを観測できず、判定できません。",
   "Not checked": "未確認",

@@ -47,7 +47,7 @@ mod tests;
 /// renderer has no arbitrary URL preference, and the command rejects any other
 /// target so a compromised webview cannot turn the engine probe into SSRF.
 const DEFAULT_DELAY_TEST_URL: &str = "https://www.gstatic.com/generate_204";
-const DEFAULT_DELAY_TIMEOUT_MS: u16 = 5_000;
+const DEFAULT_DELAY_TIMEOUT_MS: u16 = 3_000;
 const DEFAULT_DELAY_CONCURRENCY: usize = 8;
 const MAX_DELAY_CONCURRENCY: usize = 32;
 const MAX_DELAY_PROXIES: usize = 4_096;

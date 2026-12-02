@@ -8,6 +8,7 @@ use super::early_departure::open;
 use super::*;
 use std::{
     fs::{File, OpenOptions},
+    ops::Range,
     os::windows::fs::OpenOptionsExt,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -47,14 +48,17 @@ pub(in super::super) fn hold_diagnostics_lock(directory: &Path) -> Result<()> {
     // The service's pending read fails with a broken pipe, which it records.
     drop(connection);
     thread::sleep(HOLD);
+    let released_at = unix_ms()?;
     lock.release()?;
+    // Closing an accepted connection notes a newer connection failure, which
+    // could replace the record before it is read. This one stays open until then.
     let reopened = open(Instant::now() + LIMIT)
         .map_err(|error| {
             format!("installed service endpoint after a busy diagnostics lock: {error}")
         })?
         .ok_or("installed service endpoint stayed busy after a busy diagnostics lock")?;
+    let record = connection_record(directory, closed_at..released_at, Instant::now() + LIMIT)?;
     drop(reopened);
-    let record = connection_record(directory, closed_at, Instant::now() + LIMIT)?;
     let deferred = record
         .get("deferred_attempts")
         .and_then(serde_json::Value::as_u64)
@@ -199,20 +203,32 @@ fn unix_ms() -> Result<u64> {
     u64::try_from(elapsed.as_millis()).map_err(|_| "system clock exceeds the record range".into())
 }
 
-/// The service's connection record once it is at least as new as `since`.
-fn connection_record(directory: &Path, since: u64, deadline: Instant) -> Result<serde_json::Value> {
+/// The service's record of the connection failure it noted during `hold`, from
+/// the connection's close until the lock's release. An older record is waited
+/// past; a newer one means the record under check was replaced.
+fn connection_record(
+    directory: &Path,
+    hold: Range<u64>,
+    deadline: Instant,
+) -> Result<serde_json::Value> {
     let path = directory.join(CONNECTION_RECORD);
     loop {
         if let Some(record) = read_record(&path)? {
             if record.get("stage").and_then(serde_json::Value::as_str) != Some("connection") {
                 return Err("service connection record names another stage".into());
             }
-            let written = record
+            let noted_at = record
                 .get("unix_ms")
                 .and_then(serde_json::Value::as_u64)
                 .ok_or("service connection record has no time")?;
-            if written >= since {
+            if hold.contains(&noted_at) {
                 return Ok(record);
+            }
+            if noted_at >= hold.end {
+                return Err(
+                    "a failure noted after the diagnostics lock was released replaced the service connection record"
+                        .into(),
+                );
             }
         }
         if Instant::now() >= deadline {

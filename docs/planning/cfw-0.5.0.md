@@ -4328,8 +4328,11 @@ not start; the previous runtime was restored`）、代次更高的旧设置核�
   - 打开一个桌面端连接，等 1 秒，让空闲的监听器接受它。
   - 关闭这个连接。服务挂起的读取会以 broken pipe 失败，服务需要记录这次失败。
   - 锁住 6 秒（比服务的 3 秒等待更长），然后释放。
-  - 要求端点还能打开；还要求 connection 记录出现，其时间不早于关闭连接，并且 `deferred_attempts`
+  - 要求端点还能打开。
+  - 要求 connection 记录出现，记下失败的时间在关闭连接和释放锁之间，并且 `deferred_attempts`
     至少为 1。
+  - 重新打开的连接要等这条记录读到之后才关闭。关闭一个已接受的连接，服务会记下一条更新的
+    connection 失败，它可能在读取之前替换掉要核对的记录。
 - 脚本另外要求原来的服务进程还在运行。
 - 引擎任务的失败是
   `installed service endpoint after a busy diagnostics lock: Windows service peer open local service pipe: The system cannot find the file specified. (os error 2)`，
@@ -4353,6 +4356,11 @@ not start; the previous runtime was restored`）、代次更高的旧设置核�
 - 13 个变异全部被测试发现。会让测试挂起的三种变异没有跑：关闭时不唤醒写线程、关闭时写入失败后
   继续写下一条、退避时不等待。
 - Windows 目标和 macOS 的 Clippy 都没有警告；本机 13 项门禁通过。
+- 代码审查指出，只含检查的提交在读记录之前就关闭了重新打开的连接。
+  - 如果这次关闭的失败在推迟的记录写出之后才记下，它的推迟次数从 0 开始，并会替换那条记录。
+  - 这样正常工作的服务也可能通不过检查。
+  - 现在这条连接保持打开，直到读完记录。
+  - 检查还要求记录的时间早于释放锁。读到更晚的记录，就报记录被替换，不再误报推迟次数为 0。
 
 仍未验证：
 

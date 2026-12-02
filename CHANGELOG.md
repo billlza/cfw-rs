@@ -393,7 +393,9 @@
   in release evidence projections. It does not hide an address a browser
   reads from the Mac's own interfaces once a page has camera or microphone
   permission. Connection diagnostics preserves UDP exits observed before a
-  timeout and reports incomplete verification. An observed exit under
+  timeout and reports incomplete verification. If CFM changes routes during
+  the check, collected addresses stay visible on request and the route must
+  be checked again. An observed exit under
   protection raises a warning even if gathering later times out. Earlier
   builds refuse a settings file saved with it on, so
   turn it off before installing one.

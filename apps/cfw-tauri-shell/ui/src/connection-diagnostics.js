@@ -42,7 +42,11 @@ export function createConnectionDiagnostics({ state, runtime, invoke, renderPage
       else if (kind === "information") value = await invoke("connection_ip_information", { requestId: id, ip: address });
       else throw new TypeError("unknown diagnostic kind");
       if (abort.signal.aborted) throw new Error("cancelled");
-      if (binding() !== captured) throw new Error("runtime_changed");
+      if (binding() !== captured) {
+        if (kind !== "udp") throw new Error("runtime_changed");
+        // ICE observations still belong to this run, even when their route is uncertain.
+        value.routeChanged = true;
+      }
       model[{ connectivity: "report", dns: "dns", udp: "udp", information: "information" }[kind]] = value;
     } catch (error) {
       model.error = diagnosticFailure(typeof error === "string" ? error : error?.message);
@@ -101,14 +105,16 @@ export function createConnectionDiagnostics({ state, runtime, invoke, renderPage
   function renderUdpResult(value) {
     if (!value) return "";
     const rows = [];
-    if (value.addresses.length) {
+    if (value.addresses.length) rows.push(`<strong>${html(value.addresses.map(ip).join(" · "))}</strong>`);
+    if (value.routeChanged) {
+      rows.push(`<p class="diagnostic-attention">${html(diagnosticFailure("runtime_changed"))}</p>`);
+    } else if (value.addresses.length) {
       const comparison = udpComparison(value.addresses, stale() ? null : model.report);
       const messages = {
         matched: t("Observed UDP and HTTPS exits match."),
         different: t("Different UDP and HTTPS exits observed. Review your routing and TUN settings."),
         unconfirmed: t("No comparable HTTPS result; run connectivity checks first."),
       };
-      rows.push(`<strong>${html(value.addresses.map(ip).join(" · "))}</strong>`);
       if (value.refusalExpected) {
         rows.push(`<p class="diagnostic-attention">${html(t("WebRTC leak protection is on, but this window still observed a UDP exit. STUN may have left outside TUN."))}</p>`);
       }
@@ -131,6 +137,7 @@ export function createConnectionDiagnostics({ state, runtime, invoke, renderPage
 
   function render() {
     const report = model.report;
+    const showStaleNotice = stale() && (report || model.dns || model.information || !model.udp?.routeChanged);
     const route = report?.route.kind === "engine_proxy" ? t("Through the running CFM proxy") : report?.route.kind === "tunnel" ? t("System sockets under the active TUN") : t("System sockets; no explicit proxy");
     return `<div class="connection-diagnostics" data-diagnostics-root aria-busy="${Boolean(model.active)}">
       <div class="diagnostic-heading"><div><h1>${html(t("Connection diagnostics"))}</h1><p>${html(t("Check exit addresses and connectivity on demand."))}</p></div><div class="diagnostic-actions">
@@ -139,7 +146,7 @@ export function createConnectionDiagnostics({ state, runtime, invoke, renderPage
       <p class="diagnostic-scope">${html(t("Checks contact Cloudflare, ipify, Claude, ChatGPT and Anthropic. Results stay in this window; nothing runs automatically."))}</p>
       ${model.active ? `<p role="status" class="diagnostic-progress">${html(t("Checking…"))}</p>` : ""}
       ${model.error ? `<p role="alert" class="diagnostic-attention">${html(model.error)}</p>` : ""}
-      ${stale() ? `<p role="status" class="diagnostic-attention">${html(t("These results predate a network change. Run the checks again."))}</p>` : ""}
+      ${showStaleNotice ? `<p role="status" class="diagnostic-attention">${html(t("These results predate a network change. Run the checks again."))}</p>` : ""}
       ${report ? `<small>${html(route)} · ${html(formatDate(new Date(report.observed_at_ms), { hour: "2-digit", minute: "2-digit", second: "2-digit" }))}</small>` : ""}
       <div class="diagnostic-egresses">${egress(t("System request path"), report?.system_egress)}${egress(t("CFM request path"), report?.routed_egress)}</div>
       <p class="diagnostic-muted">${html(t("System sockets can still traverse a VPN or TUN. Different destination rules may use different exits."))}</p>

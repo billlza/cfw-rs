@@ -77,6 +77,23 @@ test("a host routing change invalidates results without waiting for the dashboar
   assert.doesNotMatch(view.render(), /Observed UDP and HTTPS exits match/u);
 });
 
+test("a route change during ICE retains partial addresses and the timeout without attributing the exit", async () => {
+  let finish;
+  const { state, view } = protectedSetup(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = view.actions["diagnostic-udp"]();
+  state.engine.tunnelActive = false;
+  finish({ status: "failed", reason: "timeout", addresses: ["198.51.100.1", "2001:db8::1"] });
+  await pending;
+
+  const hidden = view.render();
+  assert.match(hidden, /network configuration changed/u);
+  assert.match(hidden, /UDP check timed out/u);
+  assert.doesNotMatch(hidden, /198\.51\.100\.1|2001:db8::1|still observed a UDP exit|UDP and HTTPS exits/u);
+  view.actions["diagnostic-hide"]();
+  const revealed = view.render();
+  assert.ok(revealed.includes("198.51.100.1") && revealed.includes("2001:db8::1"));
+});
+
 test("cancellation reaches the owned request and a late result never appears", async () => {
   let finish;
   const calls = [];

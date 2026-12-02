@@ -40,8 +40,10 @@ Additional checks are explicit actions:
   STUN, without camera or microphone access. It compares only matching IP
   families against the HTTPS observations. A timeout, unavailable WebRTC, or
   absent candidate leaves verification incomplete. A timeout preserves any
-  addresses already observed. With WebRTC leak protection enabled in active
-  TUN Mode under Rule or Global, an observed exit raises a warning even if
+  addresses already observed. If CFM changes its route while gathering, the
+  window keeps those observations and the reason gathering ended. Run a fresh
+  check to compare exits on the new route. With WebRTC leak protection enabled
+  in active TUN Mode under Rule or Global, an observed exit raises a warning even if
   gathering later times out. Other applications and browsers can have
   different routes.
 

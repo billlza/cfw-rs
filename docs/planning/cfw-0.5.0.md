@@ -4223,6 +4223,75 @@ not start; the previous runtime was restored`）、代次更高的旧设置核�
   配置时等锁超时，只写日志、不改状态。持锁的是哪个进程没有追查；会话自己的读取也可能遇到同一把锁。
 - 用户真机上的 GUI 验收。
 
+### 2026-12-02：客户端在服务接受之前离开，服务不再因此停止（先在托管 Windows 复现，再修复）
+
+起因是 PR #123 的托管运行 46188231613（2026-11-28，任务 “Windows x64 engine build and loopback traffic”）：
+
+- 安装版的第二组用例（backend）第一次打开服务管道就失败了：`Windows service peer open local service pipe: The system cannot find the file specified. (os error 2)`。
+- 同一个服务刚刚应答过探针和第一组用例，重跑也通过了。
+- 失败日志没有下载，原因一直没查。
+
+2026-12-02 读代码时，找到了一个会留下同样症状的缺陷。
+
+根因：
+
+- `LocalServiceListener` 每接受一个连接就新建一个监听实例，但要到下一次 `accept` 才对它调用
+  `ConnectNamedPipe`。
+  - 客户端可以在这之间打开这个实例。之后 `ConnectNamedPipe` 报 `ERROR_PIPE_CONNECTED`，照常接受。
+  - 如果客户端在这之间又关闭了句柄，`ConnectNamedPipe` 报 `ERROR_NO_DATA`。
+- `accept` 把这个错误原样返回。
+  - 产品服务的监听循环（`runtime_host/service.rs` 的 `listen`）遇到截止时间和连接数已满以外的任何错误都退出。
+  - 主循环看到监听线程结束，报 `service listener stopped unexpectedly`，服务停止，管道名随之消失。
+  - 夹具服务（`fixture/transport.rs`）的循环同样如此。
+- 监听器的 15 个连接名额都被占用时，这段空档最长：服务每 100 毫秒重试一次，其间不连接新实例。
+- 产品影响：
+  - 桌面端在连接途中退出或被结束，就可能让 SYSTEM 服务停止。在服务再次启动之前，桌面端连不上它。
+  - 管道接受所有已认证用户，所以本机任何用户也可以有意这样做。
+- 11-28 那次的症状与此一致。但那次服务自己的诊断（`last-runtime-error-*.json`）没有下载，不能确认就是
+  这个原因。
+
+复现：只含测试的提交 6ec57040 先在托管 Windows 上失败（运行 46793726902）。
+
+- 单元测试 `a_client_that_closed_before_the_server_connected_is_not_a_failed_poll`（`native_io`）：
+  - 客户端在服务第一次轮询之前打开并关闭监听实例，要求这次轮询不失败。
+  - 共享契约任务（作业 143162448316）得到
+    `Err(Io(Os { code: 232, kind: BrokenPipe, message: "The pipe is being closed." }))`。
+  - 同一测试二进制的其余 298 项通过。
+- 安装版运行时：新的夹具模式 `--installed-host-early-departure`，在初次探针之后运行。
+  - 它保持空闲连接，直到连续 2 秒打开都是 `ERROR_PIPE_BUSY`，也就是桌面端监听器已满。
+  - 然后关闭最后一个、服务尚未连接的连接，再关闭其余连接，要求 15 秒内能再次打开端点。
+  - 监听器满着的时候，新实例不会被连接，所以这次离开必然落在空档里，不靠碰运气。
+  - 引擎任务（作业 143162448637）的失败是
+    `installed service endpoint after an early departure: Windows service peer open local service pipe: The system cannot find the file specified. (os error 2)`，
+    与 11-28 的报错相同。拆除没有报错。
+
+修复：
+
+- `PendingAccept::wait` 返回 `Arrival`：`Connected`；或者在 `ConnectNamedPipe` 报 `ERROR_NO_DATA` 时返回
+  `Abandoned`。被放弃的实例此后一直是 `Abandoned`，`into_pipe` 仍然拒绝它。
+- `LocalServiceListener::accept` 遇到 `Abandoned`，像接受之后一样换上新的监听实例，并在本次轮询的期限内
+  继续等待。
+  - 新实例建好之后才关闭旧实例，所以管道名一直存在。
+  - 这既不算连接，也不算监听器失败；已占用的连接名额不变。
+- 两个监听循环不需要改动，其他错误仍让监听器失败。engine README 写明了这条处理。
+- 修复提交把上面的单元测试改名为
+  `a_client_that_closed_before_the_server_connected_is_an_abandoned_arrival`，
+  要求连续两次轮询都返回 `Abandoned`，之后 `into_pipe` 拒绝这个实例。安装版检查没有改动。
+
+仍未验证或未覆盖：
+
+- 已挂起的连接以对方断开结束的情形。
+  - 按文档，挂起中的 `ConnectNamedPipe` 在客户端连上时就成功完成；之后的断开由读取报告，
+    `connection_loop` 记录后结束这个连接。
+  - 所以 `GetOverlappedResult` 的错误照旧让监听器失败，这条路径没有测试。
+- 变异只能在托管 Windows 上运行，没有逐个跑。按代码推断：
+  - 去掉“一直是 `Abandoned`”，第二次轮询会等待失败的连接从不触发的事件，5 秒后以 `Deadline`
+    失败。
+  - 把 `Abandoned` 当作错误返回，安装版检查会失败。
+  - 换上新实例之后把它当作 `Deadline` 返回，与修复等价，因为调用方会再轮询。
+- 11-28 那次失败是否就是这个原因。那次的日志没有下载，2026-12-12 过期。
+- 实体 Windows 机器上没有运行过。
+
 ### 2026-10-23：开放事项（需要用户决定或外部条件）
 
 以下事项不能由托管 CI 单独完成，或会改变发布身份、持久化契约与产品方向，保持开放：

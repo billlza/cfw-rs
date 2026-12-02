@@ -164,6 +164,9 @@ impl LocalServiceListener {
         })
     }
 
+    /// A client that closed the listening instance before it was connected is
+    /// not a connection and not a listener failure: its instance is replaced
+    /// and the wait continues until the deadline.
     pub fn accept(
         &mut self,
         deadline: Instant,
@@ -171,51 +174,58 @@ impl LocalServiceListener {
         check_deadline(deadline)?;
         require_system_service_identity()?;
         let slot = Slot::reserve(&self.slots)?;
-        let connected = self
-            .waiting
-            .as_mut()
-            .ok_or(ServiceTransportError::Closed)?
-            .wait(deadline);
-        if matches!(connected, Err(ServiceTransportError::Deadline)) {
-            return Err(ServiceTransportError::Deadline);
-        }
-        let mut waiting = self.waiting.take().ok_or(ServiceTransportError::Closed)?;
-        let retired = waiting.retire();
-        let connected = match (connected, retired) {
-            (Ok(()), Ok(())) => Ok(()),
-            (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
-            (Err(operation), Err(cleanup)) => Err(ServiceTransportError::Cleanup {
-                operation: Box::new(operation),
-                cleanup: Box::new(cleanup),
-            }),
-        };
-        // Keep the previous name owner until a fresh listening instance exists.
-        // Only an accepted or failed instance is replaced; a wait timeout keeps
-        // the exact pending/completed native connect operation alive.
-        let replacement = create_server(&self.name, false).and_then(native_io::PendingAccept::new);
-        match (connected, replacement) {
-            (Ok(()), Ok(next)) => {
-                self.waiting = Some(next);
-                Ok(LocalServiceConnection {
-                    pipe: Some(waiting.into_pipe()?),
-                    role: self.role,
-                    expected_client: self.expected_client.clone(),
-                    peer: None,
-                    slot: Some(slot),
-                    identity: ConnectionBinding::new(),
-                    next_sequence: 1,
-                    pending: None,
-                })
+        loop {
+            let arrival = self
+                .waiting
+                .as_mut()
+                .ok_or(ServiceTransportError::Closed)?
+                .wait(deadline);
+            if matches!(arrival, Err(ServiceTransportError::Deadline)) {
+                return Err(ServiceTransportError::Deadline);
             }
-            (Err(error), Ok(next)) => {
-                self.waiting = Some(next);
-                Err(error)
+            let mut waiting = self.waiting.take().ok_or(ServiceTransportError::Closed)?;
+            let retired = waiting.retire();
+            let arrival = match (arrival, retired) {
+                (Ok(arrival), Ok(())) => Ok(arrival),
+                (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+                (Err(operation), Err(cleanup)) => Err(ServiceTransportError::Cleanup {
+                    operation: Box::new(operation),
+                    cleanup: Box::new(cleanup),
+                }),
+            };
+            // Keep the previous name owner until a fresh listening instance
+            // exists. Only an accepted, abandoned or failed instance is replaced;
+            // a wait timeout keeps the exact pending/completed native connect
+            // operation alive.
+            let replacement =
+                create_server(&self.name, false).and_then(native_io::PendingAccept::new);
+            match (arrival, replacement) {
+                (Ok(native_io::Arrival::Connected), Ok(next)) => {
+                    self.waiting = Some(next);
+                    return Ok(LocalServiceConnection {
+                        pipe: Some(waiting.into_pipe()?),
+                        role: self.role,
+                        expected_client: self.expected_client.clone(),
+                        peer: None,
+                        slot: Some(slot),
+                        identity: ConnectionBinding::new(),
+                        next_sequence: 1,
+                        pending: None,
+                    });
+                }
+                (Ok(native_io::Arrival::Abandoned), Ok(next)) => self.waiting = Some(next),
+                (Err(error), Ok(next)) => {
+                    self.waiting = Some(next);
+                    return Err(error);
+                }
+                (Ok(_), Err(error)) => return Err(error),
+                (Err(operation), Err(cleanup)) => {
+                    return Err(ServiceTransportError::Cleanup {
+                        operation: Box::new(operation),
+                        cleanup: Box::new(cleanup),
+                    });
+                }
             }
-            (Ok(()), Err(error)) => Err(error),
-            (Err(operation), Err(cleanup)) => Err(ServiceTransportError::Cleanup {
-                operation: Box::new(operation),
-                cleanup: Box::new(cleanup),
-            }),
         }
     }
 

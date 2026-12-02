@@ -401,8 +401,12 @@ data/attribute/query rights, excluding
 It reserves at most 15 connections and retains a fresh listening instance;
 listener poll deadlines retain the exact pending/completed connection for the
 next poll. Explicit listener close cancels and drains pending native I/O before
-releasing its stable `OVERLAPPED` storage. Accepted/failed instances are replaced
-without recycling them for another client. Messages are bounded by the shared 1 MiB
+releasing its stable `OVERLAPPED` storage. Accepted, abandoned and failed instances
+are replaced without recycling them for another client. A client may open the fresh
+instance before the listener connects it; one that also closes its handle first
+makes [`ConnectNamedPipe`](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-connectnamedpipe)
+report `ERROR_NO_DATA`. That is neither a connection nor a listener failure: the
+instance is replaced and the poll continues until its deadline. Messages are bounded by the shared 1 MiB
 envelope limit, with at most one pending request per connection. Requests and
 replies must match the exact connection and sequence. Buffers are zeroized.
 

@@ -155,6 +155,9 @@ pub(super) fn main() -> Result<()> {
     if args.len() == 2 && args[1] == "--installed-host-probe" {
         return installed_host::probe();
     }
+    if args.len() == 2 && args[1] == "--installed-host-early-departure" {
+        return installed_host::depart_early();
+    }
     if args.len() == 2 && args[1] == "--installed-host-run" {
         let image = std::env::current_exe().map_err(|e| e.to_string())?;
         return restricted::run_installed_host(&image, digest(&image)?);

@@ -90,6 +90,17 @@ fn accept_poll_expiry_keeps_a_completed_client_for_the_next_poll() {
 }
 
 #[test]
+fn a_client_that_closed_before_the_server_connected_is_not_a_failed_poll() {
+    let (name, mut pending) = pending_listener();
+    // The client reaches the listening instance and closes it before the
+    // server's poll calls ConnectNamedPipe, as a Desktop does that exits or is
+    // ended while it connects.
+    drop(LocalServicePipe::open(&name, ServiceClientRole::Desktop).unwrap());
+    let polled = pending.wait(Instant::now() + Duration::from_secs(5));
+    assert!(polled.is_ok(), "{polled:?}");
+}
+
+#[test]
 fn pending_accept_is_cancelled_and_drained_after_worker_transfer() {
     let (name, mut pending) = pending_listener();
     assert!(matches!(

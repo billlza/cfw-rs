@@ -17,12 +17,14 @@ mod backend;
 mod checks;
 mod combined;
 mod coordinator;
+mod early_departure;
 mod profile;
 mod progress;
 mod proxy_recovery;
 mod reports;
 mod startup_registration;
 mod tunnel;
+pub(super) use early_departure::depart_early;
 use progress::Progress;
 pub(super) use reports::{combine_reports, timeout_snapshot};
 

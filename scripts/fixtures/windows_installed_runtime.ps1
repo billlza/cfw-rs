@@ -298,6 +298,11 @@ try {
             if ($iteration -eq 0) {
                 [ordered]@{ product_source=$Source; probe=$probe } | ConvertTo-Json -Depth 12 |
                     Set-Content -LiteralPath (Join-Path $Receipts 'installed-host-initial-probe.json') -Encoding utf8NoBOM
+                # A Desktop that exits or is ended while it connects closes the
+                # pipe before the service accepts it; the service keeps serving.
+                & $desktopPath --installed-host-early-departure
+                if ($LASTEXITCODE -ne 0) { throw 'Installed service stopped serving after a client left before acceptance' }
+                $cases.Add('product_service_keeps_serving_after_a_client_leaves_before_acceptance')
                 # A failed client leaves execution unknown until native evidence
                 # resolves it. Null is not evidence that no Agent was launched.
                 $agentExecuted = $null

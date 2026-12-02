@@ -229,7 +229,10 @@ package struct Installed40019ServiceProcessObserver: Sendable {
     _ contract: Installed40019ServiceIdentityContract
   ) throws {
     let path = contract.executablePath
-    let descriptor = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+    // O_NONBLOCK: a named pipe here would hold the open until something wrote
+    // to it. regularFileMetadata refuses it right after, and the regular file
+    // it accepts blocks again before it is read (clearNonBlocking).
+    let descriptor = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
     guard descriptor >= 0 else { throw Installed40019ServiceIdentityError.rejected }
     defer { close(descriptor) }
     let before = try regularFileMetadata(
@@ -238,6 +241,7 @@ package struct Installed40019ServiceProcessObserver: Sendable {
       maximumBytes: Self.maximumExecutableBytes,
       expectedUID: contract.fileOwnerIdentifier
     )
+    guard clearNonBlocking(descriptor) else { throw Installed40019ServiceIdentityError.rejected }
     var hasher = SHA256()
     var buffer = [UInt8](repeating: 0, count: Self.hashBufferBytes)
     while true {
@@ -338,12 +342,14 @@ package struct Installed40019ServiceProcessObserver: Sendable {
     return requirement
   }
 
-  private func readRegularFile(
+  func readRegularFile(
     _ path: String,
     maximumBytes: off_t,
     expectedUID: uid_t
   ) throws -> Data {
-    let descriptor = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+    // O_NONBLOCK, as in validateExecutableHash: a named pipe is refused at
+    // once instead of holding the open.
+    let descriptor = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
     guard descriptor >= 0 else { throw Installed40019ServiceIdentityError.rejected }
     defer { close(descriptor) }
     let metadata = try regularFileMetadata(
@@ -352,6 +358,7 @@ package struct Installed40019ServiceProcessObserver: Sendable {
       maximumBytes: maximumBytes,
       expectedUID: expectedUID
     )
+    guard clearNonBlocking(descriptor) else { throw Installed40019ServiceIdentityError.rejected }
     var data = Data()
     data.reserveCapacity(Int(metadata.st_size))
     var buffer = [UInt8](repeating: 0, count: min(Self.hashBufferBytes, Int(metadata.st_size)))

@@ -5,6 +5,8 @@
 mod agent;
 #[cfg(windows)]
 mod desktop;
+#[cfg(any(windows, test))]
+mod diagnostics;
 #[cfg(windows)]
 mod installation;
 #[cfg(any(windows, test))]

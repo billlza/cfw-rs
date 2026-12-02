@@ -1,3 +1,4 @@
+use super::diagnostics::{Diagnostics, RECORD_BYTES, RecordStore};
 use super::*;
 use crate::{
     LocalServiceConnection, LocalServiceListener, ServiceClientRole, ServiceTransportError,
@@ -32,6 +33,23 @@ struct WakeOnExit(Arc<AtomicBool>);
 impl Drop for WakeOnExit {
     fn drop(&mut self) {
         self.0.store(true, Ordering::Release);
+    }
+}
+/// Failures are noted from any thread; one writer persists them to the
+/// service's private diagnostics directory.
+type ServiceDiagnostics = Diagnostics<PrivateDirectory>;
+impl RecordStore for PrivateDirectory {
+    fn replace(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        self.write()?.replace(name, bytes, RECORD_BYTES)?;
+        Ok(())
+    }
+}
+/// Ends the diagnostics writer on every exit, so the scope never waits for a
+/// writer that was not told to finish.
+struct CloseOnExit<'a>(&'a ServiceDiagnostics);
+impl Drop for CloseOnExit<'_> {
+    fn drop(&mut self) {
+        self.0.close();
     }
 }
 
@@ -153,7 +171,9 @@ fn report_status(
 }
 fn serve(images: AdmittedImages, status: SERVICE_STATUS_HANDLE) -> Result<()> {
     let root = InstalledRuntime::machine_root()?;
-    let diagnostics = Arc::new(PrivateDirectory::open_or_create(&root.join("diagnostics"))?);
+    let diagnostics = Arc::new(ServiceDiagnostics::new(PrivateDirectory::open_or_create(
+        &root.join("diagnostics"),
+    )?));
     let mut controller = WindowsAuthority::open(&root.join("journal"), SERVICE_NAME)?;
     if controller
         .recovery_target()
@@ -165,6 +185,8 @@ fn serve(images: AdmittedImages, status: SERVICE_STATUS_HANDLE) -> Result<()> {
     let done = Arc::new(AtomicBool::new(false));
     let operated = thread::scope(|scope| -> Result<()> {
         let _wake = WakeOnExit(Arc::clone(&done));
+        let _close = CloseOnExit(&diagnostics);
+        let writer = scope.spawn(|| diagnostics.persist());
         let (ready_send, ready_receive) = mpsc::sync_channel(2);
         let mut listeners = Vec::new();
         // The admitted engine and driver images stay retained for the service
@@ -215,13 +237,13 @@ fn serve(images: AdmittedImages, status: SERVICE_STATUS_HANDLE) -> Result<()> {
                     Err(error) => {
                         let text = error.to_string();
                         if last_error.as_ref() != Some(&text) {
-                            record(&diagnostics, "supervision", &text)?;
+                            diagnostics.note("supervision", &text)?;
                             last_error = Some(text);
                         }
                     }
                 }
                 if let Some(ending) = state.take_lease_ending() {
-                    record(&diagnostics, "lease_ending", &ending.to_string())?;
+                    diagnostics.note("lease_ending", &ending.to_string())?;
                 }
                 let snapshot = state.snapshot();
                 if drain.is_some()
@@ -251,12 +273,19 @@ fn serve(images: AdmittedImages, status: SERVICE_STATUS_HANDLE) -> Result<()> {
                 .and_then(|r| r);
             cleanup = combine(cleanup, joined);
         }
-        combine(running, cleanup)
+        // Every listener and connection has ended, so nothing is noted after
+        // this. The writer makes one more attempt at each unwritten record.
+        diagnostics.close();
+        let persisted = writer
+            .join()
+            .map_err(|_| HostError::State("service diagnostics writer panicked"))
+            .and_then(|r| r);
+        combine(running, combine(cleanup, persisted))
     });
     match operated {
         Ok(()) => Ok(()),
         Err(error) => {
-            let recording = record(&diagnostics, "service", &error.to_string());
+            let recording = diagnostics.record_now("service", &error.to_string());
             combine(Err(error), recording)
         }
     }
@@ -266,7 +295,7 @@ fn listen(
     image: crate::VerifiedExecutable,
     authority: Arc<Mutex<WindowsAuthority>>,
     done: Arc<AtomicBool>,
-    diagnostics: Arc<PrivateDirectory>,
+    diagnostics: Arc<ServiceDiagnostics>,
     ready: mpsc::SyncSender<Result<()>>,
 ) -> Result<()> {
     let listener = LocalServiceListener::bind(SERVICE_NAME, role, image);
@@ -331,7 +360,7 @@ fn connection_loop(
     mut connection: LocalServiceConnection,
     authority: &Mutex<WindowsAuthority>,
     done: &AtomicBool,
-    diagnostics: &PrivateDirectory,
+    diagnostics: &ServiceDiagnostics,
 ) -> Result<()> {
     let operation = (|| -> Result<()> {
         while !done.load(Ordering::Acquire) {
@@ -344,7 +373,7 @@ fn connection_loop(
                 }
                 Err(ServiceTransportError::Closed) => return Ok(()),
                 Err(error) => {
-                    record(diagnostics, "connection", &error.to_string())?;
+                    diagnostics.note("connection", &error.to_string())?;
                     return Ok(());
                 }
             };
@@ -353,20 +382,20 @@ fn connection_loop(
                 .map_err(|_| HostError::State("authority guard poisoned"))?;
             let handled = state.handle(&mut connection, request, Instant::now() + COMMAND);
             if let Some(ending) = state.take_lease_ending() {
-                record(diagnostics, "lease_ending", &ending.to_string())?;
+                diagnostics.note("lease_ending", &ending.to_string())?;
             }
             let reply = match handled {
                 Ok(reply) => reply,
                 Err(error) => {
-                    record(diagnostics, "request_admission", &error.to_string())?;
+                    diagnostics.note("request_admission", &error.to_string())?;
                     return Ok(());
                 }
             };
             if let Some(error) = reply.rejection() {
-                record(diagnostics, "request_rejection", &error.to_string())?;
+                diagnostics.note("request_rejection", &error.to_string())?;
             }
             if let Err(error) = reply.send(&mut connection, Instant::now() + COMMAND) {
-                record(diagnostics, "reply", &error.to_string())?;
+                diagnostics.note("reply", &error.to_string())?;
                 return Ok(());
             }
         }
@@ -374,23 +403,6 @@ fn connection_loop(
     })();
     connection.close();
     operation
-}
-/// Keep the latest failure of each stage, so a later rejection or reply
-/// failure of the same episode cannot overwrite the error that caused it.
-fn record(directory: &PrivateDirectory, stage: &'static str, error: &str) -> Result<()> {
-    let error: String = error.chars().take(2048).collect();
-    let unix_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| HostError::State("system clock precedes the Unix epoch"))?
-        .as_millis();
-    let bytes = serde_json::to_vec(&serde_json::json!({
-        "stage":stage,"error":error,"process_id":std::process::id(),"unix_ms":unix_ms
-    }))
-    .map_err(|_| HostError::State("diagnostic encoding failed"))?;
-    directory
-        .write()?
-        .replace(&format!("last-runtime-error-{stage}.json"), &bytes, 16384)?;
-    Ok(())
 }
 fn combine(operation: Result<()>, cleanup: Result<()>) -> Result<()> {
     match (operation, cleanup) {

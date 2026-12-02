@@ -72,9 +72,12 @@ fn accept_poll_expiry_keeps_a_completed_client_for_the_next_poll() {
         pending.wait(Instant::now()),
         Err(ServiceTransportError::Deadline)
     ));
-    pending
-        .wait(Instant::now() + Duration::from_secs(5))
-        .unwrap();
+    assert_eq!(
+        pending
+            .wait(Instant::now() + Duration::from_secs(5))
+            .unwrap(),
+        Arrival::Connected
+    );
     let server = pending.into_pipe().unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     client.write_message(b"pending-client", deadline).unwrap();
@@ -90,14 +93,22 @@ fn accept_poll_expiry_keeps_a_completed_client_for_the_next_poll() {
 }
 
 #[test]
-fn a_client_that_closed_before_the_server_connected_is_not_a_failed_poll() {
+fn a_client_that_closed_before_the_server_connected_is_an_abandoned_arrival() {
     let (name, mut pending) = pending_listener();
     // The client reaches the listening instance and closes it before the
     // server's poll calls ConnectNamedPipe, as a Desktop does that exits or is
     // ended while it connects.
     drop(LocalServicePipe::open(&name, ServiceClientRole::Desktop).unwrap());
     let polled = pending.wait(Instant::now() + Duration::from_secs(5));
-    assert!(polled.is_ok(), "{polled:?}");
+    assert!(matches!(polled, Ok(Arrival::Abandoned)), "{polled:?}");
+    // The instance stays abandoned and can never be admitted.
+    let polled = pending.wait(Instant::now() + Duration::from_secs(5));
+    assert!(matches!(polled, Ok(Arrival::Abandoned)), "{polled:?}");
+    pending.retire().unwrap();
+    assert!(matches!(
+        pending.into_pipe(),
+        Err(ServiceTransportError::RequestOrder)
+    ));
 }
 
 #[test]
@@ -123,7 +134,7 @@ fn explicit_cancellation_drains_an_already_pending_native_read() {
     let (name, mut pending) = pending_listener();
     let _client = LocalServicePipe::open(&name, ServiceClientRole::Desktop).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    pending.wait(deadline).unwrap();
+    assert_eq!(pending.wait(deadline).unwrap(), Arrival::Connected);
     let server = pending.into_pipe().unwrap();
     let mut bytes = Zeroizing::new(vec![0; 128]);
     let operation = Operation::new().unwrap();
@@ -172,7 +183,7 @@ fn explicit_cancellation_drains_an_already_pending_full_pipe_write() {
     let (name, mut pending) = pending_listener();
     let _client = LocalServicePipe::open(&name, ServiceClientRole::Desktop).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    pending.wait(deadline).unwrap();
+    assert_eq!(pending.wait(deadline).unwrap(), Arrival::Connected);
     let server = pending.into_pipe().unwrap();
     let bytes = Zeroizing::new(vec![7; MAX_MESSAGE]);
     let operation = Operation::new().unwrap();

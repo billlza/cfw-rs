@@ -152,6 +152,17 @@ fn classify(error: io::Error) -> ServiceTransportError {
     }
 }
 
+/// What a listener poll found on its instance.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Arrival {
+    /// A client holds the instance and can be admitted.
+    Connected,
+    /// A client opened the instance and closed its handle before the server
+    /// connected it (`ERROR_NO_DATA`). Nothing was admitted; the instance can
+    /// only be replaced, and its listener has not failed.
+    Abandoned,
+}
+
 /// A listener poll deadline ends only the wait. The exact operation and pipe
 /// remain owned until admitted, explicitly closed, or dropped. Cancelling and
 /// replacing the instance on every poll can discard a client that connected at
@@ -164,6 +175,7 @@ pub(crate) struct PendingAccept {
     started: bool,
     pending: bool,
     connected: bool,
+    abandoned: bool,
 }
 // SAFETY: this is an exclusively owned connect operation with no borrowed data
 // buffer or thread-affine completion routine. Its OVERLAPPED stays at its boxed
@@ -179,10 +191,14 @@ impl PendingAccept {
             started: false,
             pending: false,
             connected: false,
+            abandoned: false,
         })
     }
 
-    pub(crate) fn wait(&mut self, deadline: Instant) -> Result<(), ServiceTransportError> {
+    pub(crate) fn wait(&mut self, deadline: Instant) -> Result<Arrival, ServiceTransportError> {
+        if self.abandoned {
+            return Ok(Arrival::Abandoned);
+        }
         check_deadline(deadline)?;
         let pipe = self.pipe.as_ref().ok_or(ServiceTransportError::Closed)?;
         if !self.started {
@@ -194,6 +210,10 @@ impl PendingAccept {
                 match error.raw_os_error() {
                     Some(value) if value == ERROR_PIPE_CONNECTED as i32 => self.connected = true,
                     Some(value) if value == ERROR_IO_PENDING as i32 => self.pending = true,
+                    Some(value) if value == ERROR_NO_DATA as i32 => {
+                        self.abandoned = true;
+                        return Ok(Arrival::Abandoned);
+                    }
                     _ => return Err(classify(error)),
                 }
             }
@@ -225,7 +245,8 @@ impl PendingAccept {
         }
         // A late observation still fails this poll, but retains the completed
         // connection for the next poll instead of closing its client's handle.
-        check_deadline(deadline)
+        check_deadline(deadline)?;
+        Ok(Arrival::Connected)
     }
 
     pub(crate) fn into_pipe(mut self) -> Result<OwnedHandle, ServiceTransportError> {

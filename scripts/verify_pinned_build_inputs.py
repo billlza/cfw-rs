@@ -105,10 +105,18 @@ REQUIRED_PIN_KEYS = frozenset(
         "RUST_VERSION",
         "RUST_RELEASE_TOOLCHAIN_BUILD_SURFACE_SHA256",
         "CARGO_AUDIT_VERSION",
+        "CARGO_AUDIT_CRATE_SHA256",
+        "CARGO_AUDIT_UPSTREAM_CARGO_LOCK_SHA256",
+        "CARGO_AUDIT_LOCK_PATCH_PATH",
+        "CARGO_AUDIT_LOCK_PATCH_SHA256",
+        "CARGO_AUDIT_PATCHED_CARGO_LOCK_SHA256",
         "CARGO_DENY_VERSION",
         "TAURI_CLI_VERSION",
         "TAURI_CLI_CRATE_SHA256",
         "TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256",
+        "TAURI_CLI_LOCK_PATCH_PATH",
+        "TAURI_CLI_LOCK_PATCH_SHA256",
+        "TAURI_CLI_PATCHED_CARGO_LOCK_SHA256",
         "TAURI_CLI_SPIN_VERSION",
         "TAURI_CLI_SPIN_CRATE_SHA256",
         "TAURI_CARGO_CACHE_CONTRACT_SHA256",
@@ -1346,7 +1354,7 @@ def _verify_tauri_cli(manifest: dict, pins: _DeclaredPins, repository: Path) -> 
                 f"Tauri CLI installer does not contain required pinned fragment {fragment!r}"
             )
     exact_counts = {
-        'printf \'%s  %s\\n\' "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$source/Cargo.lock" |\n'
+        'printf \'%s  %s\\n\' "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$source/Cargo.lock" |\n'
         '    shasum -a 256 --check >/dev/null': 1,
         'readonly cargo_cache_contract="$repo_root/scripts/tauri_cargo_cache_contract.py"': 1,
         '"$repo_root" "$cargo_cache_contract"': 2,
@@ -1427,7 +1435,7 @@ def _verify_tauri_cli(manifest: dict, pins: _DeclaredPins, repository: Path) -> 
     require_exact_block(
         "verify_tauri_workspace_boundary() {",
         "\n}",
-        "468af618535337139cfcbaf00616f00ad13eb4017d546d68d7f105c9009d6a75",
+        "79ff796bee6ec01ab2530da6112847aad1a2bf9df786103dbb6e3d2c780fd992",
         "workspace boundary verifier",
     )
     require_exact_block(
@@ -1440,8 +1448,8 @@ def _verify_tauri_cli(manifest: dict, pins: _DeclaredPins, repository: Path) -> 
     def normalized_shell_operation(operation: str) -> str:
         return " ".join(operation.replace("\\\n", " ").split())
 
-    # Official-source mode admits no patch application. Each source/workspace
-    # lock remains independently bound to the exact upstream archive bytes.
+    # Both tools use the digest-bound helper. Direct patch commands in this
+    # installer would bypass its upstream and reviewed-lock checks.
     if any(
         not line.lstrip().startswith("#") and re.search(r"\bapply\b", line)
         for line in installer.replace("\\\n", " ").splitlines()
@@ -1457,7 +1465,7 @@ def _verify_tauri_cli(manifest: dict, pins: _DeclaredPins, repository: Path) -> 
             '"$(stat -f \'%Lp\' "$staging_workspace_lock")" == "600" ]] ||',
             'printf \'%s  %s\\n\' "$staging_workspace_manifest_sha256" '
             '"$staging_workspace_manifest" |',
-            'printf \'%s  %s\\n\' "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" '
+            'printf \'%s  %s\\n\' "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" '
             '"$staging_workspace_lock" |',
             '/usr/bin/cmp -s "$cargo_lock" "$staging_workspace_lock" ||',
             'readonly staging_workspace_manifest="$staging/Cargo.toml"',
@@ -1517,7 +1525,7 @@ def _verify_tauri_cli(manifest: dict, pins: _DeclaredPins, repository: Path) -> 
         ).encode("utf-8")
     ).hexdigest()
     if cargo_control_file_reference_identity != (
-        "42fab0b199f7b0bda2599a314edc45745e629207748b78d2b43972f084f79640"
+        "457cd2590c2d0a1b0f159e1cbccfbfdf96e124c01b6840421e7e1007a14d05c3"
     ):
         raise PinnedInputError(
             "Tauri CLI installer contains an unexpected Cargo control-file reference"
@@ -1542,8 +1550,16 @@ def _verify_tauri_cli(manifest: dict, pins: _DeclaredPins, repository: Path) -> 
         '  shasum -a 256 --check\n',
         preparation_before,
     )
+    reviewed_lock_command = (
+        'cfw_patch_tool_cargo_lock "$source_root" "$repo_root/$TAURI_CLI_LOCK_PATCH_PATH" \\'
+        '\n  "$TAURI_CLI_LOCK_PATCH_SHA256" "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" \\'
+        '\n  "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256"'
+    )
+    if installer.count("cfw_patch_tool_cargo_lock") != 1:
+        raise PinnedInputError("Tauri CLI requires exactly one reviewed lock patch")
+    reviewed_lock = locate(reviewed_lock_command, upstream_lock_digest)
     spin_semantic_check = locate(
-        "official Tauri CLI lock has unexpected spin records", upstream_lock_digest
+        "reviewed Tauri CLI lock has unexpected spin records", reviewed_lock
     )
     workspace_manifest_creation = locate(
         workspace_manifest_creation_command,
@@ -1983,6 +1999,11 @@ def verify_source_contract(repository: Path) -> VerifiedBuildInputs:
     pins = _verify_pin_formats(manifest, env)
     _verify_packet_evidence_endpoint(manifest, pins, repository)
     _verify_physical_collector_module(manifest, repository)
+    for prefix in ("CARGO_AUDIT", "TAURI_CLI"):
+        patch_path = pins.value(f"{prefix}_LOCK_PATCH_PATH", "repository-path", "tool lock patch")
+        expected = pins.value(f"{prefix}_LOCK_PATCH_SHA256", "sha256", "tool lock patch digest")
+        if hashlib.sha256(_read_bytes(repository, patch_path, "tool lock patch")).hexdigest() != expected:
+            raise PinnedInputError(f"{prefix} lock patch differs from its pinned digest")
     _verify_cargo_deny(manifest, repository)
     _verify_xcodegen(manifest, pins, repository)
     _verify_tauri_cli(manifest, pins, repository)

@@ -396,6 +396,11 @@ TMPDIR="$tauri_install_tmp" ./scripts/run_release_ci_gate.sh install-tauri-cli
   /absolute/path/to/patched-sing-box
 ```
 
+The cargo-audit and Tauri CLI installers verify their official crates and
+upstream lockfiles, then apply the checked-in patch for pin-project-lite
+0.2.19. Each verifies the entire resulting lockfile before invoking Cargo.
+The private policy tool directory includes the cargo-audit build lock digest.
+
 `CFW_RELEASE_RUST_TOOLCHAIN=global` retains the existing CI SDK location,
 `~/.rustup/toolchains/$RUST_VERSION-aarch64-apple-darwin`. Only an unset bootstrap
 selection defaults to `global`; the sealed environment always records an

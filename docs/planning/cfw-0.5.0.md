@@ -4247,8 +4247,8 @@ not start; the previous runtime was restored`）、代次更高的旧设置核�
 - 产品影响：
   - 桌面端在连接途中退出或被结束，就可能让 SYSTEM 服务停止。在服务再次启动之前，桌面端连不上它。
   - 管道接受所有已认证用户，所以本机任何用户也可以有意这样做。
-- 11-28 那次的症状与此一致。但那次服务自己的诊断（`last-runtime-error-*.json`）没有下载，不能确认就是
-  这个原因。
+- 11-28 那次的症状与此一致。之后下载了那次服务自己的诊断（`last-runtime-error-*.json`）核对，原因
+  并不是这个，见下一节。
 
 复现：只含测试的提交 6ec57040 先在托管 Windows 上失败（运行 46793726902）。
 
@@ -4289,7 +4289,75 @@ not start; the previous runtime was restored`）、代次更高的旧设置核�
     失败。
   - 把 `Abandoned` 当作错误返回，安装版检查会失败。
   - 换上新实例之后把它当作 `Deadline` 返回，与修复等价，因为调用方会再轮询。
-- 11-28 那次失败是否就是这个原因。那次的日志没有下载，2026-12-12 过期。
+- 实体 Windows 机器上没有运行过。
+
+### 2026-12-02：诊断写入等不到锁，服务不再因此停止（11-28 托管失败的真正原因；先在托管 Windows 复现，再修复）
+
+上一节修了 `ERROR_NO_DATA` 之后，又下载了 11-28 那次运行的失败日志 `cfw-engine-windows-failure-logs`
+核对。那次运行是 46188231613 的第一次尝试，作业 141112866157。结果原因并不是 `ERROR_NO_DATA`：
+
+- `last-runtime-error-service.json`（21:04:01Z）记的是 `service listener stopped unexpectedly`。
+  - 两个监听线程交回的错误都是 `private storage remained busy for 3 seconds`。
+  - 没有一处提到 `ERROR_NO_DATA`。
+- 失败的是安装版的 `backend-exit` 组，它之前的 `backend` 组已经完成。
+- 最后一条写成功的 `connection` 记录时间是 21:03:33Z（os error 109）。
+  - `record` 在拿锁之前就取了时间。
+  - 所以如果从那时开始有一次很慢的写入，它写出的记录也是这个时间。
+
+根因：
+
+- 服务把每个阶段最近一次失败写进自己的私有目录 `diagnostics`（`runtime_host/service.rs` 的
+  `record`）。
+  - 每次写入都要拿这个目录的事务锁，最多等 3 秒（`cfw-windows-storage` 的 `LOCK_WAIT`）。
+  - 每次写入还要刷新文件和目录。
+- 连接线程用 `record(...)?`，写入失败就成了这个连接线程的错误。
+- 监听循环用 `??` 回收已结束的连接线程，于是这个错误又成了监听线程的错误，监听线程退出。
+- 主循环随即报 `service listener stopped unexpectedly`，SYSTEM 服务停止。
+- 主循环自己记录 supervision 和 lease ending 时也用 `record(...)?`，写入失败同样会让服务停止。
+- 这个目录只有服务自己打开。脚本只在失败时用 robocopy /B 复制，不拿这把锁。
+  - 所以占锁超过 3 秒的，要么是服务自己的另一次写入，要么是锁的释放被推迟了。
+  - 从日志无法区分是哪一种。
+
+复现：只含检查的提交 1bfaa4a4 先在托管 Windows 上失败（运行 46809775735，引擎任务作业
+143216764036）。
+
+- 新的夹具模式 `--installed-host-diagnostics-busy` 紧接在上一节的“提前离开”检查之后运行，依次做
+  这些事：
+  - 启用 SeBackupPrivilege，以独占方式锁住诊断目录的 `.cfw-storage-lock-v1`，范围与存储层写入时
+    相同。
+  - 打开一个桌面端连接，等 1 秒，让空闲的监听器接受它。
+  - 关闭这个连接。服务挂起的读取会以 broken pipe 失败，服务需要记录这次失败。
+  - 锁住 6 秒（比服务的 3 秒等待更长），然后释放。
+  - 要求端点还能打开；还要求 connection 记录出现，其时间不早于关闭连接，并且 `deferred_attempts`
+    至少为 1。
+- 脚本另外要求原来的服务进程还在运行。
+- 引擎任务的失败是
+  `installed service endpoint after a busy diagnostics lock: Windows service peer open local service pipe: The system cannot find the file specified. (os error 2)`，
+  与 11-28 的报错相同。前面的“提前离开”检查通过了，拆除也没有报错。
+
+修复：
+
+- 新模块 `runtime_host::diagnostics`。各线程只在内存里记下每个阶段最近一次失败，由一个写线程负责
+  写盘。
+  - 写入失败时，记录保持待写，1 秒后重试。
+  - 写成功时，记录带上 `deferred_attempts` 和最后一次失败的原因 `deferral`。
+  - 同一阶段的新失败会替换尚未写出的旧记录，并沿用旧记录的推迟次数。
+  - 写入过程中记下的新失败保持待写，不会被这次写入清掉。
+  - 所有监听线程结束后，写线程对每条待写记录再试一次。仍然写不出去的，成为服务退出错误的一部分。
+- 服务最后的 `service` 记录仍在写线程结束之后直接写入。
+- engine README 写明了这条处理。
+
+验证：
+
+- 9 个单元测试，macOS 和 Windows 上都会跑。
+- 13 个变异全部被测试发现。会让测试挂起的三种变异没有跑：关闭时不唤醒写线程、关闭时写入失败后
+  继续写下一条、退避时不等待。
+- Windows 目标和 macOS 的 Clippy 都没有警告；本机 13 项门禁通过。
+
+仍未验证：
+
+- 11-28 那次占锁超过 3 秒的到底是谁。
+- `service.rs` 的改动只在 Windows 上编译，靠安装版检查覆盖，没有单元测试和本机变异。
 - 实体 Windows 机器上没有运行过。
 
 ### 2026-10-23：开放事项（需要用户决定或外部条件）

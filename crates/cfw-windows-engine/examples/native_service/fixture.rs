@@ -158,6 +158,9 @@ pub(super) fn main() -> Result<()> {
     if args.len() == 2 && args[1] == "--installed-host-early-departure" {
         return installed_host::depart_early();
     }
+    if args.len() == 3 && args[1] == "--installed-host-diagnostics-busy" {
+        return installed_host::hold_diagnostics_lock(Path::new(&args[2]));
+    }
     if args.len() == 2 && args[1] == "--installed-host-run" {
         let image = std::env::current_exe().map_err(|e| e.to_string())?;
         return restricted::run_installed_host(&image, digest(&image)?);

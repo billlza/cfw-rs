@@ -14,7 +14,7 @@ const MOST_HELD: usize = 64;
 const STALL: Duration = Duration::from_secs(2);
 
 /// One connection, or None once every open stayed busy until the deadline.
-fn open(deadline: Instant) -> Result<Option<LocalServicePipe>> {
+pub(super) fn open(deadline: Instant) -> Result<Option<LocalServicePipe>> {
     loop {
         match LocalServicePipe::open(SERVICE_NAME, ServiceClientRole::Desktop) {
             Ok(pipe) => return Ok(Some(pipe)),

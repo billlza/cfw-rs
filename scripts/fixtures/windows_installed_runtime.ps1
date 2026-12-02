@@ -20,6 +20,8 @@ $desktopPath = Join-Path $package 'Clash for Windows.exe'
 $enginePath = Join-Path $package 'cfw-engine-host.exe'
 $wintunPath = Join-Path $package 'wintun.dll'
 $manifestPath = Join-Path $package 'runtime-installation-v2.json'
+# The SYSTEM service's private record of the latest error of each stage.
+$systemDiagnostics = Join-Path $machineState 'authority-v1\diagnostics'
 $msi = $null
 $msiCandidate = $null
 $msiInFlight = $null
@@ -303,6 +305,12 @@ try {
                 & $desktopPath --installed-host-early-departure
                 if ($LASTEXITCODE -ne 0) { throw 'Installed service stopped serving after a client left before acceptance' }
                 $cases.Add('product_service_keeps_serving_after_a_client_leaves_before_acceptance')
+                # A diagnostics write that cannot take its directory lock in time
+                # must not stop the service; the failure is recorded once it can.
+                & $desktopPath --installed-host-diagnostics-busy $systemDiagnostics
+                if ($LASTEXITCODE -ne 0) { throw 'Installed service stopped serving after a diagnostics write could not take its lock' }
+                if ($process.HasExited) { throw 'Installed service process exited after a diagnostics write could not take its lock' }
+                $cases.Add('product_service_keeps_serving_while_its_diagnostics_lock_is_held')
                 # A failed client leaves execution unknown until native evidence
                 # resolves it. Null is not evidence that no Agent was launched.
                 $agentExecuted = $null
@@ -480,7 +488,6 @@ finally {
         # Failure diagnostics only. The SYSTEM service records the latest error
         # of each stage in its private directory, which backup semantics can read.
         try {
-            $systemDiagnostics = Join-Path $env:ProgramData 'Clash for Windows\authority-v1\diagnostics'
             $null = & robocopy $systemDiagnostics $Receipts 'last-runtime-error-*.json' /B /R:0 /W:0 /NJH /NJS /NP
             if ($LASTEXITCODE -ge 8) { $failure = "$failure; SYSTEM diagnostics copy exited $LASTEXITCODE" }
         } catch { $failure = "$failure; SYSTEM diagnostics copy: $($_.ToString())" }

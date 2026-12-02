@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.2 - Unreleased
+## 0.5.2 — 2026-12-02
 
 ### Interface
 

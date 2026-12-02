@@ -410,6 +410,17 @@ instance is replaced and the poll continues until its deadline. Messages are bou
 envelope limit, with at most one pending request per connection. Requests and
 replies must match the exact connection and sequence. Buffers are zeroized.
 
+The installed service keeps the latest failure of each stage as
+`last-runtime-error-<stage>.json` in its private `diagnostics` directory. A write
+takes the directory's transaction lock, which waits at most 3 s, and flushes the
+file and the directory. So failures are noted in memory, and a single writer
+thread writes every pending record under one hold of the lock. A file that
+cannot be replaced holds back only its own stage. A write that fails leaves the
+stage's record pending, to be retried 1 s later. When the record is written, it
+carries `deferred_attempts` and the last `deferral` reason. A diagnostics write
+never stops the service. A record still unwritten when the service ends becomes
+part of its exit error.
+
 `ServiceChannel` authenticates the service before sending and after receiving.
 An I/O, identity or ordering failure closes the channel; a timed-out command is
 delivery-uncertain and is never replayed automatically. Low-level pipe I/O

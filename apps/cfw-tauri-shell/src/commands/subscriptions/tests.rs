@@ -192,6 +192,7 @@ impl CredentialVaultProvisioner for ScriptedCredentialVault {
 
 #[derive(Debug, Clone, Copy)]
 enum RotationVaultMode {
+    Echo,
     ImmutableThenEcho,
     AlwaysOutcomeUnknown,
 }
@@ -234,6 +235,7 @@ impl CredentialVaultProvisioner for RotationCredentialVault {
             call
         };
         let response = match (self.mode, call) {
+            (RotationVaultMode::Echo, _) => Ok(receipt),
             (RotationVaultMode::ImmutableThenEcho, 0) => {
                 Err(CredentialVaultError::ImmutableConflict)
             }

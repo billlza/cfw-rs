@@ -101,12 +101,15 @@ impl LockedCredentialProfileMutation {
     }
 
     /// Commits one compare-and-swap replacement and then releases the lock.
+    /// `saved_time` says whether the profile is saved now or keeps the time
+    /// `expected` was saved.
     pub fn commit_replace_if_unchanged(
         self,
         expected: &StoredProfile,
         name: Option<&str>,
         profile: &ValidatedSingBoxProfile,
         source_url: Option<&str>,
+        saved_time: SavedTime,
     ) -> Result<(ProfileImportResult, StoredProfile), ProfileError> {
         validate_stored_profile(expected)?;
         let selection = self.repository.read_all(&self.directory)?.selection;
@@ -117,7 +120,10 @@ impl LockedCredentialProfileMutation {
                 name,
                 profile,
                 source_url,
-                created_epoch_secs: None,
+                created_epoch_secs: match saved_time {
+                    SavedTime::Renewed => None,
+                    SavedTime::Kept => Some(expected.record.created_epoch_secs),
+                },
                 expected: Some(expected),
             },
         );

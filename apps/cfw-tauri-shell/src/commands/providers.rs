@@ -14,14 +14,13 @@ use tauri::State;
 
 use super::ManagedProfiles;
 use super::profiles::read_repository;
-use super::subscriptions::{fetch_provider_resources, prepare_subscription_update_attempt};
+use super::subscriptions::fetch_provider_resources;
 use crate::engine::{ManagedEngine, apply_profile_change};
 use crate::platform_maintenance::PlatformMaintenanceGate;
-use crate::subscription_import::{
-    ProviderKind, ProviderRequest, replace_provider_resources, stored_provider_requests,
-};
+use crate::subscription_import::{ProviderKind, ProviderRequest, stored_provider_requests};
 
 mod refresh;
+pub(super) use refresh::prepare_resource_refresh;
 pub(crate) use refresh::start_provider_refresh;
 
 #[derive(Default)]
@@ -300,28 +299,12 @@ async fn update_resources(
         let vault = profiles.credential_vault().clone();
         let before = stored.clone();
         apply_profile_change(engine, retirement, move |settings| async move {
-            let current = repository.require_selected().map_err(|error| error.to_string())?;
-            if !unchanged_source(&before, &current) {
-                return Err("selected provider configuration changed while downloading; the response was not applied".into());
-            }
-            let mut imported = replace_provider_resources(&current.profile, &resources, false)?;
-            // An endpoint change must never copy an old secret to that endpoint.
-            // Only the freshly downloaded provider rotates; retained nodes keep
-            // their original references and are rebound natively.
-            if imported.profile.retained_credential_references(&current.profile).is_err() {
-                imported = replace_provider_resources(&current.profile, &resources, true)?;
-            }
-            match prepare_subscription_update_attempt(&repository, &vault, &current, current.source_url.as_deref(), &imported, Some(&settings)).await {
-                Ok(candidate) => Ok(candidate),
-                Err(error) if error.is_immutable_conflict() => {
-                    let rotated = replace_provider_resources(&current.profile, &resources, true)?;
-                    prepare_subscription_update_attempt(&repository, &vault, &current, current.source_url.as_deref(), &rotated, Some(&settings)).await.map_err(|error| error.to_string())
-                }
-                Err(error) => Err(error.to_string()),
-            }
-        }).await?;
+            prepare_resource_refresh(&repository, &vault, &before, &resources, &settings).await
+        })
+        .await?;
         Ok::<_, String>(())
-    }.await;
+    }
+    .await;
     match operation {
         Ok(()) => {
             let current = selected(profiles).await?;

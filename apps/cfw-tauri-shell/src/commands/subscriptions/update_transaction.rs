@@ -100,6 +100,7 @@ pub(super) async fn prepare_update(
             Some(fetched.target.as_str()),
             &imported,
             None,
+            SavedTime::Renewed,
         )
         .await
         {
@@ -190,6 +191,11 @@ impl fmt::Display for SubscriptionUpdateCommitError {
     }
 }
 
+/// Prepares `imported` as the replacement of `expected`: its credentials are
+/// staged first, and the commit replaces the stored profile only while it is
+/// still `expected`. `saved_time` says whether the commit saves the profile
+/// now, as an update of its subscription does, or keeps the time it was
+/// saved, as a refresh of its providers does.
 pub(in crate::commands) async fn prepare_subscription_update_attempt(
     repository: &ProfileRepository,
     vault: &impl CredentialVaultProvisioner,
@@ -197,6 +203,7 @@ pub(in crate::commands) async fn prepare_subscription_update_attempt(
     source_url: Option<&str>,
     imported: &crate::subscription_import::ImportedSubscription,
     rebind_settings: Option<&EngineSettings>,
+    saved_time: SavedTime,
 ) -> Result<cfw_application::ProfileChange<ProfileImportResult>, SubscriptionUpdateCommitError> {
     let profile_id = &expected.record.id;
     let mutation = repository
@@ -250,6 +257,7 @@ pub(in crate::commands) async fn prepare_subscription_update_attempt(
                     None,
                     &commit_profile,
                     source_url.as_deref(),
+                    saved_time,
                 )
                 .map(|(updated, _committed)| updated)
                 .map_err(|error| {
@@ -275,6 +283,7 @@ async fn prepare_subscription_update_with_rotation(
         Some(source_url),
         imported,
         None,
+        SavedTime::Renewed,
     )
     .await
     {
@@ -288,6 +297,7 @@ async fn prepare_subscription_update_with_rotation(
                 Some(source_url),
                 &rotated,
                 None,
+                SavedTime::Renewed,
             )
             .await
             .map_err(|error| error.to_string())
@@ -311,6 +321,7 @@ pub(super) async fn commit_subscription_update_attempt(
         Some(source_url),
         imported,
         None,
+        SavedTime::Renewed,
     )
     .await?;
     (candidate.commit)().map_err(SubscriptionUpdateCommitError::Repository)

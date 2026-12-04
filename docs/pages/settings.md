@@ -497,11 +497,14 @@ setting, which then shows the reason, until the file is replaced (see Settings
 files that cannot be read).
 
 While the app runs, a subscription is due one interval after its profile was
-last saved. The app looks for due subscriptions one minute after launch, every
-five minutes after that, and at once when the interval changes. Each one is
-downloaded and validated exactly as Update on the Profiles page does it, one
-after another: through the running core's local proxy port when it has one,
-and otherwise directly.
+last saved: imported, updated, or saved in the editor. Choosing a node and a
+refresh of the profile's providers, which download their nodes and rules at
+intervals of their own, keep that time, so the subscription's own document is
+still downloaded once per interval. The app looks for due subscriptions one
+minute after launch, every five minutes after that, and at once when the
+interval changes. Each one is downloaded and validated exactly as Update on
+the Profiles page does it, one after another: through the running core's local
+proxy port when it has one, and otherwise directly.
 
 After the computer has slept, the next look waits one minute, as the network
 may not be back yet; an interval chosen in that minute is looked at when it is

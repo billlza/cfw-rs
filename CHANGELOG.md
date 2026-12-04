@@ -368,10 +368,11 @@
   finishing its startup; shortcuts and network rules that could not be read
   did not start, and an interval that could not be read kept background
   updates off. Nothing in the app could repair any of them. Now the app starts
-  in the language of the system while its preferences cannot be read, General
-  and Settings name each file that cannot be read and why, and its settings
-  stay held; no mode of the core starts while the network settings cannot be
-  read. Replace…, once confirmed, renames such a file in its folder to
+  in the language of the system while its preferences cannot be read, without
+  restoring or keeping the size and place of its window; General and Settings
+  name each file that cannot be read and why, and its settings stay held; no
+  mode of the core starts while the network settings cannot be read. Replace…,
+  once confirmed, renames such a file in its folder to
   `<name>.unreadable-<UTC time>` and saves the defaults in its place. A
   replacement of the preferences keeps the Start at Login registration that
   the system reports. A file that is refused for what it is rather than for

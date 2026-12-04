@@ -188,12 +188,34 @@ test("what is typed while a save runs stays in the editor, over the profile as i
   const saving = actions["save-profile-editor"]();
   await type(editor, "{\"route\":{\"final\":\"direct\"}}");
   host.respond("read_profile_text", ({ id }) => stored(id, "d2", "{\"route\":{}}"));
-  answer({ id: "work", name: "Work", bytes: 2 });
+  answer({ id: "work", name: "Work", bytes: 2, digest: "d2" });
   assert.equal(await ended(saving), "ended");
   assert.equal(state.profileInspector, inspector, "the inspector it was pressed in shows the saved profile");
   assert.equal(inspector.profile.digest, "d2");
   assert.equal(inspector.draft, "{\"route\":{\"final\":\"direct\"}}");
   assert.equal(bindPage(d).editor.value, "{\"route\":{\"final\":\"direct\"}}");
+});
+
+// The profile can change between the save and its readback, as an automatic
+// update replaces it. What was typed meanwhile was typed over what the save
+// stored, so its next save is checked against that and refused, never
+// written over the change that came after.
+test("what is typed while a save runs is saved against that save, not a change after it", async () => {
+  const { change, answer } = heldChange();
+  const d = actionDeps({ invokeProfileChange: change });
+  const { actions, editor } = await openEditor(d, "work");
+  const inspector = state.profileInspector;
+  await type(editor, "{\"route\":{}}");
+  const saving = actions["save-profile-editor"]();
+  await type(editor, "{\"route\":{\"final\":\"direct\"}}");
+  host.respond("read_profile_text", ({ id }) => stored(id, "d3", "{\"outbounds\":[]}"));
+  answer({ id: "work", name: "Work", bytes: 2, digest: "d2" });
+  assert.equal(await ended(saving), "ended");
+  assert.equal(inspector.draft, "{\"route\":{\"final\":\"direct\"}}", "what was typed stays");
+  assert.equal(inspector.profile.digest, "d2", "on the profile as the save stored it");
+  assert.equal(bindPage(d).editor.value, "{\"route\":{\"final\":\"direct\"}}");
+  await actions["save-profile-editor"]();
+  assert.deepEqual(change.calls[1], ["save_profile_text", { id: "work", expectedDigest: "d2", body: "{\"route\":{\"final\":\"direct\"}}" }]);
 });
 
 test("an update shows what it stored only in the inspector it was pressed in, while that one is open", async () => {

@@ -37,14 +37,19 @@ Additional checks are explicit actions:
   are inconclusive. Resolver geography or ASN alone does not prove a leak,
   encryption, or the absence of leaks.
 - **Check UDP** gathers server-reflexive UDP ICE candidates through Cloudflare
-  STUN, without camera or microphone access. It compares only matching IP
-  families against the HTTPS observations. A timeout, unavailable WebRTC, or
+  STUN, without camera or microphone access, for at most 8 seconds. It
+  compares only matching IP families against the HTTPS observations. An
+  address gathered before the 8 seconds run out is shown as observed; a later
+  address may then be missing, so exits that match the HTTPS ones are said to
+  match only so far. A timeout before any address, unavailable WebRTC, or an
   absent candidate never becomes a protection verdict. Other applications and
   browsers can have different routes. While Settings › Engine › WebRTC leak
   protection refuses STUN (the switch on, TUN Mode active, Rule or Global
-  mode), a timeout or an absent candidate is reported as the expected refusal,
-  and an observed exit as STUN that left outside TUN. The note describes the
-  protection in force while the check ran, and this window only.
+  mode), a timeout before any address or an absent candidate is reported as
+  the expected refusal, and any observed address as STUN that left outside
+  TUN, also when more than eight arrive and the check stops at that limit. The
+  note describes the protection in force while the check ran, and this window
+  only.
 
 HTTP 2xx establishes endpoint reachability; redirects, authentication, challenges,
 rate limits and other failures stay distinct. None proves account access or

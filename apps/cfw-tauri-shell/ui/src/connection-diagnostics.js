@@ -100,14 +100,15 @@ export function createConnectionDiagnostics({ state, runtime, invoke, renderPage
 
   function renderUdp() {
     const value = model.udp;
-    const comparison = value?.status === "observed" ? udpComparison(value.addresses, stale() ? null : model.report) : null;
-    const messages = { matched: t("Observed UDP and HTTPS exits match."), different: t("Different UDP and HTTPS exits observed. Review your routing and TUN settings."), unconfirmed: t("No comparable HTTPS result; run connectivity checks first.") };
+    const comparison = value?.status === "observed" ? udpComparison(value.addresses, stale() ? null : model.report, value.incomplete === true) : null;
+    const messages = { matched: t("Observed UDP and HTTPS exits match."), partial: t("Observed UDP and HTTPS exits match, but the check timed out before it gathered every UDP address."), different: t("Different UDP and HTTPS exits observed. Review your routing and TUN settings."), unconfirmed: t("No comparable HTTPS result; run connectivity checks first.") };
     const note = udpProtectionNote(value);
+    const escaped = note === "escaped" ? `<p class="diagnostic-attention">${html(t("WebRTC leak protection is on, but this window still observed a UDP exit. STUN may have left outside TUN."))}</p>` : "";
     return `<section class="diagnostic-section"><div class="diagnostic-section-head"><h2>WebRTC / UDP</h2><button data-action="diagnostic-udp" ${model.active ? "disabled" : ""}>${html(t("Check UDP"))}</button></div>
       <p>${html(t("Uses Cloudflare STUN to observe this window's UDP path. No camera or microphone. Other browsers may behave differently."))}</p>
-      ${value ? (value.status === "observed" ? `<strong>${html(value.addresses.map(ip).join(" · "))}</strong>${note === "escaped" ? `<p class="diagnostic-attention">${html(t("WebRTC leak protection is on, but this window still observed a UDP exit. STUN may have left outside TUN."))}</p>` : ""}<p class="diagnostic-${comparison === "different" ? "attention" : "neutral"}">${html(messages[comparison])}</p>`
+      ${value ? (value.status === "observed" ? `<strong>${html(value.addresses.map(ip).join(" · "))}</strong>${escaped}<p class="diagnostic-${comparison === "different" ? "attention" : "neutral"}">${html(messages[comparison])}</p>`
         : note === "expected" ? `<p class="diagnostic-neutral">${html(t("No UDP exit was observed, as expected: WebRTC leak protection refuses STUN in TUN Mode."))}</p>`
-        : `<p class="diagnostic-attention">${html(value.status === "unsupported" ? t("WebRTC is unavailable in this window") : diagnosticFailure(value.reason))}</p>`) : ""}</section>`;
+        : `${escaped}<p class="diagnostic-attention">${html(value.status === "unsupported" ? t("WebRTC is unavailable in this window") : diagnosticFailure(value.reason))}</p>`) : ""}</section>`;
   }
 
   function render() {

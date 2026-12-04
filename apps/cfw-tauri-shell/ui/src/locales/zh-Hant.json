@@ -914,6 +914,7 @@
   "Not checked": "尚未檢測",
   "Not supplied": "未提供",
   "Observed UDP and HTTPS exits match.": "本次觀察到的 UDP 與 HTTPS 出口一致。",
+  "Observed UDP and HTTPS exits match, but the check timed out before it gathered every UDP address.": "本次觀察到的 UDP 與 HTTPS 出口一致，但檢測在收集完全部 UDP 位址前已逾時。",
   "Operator": "營運商",
   "Optional lookup sends the selected IP to IPQuery for approximate location, ASN and network classifications.": "可選查詢會將所選 IP 傳送至 IPQuery，取得地區估計、ASN 和網路分類。",
   "Rate limited": "請求受到限流",

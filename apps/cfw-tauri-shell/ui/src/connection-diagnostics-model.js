@@ -55,17 +55,21 @@ export function stunRefused({ protection, tunnelActive, mode }) {
 
 // What a UDP result means under the protection that was in force while it ran:
 // no exit is the expected outcome of a refusal, and an exit means a packet
-// left outside the tunnel.
+// left outside the tunnel. An address is an exit however the probe ended,
+// past its limit of addresses as well.
 export function udpProtectionNote(value) {
   if (value?.refused !== true) return null;
-  if (value.status === "observed") return "escaped";
+  if (value.status === "observed" || (value.addresses?.length ?? 0) > 0) return "escaped";
   return value.status === "failed" && (value.reason === "timeout" || value.reason === "no_udp_candidate") ? "expected" : null;
 }
 
-export function udpComparison(addresses, report) {
+// A gathering that timed out may have missed a later exit, so exits that
+// agree with the HTTPS ones agree only in part.
+export function udpComparison(addresses, report, incomplete = false) {
   const references = [report?.ipv4, report?.ipv6].filter((item) => item?.status === "observed").map((item) => normalizedIp(item.value));
   const comparable = addresses.map(normalizedIp).filter((ip) => ip && references.some((ref) => ref && ref.includes(":") === ip.includes(":")));
   if (!comparable.length) return "unconfirmed";
   if (comparable.some((ip) => !references.includes(ip))) return "different";
-  return comparable.length === addresses.length ? "matched" : "unconfirmed";
+  if (comparable.length !== addresses.length) return "unconfirmed";
+  return incomplete ? "partial" : "matched";
 }

@@ -152,6 +152,10 @@ test("UDP comparisons normalize IPv6 and do not compare different address famili
   assert.equal(udpComparison(["198.51.100.1"], report()), "matched");
   assert.equal(udpComparison(["198.51.100.1", "2001:db8::1"], report()), "unconfirmed");
   assert.equal(udpComparison(["192.0.2.1"], report()), "different");
+  // A gathering that timed out may have missed a later exit: agreement is partial.
+  assert.equal(udpComparison(["198.51.100.1"], report(), true), "partial");
+  assert.equal(udpComparison(["192.0.2.1"], report(), true), "different");
+  assert.equal(udpComparison(["2001:db8::1"], report(), true), "unconfirmed");
 });
 
 test("WebRTC is bounded, closes resources, and never treats missing candidates as protection", async () => {
@@ -193,6 +197,29 @@ test("successful WebRTC reports only server-reflexive UDP candidates and closes 
   peer.onicecandidate({ candidate: null });
   assert.deepEqual(await running, { status: "observed", addresses: ["198.51.100.1"] });
   assert.equal(peer.closed, true);
+});
+
+test("an exit gathered before the gathering times out is observed, and the gathering is incomplete", async () => {
+  let peer;
+  class Peer {
+    constructor() { peer = this; }
+    createDataChannel() { return { close() {} }; }
+    async createOffer() { return {}; }
+    async setLocalDescription() {}
+    close() { this.closed = true; }
+  }
+  const running = probeWebRtc({ PeerConnection: Peer, timeoutMs: 5 });
+  peer.onicecandidate({ candidate: { type: "srflx", protocol: "udp", address: "192.0.2.1" } });
+  assert.deepEqual(await running, { status: "observed", incomplete: true, addresses: ["192.0.2.1"] });
+  assert.equal(peer.closed, true);
+});
+
+test("under WebRTC leak protection an address is an exit however the probe ended", () => {
+  const nine = Array.from({ length: 9 }, (_, index) => `198.51.100.${index + 1}`);
+  assert.equal(udpProtectionNote({ status: "observed", incomplete: true, addresses: ["198.51.100.1"], refused: true }), "escaped");
+  assert.equal(udpProtectionNote({ status: "failed", reason: "response_too_large", addresses: nine, refused: true }), "escaped");
+  assert.equal(udpProtectionNote({ status: "failed", reason: "timeout", addresses: ["198.51.100.1"], refused: true }), "escaped");
+  assert.equal(udpProtectionNote({ status: "failed", reason: "timeout", addresses: ["198.51.100.1"], refused: false }), null);
 });
 
 test("STUN counts as refused only with the switch on, an active tunnel and a covered routing mode", () => {
@@ -256,4 +283,22 @@ test("a UDP exit observed under WebRTC leak protection is reported as a packet o
   const plain = setup(async () => report(), async () => ({ status: "observed", addresses: ["198.51.100.1"] }));
   await plain.view.actions["diagnostic-udp"]();
   assert.doesNotMatch(plain.view.render(), /still observed a UDP exit/u);
+});
+
+test("an exit gathered before a timeout or past the address limit is still reported", async () => {
+  // Exits that agree, of a gathering that timed out, agree only in part.
+  const { view } = setup(async () => report(), async () => ({ status: "observed", incomplete: true, addresses: ["198.51.100.1"] }));
+  await view.actions["diagnostic-run"]();
+  await view.actions["diagnostic-udp"]();
+  const html = view.render();
+  assert.match(html, /Observed UDP and HTTPS exits match, but the check timed out before it gathered every UDP address\./u);
+  assert.doesNotMatch(html, /exits match\.<\/p>|Timed out/u);
+  // Under the protection, addresses past the limit are still an exit.
+  const nine = Array.from({ length: 9 }, (_, index) => `198.51.100.${index + 1}`);
+  const limited = protectedSetup(async () => ({ status: "failed", reason: "response_too_large", addresses: nine }));
+  await limited.view.actions["diagnostic-udp"]();
+  const refused = limited.view.render();
+  assert.match(refused, /<p class="diagnostic-attention">WebRTC leak protection is on, but this window still observed a UDP exit\. STUN may have left outside TUN\.<\/p>/u);
+  assert.match(refused, /Response exceeded the limit/u);
+  assert.doesNotMatch(refused, /as expected/u);
 });

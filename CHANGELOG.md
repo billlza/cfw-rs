@@ -263,6 +263,11 @@
   before. Previous and Next on the Proxies and Rules pages at the first or
   last page, and nodes that cannot be chosen, were dimmed already and now
   show that cursor too.
+- Show the UDP exit that Connection diagnostics › Check UDP found before its
+  8 seconds ran out. The check reported `Timed out` and dropped the address
+  when the end of gathering did not come in time. The address is now shown,
+  and an exit that matches the HTTPS ones is said to match only so far, as
+  an address that would have come later was not gathered.
 
 ### Network
 
@@ -392,8 +397,9 @@
   reads from the Mac's own interfaces once a page has camera or microphone
   permission. Connection diagnostics reports a UDP check that finds no exit
   as the expected refusal, and one that finds an exit as STUN that left
-  outside TUN. Earlier builds refuse a settings file saved with it on, so
-  turn it off before installing one.
+  outside TUN, also when it finds the exit before its time runs out or stops
+  at its limit of addresses. Earlier builds refuse a settings file saved with
+  it on, so turn it off before installing one.
 - Refuse a node, a DNS server or a WireGuard address written as an
   IPv4-mapped IPv6 address, such as `::ffff:127.0.0.1`, when the IPv4
   address it carries is one the app already refuses: loopback, link-local,

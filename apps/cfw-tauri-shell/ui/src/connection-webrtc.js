@@ -9,7 +9,7 @@ export function probeWebRtc({ PeerConnection = globalThis.RTCPeerConnection, sig
     let timer;
     let settled = false;
     const addresses = new Set();
-    const finish = (status, reason) => {
+    const finish = (status, reason, incomplete = false) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -20,7 +20,7 @@ export function probeWebRtc({ PeerConnection = globalThis.RTCPeerConnection, sig
         channel?.close();
         peer.close();
       }
-      resolve({ status, ...(reason ? { reason } : {}), addresses: [...addresses] });
+      resolve({ status, ...(reason ? { reason } : {}), ...(incomplete ? { incomplete } : {}), addresses: [...addresses] });
     };
     const abort = () => finish("failed", "cancelled");
     try {
@@ -39,7 +39,9 @@ export function probeWebRtc({ PeerConnection = globalThis.RTCPeerConnection, sig
       };
       // Individual IPv6/STUN candidate errors do not cancel an IPv4 candidate.
       // The bounded final result still fails if no srflx address was obtained.
-      timer = setTimeout(() => finish("failed", "timeout"), timeoutMs);
+      // An address gathered before the deadline is an observed exit; only the
+      // end of gathering is missing, and with it any later address.
+      timer = setTimeout(() => (addresses.size ? finish("observed", undefined, true) : finish("failed", "timeout")), timeoutMs);
       signal?.addEventListener("abort", abort, { once: true });
       channel = peer.createDataChannel("connection-diagnostic");
       peer.createOffer().then((offer) => {

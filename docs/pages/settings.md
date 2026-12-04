@@ -612,7 +612,9 @@ than for what it holds, such as a symbolic link, a file with a second link or
 one that other users can read, is listed without Replace…: the app leaves it
 where it is, to be put right by hand. So is a file whose read the lock of the
 settings or the disk refused. Reload From Disk on Settings and a reload of the
-dashboard check the files again.
+dashboard check the files again. Shortcuts and network rules that the startup
+could not read and that were repaired by hand since start once their dialog
+saves them.
 
 Limits:
 

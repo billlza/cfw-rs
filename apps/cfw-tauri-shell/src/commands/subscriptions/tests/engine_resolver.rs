@@ -12,7 +12,7 @@ use super::*;
 use crate::engine::ManagedEngine;
 use crate::engine::tests::{
     RestorationRightsBridge, bind_controller, engine_with_rights_bridge,
-    engine_with_rights_bridge_and_settings,
+    engine_with_rights_bridge_and_settings, poison_endpoint_state,
 };
 
 const A_PUBLIC: &str = r#"{"Status":0,"Answer":[{"name":"subscription.example.","type":5,"TTL":60,"data":"edge.example."},{"name":"edge.example.","type":1,"TTL":60,"data":"93.184.216.34"}]}"#;
@@ -134,11 +134,25 @@ fn name() -> Name {
     "subscription.example".parse().expect("DNS name")
 }
 
+/// The engine's resolver as it asks a controller and reads the answers, for
+/// a controller that no engine runtime owns. Whether a runtime still owns
+/// it is checked by the tests that run one.
+struct ControllerLookups(ControllerClient);
+
+impl Resolve for ControllerLookups {
+    fn resolve(&self, name: Name) -> Resolving {
+        let controller = self.0.clone();
+        Box::pin(async move {
+            EngineSubscriptionDnsResolver::addresses(controller, name.as_str()).await
+        })
+    }
+}
+
 /// What a download reports when the engine's controller answers its lookups.
 async fn download_error(controller: ControllerClient) -> String {
     let client = subscription_client_with_resolver(
         SubscriptionTransport::Direct,
-        EngineSubscriptionDnsResolver::new(controller),
+        ControllerLookups(controller),
     )
     .expect("subscription client");
     let error = client
@@ -162,8 +176,7 @@ async fn the_engines_real_answers_pass_the_public_check_as_they_are() {
         )
     })
     .await;
-    let resolver =
-        PublicSubscriptionDnsResolver::new(EngineSubscriptionDnsResolver::new(controller.client()));
+    let resolver = PublicSubscriptionDnsResolver::new(ControllerLookups(controller.client()));
     let addresses = resolver
         .resolve(name())
         .await
@@ -340,4 +353,84 @@ async fn a_download_in_tunnel_mode_asks_the_bound_controller_and_keeps_the_check
         "subscription request DNS answer was not globally reachable"
     );
     assert_eq!(controller.targets(), QUERIES);
+}
+
+/// How the engine that a download's route was chosen for stops being the one
+/// that runs while the download goes on.
+#[derive(Debug, Clone, Copy)]
+enum Ending {
+    /// It stopped, and its controller was unbound.
+    Stopped,
+    /// It stopped, and its controller was not unbound yet.
+    StoppedStillBound,
+    /// It stopped, and another run of the engine took its place.
+    Replaced,
+    /// It stopped, another run took its place, and the controller was not
+    /// bound to that run yet.
+    ReplacedStillBound,
+}
+
+/// A lookup carries the controller's secret. Once the engine that a route
+/// was chosen for has stopped, its controller's port may be any process's,
+/// so no lookup of the download is sent there, nor to a run that replaced it.
+#[tokio::test]
+async fn no_lookup_is_sent_once_the_engine_of_the_route_stopped() {
+    let controller = FakeController::start_on_a_controller_port(|_| (200, NXDOMAIN)).await;
+    let target =
+        validate_subscription_url("https://subscription.example/sub?token=t").expect("URL");
+    for ending in [
+        Ending::Stopped,
+        Ending::StoppedStillBound,
+        Ending::Replaced,
+        Ending::ReplacedStillBound,
+    ] {
+        let engine = engine_with_controller(&controller);
+        let tunnel = running(&engine, EngineMode::Tunnel).await;
+        bind_controller(&engine, &tunnel);
+        let route = SubscriptionRoute::for_engine(&engine).expect("tunnel route");
+        let off = running(&engine, EngineMode::Off).await;
+        match ending {
+            Ending::Stopped => bind_controller(&engine, &off),
+            Ending::StoppedStillBound => {}
+            Ending::Replaced => {
+                bind_controller(&engine, &off);
+                let replacement = running(&engine, EngineMode::Tunnel).await;
+                assert_ne!(replacement.generation, tunnel.generation);
+                bind_controller(&engine, &replacement);
+            }
+            Ending::ReplacedStillBound => {
+                let replacement = running(&engine, EngineMode::Tunnel).await;
+                assert_ne!(replacement.generation, tunnel.generation);
+            }
+        }
+        assert_eq!(
+            fetch_subscription_bounded(&target, 1_024, &route)
+                .await
+                .expect_err("a lookup for an engine that stopped"),
+            "subscription request DNS query was not sent: the engine stopped or restarted",
+            "{ending:?}"
+        );
+        assert_eq!(controller.targets(), Vec::<String>::new(), "{ending:?}");
+    }
+}
+
+/// Endpoint state that cannot be read sends no lookup either, and is not
+/// reported as an engine that stopped.
+#[tokio::test]
+async fn no_lookup_is_sent_while_the_endpoint_state_cannot_be_read() {
+    let controller = FakeController::start_on_a_controller_port(|_| (200, NXDOMAIN)).await;
+    let engine = engine_with_controller(&controller);
+    let tunnel = running(&engine, EngineMode::Tunnel).await;
+    bind_controller(&engine, &tunnel);
+    let route = SubscriptionRoute::for_engine(&engine).expect("tunnel route");
+    poison_endpoint_state(&engine);
+    let target =
+        validate_subscription_url("https://subscription.example/sub?token=t").expect("URL");
+    assert_eq!(
+        fetch_subscription_bounded(&target, 1_024, &route)
+            .await
+            .expect_err("unreadable endpoint state"),
+        "subscription request DNS query to the engine failed"
+    );
+    assert_eq!(controller.targets(), Vec::<String>::new());
 }

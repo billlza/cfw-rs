@@ -161,6 +161,17 @@ pub(crate) fn bind_controller(engine: &crate::engine::ManagedEngine, snapshot: &
     .expect("bind the controller to the running engine");
 }
 
+/// Leaves the engine's endpoint state as a panic leaves a lock it held.
+pub(crate) fn poison_endpoint_state(engine: &crate::engine::ManagedEngine) {
+    let endpoints = engine.endpoints.clone();
+    std::thread::spawn(move || {
+        let _held = endpoints.write().expect("endpoint lock");
+        panic!("a panic while the endpoint lock is held poisons it");
+    })
+    .join()
+    .expect_err("the thread panicked");
+}
+
 /// Each integration on its own does not admit their combination: the
 /// combined mode is a capability of its own, and the UI reads it from the
 /// status payload.

@@ -5,13 +5,14 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use super::restoration::{RestorationRightsBridge, engine_with_rights_bridge};
-use super::saved_preferences::{MAC_TUNNEL_MTU, temporary_store};
+use super::saved_preferences::{MAC_TUNNEL_MTU, lan, temporary_store};
 use super::*;
 use crate::engine::ManagedEngine;
 use crate::engine::preparation::configured_engine_settings;
 use crate::engine::runtime_access::stage_endpoint_rebind;
 use crate::engine::runtime_settings::{
-    PreferencesBasis, RequestedChange, commit_runtime_settings, prepare_runtime_settings,
+    PreferencesBasis, RequestedChange, admit_requested_change, commit_runtime_settings,
+    prepare_runtime_settings,
 };
 use crate::platform_maintenance::PlatformMaintenanceGate;
 use cfw_core::SettingsStore;
@@ -81,6 +82,136 @@ fn preferences_refused_for_the_file_itself_still_fail_the_start() {
             .as_deref(),
         Some("settings file is not a private, user-owned regular single-link file")
     );
+}
+
+/// Preferences that decode but that the startup could not apply to the
+/// default engine settings, as an edit by hand may leave them, each with
+/// why: a TUN MTU out of range, and a proxy port that the LAN listener takes
+/// too.
+fn refused_preferences() -> [(RuntimePreferences, &'static str); 2] {
+    [
+        (
+            RuntimePreferences {
+                tunnel_mtu: 0,
+                ..RuntimePreferences::default()
+            },
+            "TUN MTU must be 1280..=9000",
+        ),
+        (
+            RuntimePreferences {
+                preferred_mixed_port: Some(7890),
+                allow_lan: true,
+                lan_proxy: Some(lan(7890)),
+                ..RuntimePreferences::default()
+            },
+            "LAN, local proxy and controller ports must be distinct",
+        ),
+    ]
+}
+
+/// A store whose runtime settings are `refused`, in a document as the app
+/// writes one.
+fn refusing_store(refused: &RuntimePreferences) -> (tempfile::TempDir, SettingsStore) {
+    let (root, store) = temporary_store();
+    store
+        .compare_and_swap_runtime_settings(None, refused)
+        .expect("preferences the startup refuses");
+    (root, store)
+}
+
+#[test]
+fn a_start_is_configured_with_the_defaults_of_preferences_it_refuses() {
+    let none_taken = || Ok(Default::default());
+    let (_empty_root, empty) = temporary_store();
+    let (defaults, _, _) = configured_engine_settings(&empty, none_taken).expect("defaults");
+    for (refused, why) in refused_preferences() {
+        let (_root, store) = refusing_store(&refused);
+        let (settings, _, unreadable) =
+            configured_engine_settings(&store, none_taken).expect("a start");
+        assert_eq!(settings, defaults, "{why}");
+        let reason = unreadable.expect("why the defaults are used");
+        assert!(reason.contains(why), "{reason}");
+    }
+}
+
+/// What the startup refuses, a read of the saved preferences refuses too,
+/// and a replacement replaces it.
+#[tokio::test]
+async fn preferences_the_startup_refuses_cannot_be_read_and_are_replaced() {
+    let at = UNIX_EPOCH + Duration::from_secs(1_796_000_000);
+    for (refused, why) in refused_preferences() {
+        let (_root, store) = refusing_store(&refused);
+        let file = store.paths().app_home.join(FILE_NAME);
+        let saved = fs::read(&file).expect("the saved file");
+        let engine = blocked_engine();
+        let reader = engine.saved_runtime_preferences();
+        let refusal = reader
+            .read(&store)
+            .err()
+            .expect("the read of preferences the startup refuses");
+        assert!(refusal.contains(why), "{refusal}");
+
+        let kept_as = reader
+            .replace_unreadable(&store, at)
+            .expect("the replacement");
+
+        let kept = store.paths().app_home.join(kept_as);
+        assert_eq!(fs::read(kept).expect("the kept file"), saved);
+        assert_eq!(
+            reader.read(&store).expect("the defaults").saved.settings,
+            RuntimePreferences::default()
+        );
+    }
+}
+
+/// No change is admitted on preferences that the startup refuses, nor
+/// prepared where it has its turn, though it names their revision: they are
+/// replaced first. Nothing is written or counted.
+#[test]
+fn no_change_is_made_on_preferences_the_startup_refuses() {
+    let profiles = tempfile::tempdir().expect("temporary repository");
+    let repository = ProfileRepository::new(profiles.path().join("profiles"));
+    for (refused, why) in refused_preferences() {
+        let (_root, store) = refusing_store(&refused);
+        let on_disk = || {
+            store
+                .runtime_settings::<RuntimePreferences>()
+                .expect("the document as it is")
+        };
+        let revision = on_disk().revision;
+        let endpoints = std::sync::RwLock::new(endpoint_binding(EngineSettings::default()));
+        let change = || RequestedChange {
+            preferences: RuntimePreferences::default(),
+            expected_revision: revision.clone(),
+            basis: PreferencesBasis::Saved {
+                ipv6_dns_enabled: true,
+            },
+        };
+
+        let admitted = admit_requested_change(
+            &endpoints,
+            &store,
+            MAC_TUNNEL_MTU,
+            || Ok(None),
+            |_| Ok(change()),
+        );
+        let refusal = admitted.expect_err("no change is admitted");
+        assert!(refusal.contains(why), "{refusal}");
+        let prepared = prepare_runtime_settings(
+            store.clone(),
+            &endpoints,
+            &repository,
+            MAC_TUNNEL_MTU,
+            EngineMode::Off,
+            change(),
+        );
+        let refusal = prepared.err().expect("no change is prepared");
+        assert!(refusal.contains(why), "{refusal}");
+
+        assert_eq!(endpoints.read().expect("endpoints").preference_writes, 0);
+        assert_eq!(on_disk().settings, refused);
+        assert_eq!(on_disk().revision, revision);
+    }
 }
 
 #[tokio::test]

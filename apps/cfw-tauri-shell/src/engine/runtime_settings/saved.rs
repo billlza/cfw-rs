@@ -2,10 +2,42 @@
 //! and how the two are read together.
 use std::sync::RwLock;
 
-use cfw_core::{RuntimeSettingsSnapshot, SettingsStoreError};
+use cfw_core::{RuntimeSettingsSnapshot, SettingsStore, SettingsStoreError};
 use cfw_singbox_config::{EngineSettings, RuntimePreferences};
 
+use crate::checked_settings::{Checked, SettingsCheck};
 use crate::engine::EngineEndpointBinding;
+
+/// The startup applies the saved preferences to the default engine settings
+/// before it selects the endpoints. Preferences that it could not apply
+/// there cannot be read.
+impl SettingsCheck for RuntimePreferences {
+    fn check(&self) -> Result<(), String> {
+        self.apply_before_endpoint_selection(EngineSettings::default())
+            .map(drop)
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// The saved preferences, as each read of the file takes them: a file whose
+/// preferences the startup could not apply cannot be read.
+pub(crate) fn read_runtime_preferences(
+    store: &SettingsStore,
+) -> Result<RuntimeSettingsSnapshot<RuntimePreferences>, SettingsStoreError> {
+    store
+        .runtime_settings::<Checked<RuntimePreferences>>()
+        .map(Checked::settings_of)
+}
+
+/// Replaces saved preferences that cannot be read, as
+/// [`read_runtime_preferences`] reads them, with their defaults, and returns
+/// the name that the file is kept under beside it.
+pub(super) fn replace_unreadable_runtime_preferences(
+    store: &SettingsStore,
+    at: std::time::SystemTime,
+) -> Result<String, SettingsStoreError> {
+    store.replace_unreadable_runtime_settings::<Checked<RuntimePreferences>>(at)
+}
 
 impl EngineEndpointBinding {
     /// Whether these preferences are the ones this process runs the engine

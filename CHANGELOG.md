@@ -364,6 +364,9 @@
   settings, the shortcuts and network rules, and the interval of automatic
   subscription updates are read strictly, so a file that a later build saved,
   or that was edited by hand or restored from elsewhere, can be refused whole.
+  So can network settings that the app could not start the core with, such as
+  a TUN MTU outside 1280–9000, and shortcuts and network rules that it would
+  not save, such as network rules turned on with none listed.
   Preferences or network settings that could not be read kept the app from
   finishing its startup; shortcuts and network rules that could not be read
   did not start, and an interval that could not be read kept background

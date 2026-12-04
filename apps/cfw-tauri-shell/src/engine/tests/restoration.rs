@@ -129,8 +129,26 @@ pub(crate) fn engine_with_rights_bridge_and_settings(
     bridge: Arc<RestorationRightsBridge>,
     settings: EngineSettings,
 ) -> crate::engine::ManagedEngine {
+    engine_on(EndpointRetryBackend::new(0), bridge, settings)
+}
+
+/// An engine whose rights requests reach `bridge` and whose stops cannot be
+/// proven Off: every status read after a stop fails.
+pub(crate) fn engine_whose_off_cannot_be_proven(
+    bridge: Arc<RestorationRightsBridge>,
+) -> crate::engine::ManagedEngine {
+    let mut backend = EndpointRetryBackend::new(0);
+    backend.off_proof_error = true;
+    engine_on(backend, bridge, EngineSettings::default())
+}
+
+fn engine_on(
+    backend: EndpointRetryBackend,
+    bridge: Arc<RestorationRightsBridge>,
+    settings: EngineSettings,
+) -> crate::engine::ManagedEngine {
     crate::engine::ManagedEngine {
-        coordinator: endpoint_retry_coordinator(Arc::new(EndpointRetryBackend::new(0))),
+        coordinator: endpoint_retry_coordinator(Arc::new(backend)),
         capabilities: crate::engine::EngineCapabilities {
             local_proxy: true,
             system_proxy: true,

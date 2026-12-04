@@ -560,10 +560,11 @@ Limits:
   download. A profile the core does not run is then saved anew every
   interval, and the card of the running profile says that new content is
   available just as often;
-- while a start of the core has failed or waits for approval, the selected
-  profile counts as the running one: a changed download waits on its card,
-  and one that equals it is reported as failed, as an update by hand is,
-  until the core is switched off or recovers;
+- while a start of the core has failed or waits for approval, or a stop of
+  it could not prove the network Off, the selected profile counts as the
+  running one: a changed download waits on its card, and one that equals it
+  is reported as failed, as an update by hand is, until the core is proven
+  off or recovers;
 - credentials an update no longer references stay in the Keychain until
   Settings › Credentials › Unused credentials removes them, as after an update
   by hand;

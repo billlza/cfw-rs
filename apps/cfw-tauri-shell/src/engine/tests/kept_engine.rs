@@ -4,9 +4,13 @@
 
 use std::sync::atomic::AtomicBool;
 
-use super::restoration::{RestorationRightsBridge, engine_with_rights_bridge};
+use super::restoration::{
+    RestorationRightsBridge, engine_whose_off_cannot_be_proven, engine_with_rights_bridge,
+};
 use super::*;
-use crate::engine::{KeptEngineChangeError, ManagedEngine, apply_profile_change_keeping_engine};
+use crate::engine::{
+    EngineAtTurn, KeptEngineChangeError, ManagedEngine, apply_profile_change_keeping_engine,
+};
 use cfw_application::{EngineCoordinatorError, ProfileChange};
 
 pub(super) const PROFILE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -133,7 +137,7 @@ async fn saving_what_the_engine_runs_asks_for_nothing_and_is_no_new_intent() {
     let revision = engine.mode_intent_revision().expect("revision");
     let committed = Arc::new(AtomicBool::new(false));
     let commit = committed.clone();
-    let seen = apply_profile_change_keeping_engine(&engine, move |settings, mode| async move {
+    let seen = apply_profile_change_keeping_engine(&engine, move |settings, at_turn| async move {
         Ok(ProfileChange {
             profile_id: PROFILE.into(),
             profile: ValidatedSingBoxProfile::direct(),
@@ -141,7 +145,7 @@ async fn saving_what_the_engine_runs_asks_for_nothing_and_is_no_new_intent() {
             previous_profile: None,
             commit: Box::new(move || {
                 commit.store(true, Ordering::Release);
-                Ok((settings, mode))
+                Ok((settings, at_turn))
             }),
         })
     })
@@ -151,9 +155,9 @@ async fn saving_what_the_engine_runs_asks_for_nothing_and_is_no_new_intent() {
         seen,
         (
             engine.engine_settings().expect("engine settings"),
-            EngineMode::SystemProxy
+            EngineAtTurn::MayRun
         ),
-        "the preparation learns the settings and the mode of its turn"
+        "the preparation learns the settings of its turn and that a profile may run"
     );
     assert!(committed.load(Ordering::Acquire));
     assert_eq!(engine.coordinator.snapshot(), before);
@@ -173,19 +177,20 @@ async fn a_change_that_needs_a_restart_is_declined_without_asking_for_authorizat
     let (engine, bridge, before) = running_system_proxy().await;
     let committed = Arc::new(AtomicBool::new(false));
     let commit = committed.clone();
-    let result = apply_profile_change_keeping_engine(&engine, move |_settings, _mode| async move {
-        Ok(ProfileChange {
-            profile_id: PROFILE.into(),
-            profile: newer_document(),
-            activate: true,
-            previous_profile: None,
-            commit: Box::new(move || {
-                commit.store(true, Ordering::Release);
-                Ok(())
-            }),
+    let result =
+        apply_profile_change_keeping_engine(&engine, move |_settings, _at_turn| async move {
+            Ok(ProfileChange {
+                profile_id: PROFILE.into(),
+                profile: newer_document(),
+                activate: true,
+                previous_profile: None,
+                commit: Box::new(move || {
+                    commit.store(true, Ordering::Release);
+                    Ok(())
+                }),
+            })
         })
-    })
-    .await;
+        .await;
     assert_eq!(result, Err(KeptEngineChangeError::RunningEngineKept));
     assert!(!committed.load(Ordering::Acquire));
     assert_eq!(engine.coordinator.snapshot(), before);
@@ -199,12 +204,12 @@ async fn a_change_that_needs_a_restart_is_declined_without_asking_for_authorizat
 #[tokio::test]
 async fn a_preparation_that_declines_is_told_apart_from_one_that_fails() {
     let (engine, _bridge, before) = running_system_proxy().await;
-    let declined = apply_profile_change_keeping_engine(&engine, |_settings, _mode| async {
+    let declined = apply_profile_change_keeping_engine(&engine, |_settings, _at_turn| async {
         Err::<ProfileChange<()>, _>(EngineCoordinatorError::RunningEngineKept)
     })
     .await;
     assert_eq!(declined, Err(KeptEngineChangeError::RunningEngineKept));
-    let failed = apply_profile_change_keeping_engine(&engine, |_settings, _mode| async {
+    let failed = apply_profile_change_keeping_engine(&engine, |_settings, _at_turn| async {
         Err::<ProfileChange<()>, _>(EngineCoordinatorError::ProfilePreparation(
             "the download is not a profile".into(),
         ))
@@ -225,7 +230,7 @@ async fn background_work_is_not_admitted_under_maintenance_and_prepares_nothing(
     let maintenance = engine.reserve_maintenance().expect("maintenance");
     let prepared = Arc::new(AtomicBool::new(false));
     let flag = prepared.clone();
-    let result = apply_profile_change_keeping_engine(&engine, move |_settings, _mode| {
+    let result = apply_profile_change_keeping_engine(&engine, move |_settings, _at_turn| {
         flag.store(true, Ordering::Release);
         async { Err::<ProfileChange<()>, _>(EngineCoordinatorError::RunningEngineKept) }
     })
@@ -290,17 +295,87 @@ async fn background_work_can_tell_beforehand_whether_the_queue_admits_it() {
 async fn an_engine_that_is_off_saves_the_selected_profile_and_stays_off() {
     let bridge = Arc::new(RestorationRightsBridge::default());
     let engine = engine_with_rights_bridge(bridge.clone());
-    let mode = apply_profile_change_keeping_engine(&engine, |_settings, mode| async move {
+    // Until the startup reconciliation observes Off, a runtime of an earlier
+    // process may still run.
+    engine
+        .coordinator
+        .wait_for_reconciliation()
+        .await
+        .expect("the startup observes Off");
+    let at_turn = apply_profile_change_keeping_engine(&engine, |_settings, at_turn| async move {
         Ok(ProfileChange {
             profile_id: PROFILE.into(),
             profile: newer_document(),
             activate: true,
             previous_profile: None,
-            commit: Box::new(move || Ok(mode)),
+            commit: Box::new(move || Ok(at_turn)),
         })
     })
     .await;
-    assert_eq!(mode, Ok(EngineMode::Off));
+    assert_eq!(at_turn, Ok(EngineAtTurn::ProvenOff));
     assert_eq!(engine.coordinator.snapshot().state, EngineState::Off);
+    assert!(bridge.requests().is_empty());
+}
+
+/// Off asked for, but its proof failed: the engine may still run the selected
+/// profile, which a background change then neither prepares as replaceable
+/// nor commits, and the refusal says so.
+#[tokio::test]
+async fn an_engine_not_proven_off_keeps_the_selected_profile() {
+    let bridge = Arc::new(RestorationRightsBridge::default());
+    let engine = engine_whose_off_cannot_be_proven(bridge.clone());
+    engine
+        .coordinator
+        .set_mode(
+            EngineMode::SystemProxy,
+            PROFILE.into(),
+            ValidatedSingBoxProfile::direct(),
+            engine.engine_settings().expect("engine settings"),
+        )
+        .await
+        .expect("running engine");
+    engine
+        .coordinator
+        .set_mode(
+            EngineMode::Off,
+            PROFILE.into(),
+            ValidatedSingBoxProfile::direct(),
+            engine.engine_settings().expect("engine settings"),
+        )
+        .await
+        .expect_err("Off cannot be proven");
+    let unproven = engine.coordinator.snapshot();
+    assert_eq!(unproven.desired_mode, EngineMode::Off);
+    assert_eq!(engine.at_turn(), EngineAtTurn::MayRun);
+
+    let committed = Arc::new(AtomicBool::new(false));
+    let commit = committed.clone();
+    let seen = Arc::new(Mutex::new(None));
+    let learned = seen.clone();
+    let result = apply_profile_change_keeping_engine(&engine, move |_settings, at_turn| {
+        *learned.lock().expect("turn") = Some(at_turn);
+        async move {
+            Ok(ProfileChange {
+                profile_id: PROFILE.into(),
+                profile: newer_document(),
+                activate: true,
+                previous_profile: None,
+                commit: Box::new(move || {
+                    commit.store(true, Ordering::Release);
+                    Ok(())
+                }),
+            })
+        }
+    })
+    .await;
+    assert_eq!(
+        result,
+        Err(KeptEngineChangeError::Failed(
+            EngineCoordinatorError::ProfileChangeRequiresOff.to_string()
+        ))
+    );
+    assert_eq!(*seen.lock().expect("turn"), Some(EngineAtTurn::MayRun));
+    assert!(!committed.load(Ordering::Acquire));
+    assert_eq!(engine.coordinator.snapshot(), unproven);
     assert!(bridge.requests().is_empty());
 }

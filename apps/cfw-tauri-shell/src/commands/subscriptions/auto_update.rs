@@ -10,14 +10,13 @@ use std::future::Future;
 use std::time::{Duration, SystemTime};
 
 use cfw_application::EngineCoordinatorError;
-use cfw_engine_api::EngineMode;
 use cfw_profiles::{ProfileRecord, StoredProfile};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::watch;
 
 use super::update_transaction::{RunningProfile, UpdatePreparationError, prepare_update};
 use super::*;
-use crate::engine::{KeptEngineChangeError, apply_profile_change_keeping_engine};
+use crate::engine::{EngineAtTurn, KeptEngineChangeError, apply_profile_change_keeping_engine};
 
 mod ledger;
 use ledger::Outcome;
@@ -268,6 +267,16 @@ fn slept_through(since: SystemTime, now: SystemTime, longest: Duration) -> bool 
         .is_ok_and(|waited| waited > longest.saturating_add(WAIT_TOLERANCE))
 }
 
+/// The profile the engine may run: the selected one, unless the engine is
+/// proven Off. One whose stop failed may still run it, so a change of it
+/// that waits is not fetched again at every look.
+fn running_profile(at_turn: EngineAtTurn, selected: Option<&str>) -> Option<&str> {
+    match at_turn {
+        EngineAtTurn::ProvenOff => None,
+        EngineAtTurn::MayRun => selected,
+    }
+}
+
 /// Fetches every subscription that is due and tells the dashboard what
 /// changed.
 async fn look(app: &AppHandle, interval: u64) -> Result<(), String> {
@@ -282,9 +291,7 @@ async fn look(app: &AppHandle, interval: u64) -> Result<(), String> {
         repository.snapshot().map_err(|error| error.to_string())
     })
     .await?;
-    let running = (engine.coordinator.snapshot().desired_mode != EngineMode::Off)
-        .then_some(snapshot.selected_profile_id.as_deref())
-        .flatten();
+    let running = running_profile(engine.at_turn(), snapshot.selected_profile_id.as_deref());
     let now = super::super::providers::now;
     let mut looked = Looked {
         changed: updates.prune(&snapshot.profiles)?,
@@ -431,20 +438,21 @@ async fn save_download(
 
 /// Prepares a download as the replacement of its profile and commits it, in
 /// the engine queue and without touching what the engine runs. While the
-/// engine is on, its profile is saved again only when the download is the
-/// document it already runs; any other profile is replaced.
+/// engine runs, its profile is saved again only when the download is the
+/// document it already runs; asked to stop but not proven Off, not even
+/// then. Any other profile is replaced.
 pub(super) async fn save_keeping_engine(
     engine: &ManagedEngine,
     repository: ProfileRepository,
     vault: impl CredentialVaultProvisioner,
     fetched: FetchedUpdate,
 ) -> Result<(ProfileImportResult, Vec<String>), KeptEngineChangeError> {
-    apply_profile_change_keeping_engine(engine, move |settings, mode| async move {
-        // An engine that is off runs no profile.
-        let running_profile = if mode == EngineMode::Off {
-            RunningProfile::Replaceable
-        } else {
-            RunningProfile::Kept
+    apply_profile_change_keeping_engine(engine, move |settings, at_turn| async move {
+        // Only an engine proven Off runs no profile; one whose stop failed
+        // may still run the selected one.
+        let running_profile = match at_turn {
+            EngineAtTurn::ProvenOff => RunningProfile::Replaceable,
+            EngineAtTurn::MayRun => RunningProfile::Kept,
         };
         prepare_update(&repository, &vault, &fetched, &settings, running_profile)
             .await

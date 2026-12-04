@@ -280,10 +280,9 @@ async fn a_change_that_starts_nothing_is_committed_beside_an_engine_that_failed(
     let in_the_background = Arc::new(AtomicBool::new(false));
     let change = candidate(OTHER_PROFILE, false, &in_the_background);
     let result =
-        apply_profile_change_keeping_engine(
-            &engine,
-            move |_settings, _mode| async move { Ok(change) },
-        )
+        apply_profile_change_keeping_engine(&engine, move |_settings, _at_turn| async move {
+            Ok(change)
+        })
         .await;
     assert_eq!(result, Ok(()), "in the background");
     assert!(in_the_background.load(Ordering::Acquire));

@@ -12,7 +12,7 @@ use crate::{
     cutover::start_request,
     runtime::{
         CoordinatorState, NativeLease, NativeLeaseKind, TransitionContext, backend_error,
-        call_backend, prove_global_off, publish, reconcile_active_runtime,
+        call_backend, observed_off, prove_global_off, publish, reconcile_active_runtime,
         requires_explicit_reconciliation, reserve_next_generation, set_failed, set_off,
         validate_runtime,
     },
@@ -496,9 +496,7 @@ pub(crate) async fn transition_to_off(
     operation_timeout: Duration,
     generation_store: Option<&dyn EngineGenerationStore>,
 ) -> Result<EngineSnapshot, EngineCoordinatorError> {
-    let was_already_off = state.native_lease.is_none()
-        && state.quarantine.is_none()
-        && state.snapshot.state == EngineState::Off;
+    let was_already_off = observed_off(state);
     state.snapshot.desired_mode = EngineMode::Off;
     let requires_off_proof = state.native_lease.is_some() || state.quarantine.is_some();
     stop_owned_runtime(backend, state, snapshots, operation_timeout).await?;

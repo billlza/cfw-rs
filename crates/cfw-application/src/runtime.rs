@@ -466,6 +466,20 @@ pub(crate) fn backend_error(
     EngineCoordinatorError::Backend { operation, source }
 }
 
+/// Off as observed, with no native lease or quarantine left: no runtime of
+/// this coordinator can still run a profile.
+pub(crate) fn observed_off(state: &CoordinatorState) -> bool {
+    state.snapshot.state == EngineState::Off
+        && state.native_lease.is_none()
+        && state.quarantine.is_none()
+}
+
+/// Off as asked for and as observed. A failed stop or Off proof keeps the
+/// desired mode Off without this.
+pub(crate) fn proven_off(state: &CoordinatorState) -> bool {
+    state.snapshot.desired_mode == EngineMode::Off && observed_off(state)
+}
+
 pub(crate) fn set_off(state: &mut CoordinatorState, snapshots: &watch::Sender<EngineSnapshot>) {
     state.status_recheck = None;
     state.missed_observations = 0;

@@ -9,7 +9,9 @@ use cfw_engine_api::{EngineMode, EngineState};
 
 use super::*;
 use crate::commands::subscriptions::auto_update::save_keeping_engine;
-use crate::engine::tests::{RestorationRightsBridge, engine_with_rights_bridge};
+use crate::engine::tests::{
+    RestorationRightsBridge, engine_whose_off_cannot_be_proven, engine_with_rights_bridge,
+};
 use crate::engine::{KeptEngineChangeError, ManagedEngine};
 
 const OLD_BODY: &str = "trojan://old-secret@proxy.example.com:443?sni=proxy.example.com#Work";
@@ -317,11 +319,20 @@ struct Background {
 
 impl Background {
     fn new() -> Self {
+        Self::with_engine(engine_with_rights_bridge)
+    }
+
+    /// An engine whose stops cannot be proven Off.
+    fn off_unprovable() -> Self {
+        Self::with_engine(engine_whose_off_cannot_be_proven)
+    }
+
+    fn with_engine(engine: impl FnOnce(Arc<RestorationRightsBridge>) -> ManagedEngine) -> Self {
         let temporary = tempfile::TempDir::new().expect("temporary directory");
         let profiles_dir = temporary.path().join("profiles");
         let repository = ProfileRepository::new(&profiles_dir);
         let rights = Arc::new(RestorationRightsBridge::default());
-        let engine = engine_with_rights_bridge(rights.clone());
+        let engine = engine(rights.clone());
         let before = seeded_with(
             &repository,
             true,
@@ -349,6 +360,22 @@ impl Background {
             )
             .await
             .expect("running engine")
+    }
+
+    /// Starts the engine, then asks for Off, which it cannot prove.
+    async fn stop_unproven(&self) -> cfw_engine_api::EngineSnapshot {
+        self.start().await;
+        self.engine
+            .coordinator
+            .set_mode(
+                EngineMode::Off,
+                self.before.record.id.clone(),
+                self.before.profile.clone(),
+                self.engine.engine_settings().expect("engine settings"),
+            )
+            .await
+            .expect_err("Off cannot be proven");
+        self.engine.coordinator.snapshot()
     }
 
     async fn save(
@@ -389,6 +416,57 @@ async fn a_changed_subscription_of_the_running_profile_changes_nothing_at_all() 
     assert_eq!(background.engine.mode_intent_revision(), Ok(revision));
 }
 
+/// Off asked for, but not proven: the engine may still run the selected
+/// profile, so a changed download of it is declined before the vault is
+/// written, as while it runs.
+#[tokio::test]
+async fn a_changed_subscription_waits_while_its_stop_is_unproven() {
+    let background = Background::off_unprovable();
+    let unproven = background.stop_unproven().await;
+    let vault = Arc::new(ScriptedCredentialVault::new(
+        background.profiles_dir.clone(),
+        Vec::new(),
+    ));
+
+    let result = background.save(vault.clone(), NEW_NODE_BODY).await;
+
+    assert_eq!(result, Err(KeptEngineChangeError::RunningEngineKept));
+    assert!(vault.requests().is_empty(), "no credential is staged");
+    assert_eq!(stored(&background.repository), background.before);
+    assert_eq!(background.engine.coordinator.snapshot(), unproven);
+}
+
+/// Off asked for, but not proven: not even the document the engine started
+/// with is saved again, and the card is told why, as after a failed start.
+#[tokio::test]
+async fn the_subscription_the_engine_started_with_is_not_saved_while_its_stop_is_unproven() {
+    let background = Background::off_unprovable();
+    let unproven = background.stop_unproven().await;
+    let vault = Arc::new(ScriptedCredentialVault::new(
+        background.profiles_dir.clone(),
+        vec![Ok(CredentialVaultReceipt {
+            profile_id: TRANSACTION_PROFILE_ID.into(),
+            profile_digest: background.before.record.digest.clone(),
+        })],
+    ));
+
+    let result = background.save(vault.clone(), OLD_BODY).await;
+
+    assert_eq!(
+        result,
+        Err(KeptEngineChangeError::Failed(
+            cfw_application::EngineCoordinatorError::ProfileChangeRequiresOff.to_string()
+        ))
+    );
+    assert_eq!(
+        stored(&background.repository),
+        background.before,
+        "not even its saved time is renewed"
+    );
+    assert_eq!(background.engine.coordinator.snapshot(), unproven);
+    assert!(background.rights.requests().is_empty());
+}
+
 #[tokio::test]
 async fn the_subscription_the_engine_runs_is_saved_again_without_a_restart() {
     let background = Background::new();
@@ -425,6 +503,12 @@ async fn the_subscription_the_engine_runs_is_saved_again_without_a_restart() {
 #[tokio::test]
 async fn with_the_engine_off_a_changed_subscription_replaces_the_selected_profile() {
     let background = Background::new();
+    background
+        .engine
+        .coordinator
+        .wait_for_reconciliation()
+        .await
+        .expect("the startup observes Off");
     let vault = Arc::new(RotationCredentialVault::new(
         background.profiles_dir.clone(),
         RotationVaultMode::ImmutableThenEcho,

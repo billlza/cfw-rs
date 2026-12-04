@@ -454,3 +454,33 @@ async fn a_clock_that_fails_ends_the_look_and_keeps_what_was_done() {
     );
     assert_eq!(notes(&updates), serde_json::json!([]));
 }
+
+/// A stop that failed leaves Off asked for, but the engine may still run the
+/// selected profile: a change of it that waits is fetched again after one
+/// interval, not at every look.
+#[test]
+fn a_waiting_change_of_the_selected_profile_waits_until_its_engine_is_proven_off() {
+    let updates = following(UpdateInterval::SixHours);
+    let interval = UpdateInterval::SixHours.seconds().expect("an interval");
+    let records = [subscription("a")];
+    updates
+        .remember(&records[0], CLOCK, Outcome::Waiting)
+        .expect("remember");
+    let next_look = CLOCK + LOOK_EVERY.as_secs();
+    let due = |at_turn| {
+        updates
+            .due(
+                next_look,
+                interval,
+                &records,
+                running_profile(at_turn, Some("a")),
+            )
+            .expect("due")
+            .into_iter()
+            .map(|record| record.id)
+            .collect::<Vec<_>>()
+    };
+    assert!(due(EngineAtTurn::MayRun).is_empty());
+    assert_eq!(due(EngineAtTurn::ProvenOff), ["a"]);
+    assert_eq!(running_profile(EngineAtTurn::MayRun, None), None);
+}

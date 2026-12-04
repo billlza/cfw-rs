@@ -582,11 +582,13 @@ build does not know, as a later build may save, is refused whole. Its settings
 are never taken for their defaults without the user's word.
 
 Such a file does not stop the startup. While the preferences cannot be read,
-the app starts in the language of the system and shows its window; the
-preference controls show the defaults and are held with the reason. While the
-network settings cannot be read, no mode of the core starts, and the core's
-controls say why. Shortcuts and network rules that cannot be read do not start,
-and an interval that cannot be read leaves background updates off.
+the app starts in the language of the system and shows its window, but
+neither restores the window's size and place nor keeps them; the preference
+controls are held with the reason, their switches off and the rest on their
+defaults. While the network settings cannot be read, no mode of the core
+starts, and the core's controls say why. Shortcuts and network rules that
+cannot be read do not start, and an interval that cannot be read leaves
+background updates off.
 
 General and Settings list each file that cannot be read, and why. Replace…
 asks to confirm, saying what the defaults change. Once confirmed, the app

@@ -54,7 +54,7 @@ async fn cleanup_or_off_proof_failure_prevents_ticket_retry() {
         if fail_cleanup {
             fixture.tunnel_cleanup_error = Some(BackendErrorKind::CleanupUnproven);
         } else {
-            fixture.tunnel_off_proof_error = true;
+            fixture.off_proof_error = true;
         }
         let backend = Arc::new(fixture);
         let coordinator = endpoint_retry_coordinator(backend.clone());

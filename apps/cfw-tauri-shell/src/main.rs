@@ -1,5 +1,6 @@
 mod automation;
 mod bootstrap;
+mod checked_settings;
 mod commands;
 mod main_support;
 #[cfg(target_os = "macos")]

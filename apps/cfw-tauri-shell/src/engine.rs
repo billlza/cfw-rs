@@ -20,7 +20,7 @@ pub(crate) use runtime_access::{ready_runtime, start_engine_event_forwarder};
 pub(crate) use runtime_settings::{
     PreferencesBasis, RegisteredChange, RequestedChange, SAVED_PREFERENCES_NOT_IN_FORCE,
     SavedRuntimePreferences, admit_runtime_preferences_change, change_runtime_preferences,
-    ipv6_dns_enabled_of,
+    ipv6_dns_enabled_of, read_runtime_preferences,
 };
 #[cfg(feature = "physical-release-evidence")]
 pub mod packet_evidence;

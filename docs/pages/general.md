@@ -34,10 +34,12 @@ awaiting confirmation, cleaning, manual cleanup required, and Off remain
 distinct user-visible states.
 
 On macOS, the network settings form displays the native TUN MTU range,
-1280–1500. An older saved value outside that range remains visible so it can
-be corrected; it is never silently clamped. A TUN start with such a value is
-rejected before stopping the current proxy. Stopping and proxy-only operation
-remain available.
+1280–1500. An older saved value above that range, up to 9000, remains visible
+so it can be corrected; it is never silently clamped. A TUN start with such a
+value is rejected before stopping the current proxy. Stopping and proxy-only
+operation remain available. Network settings saved with a value outside
+1280–9000 cannot be read at all; see Settings › Settings files that cannot be
+read.
 
 When an engine cannot be closed, after a failed start or at a stop, the app
 reports that global cleanup could not be proven. So does a close still

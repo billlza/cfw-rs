@@ -121,6 +121,14 @@ impl AutomationPreferences {
     }
 }
 
+/// The controls start with saved settings that [`AutomationPreferences::validate`]
+/// takes. Settings that it refuses cannot be read.
+impl crate::checked_settings::SettingsCheck for AutomationPreferences {
+    fn check(&self) -> Result<(), String> {
+        self.validate().map(drop)
+    }
+}
+
 /// Requires two equal observations. It consumes an edge once, even if the
 /// requested transition fails; manual Stop cannot be undone by a later poll.
 #[derive(Default)]

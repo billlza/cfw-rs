@@ -119,14 +119,16 @@ Network access is isolated to explicit preparation:
    content, modes, and internal relative symlinks against the package-lock and
    verified Node tree. UI builds verify this tree before and after execution.
 4. `scripts/materialize_libbox_source.sh` accepts only a clean checkout at the
-   pinned commit, clones it locally without hard links, applies the six
-   digest-pinned patches in a fixed order, and verifies both the dependency-only
-   module diff and the complete source diff.
+   pinned commit, clones it locally without hard links, and applies the six
+   sing-box patches in order. It verifies the dependency-only module diff and
+   the complete source diff.
 5. `scripts/prepare_libbox_modules.sh` accepts only that materialized source,
-   fills the isolated Go module cache, runs `go mod verify`, and seals the
-   completed module-cache tree.
+   verifies the official Tailscale module and applies the last of the seven
+   digest-pinned patches. Go checks the derived module against go.sum before
+   the script seals the verified module cache.
 6. `scripts/scan_libbox_vulnerabilities.sh` runs the pinned govulncheck against
-   the exact patched macOS package graph and the official Go vulnerability DB.
+   the exact patched macOS package graph and checks the original Tailscale
+   packages under their upstream identity in the official Go vulnerability DB.
 7. `scripts/build_libbox.sh` sets `GOPROXY=off`, `GOTOOLCHAIN=local`, and
    `ZERO_AR_DATE=1`. The archive setting removes the wall-clock timestamp from
    Apple's `__.SYMDEF` member, so independent builds from identical inputs are

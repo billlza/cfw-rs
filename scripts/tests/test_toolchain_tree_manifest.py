@@ -1362,6 +1362,7 @@ LIBBOX_VET_PACKAGES=(".")
             "endpointConflictPatchSha256=$SING_BOX_ENDPOINT_CONFLICT_PATCH_SHA256",
             "profileProbePatchSha256=$SING_BOX_PROFILE_PROBE_PATCH_SHA256",
             "socksLifecyclePatchSha256=$SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256",
+            "tailscaleEmbeddingPatchSha256=$TAILSCALE_EMBEDDING_PATCH_SHA256",
             "patchedDiffSha256=$SING_BOX_PATCHED_DIFF_SHA256",
             "combinedDiffSha256=$SING_BOX_COMBINED_DIFF_SHA256",
             "patchedGoModSha256=$SING_BOX_PATCHED_GO_MOD_SHA256",
@@ -1403,7 +1404,7 @@ LIBBOX_VET_PACKAGES=(".")
             encoding="utf-8"
         )
         for fragment in (
-            "const LIBBOX_METADATA_KEYS: [&str; 28]",
+            "const LIBBOX_METADATA_KEYS: [&str; 29]",
             'require_metadata(&manifest, "xcodeVersion", xcode_version)?;',
             'require_metadata(&manifest, "xcodeBuild", xcode_build)?;',
             '"goToolchainTreeSha256"',
@@ -1411,11 +1412,13 @@ LIBBOX_VET_PACKAGES=(".")
             '"goModuleCacheTreeSha256"',
             '"archiveDeterminism"',
             '"zeroArDate-v1"',
-            "const SING_BOX_PATCH_PINS: [(&str, &str, &str); 6]",
+            "const SING_BOX_PATCH_PINS: [(&str, &str, &str); 7]",
             '"SING_BOX_ENDPOINT_CONFLICT_PATCH_PATH"',
             '"SING_BOX_ENDPOINT_CONFLICT_PATCH_SHA256"',
             '"SING_BOX_SOCKS_LIFECYCLE_PATCH_PATH"',
             '"SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256"',
+            '"TAILSCALE_EMBEDDING_PATCH_PATH"',
+            '"TAILSCALE_EMBEDDING_PATCH_SHA256"',
             "for (description, path_pin, sha256_pin) in SING_BOX_PATCH_PINS {",
             "sing-box {description} patch digest differs from {sha256_pin}",
             '("sourceTag", "SING_BOX_VERSION")',
@@ -1474,7 +1477,7 @@ LIBBOX_VET_PACKAGES=(".")
         accepted = run(REPOSITORY)
         self.assertEqual(accepted.returncode, 0, accepted.stderr.decode())
         patch_paths = [name for name in names if name.endswith("_PATCH_PATH")]
-        self.assertEqual(len(patch_paths), 6)
+        self.assertEqual(len(patch_paths), 7)
         tauri_config = "apps/cfw-tauri-shell/tauri.conf.json"
 
         def copy_inputs(destination: Path) -> None:

@@ -25,6 +25,7 @@ REPOSITORY = Path(__file__).resolve().parent.parent.parent
 # the repository rather than to the digest pins the production code reads.
 PATCH_PATH_PINS = (
     "SING_BOX_SOCKS_LIFECYCLE_PATCH_PATH",
+    "TAILSCALE_EMBEDDING_PATCH_PATH",
     "SING_BOX_SECURITY_PATCH_PATH",
     "SING_BOX_RAW_PACKET_PATCH_PATH",
     "SING_BOX_DNS_FAILOVER_PATCH_PATH",
@@ -158,7 +159,7 @@ class DeriveSupplyChainTests(unittest.TestCase):
         # The bound patch closure must be exactly the six patch files that live
         # in this repository, hashed from their bytes here.
         on_disk = sorted(_file_sha256(pins[key]) for key in PATCH_PATH_PINS)
-        self.assertEqual(len(patched_source["patch_digests"]), 6)
+        self.assertEqual(len(patched_source["patch_digests"]), 7)
         self.assertEqual(patched_source["patch_digests"], on_disk)
 
         # The combined diff covers the whole materialized working tree

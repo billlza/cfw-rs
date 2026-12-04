@@ -266,6 +266,11 @@
 
 ### Network
 
+- Embed Tailscale 1.106.4 in the engine used by the proxy and Packet Tunnel.
+  Compatible peers can negotiate hybrid post-quantum WireGuard handshakes.
+  The adapter forwards tunnel packet batches to the selected peer and clears
+  the return path when an interface detaches.
+
 - Allow 3000 ms per node in a manual latency test on the Proxies page,
   including for a saved profile while the core is off.
 - Add Settings › Engine › TCP concurrency, on by default. When a name has

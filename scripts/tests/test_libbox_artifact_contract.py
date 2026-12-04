@@ -57,6 +57,7 @@ class LibboxArtifactContractTests(unittest.TestCase):
             ],
             "profileProbePatchSha256": self.pins["SING_BOX_PROFILE_PROBE_PATCH_SHA256"],
             "socksLifecyclePatchSha256": self.pins["SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256"],
+            "tailscaleEmbeddingPatchSha256": self.pins["TAILSCALE_EMBEDDING_PATCH_SHA256"],
             "patchedDiffSha256": self.pins["SING_BOX_PATCHED_DIFF_SHA256"],
             "combinedDiffSha256": self.pins["SING_BOX_COMBINED_DIFF_SHA256"],
             "patchedGoModSha256": self.pins["SING_BOX_PATCHED_GO_MOD_SHA256"],

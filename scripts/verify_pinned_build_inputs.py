@@ -14,7 +14,7 @@ network:
   bootstrap keeps its pinned patch, probe and metadata operations;
 * the exact Cargo cache-normalization contract hashes to its pin and the
   official Tauri CLI installer keeps every checksum-bound operation;
-* the six sing-box patch files exist as regular files whose computed SHA-256
+* the sing-box and Tailscale patch files exist as regular files whose computed SHA-256
   digests match their pins, are distinct, and are not known legacy digests;
 * the combined diff pin is distinct from every single patch digest and from the
   dependency-only diff;
@@ -164,6 +164,8 @@ REQUIRED_PIN_KEYS = frozenset(
         "LIBBOX_NON_MACOS_TAGS",
         "LIBBOX_MODULE_CACHE_CONTRACT_PATH",
         "LIBBOX_MODULE_CACHE_CONTRACT_SHA256",
+        "TAILSCALE_EMBEDDING_PATCH_PATH",
+        "TAILSCALE_EMBEDDING_PATCH_SHA256",
         "SING_BOX_SOCKS_LIFECYCLE_PATCH_PATH",
         "SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256",
         "GO_RELEASE_TOOLS_GO_MOD_SHA256",
@@ -219,6 +221,7 @@ BUILD_SCRIPT_RULE_FIELDS = frozenset(
 # (name, path pin, digest pin) of every sing-box patch the policy must hash.
 REQUIRED_PATCH_POLICIES = frozenset(
     {
+        ("Tailscale embedding patch", "TAILSCALE_EMBEDDING_PATCH_PATH", "TAILSCALE_EMBEDDING_PATCH_SHA256"),
         (
             "sing-box SOCKS lifecycle patch",
             "SING_BOX_SOCKS_LIFECYCLE_PATCH_PATH",
@@ -319,6 +322,7 @@ REQUIRED_BUILD_SCRIPT_POLICIES = {
             "$SING_BOX_ENDPOINT_CONFLICT_PATCH_SHA256",
             "$SING_BOX_PROFILE_PROBE_PATCH_SHA256",
             "$SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256",
+            "$TAILSCALE_EMBEDDING_PATCH_SHA256",
         }
     )
 }
@@ -1693,7 +1697,7 @@ def _verify_patches(
 ) -> tuple[str, ...]:
     patches = manifest.get("patches")
     if not isinstance(patches, list) or len(patches) != len(REQUIRED_PATCH_POLICIES):
-        raise PinnedInputError("pinned-input policy must name exactly six patches")
+        raise PinnedInputError("pinned-input policy must name every expected engine patch")
     policy_identities: list[tuple[str, str, str]] = []
     for patch in patches:
         if not isinstance(patch, dict) or set(patch) != PATCH_ENTRY_FIELDS:

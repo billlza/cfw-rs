@@ -67,6 +67,7 @@ def _next_go_release(version: str, *, other: str) -> str:
 # shipped patch path and digest pins so the verifier logic can be exercised
 # without needing SHA-256 preimages of the shipped patches.
 PATCH_BODIES = {
+    "tailscale": b"Tailscale embedding fixture\n",
     "socks": b"synthetic SOCKS lifecycle patch body\n",
     "security": b"synthetic security dependencies patch body\n",
     "raw": b"synthetic raw packet tun patch body\n",
@@ -96,6 +97,7 @@ XCODEGEN_PATCH_PATH = "scripts/xcodegen-installed-resources.patch"
 
 PATCH_PATHS = {
     "socks": "native/macos/patches/socks-lifecycle.patch",
+    "tailscale": "native/macos/patches/tailscale.patch",
     "probe": "native/macos/patches/profile-probe.patch",
     "security": "native/macos/patches/security.patch",
     "raw": "native/macos/patches/raw-packet.patch",
@@ -104,6 +106,7 @@ PATCH_PATHS = {
 }
 PATCH_PIN_PREFIXES = {
     "socks": "SING_BOX_SOCKS_LIFECYCLE_PATCH",
+    "tailscale": "TAILSCALE_EMBEDDING_PATCH",
     "probe": "SING_BOX_PROFILE_PROBE_PATCH",
     "security": "SING_BOX_SECURITY_PATCH",
     "raw": "SING_BOX_RAW_PACKET_PATCH",

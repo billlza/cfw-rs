@@ -140,12 +140,18 @@ export function createProfileActions({
       } else {
         const { id, digest, body } = inspector.profile;
         const pressed = inspector.draft;
-        const result = await invokeProfileChange("save_profile_text", { id, expectedDigest: digest, body: pressed ?? body ?? "" });
+        const saved = pressed ?? body ?? "";
+        const result = await invokeProfileChange("save_profile_text", { id, expectedDigest: digest, body: saved });
         await loadProfilesSnapshot();
         appendLog("info", "profile", t("Profile JSON saved: {value1}", { value1: formatBytes(result.bytes ?? 0) }));
         // What was typed while the save ran was typed over what it saved,
-        // and stays.
-        if (await refreshProfileInspector(inspector, id) && inspector.draft === pressed) delete inspector.draft;
+        // and stays on that. Once the profile changed after the save, as an
+        // automatic update changes it, the next save is checked against what
+        // this one stored and refused, never written over that change.
+        if (await refreshProfileInspector(inspector, id)) {
+          if (inspector.draft === pressed) delete inspector.draft;
+          else if (inspector.profile.digest !== result.digest) inspector.profile = { ...inspector.profile, digest: result.digest, body: saved };
+        }
         await checkCredentials(offered, result);
       }
       renderPage();

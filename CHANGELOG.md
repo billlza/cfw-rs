@@ -126,7 +126,9 @@
   place of one asked for later, and a save or an update that ended after its
   inspector was closed, or another was opened, opened it again: in place of
   the one opened since, with what had been typed there. What is typed in the
-  editor while a save runs now stays in it.
+  editor while a save runs now stays in it, on the profile as that save
+  stored it: when an automatic update replaces the profile after the save,
+  the next save is refused as a conflict instead of written over the update.
 - Draw General and the About page again as the offer of an update is
   withdrawn by an opening of its download page, opened or not, or by an
   automatic check at startup that fails. Each withdrew the offer and drew

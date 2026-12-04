@@ -1044,7 +1044,7 @@
   "Automatic subscription updates were not changed: {error}": "サブスクリプションの自動更新は変更されませんでした：{error}",
   "Rejected an invalid subscription update report: {error}": "無効なサブスクリプション更新レポートを拒否しました：{error}",
   "Appearance, language, silent start, window bounds and update checks return to their defaults. Start at Login keeps the registration that the system reports.": "外観、言語、バックグラウンドで起動、ウインドウの位置とサイズの保存、起動時のアップデート確認が既定値に戻ります。「ログイン時に開く」は、システムが報告する登録状態のままです。",
-  "The network settings return to their defaults, and the core can start again.": "ネットワーク設定が既定値に戻り、コアを再び起動できるようになります。",
+  "The saved network settings return to their defaults, and the core can start again. Settings already in use stay in use until the defaults are applied.": "保存されたネットワーク設定が既定値に戻り、コアを再び起動できるようになります。使用中の設定は、既定値を適用するまでそのまま使われます。",
   "Global shortcuts and network rules are cleared.": "グローバルショートカットとネットワークルールは消去されます。",
   "Automatic subscription updates are turned off.": "サブスクリプションの自動更新はオフになります。",
   "Saved settings could not be checked": "保存された設定を確認できませんでした",

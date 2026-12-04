@@ -1044,7 +1044,7 @@
   "Automatic subscription updates were not changed: {error}": "訂閱自動更新未變更：{error}",
   "Rejected an invalid subscription update report: {error}": "已拒絕無效的訂閱更新報告：{error}",
   "Appearance, language, silent start, window bounds and update checks return to their defaults. Start at Login keeps the registration that the system reports.": "外觀、語言、靜默啟動、記住視窗位置與大小以及啟動時檢查更新將還原為預設值。「登入時啟動」保持系統回報的註冊狀態。",
-  "The network settings return to their defaults, and the core can start again.": "網路設定將還原為預設值，核心可以再次啟動。",
+  "The saved network settings return to their defaults, and the core can start again. Settings already in use stay in use until the defaults are applied.": "已儲存的網路設定將還原為預設值，核心可以再次啟動。正在使用的設定會繼續使用，直到套用預設值。",
   "Global shortcuts and network rules are cleared.": "全域快速鍵與網路規則將被清除。",
   "Automatic subscription updates are turned off.": "訂閱自動更新將關閉。",
   "Saved settings could not be checked": "無法檢查已儲存的設定",

@@ -250,6 +250,10 @@ pub(super) fn ipv6_has_prefix(address: Ipv6Addr, network: [u8; 16], prefix: u8) 
 pub(super) enum SubscriptionResolutionError {
     LookupFailed,
     EngineQueryFailed,
+    /// The engine runtime that the download's route was chosen for has
+    /// stopped, or another one took its place, so its controller was not
+    /// asked.
+    EngineChanged,
     EmptyAnswer,
     TooManyAnswers,
     NonPublicAnswer,
@@ -260,6 +264,7 @@ impl fmt::Display for SubscriptionResolutionError {
         formatter.write_str(match self {
             Self::LookupFailed => "DNS lookup failed",
             Self::EngineQueryFailed => "DNS query to the engine failed",
+            Self::EngineChanged => "DNS query was not sent: the engine stopped or restarted",
             Self::EmptyAnswer => "DNS answer was empty",
             Self::TooManyAnswers => "DNS answer was too large",
             Self::NonPublicAnswer => "DNS answer was not globally reachable",
@@ -434,9 +439,9 @@ pub(super) fn subscription_client(route: &SubscriptionRoute) -> Result<Client, S
         SubscriptionResolver::System => {
             subscription_client_with_resolver(route.transport, SystemSubscriptionDnsResolver)
         }
-        SubscriptionResolver::Engine(controller) => subscription_client_with_resolver(
+        SubscriptionResolver::Engine(runtime) => subscription_client_with_resolver(
             route.transport,
-            EngineSubscriptionDnsResolver::new(controller.clone()),
+            EngineSubscriptionDnsResolver::new(runtime.clone()),
         ),
     }
 }

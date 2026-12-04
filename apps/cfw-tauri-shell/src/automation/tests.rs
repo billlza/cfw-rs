@@ -75,3 +75,40 @@ fn settings_the_controls_refuse_cannot_be_read_and_are_replaced() {
         ));
     }
 }
+
+/// Saved settings that cannot be read at startup still install the
+/// controls, held, so that a change or a replacement of the settings, which
+/// runs on the installed controls, brings them into force without a
+/// restart. Only settings that can be read are run, and a failed install
+/// runs nothing.
+#[test]
+fn the_controls_are_installed_whether_or_not_the_saved_settings_can_be_read() {
+    let steps = std::cell::RefCell::new(Vec::new());
+    let start = |saved: Result<&'static str, String>, install: Result<(), String>| {
+        steps.borrow_mut().clear();
+        let result = start_controls(
+            || {
+                steps.borrow_mut().push("install".to_owned());
+                install
+            },
+            saved,
+            |saved| {
+                steps.borrow_mut().push(format!("run {saved}"));
+                Ok(())
+            },
+        );
+        (result, steps.borrow().clone())
+    };
+    assert_eq!(
+        start(Err("cannot be read".into()), Ok(())),
+        (Err("cannot be read".into()), vec!["install".to_owned()])
+    );
+    assert_eq!(
+        start(Ok("saved"), Ok(())),
+        (Ok(()), vec!["install".to_owned(), "run saved".to_owned()])
+    );
+    assert_eq!(
+        start(Ok("saved"), Err("no plugin".into())),
+        (Err("no plugin".into()), vec!["install".to_owned()])
+    );
+}

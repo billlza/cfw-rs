@@ -101,7 +101,7 @@ pub(super) fn configured_engine_settings(
         Err(error) if error.is_unreadable() => (
             cfw_singbox_config::RuntimePreferences::default(),
             Some(format!(
-                "the saved network settings cannot be read ({error}); no mode starts until they can be read or are replaced with their defaults"
+                "the saved network settings could not be read at startup ({error}); no mode starts until they are replaced with their defaults, or repaired and then applied from Reload From Disk in Settings"
             )),
         ),
         Err(error) => return Err(error.to_string()),

@@ -175,7 +175,7 @@ test("the dialog says what cannot be read, why and what a replacement changes, a
   const { settings } = unreadable();
   const replacements = {
     preferences: /Start at Login keeps the registration that the system reports/u,
-    network: /the core can start again/u,
+    network: /the core can start again\. Settings already in use stay in use until the defaults are applied\./u,
     automation: /Global shortcuts and network rules are cleared/u,
     subscription_updates: /Automatic subscription updates are turned off/u,
   };

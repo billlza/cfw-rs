@@ -28,13 +28,17 @@ impl EngineEndpointBinding {
         })
     }
 
-    /// `saved` beside the engine settings of this binding.
+    /// `saved` beside the engine settings of this binding. While the startup
+    /// holds the starts, those settings were made of the defaults in place
+    /// of preferences it could not read, and no start was made on them: no
+    /// file read since is in force, not even one that equals them, until a
+    /// change puts it in force.
     pub(in crate::engine) fn beside(
         &self,
         saved: RuntimeSettingsSnapshot<RuntimePreferences>,
     ) -> SavedRuntimePreferences {
         SavedRuntimePreferences {
-            in_force: self.runs(&saved.settings),
+            in_force: self.saved_preferences_unreadable.is_none() && self.runs(&saved.settings),
             engine: self.controller.settings().clone(),
             saved,
         }
@@ -48,7 +52,8 @@ pub(crate) struct SavedRuntimePreferences {
     pub(crate) engine: EngineSettings,
     /// Whether the saved preferences are those settings. They are after every
     /// change made here, which commits the file and the settings together,
-    /// and no longer once anything else has changed the file.
+    /// and no longer once anything else has changed the file. Nor are they
+    /// while the startup holds the starts for preferences it could not read.
     pub(crate) in_force: bool,
 }
 

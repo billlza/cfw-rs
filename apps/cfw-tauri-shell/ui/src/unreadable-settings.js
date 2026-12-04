@@ -21,7 +21,7 @@ const SETTINGS_FILES = Object.freeze({
   }),
   network: Object.freeze({
     name: () => t("Network settings"),
-    replacement: () => t("The network settings return to their defaults, and the core can start again."),
+    replacement: () => t("The saved network settings return to their defaults, and the core can start again. Settings already in use stay in use until the defaults are applied."),
   }),
   automation: Object.freeze({
     name: () => t("Shortcuts & network rules"),

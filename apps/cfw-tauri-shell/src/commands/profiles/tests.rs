@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::tests::{RestorationRightsBridge, engine_with_rights_bridge};
 use cfw_engine_api::{
     CredentialAudience, CredentialBinding, CredentialGarbageCollectionCommitFuture,
     CredentialGarbageCollectionPreviewFuture, CredentialPresenceFuture, CredentialPresenceRequest,
@@ -6,11 +7,75 @@ use cfw_engine_api::{
 };
 use cfw_singbox_config::ValidatedSingBoxProfile;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 
-#[test]
-fn saved_selection_persists_the_app_selector_choice_of_a_profile_without_a_group() {
+/// What the vault answers a profile without credentials, which never asks.
+/// Choosing a node never asks either.
+struct NoCredentials;
+
+impl CredentialVaultProvisioner for NoCredentials {
+    fn provision_profile_credentials<'a>(
+        &'a self,
+        _request: CredentialProvisionRequest<'a>,
+    ) -> CredentialVaultFuture<'a> {
+        Box::pin(async { Err(CredentialVaultError::Internal) })
+    }
+
+    fn query_profile_credentials(
+        &self,
+        _request: CredentialPresenceRequest,
+    ) -> CredentialPresenceFuture<'_> {
+        Box::pin(async { Err(CredentialVaultError::Internal) })
+    }
+
+    fn preview_credential_garbage_collection(
+        &self,
+        _request: CredentialGarbageCollectionRequest,
+    ) -> CredentialGarbageCollectionPreviewFuture<'_> {
+        Box::pin(async { Err(CredentialVaultError::Internal) })
+    }
+
+    fn commit_credential_garbage_collection(
+        &self,
+        _request: CredentialGarbageCollectionCommitRequest,
+    ) -> CredentialGarbageCollectionCommitFuture<'_> {
+        Box::pin(async { Err(CredentialVaultError::Internal) })
+    }
+}
+
+/// Chooses `node` in `group` of the profile `profile_id` stored in
+/// `repository`, as the Proxies page does while the core is off: the choice
+/// is only saved.
+async fn choose_node(
+    repository: &ProfileRepository,
+    profile_id: &str,
+    group: &str,
+    node: &str,
+) -> Result<(), String> {
+    let engine = engine_with_rights_bridge(Arc::new(RestorationRightsBridge::default()));
+    let reconciled = tokio::time::timeout(
+        Duration::from_secs(5),
+        engine.coordinator.wait_for_reconciliation(),
+    )
+    .await
+    .expect("the startup reconciliation ends")
+    .expect("the reconciliation of an engine that is off");
+    assert_eq!(reconciled.state, cfw_engine_api::EngineState::Off);
+    let profiles = ManagedProfiles::new(repository.clone(), NoCredentials);
+    crate::commands::select_proxy_with_persistence(
+        &engine,
+        &profiles,
+        Some(profile_id.to_owned()),
+        group.to_owned(),
+        node.to_owned(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn saved_selection_persists_the_app_selector_choice_of_a_profile_without_a_group() {
     let directory = TempDir::new().expect("profile directory");
     let repository = ProfileRepository::new(directory.path().join("profiles"));
     let profile = ValidatedSingBoxProfile::parse(&serde_json::json!({
@@ -21,7 +86,8 @@ fn saved_selection_persists_the_app_selector_choice_of_a_profile_without_a_group
     }).to_string()).expect("profile without a selector group");
     let imported = repository.import(Some("Nodes"), &profile).expect("import");
     repository.select(&imported.id).expect("select profile");
-    persist_saved_proxy_selection(&repository, &imported.id, "cfw-proxy-selector", "second")
+    choose_node(&repository, &imported.id, "cfw-proxy-selector", "second")
+        .await
         .expect("save the app selector choice");
     let selected = repository
         .load_selected()
@@ -33,9 +99,9 @@ fn saved_selection_persists_the_app_selector_choice_of_a_profile_without_a_group
     );
     assert_eq!(selected.profile.as_json(), profile.as_json());
     assert_eq!(selected.profile.digest(), profile.digest());
-    let refused =
-        persist_saved_proxy_selection(&repository, &imported.id, "cfw-proxy-selector", "absent")
-            .expect_err("a node the profile does not declare is refused");
+    let refused = choose_node(&repository, &imported.id, "cfw-proxy-selector", "absent")
+        .await
+        .expect_err("a node the profile does not declare is refused");
     assert!(refused.contains("member"), "{refused}");
     let unchanged = repository
         .load_selected()
@@ -47,8 +113,8 @@ fn saved_selection_persists_the_app_selector_choice_of_a_profile_without_a_group
     );
 }
 
-#[test]
-fn saved_selection_updates_only_the_selected_profile_and_preserves_credentials() {
+#[tokio::test]
+async fn saved_selection_updates_only_the_selected_profile_and_preserves_credentials() {
     let directory = TempDir::new().expect("profile directory");
     let repository = ProfileRepository::new(directory.path().join("profiles"));
     let profile = ValidatedSingBoxProfile::parse(&serde_json::json!({
@@ -63,7 +129,8 @@ fn saved_selection_updates_only_the_selected_profile_and_preserves_credentials()
     }).to_string()).expect("selector profile");
     let imported = repository.import(Some("Work"), &profile).expect("import");
     repository.select(&imported.id).expect("select profile");
-    persist_saved_proxy_selection(&repository, &imported.id, "PROXY", "REJECT")
+    choose_node(&repository, &imported.id, "PROXY", "REJECT")
+        .await
         .expect("save selection");
     let selected = repository
         .load_selected()
@@ -81,7 +148,7 @@ fn saved_selection_updates_only_the_selected_profile_and_preserves_credentials()
         ("different-profile", "PROXY", "DIRECT"),
         (imported.id.as_str(), "PROXY", "absent"),
     ] {
-        assert!(persist_saved_proxy_selection(&repository, id, group, node).is_err());
+        assert!(choose_node(&repository, id, group, node).await.is_err());
         assert_eq!(
             repository
                 .load_selected()
@@ -332,3 +399,4 @@ async fn repository_reads_wait_off_executor_while_an_online_transaction_holds_th
 }
 
 mod gc_cleanup;
+mod saved_time;

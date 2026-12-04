@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use cfw_profiles::{ProfileError, StoredProfile};
+use cfw_profiles::{ProfileError, SavedTime, StoredProfile};
 
 use crate::support::{application_entries, credential_profile, profile, repository};
 
@@ -407,6 +407,7 @@ fn a_locked_replacement_of_a_changed_profile_writes_nothing() {
             None,
             &credential_profile("cccccccc-cccc-4ccc-8ccc-cccccccccccc"),
             None,
+            SavedTime::Renewed,
         )
         .expect_err("the profile changed");
     assert!(matches!(error, ProfileError::ProfileChanged { id } if id == imported.id));
@@ -416,5 +417,52 @@ fn a_locked_replacement_of_a_changed_profile_writes_nothing() {
         .expect("stored profile");
     assert_eq!(stored.record, current);
     assert_eq!(stored.profile, stale.profile);
+    fs::remove_dir_all(root).expect("remove test directory");
+}
+
+#[test]
+fn a_locked_replacement_keeps_the_saved_time_or_renews_it_as_asked() {
+    const SAVED: u64 = 1_000_000;
+    const SOURCE: &str = "https://example.com/sub";
+    let (root, repository) = repository("locked-saved-time");
+    let imported = repository
+        .import_with_source(Some("Remote"), &profile(), Some(SOURCE))
+        .expect("import profile");
+    let mut saved = repository
+        .load(&imported.id)
+        .expect("load profile")
+        .expect("stored profile");
+    saved.record.created_epoch_secs = SAVED;
+    repository
+        .restore(&saved)
+        .expect("save the profile long ago");
+
+    let refreshed = credential_profile("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+    let (_, kept) = repository
+        .begin_credential_profile_mutation()
+        .expect("mutation lock")
+        .commit_replace_if_unchanged(&saved, None, &refreshed, Some(SOURCE), SavedTime::Kept)
+        .expect("a replacement that keeps the saved time");
+    assert_eq!(kept.record.digest, refreshed.digest());
+    assert_eq!(kept.record.created_epoch_secs, SAVED);
+    assert_eq!(
+        repository.load(&imported.id).expect("load profile"),
+        Some(kept.clone())
+    );
+
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after the epoch")
+        .as_secs();
+    let (_, renewed) = repository
+        .begin_credential_profile_mutation()
+        .expect("mutation lock")
+        .commit_replace_if_unchanged(&kept, None, &profile(), Some(SOURCE), SavedTime::Renewed)
+        .expect("a replacement that renews the saved time");
+    assert!(renewed.record.created_epoch_secs >= started);
+    assert_eq!(
+        repository.load(&imported.id).expect("load profile"),
+        Some(renewed)
+    );
     fs::remove_dir_all(root).expect("remove test directory");
 }

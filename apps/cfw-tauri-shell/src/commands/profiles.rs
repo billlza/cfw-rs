@@ -199,30 +199,6 @@ where
         .map_err(|error| format!("profile read task failed: {error}"))?
 }
 
-#[cfg(test)]
-fn persist_saved_proxy_selection(
-    repository: &ProfileRepository,
-    profile_id: &str,
-    group: &str,
-    selected: &str,
-) -> Result<(), String> {
-    let stored = repository
-        .load_selected()
-        .map_err(|error| error.to_string())?
-        .ok_or("no active profile is selected")?;
-    if stored.record.id != profile_id {
-        return Err("selected profile changed before the proxy selection was applied".into());
-    }
-    let profile = stored
-        .profile
-        .with_selected_outbound(group, selected)
-        .map_err(|error| error.to_string())?;
-    repository
-        .replace_if_unchanged(&stored, None, &profile, stored.source_url.as_deref())
-        .map_err(|error| error.to_string())?;
-    Ok(())
-}
-
 #[tauri::command]
 pub(crate) async fn profile_credential_requirements(
     profiles: State<'_, ManagedProfiles>,

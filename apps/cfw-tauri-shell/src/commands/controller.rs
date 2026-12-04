@@ -288,7 +288,9 @@ pub(crate) async fn select_proxy_with_persistence(
                 return Err("the controller did not confirm the requested node; the saved selection was unchanged".into());
             }
         }
-        mutation.commit_replace_if_unchanged(&stored, None, &selected, stored.source_url.as_deref())
+        // Choosing a node does not update the profile: its subscription stays
+        // due one interval after the time it was saved.
+        mutation.commit_replace_if_unchanged(&stored, None, &selected, stored.source_url.as_deref(), cfw_profiles::SavedTime::Kept)
             .map(|_| ())
             .map_err(|error| if offline { error.to_string() } else { format!("node selection is active, but could not be saved: {error}") })
     }).await.map_err(|_| "node selection task ended without a response".to_owned())?;

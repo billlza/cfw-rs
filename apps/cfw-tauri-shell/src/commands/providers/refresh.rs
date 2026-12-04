@@ -1,4 +1,6 @@
 use super::*;
+use crate::commands::subscriptions::prepare_subscription_update_attempt;
+use crate::subscription_import::replace_provider_resources;
 use tauri::{AppHandle, Manager};
 
 impl ManagedProviders {
@@ -52,6 +54,57 @@ impl ManagedProviders {
             }
         }
         Ok(requests)
+    }
+}
+
+/// The selected profile with `resources` in place of what its providers
+/// downloaded before, prepared as a change of the profile `before` was when
+/// the download began. The profile keeps the time it was saved: refreshing
+/// its providers does not update its subscription, which stays due one
+/// interval after its own last update.
+pub(in crate::commands) async fn prepare_resource_refresh(
+    repository: &cfw_profiles::ProfileRepository,
+    vault: &impl cfw_engine_api::CredentialVaultProvisioner,
+    before: &StoredProfile,
+    resources: &[(ProviderRequest, String)],
+    settings: &cfw_singbox_config::EngineSettings,
+) -> Result<cfw_application::ProfileChange<cfw_profiles::ProfileImportResult>, String> {
+    let current = repository
+        .require_selected()
+        .map_err(|error| error.to_string())?;
+    if !unchanged_source(before, &current) {
+        return Err("selected provider configuration changed while downloading; the response was not applied".into());
+    }
+    let mut imported = replace_provider_resources(&current.profile, resources, false)?;
+    // An endpoint change must never copy an old secret to that endpoint.
+    // Only the freshly downloaded provider rotates; retained nodes keep
+    // their original references and are rebound natively.
+    if imported
+        .profile
+        .retained_credential_references(&current.profile)
+        .is_err()
+    {
+        imported = replace_provider_resources(&current.profile, resources, true)?;
+    }
+    let attempt = async |imported: &crate::subscription_import::ImportedSubscription| {
+        prepare_subscription_update_attempt(
+            repository,
+            vault,
+            &current,
+            current.source_url.as_deref(),
+            imported,
+            Some(settings),
+            cfw_profiles::SavedTime::Kept,
+        )
+        .await
+    };
+    match attempt(&imported).await {
+        Ok(candidate) => Ok(candidate),
+        Err(error) if error.is_immutable_conflict() => {
+            let rotated = replace_provider_resources(&current.profile, resources, true)?;
+            attempt(&rotated).await.map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
     }
 }
 

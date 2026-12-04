@@ -645,7 +645,7 @@ index ff5e0f4f46623eb6a4ac98e440576ba47868c417..978b637e4f70aaa75fdcc500ff60680c
 -}
 -
 diff --git a/go.mod b/go.mod
-index 8d74d59a2927c0bc722df0b7298b83f4f11195ce..3a5ee962b7500656149d574386cb45b13dc53807 100644
+index 8d74d59a2927c0bc722df0b7298b83f4f11195ce..5a06082a12ee3c60f62ff2380a6399e52d035bcb 100644
 --- a/go.mod
 +++ b/go.mod
 @@ -3 +3 @@ module github.com/sagernet/sing-box
@@ -867,9 +867,9 @@ index 8d74d59a2927c0bc722df0b7298b83f4f11195ce..3a5ee962b7500656149d574386cb45b1
 +	lukechampine.com/blake3 v1.4.1 // indirect
 @@ -200,0 +224,2 @@ require (
 +
-+replace tailscale.com v1.106.4 => cfm.invalid/tailscale v1.106.4-cfm.2
++replace tailscale.com v1.106.4 => cfm.invalid/tailscale v1.106.4-cfm.3
 diff --git a/go.sum b/go.sum
-index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e17219e92f258e635ad6f9d2a932119e152b730b 100644
+index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..b4afcf499dec98fed316273d444a4c98ac937a17 100644
 --- a/go.sum
 +++ b/go.sum
 @@ -1,2 +1,5 @@
@@ -877,8 +877,8 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e17219e92f258e635ad6f9d2a932119e
 -c2sp.org/CCTV/age v0.0.0-20251208015420-e9274a7bdbfd/go.mod h1:SrHC2C7r5GkDk8R+NFVzYy/sdj0Ypg9htaPXQq5Cqeo=
 +c2sp.org/CCTV/age v0.0.0-20260829155415-4448f2097b2d h1:Blprhc2SbChNZtWcU+BLTM4YdoqYAS9V7cJgOwJKyAs=
 +c2sp.org/CCTV/age v0.0.0-20260829155415-4448f2097b2d/go.mod h1:SrHC2C7r5GkDk8R+NFVzYy/sdj0Ypg9htaPXQq5Cqeo=
-+cfm.invalid/tailscale v1.106.4-cfm.2 h1:bRzR/XAwa8KSaF9IWNTtQDNlb4ZHCYD64ZQxfMX5wSA=
-+cfm.invalid/tailscale v1.106.4-cfm.2/go.mod h1:G8a1qGVWUrwnNOWESGc52HLlPOA5Q6jjiNtRqPIsDEA=
++cfm.invalid/tailscale v1.106.4-cfm.3 h1:PND5D8dGtIGv8gMiNPKqGDrHjL5NcIlIFfhqjK0buBI=
++cfm.invalid/tailscale v1.106.4-cfm.3/go.mod h1:qEIaqv5GmevXbVl1pCqhAVmsoIYRrJjDVWGWhXqF5W4=
 +cloud.google.com/go v0.26.0 h1:e0WKqKTd5BnrG8aKH3J3h+QvEIQtSUcf2n5UZ5ZgLtQ=
 @@ -3,0 +7,6 @@ cloud.google.com/go v0.26.0/go.mod h1:aQUYkXzVsufM+DwF1aE+0xfcU+56JwCaLick0ClmMT
 +cloud.google.com/go/auth v0.20.0 h1:kXTssoVb4azsVDoUiF8KvxAqrsQcQtB53DcSgta74CA=

@@ -510,9 +510,12 @@ index 87953fbdbcbf6e9c7e64a935d918f74113aa7e55..a3cb2b961b7a8ca6b48855324d2ab37f
 +	"github.com/sagernet/gvisor/pkg/tcpip/network/ipv6"
 +	"github.com/sagernet/gvisor/pkg/tcpip/transport/udp"
 diff --git a/go.mod b/go.mod
-index 9c56368b7676f5e2f5f89da2f229e85e3b1a2547..d1d2521f3ce404b1e0769ddaf9bd3de2f1ae1575 100644
+index 9c56368b7676f5e2f5f89da2f229e85e3b1a2547..640308486e0bc8113c6b47b0db695160bccfc2c0 100644
 --- a/go.mod
 +++ b/go.mod
+@@ -1 +1 @@
+-module tailscale.com
++module cfm.invalid/tailscale
 @@ -469,0 +470,2 @@ require (
 +	github.com/sagernet/gvisor v0.0.0-20260727.0-sing-box-mod.1
 +	github.com/sagernet/sing v0.9.7-0.20261023115459-5dc452e537bf

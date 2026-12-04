@@ -21,7 +21,7 @@ import zipfile
 UPSTREAM = "tailscale.com"
 VERSION = "v1.106.4"
 MODULE = "cfm.invalid/tailscale"
-REVISION = "v1.106.4-cfm.2"
+REVISION = "v1.106.4-cfm.3"
 WIREGUARD_VERSION = "v0.0.0-20261204003109-5d2f71d36889"
 REPLACEMENT = f"replace {UPSTREAM} {VERSION} => {MODULE} {REVISION}"
 UPSTREAM_ZIP_SHA256 = "61262f747652b73e8d392e1820c8c0c6ad36ae4d81d531aae409945afa138e05"
@@ -60,6 +60,10 @@ def download(go: Path, directory: Path, module: str, version: str, environment: 
 
 def write_module(tree: Path, directory: Path, expected: str) -> None:
     """Go's h1 covers the sorted member names and contents, including the module prefix."""
+    go_mod = (tree / "go.mod").read_bytes()
+    declarations = [line for line in go_mod.splitlines() if line.startswith(b"module ")]
+    if declarations != [f"module {MODULE}".encode()]:
+        raise ValueError("adapted Tailscale go.mod must declare its distribution module identity")
     directory.mkdir(parents=True)
     checksum = hashlib.sha256()
     with zipfile.ZipFile(directory / f"{REVISION}.zip", "x") as archive:
@@ -78,7 +82,7 @@ def write_module(tree: Path, directory: Path, expected: str) -> None:
     observed = "h1:" + base64.b64encode(checksum.digest()).decode("ascii")
     if observed != expected:
         raise ValueError(f"adapted Tailscale source differs from go.sum: {observed}")
-    shutil.copyfile(tree / "go.mod", directory / f"{REVISION}.mod")
+    (directory / f"{REVISION}.mod").write_bytes(go_mod)
     (directory / f"{REVISION}.info").write_text(
         json.dumps({"Version": REVISION, "Time": "2026-12-04T05:58:52Z"}) + "\n", encoding="utf-8")
 

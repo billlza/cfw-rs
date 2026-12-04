@@ -38,7 +38,7 @@ class TailscaleSourceTests(unittest.TestCase):
             parent = Path(tmp)
             source = parent / "source"
             source.mkdir()
-            files = {"go.mod": b"module tailscale.com\n", "LICENSE": b"license\n", "src/main.go": b"package src\n"}
+            files = {"go.mod": f"module {embedding.MODULE}\n".encode(), "LICENSE": b"license\n", "src/main.go": b"package src\n"}
             for name, data in files.items():
                 target = source / name
                 target.parent.mkdir(exist_ok=True)
@@ -57,6 +57,9 @@ class TailscaleSourceTests(unittest.TestCase):
             (source / "src/main.go").write_bytes(b"package changed\n")
             with self.assertRaisesRegex(ValueError, "differs from go.sum"):
                 embedding.write_module(source, parent / "changed", expected)
+            (source / "go.mod").write_text("module tailscale.com\n")
+            with self.assertRaisesRegex(ValueError, "distribution module identity"):
+                embedding.write_module(source, parent / "wrong-module", expected)
 
     def test_linkage_requires_the_pinned_client_and_its_wireguard_backend(self):
         client_sum, wireguard_sum = "h1:client", "h1:wireguard"

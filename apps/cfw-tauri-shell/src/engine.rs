@@ -190,6 +190,11 @@ impl ManagedEngine {
     pub(crate) fn mode_intent_revision(&self) -> Result<u64, EngineMaintenanceError> {
         self.maintenance.intent_revision()
     }
+    /// How many mode intents have been registered. A change of the runtime
+    /// preferences refused before its turn leaves it as it was.
+    pub(crate) fn registered_mode_intents(&self) -> Result<u64, EngineMaintenanceError> {
+        self.maintenance.registered_intents()
+    }
     pub(crate) async fn begin_automatic_mode_change(
         &self,
         mode: EngineMode,

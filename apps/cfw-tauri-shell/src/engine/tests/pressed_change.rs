@@ -323,3 +323,72 @@ async fn a_change_given_up_while_it_is_read_keeps_its_place_until_the_read_ends(
     };
     drop(maintenance);
 }
+
+/// A change refused before its turn registers no intent, although its press
+/// moved the revision on, as a network rule that observes while it is read
+/// needs. A change becomes an intent only as it takes its turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_refused_before_its_turn_registers_no_intent() {
+    let (_root, store) = temporary_store();
+    let profiles = tempfile::tempdir().expect("temporary repository");
+    let repository = ProfileRepository::new(profiles.path().join("profiles"));
+    let engine = engine_with_rights_bridge(Arc::new(RestorationRightsBridge::default()));
+    let revision = engine.mode_intent_revision().expect("the revision");
+    let registered = engine.registered_mode_intents().expect("the intents");
+    let refused =
+        admit_runtime_preferences_change(&engine, store.clone(), repository.clone(), |_| {
+            Err("the mixed port must not be 0".to_owned())
+        })
+        .await;
+    assert_eq!(
+        refused.map(drop).err().as_deref(),
+        Some("the mixed port must not be 0")
+    );
+    assert!(
+        engine.mode_intent_revision().expect("the revision") > revision,
+        "the press moved the revision on"
+    );
+    assert_eq!(engine.registered_mode_intents(), Ok(registered));
+    let change = admit_runtime_preferences_change(&engine, store, repository, |_| Ok(louder()))
+        .await
+        .expect("admitted");
+    assert_eq!(
+        engine.registered_mode_intents(),
+        Ok(registered),
+        "no intent before its turn"
+    );
+    let (_, lease, _) = tokio::time::timeout(Duration::from_secs(1), change.begin(&engine))
+        .await
+        .expect("its turn")
+        .expect("the change");
+    drop(lease);
+    assert_eq!(engine.registered_mode_intents(), Ok(registered + 1));
+    engine.coordinator.shutdown().await.expect("shutdown");
+}
+
+/// Storage work that keeps the runtime is no intent. A reapplication of the
+/// mode is one, and so is a start, a stop or a switch of it.
+#[tokio::test]
+async fn storage_work_that_keeps_the_runtime_registers_no_intent() {
+    let engine = engine_with_rights_bridge(Arc::new(RestorationRightsBridge::default()));
+    let registered = engine.registered_mode_intents().expect("the intents");
+    let (_, kept) = engine
+        .begin_runtime_preserving_change()
+        .await
+        .expect("storage work");
+    drop(kept);
+    assert_eq!(engine.registered_mode_intents(), Ok(registered));
+    let (_, reapplied) = engine
+        .begin_current_mode_change()
+        .await
+        .expect("a reapplication");
+    drop(reapplied);
+    assert_eq!(engine.registered_mode_intents(), Ok(registered + 1));
+    let stop = engine
+        .begin_mode_change(EngineMode::Off)
+        .await
+        .expect("a stop");
+    drop(stop);
+    assert_eq!(engine.registered_mode_intents(), Ok(registered + 2));
+    engine.coordinator.shutdown().await.expect("shutdown");
+}

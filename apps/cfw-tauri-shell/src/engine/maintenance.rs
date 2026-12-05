@@ -35,6 +35,11 @@ struct EngineMaintenanceInner {
     active_mode_changes: usize,
     maintenance_active: bool,
     intent_revision: u64,
+    /// How many intents have been registered. The revision also moves at the
+    /// press of a change of the runtime preferences, which may yet be refused
+    /// before its turn; this moves only as an intent is registered, so a check
+    /// that compares it sees a change asked of the runtime and nothing else.
+    registered_intents: u64,
     /// The latest revision at which a registered intent was asked for, none
     /// until one is: an automatic request that expects that revision or an
     /// earlier one is stale. An intent is asked for as it is registered, and a
@@ -87,7 +92,12 @@ impl EngineMaintenanceInner {
             EngineModeChangeIntent::ReapplyCurrent => false,
             EngineModeChangeIntent::KeepRuntime => return Ok(()),
         };
+        let registered = self
+            .registered_intents
+            .checked_add(1)
+            .ok_or(EngineMaintenanceError::StateLock)?;
         self.ask()?;
+        self.registered_intents = registered;
         raise(&mut self.superseded_through, asked_at);
         if ends_retries {
             raise(&mut self.retries_end_through, asked_at);
@@ -181,6 +191,17 @@ impl EngineMaintenanceGate {
         self.inner
             .lock()
             .map(|inner| inner.intent_revision)
+            .map_err(|_| EngineMaintenanceError::StateLock)
+    }
+
+    /// How many intents have been registered: a start, a stop, a switch or a
+    /// reapplication of the mode moves it on, and a change of the runtime
+    /// preferences only once it takes its turn. Storage work that keeps the
+    /// runtime does not.
+    pub(super) fn registered_intents(&self) -> Result<u64, EngineMaintenanceError> {
+        self.inner
+            .lock()
+            .map(|inner| inner.registered_intents)
             .map_err(|_| EngineMaintenanceError::StateLock)
     }
 

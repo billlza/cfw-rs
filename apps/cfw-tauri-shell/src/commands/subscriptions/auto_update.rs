@@ -20,7 +20,7 @@ use super::*;
 use crate::engine::{KeptEngineChangeError, apply_profile_change_keeping_engine};
 
 mod ledger;
-use ledger::Outcome;
+use ledger::{LookLedger, Outcome};
 pub(crate) use ledger::{SubscriptionUpdates, UiSubscriptionUpdates, UpdateInterval};
 
 /// How often the scheduler looks for subscriptions that are due.
@@ -85,13 +85,35 @@ struct Looked {
 /// Reads the stored interval and has the scheduler follow it, so that what
 /// the dashboard shows is what happens.
 async fn follow_stored_interval(updates: &SubscriptionUpdates) -> Result<(), String> {
+    follow_interval_in(updates, settings_store()).await
+}
+
+/// Has the scheduler follow the interval stored in `store`, the settings of
+/// the user or why they cannot be found. An interval that cannot be read
+/// leaves background updates off, as it does at startup, and the reason is
+/// returned for the dashboard to show.
+async fn follow_interval_in(
+    updates: &SubscriptionUpdates,
+    store: Result<cfw_core::SettingsStore, String>,
+) -> Result<(), String> {
     let _preference = updates.preference.lock().await;
-    let store = settings_store()?;
-    let interval = tauri::async_runtime::spawn_blocking(move || UpdateInterval::stored(&store))
+    match read_interval(store).await {
+        Ok(interval) => updates.follow(interval),
+        Err(error) => {
+            updates.follow(UpdateInterval::Off)?;
+            Err(error)
+        }
+    }
+}
+
+async fn read_interval(
+    store: Result<cfw_core::SettingsStore, String>,
+) -> Result<UpdateInterval, String> {
+    let store = store?;
+    tauri::async_runtime::spawn_blocking(move || UpdateInterval::stored(&store))
         .await
         .map_err(|error| format!("subscription update preference read did not complete: {error}"))?
-        .map_err(|error| error.to_string())?;
-    updates.follow(interval)
+        .map_err(|error| error.to_string())
 }
 
 /// The interval and what the last attempts left for the stored subscriptions.
@@ -276,6 +298,9 @@ async fn look(app: &AppHandle, interval: u64) -> Result<(), String> {
         return Ok(());
     }
     let updates = app.state::<SubscriptionUpdates>();
+    // A change of the interval from here on ends this look, even if it is
+    // changed back before the look's next step.
+    let ledger = updates.begin_look();
     let engine = app.state::<ManagedEngine>();
     let profiles = app.state::<ManagedProfiles>();
     let snapshot = read_repository(profiles.repository(), |repository| {
@@ -292,7 +317,7 @@ async fn look(app: &AppHandle, interval: u64) -> Result<(), String> {
     };
     let due = updates.due(now()?, interval, &snapshot.profiles, running)?;
     let attempted = attempt_each(
-        &updates,
+        ledger,
         due,
         // An exit in progress or a changed preference ends this look.
         || lifecycle.startup_work_allowed() && updates.followed().seconds() == Some(interval),
@@ -311,13 +336,15 @@ async fn look(app: &AppHandle, interval: u64) -> Result<(), String> {
     attempted
 }
 
-/// Attempts each due subscription in turn for as long as `proceed` allows:
-/// downloads it, saves the download and keeps what the attempt left. A look
-/// that ended while a download ran drops that download unsaved. `looked`
-/// holds what was done, also when the ledger or the clock fails part of the
-/// way.
+/// Attempts each due subscription in turn for as long as `proceed` allows
+/// and the followed interval has not changed since the look began, even if
+/// it changed back: downloads it, saves the download and keeps what the
+/// attempt left in the `ledger`. A look that ended while a download ran drops
+/// that download unsaved; one that ended while a save ran completes the save
+/// and keeps no note of it. `looked` holds what was done, also when the
+/// ledger or the clock fails part of the way.
 async fn attempt_each<T, D, S>(
-    updates: &SubscriptionUpdates,
+    ledger: LookLedger<'_>,
     due: Vec<ProfileRecord>,
     proceed: impl Fn() -> bool,
     mut download: impl FnMut(ProfileRecord) -> D,
@@ -329,23 +356,29 @@ where
     D: Future<Output = T>,
     S: Future<Output = Refresh>,
 {
+    let goes_on = || proceed() && !ledger.interval_changed();
     for record in due {
-        if !proceed() {
+        if !goes_on() {
             break;
         }
         let downloaded = download(record.clone()).await;
         // A download takes its time: the look may have ended meanwhile.
-        if !proceed() {
+        if !goes_on() {
             break;
         }
         let different = match save(downloaded).await {
             Refresh::NotAdmitted => break,
             Refresh::Updated(profile) => {
                 looked.updated.push(profile);
-                updates.forget(&record.id)?
+                ledger.updates.forget(&record.id)?
             }
-            Refresh::Superseded => updates.forget(&record.id)?,
-            Refresh::Left(outcome) => updates.remember(&record, clock()?, outcome)?,
+            Refresh::Superseded => ledger.updates.forget(&record.id)?,
+            // The look ended while this save ran: the save is complete, but
+            // what it left is not noted. A change that comes after this check
+            // counts as one that came after the note; `remember` checks for
+            // Off again under the ledger's lock.
+            Refresh::Left(_) if ledger.interval_changed() => false,
+            Refresh::Left(outcome) => ledger.updates.remember(&record, clock()?, outcome)?,
         };
         looked.changed |= different;
     }

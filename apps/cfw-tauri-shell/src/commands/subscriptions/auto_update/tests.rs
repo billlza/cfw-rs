@@ -9,6 +9,7 @@ use super::*;
 use crate::engine::EngineMaintenanceError;
 
 mod admission;
+mod interval_changes;
 mod schedule;
 mod superseded;
 
@@ -174,7 +175,7 @@ async fn run(
     let mut script = script.into_iter();
     let mut looked = Looked::default();
     let result = attempt_each(
-        updates,
+        updates.begin_look(),
         due.iter().map(|id| subscription(id)).collect(),
         || {
             asked.set(asked.get() + 1);
@@ -380,7 +381,7 @@ async fn updates_turned_off_while_an_attempt_runs_end_the_look_and_leave_no_note
     let saves = Cell::new(0_usize);
     let mut looked = Looked::default();
     let result = attempt_each(
-        &updates,
+        updates.begin_look(),
         due(),
         || updates.followed() == UpdateInterval::Daily,
         |_due| {
@@ -410,7 +411,7 @@ async fn updates_turned_off_while_an_attempt_runs_end_the_look_and_leave_no_note
     );
     let mut looked = Looked::default();
     let result = attempt_each(
-        &updates,
+        updates.begin_look(),
         due(),
         || true,
         |due| std::future::ready(due.id),

@@ -24,7 +24,7 @@ mod rules;
 pub use client::ControllerClient;
 pub use config::{ClashConfig, ConfigPatch, ControllerVersion};
 pub use connections::{Connection, ConnectionMetadata, ConnectionsSnapshot};
-pub use dns::AddressRecord;
+pub use dns::{AddressRecord, DNS_LOOKUP_TIMEOUT};
 pub use endpoint::ControllerEndpoint;
 pub use error::{ControllerError, require_provider_management};
 pub use logs::{StructuredLogEntry, StructuredLogField};

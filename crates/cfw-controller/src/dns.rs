@@ -9,8 +9,9 @@ use crate::ControllerError;
 
 /// The pinned engine bounds one query at 10 seconds (`C.DNSTimeout`). A lookup
 /// waits a little longer, so a failure the engine reports arrives as its
-/// answer rather than as this client's timeout.
-pub(crate) const DNS_LOOKUP_TIMEOUT: Duration = Duration::from_secs(12);
+/// answer rather than as this client's timeout. A caller whose own deadline
+/// covers lookups allows them at least this long.
+pub const DNS_LOOKUP_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// The address record a lookup asks the engine for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

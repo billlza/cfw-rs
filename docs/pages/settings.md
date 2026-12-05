@@ -364,6 +364,11 @@ What it does not cover:
   DNS and the switch changes nothing;
 - release evidence projections, which never carry it.
 
+With Mainland China direct on, mainland names are still resolved by encrypted
+DNS in mainland China, dialled directly, as that switch describes: the two
+switches are independent. An earlier build refuses a settings file saved with
+the switch on and does not start the core; turn it off before installing one.
+
 ## Engine › WebRTC leak protection
 
 Off by default. It is a runtime setting, saved and applied like DNS leak
@@ -425,8 +430,10 @@ What it does not cover:
   socket keeps its route for whatever follows;
 - split routing itself: in Rule mode a site with servers on both routes
   still sees both exits, through WebRTC over TCP (a relay, or a TCP
-  candidate) or through any request that is routed directly. Only Global mode
-  sends everything one way;
+  candidate) or through any request that is routed directly. Global mode
+  sends everything to one outbound, which keeps to one exit only while it
+  uses one node at a time: a load-balancing group can send two connections
+  of a page through different members, a direct one included;
 - release evidence projections, which never carry it;
 - an earlier build refuses a settings file saved with the switch on and does
   not start the core; turn the switch off before installing one.
@@ -504,7 +511,9 @@ still downloaded once per interval. The app looks for due subscriptions one
 minute after launch, every five minutes after that, and at once when the
 interval changes. Each one is downloaded and validated exactly as Update on
 the Profiles page does it, one after another: through the running core's local
-proxy port when it has one, and otherwise directly.
+proxy port when it has one; in TUN Mode alone, over an ordinary connection
+that the tunnel captures and routes as the profile does, with names looked up
+by the core; and directly only while the core is not running.
 
 After the computer has slept, the next look waits one minute, as the network
 may not be back yet; an interval chosen in that minute is looked at when it is

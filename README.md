@@ -168,8 +168,10 @@ destination lookup uses certificate-verified DoH detoured through the selected
 outbound; Tunnel additionally hijacks packet-flow port 53 into that same
 authenticated path, and refuses port 853 (DNS over TLS and DNS over QUIC)
 while DNS leak protection is on. While WebRTC leak protection is on, Tunnel
-also refuses STUN outside Direct mode, so a page cannot ask a STUN server for
-an address of this Mac. While Mainland China direct applies, mainland
+also refuses the STUN it captures outside Direct mode, so a page cannot ask a
+STUN server through it for an address of this Mac. Settings › Engine › WebRTC
+leak protection lists what it does not cover, such as a packet sent outside
+the tunnel's route coverage. While Mainland China direct applies, mainland
 names in Rule mode instead use DoH in mainland China dialled directly, as
 Settings › Engine describes. This is acyclic because authenticated DoH endpoints are
 numeric and the selected outbound's own domain endpoint has an explicit direct

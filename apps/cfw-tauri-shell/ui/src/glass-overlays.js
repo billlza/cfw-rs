@@ -96,9 +96,11 @@ export function createGlassOverlays({
   /// closes or shows an answer. It goes through the editing render, as a
   /// render of the page does: the field being typed in is focused again with
   /// its caret, a draw waits for an input method's composition to end, and the
-  /// next render of the page knows what is open.
+  /// next render of the page knows what is open. It ends a composition only in
+  /// a field it replaces, and a render of the page put off for one is still
+  /// done after it.
   function renderGlassOverlays() {
-    editingRender.render(shownView(), drawGlassOverlays);
+    editingRender.renderOverlays(shownView(), drawGlassOverlays);
   }
 
   /// Draws the overlays, by themselves or as part of a render of the page.

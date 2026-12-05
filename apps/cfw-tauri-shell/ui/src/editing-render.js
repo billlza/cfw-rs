@@ -82,12 +82,33 @@ export function createScrollKeeper() {
   };
 }
 
+/// Draws the page, or its overlays alone, keeping the field being typed in. A
+/// draw that comes while an input method composes in that field waits for the
+/// composition to end, and the page is then rendered once. That render stays
+/// owed until the page is drawn: a draw of the overlays alone, as a dialog
+/// that opens or closes makes, leaves it owed and has it done in the next
+/// frame. Such a draw replaces only the fields of the overlays, so it ends a
+/// composition only in one of them; the page waits for one in its own field.
 export function createEditingRender({ document, requestFrame, rerender }) {
   let previousContext = null;
   let compositionTarget = null;
+  // A render of the page is owed since a draw waited for a composition.
   let pending = false;
   let framePending = false;
   let bound = false;
+
+  /// Renders the page in the next frame if a render of it is owed. The final
+  /// input event of a composition updates its form state before then.
+  function renderOwedPage() {
+    if (!pending || framePending) return;
+    framePending = true;
+    requestFrame(() => {
+      framePending = false;
+      if (compositionTarget || !pending) return;
+      pending = false;
+      rerender();
+    });
+  }
 
   function bind() {
     if (bound) return;
@@ -98,32 +119,35 @@ export function createEditingRender({ document, requestFrame, rerender }) {
     document.addEventListener("compositionend", (event) => {
       if (event.target !== compositionTarget) return;
       compositionTarget = null;
-      if (!pending || framePending) return;
-      framePending = true;
-      // Let the final input event update its form state before replacing the DOM.
-      requestFrame(() => {
-        framePending = false;
-        if (compositionTarget || !pending) return;
-        pending = false;
-        rerender();
-      });
+      renderOwedPage();
     });
   }
 
-  function render(context, draw) {
+  function drawView(context, draw, wholePage) {
     const unchanged = sameContext(previousContext, context);
     if (compositionTarget && unchanged) {
       pending = true;
       return;
     }
-    // Navigation and closing/replacing a dialog are intentional context changes.
-    if (!unchanged) compositionTarget = null;
-    pending = false;
+    if (wholePage) {
+      // Navigation and closing/replacing a dialog are intentional context changes.
+      if (!unchanged) compositionTarget = null;
+      pending = false;
+    }
     const saved = unchanged ? describeEditor(document) : null;
     draw();
+    // The overlays drawn alone end a composition only in a field they replaced.
+    if (compositionTarget && !compositionTarget.isConnected) compositionTarget = null;
     previousContext = [...context];
     restoreEditor(document, saved);
+    renderOwedPage();
   }
 
-  return { bind, render };
+  return {
+    bind,
+    /// Draws the page, its overlays included.
+    render: (context, draw) => drawView(context, draw, true),
+    /// Draws the overlays alone.
+    renderOverlays: (context, draw) => drawView(context, draw, false),
+  };
 }

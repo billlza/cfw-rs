@@ -362,6 +362,7 @@ async fn a_refused_dns_answer_is_reported_as_dns_not_as_tls() {
         let client = subscription_client_with_resolver(
             SubscriptionTransport::Direct,
             FixedDnsResolver { addresses },
+            SUBSCRIPTION_CONNECT_TIMEOUT,
         )
         .expect("subscription client");
         let error = client
@@ -387,8 +388,12 @@ impl Resolve for FailedLookup {
 
 #[tokio::test]
 async fn a_failed_lookup_is_reported_as_dns_not_as_tls() {
-    let client = subscription_client_with_resolver(SubscriptionTransport::Direct, FailedLookup)
-        .expect("subscription client");
+    let client = subscription_client_with_resolver(
+        SubscriptionTransport::Direct,
+        FailedLookup,
+        SUBSCRIPTION_CONNECT_TIMEOUT,
+    )
+    .expect("subscription client");
     let error = client
         .get("https://subscription.example/sub?token=t")
         .send()

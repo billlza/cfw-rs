@@ -45,6 +45,7 @@ async fn subscription_proxy_receives_only_checked_numeric_destinations_and_failu
     let client = subscription_client_with_resolver(
         SubscriptionTransport::LocalProxy(port),
         TestResolver("1.1.1.1:443".parse().unwrap()),
+        SUBSCRIPTION_CONNECT_TIMEOUT,
     )
     .unwrap();
     let error = client
@@ -64,6 +65,7 @@ async fn subscription_proxy_cannot_bypass_private_dns_rejection() {
         let client = subscription_client_with_resolver(
             SubscriptionTransport::LocalProxy(listener.local_addr().unwrap().port()),
             TestResolver(answer.parse().unwrap()),
+            SUBSCRIPTION_CONNECT_TIMEOUT,
         )
         .unwrap();
         assert!(

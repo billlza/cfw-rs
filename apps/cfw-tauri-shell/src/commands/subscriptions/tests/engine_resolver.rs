@@ -47,17 +47,23 @@ impl FakeController {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind the fake controller");
-        Self::serve(listener, reply)
+        Self::serve(listener, Duration::ZERO, reply)
     }
 
     /// On the first free port of the eight an engine may give its
     /// controller, so the engine's settings can name it.
     async fn start_on_a_controller_port(reply: Reply) -> Self {
+        Self::start_late_on_a_controller_port(Duration::ZERO, reply).await
+    }
+
+    /// As [`Self::start_on_a_controller_port`], answering each query `delay`
+    /// after it arrived.
+    async fn start_late_on_a_controller_port(delay: Duration, reply: Reply) -> Self {
         for offset in 0..8 {
             if let Ok(listener) =
                 TcpListener::bind(("127.0.0.1", DEFAULT_CLASH_API_PORT + offset)).await
             {
-                return Self::serve(listener, reply);
+                return Self::serve(listener, delay, reply);
             }
         }
         panic!("every controller port is taken");
@@ -65,6 +71,7 @@ impl FakeController {
 
     fn serve(
         listener: TcpListener,
+        delay: Duration,
         reply: impl Fn(&str) -> (u16, &'static str) + Send + Sync + 'static,
     ) -> Self {
         let port = listener.local_addr().expect("controller address").port();
@@ -89,14 +96,18 @@ impl FakeController {
                     let target = head.split(' ').nth(1).expect("request target").to_owned();
                     let (status, body) = reply(&target);
                     recorded.lock().expect("targets").push(target);
+                    tokio::time::sleep(delay).await;
                     let response = format!(
                         "HTTP/1.1 {status} Fake\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     );
-                    stream
-                        .write_all(response.as_bytes())
-                        .await
-                        .expect("write a reply");
+                    let written = stream.write_all(response.as_bytes()).await;
+                    // Only an answer that comes late may find that the client
+                    // stopped waiting for it.
+                    assert!(
+                        written.is_ok() || !delay.is_zero(),
+                        "write a reply: {written:?}"
+                    );
                 });
             }
         });
@@ -153,6 +164,7 @@ async fn download_error(controller: ControllerClient) -> String {
     let client = subscription_client_with_resolver(
         SubscriptionTransport::Direct,
         ControllerLookups(controller),
+        SUBSCRIPTION_CONNECT_TIMEOUT,
     )
     .expect("subscription client");
     let error = client
@@ -433,4 +445,55 @@ async fn no_lookup_is_sent_while_the_endpoint_state_cannot_be_read() {
         "subscription request DNS query to the engine failed"
     );
     assert_eq!(controller.targets(), Vec::<String>::new());
+}
+
+/// reqwest bounds a new connection's lookups together with the connection
+/// itself. A download through the engine gets the controller's whole lookup
+/// time on top of the connection's own.
+#[test]
+fn a_download_through_the_engine_has_the_whole_lookup_time() {
+    const {
+        assert!(
+            SUBSCRIPTION_CONNECT_BUDGET.engine_lookup.as_nanos()
+                == cfw_controller::DNS_LOOKUP_TIMEOUT.as_nanos()
+        )
+    };
+}
+
+/// So an answer that the engine gives after the connection's own time has
+/// passed still ends the download as that answer, not as a timeout. Once the
+/// lookup time has passed too, the download times out.
+#[tokio::test]
+async fn an_engine_answer_counts_until_the_lookup_time_has_passed_too() {
+    const LATE: Duration = Duration::from_millis(300);
+    let controller =
+        FakeController::start_late_on_a_controller_port(LATE, |_| (200, NXDOMAIN)).await;
+    let engine = engine_with_controller(&controller);
+    let tunnel = running(&engine, EngineMode::Tunnel).await;
+    bind_controller(&engine, &tunnel);
+    let route = SubscriptionRoute::for_engine(&engine).expect("tunnel route");
+    for (engine_lookup, expected) in [
+        (LATE * 3, "subscription request DNS lookup failed"),
+        (LATE / 3, "subscription request timed out"),
+    ] {
+        let budget = ConnectBudget {
+            connect: LATE / 3,
+            engine_lookup,
+        };
+        let client = subscription_client_within(&route, budget).expect("subscription client");
+        let error = client
+            .get("https://subscription.example/sub?token=t")
+            .send()
+            .await
+            .expect_err("no connection is made");
+        assert_eq!(
+            sanitized_fetch_error("request", &error),
+            expected,
+            "{engine_lookup:?}"
+        );
+    }
+    assert_eq!(
+        controller.targets(),
+        [QUERIES[0], QUERIES[0], QUERIES[1], QUERIES[1]]
+    );
 }

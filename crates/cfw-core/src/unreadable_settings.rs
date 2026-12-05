@@ -150,6 +150,7 @@ mod tests {
             SettingsStoreError::StoreBusy,
             SettingsStoreError::Io(std::io::Error::other("read failed")),
             SettingsStoreError::NothingToReplace,
+            SettingsStoreError::NameTakenMeanwhile,
             SettingsStoreError::RuntimeSettingsChanged,
         ] {
             assert!(!refused.is_unreadable(), "{refused}");

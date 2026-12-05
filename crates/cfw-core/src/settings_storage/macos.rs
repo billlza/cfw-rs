@@ -17,6 +17,14 @@ pub(crate) enum FilePolicy {
     LegacyReadOnly,
 }
 
+/// How a written file takes its name: in place of what holds it, or only
+/// when nothing does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Publication {
+    Replace,
+    CreateNew,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FileIdentity {
     device: u64,
@@ -90,7 +98,8 @@ impl SecureDirectory {
     /// `replacement` in its place, with the directory locked throughout,
     /// once `admit` has taken what a read of `name` found: its bytes, its
     /// absence or why the read refused it. When the replacement cannot be
-    /// written, the file is renamed back.
+    /// written, the file is renamed back, unless another file has taken its
+    /// name meanwhile: see [`Self::replace_set_aside`].
     pub(crate) fn set_aside_and_replace(
         &self,
         name: &str,
@@ -107,12 +116,35 @@ impl SecureDirectory {
                 .map(|found| found.map(|stored| stored.bytes)),
         )?;
         self.rename_exclusive(name, kept_as)?;
-        self.file
-            .sync_all()
-            .map_err(SettingsStoreError::CommitUncertain)?;
-        // write_atomic keeps the exclusive lock of this same descriptor.
-        let Err(error) = self.write_atomic(name, replacement, maximum) else {
-            return Ok(());
+        self.replace_set_aside(name, kept_as, replacement, maximum, File::sync_all)
+    }
+
+    /// Writes `replacement` as `name`, which was renamed to `kept_as`, once
+    /// `sync_directory` has flushed that rename. When either fails before the
+    /// replacement is published, `kept_as` is renamed back. Nothing is put
+    /// back once the replacement is published, durably or not
+    /// ([`SettingsStoreError::CommitUncertain`]), or when another file has
+    /// taken the name meanwhile, as an editor or a restore may: that file is
+    /// kept, and so is `kept_as` ([`SettingsStoreError::NameTakenMeanwhile`]).
+    pub(super) fn replace_set_aside(
+        &self,
+        name: &str,
+        kept_as: &str,
+        replacement: &[u8],
+        maximum: usize,
+        sync_directory: impl FnOnce(&File) -> std::io::Result<()>,
+    ) -> Result<(), SettingsStoreError> {
+        let error = match sync_directory(&self.file) {
+            Err(flush) => SettingsStoreError::CommitUncertain(flush),
+            // write_new keeps the exclusive lock of this same descriptor.
+            Ok(()) => match self.write_new(name, replacement, maximum) {
+                Ok(()) => return Ok(()),
+                Err(
+                    error @ (SettingsStoreError::CommitUncertain(_)
+                    | SettingsStoreError::NameTakenMeanwhile),
+                ) => return Err(error),
+                Err(error) => error,
+            },
         };
         let restored = self.rename_exclusive(kept_as, name).and_then(|()| {
             self.file.sync_all()?;
@@ -210,6 +242,32 @@ impl SecureDirectory {
         bytes: &[u8],
         maximum: usize,
     ) -> Result<(), SettingsStoreError> {
+        self.write_published(destination, bytes, maximum, Publication::Replace)
+    }
+
+    /// Writes `bytes` as `destination`, which must not exist when it is
+    /// published: one that does is kept as it is, and the write is refused
+    /// with [`SettingsStoreError::NameTakenMeanwhile`].
+    fn write_new(
+        &self,
+        destination: &str,
+        bytes: &[u8],
+        maximum: usize,
+    ) -> Result<(), SettingsStoreError> {
+        self.write_published(destination, bytes, maximum, Publication::CreateNew)
+    }
+
+    /// Writes `bytes` to a new temporary file, publishes it as `destination`
+    /// and flushes the directory. A flush that fails after the publication is
+    /// [`SettingsStoreError::CommitUncertain`]; the temporary file is removed
+    /// when anything fails before it.
+    fn write_published(
+        &self,
+        destination: &str,
+        bytes: &[u8],
+        maximum: usize,
+        publication: Publication,
+    ) -> Result<(), SettingsStoreError> {
         if bytes.len() > maximum {
             return Err(SettingsStoreError::TooLarge {
                 actual: bytes.len() as u64,
@@ -217,8 +275,10 @@ impl SecureDirectory {
             });
         }
         self.lock(libc::LOCK_EX)?;
-        // Existing state must itself be trusted before it can be replaced.
-        self.read_optional_locked(destination, maximum, FilePolicy::Private)?;
+        if publication == Publication::Replace {
+            // Existing state must itself be trusted before it can be replaced.
+            self.read_optional_locked(destination, maximum, FilePolicy::Private)?;
+        }
 
         let temporary = format!(".{destination}.tmp");
         if self
@@ -233,9 +293,23 @@ impl SecureDirectory {
             file.write_all(bytes)?;
             file.sync_all()?;
             drop(file);
-            self.rename(&temporary, destination)?;
-            self.file.sync_all()?;
-            Ok(())
+            match publication {
+                Publication::Replace => self.rename(&temporary, destination)?,
+                Publication::CreateNew => {
+                    self.rename_exclusive(&temporary, destination)
+                        .map_err(|error| match error {
+                            SettingsStoreError::Io(error)
+                                if error.kind() == std::io::ErrorKind::AlreadyExists =>
+                            {
+                                SettingsStoreError::NameTakenMeanwhile
+                            }
+                            error => error,
+                        })?
+                }
+            }
+            self.file
+                .sync_all()
+                .map_err(SettingsStoreError::CommitUncertain)
         })();
         if let Err(error) = operation {
             match self.unlink(&temporary) {

@@ -17,10 +17,12 @@ therefore follows a resolved dependency only when one of its declarations is
 required or is enabled by a resolved feature of the dependent.  A resolved
 edge, feature or declaration that the walk cannot account for fails closed.
 
-The audited graph belongs to exactly one shipped program: ``--target`` names it
-from the closed set in ``publication.rust_targets`` and defaults to the macOS
-program, which the hosted macOS CI and the sealed lane transcription audit
-without arguments.
+The audited graph is that of exactly one shipped program's target:
+``--target`` names it from the closed set in ``publication.rust_targets`` and
+defaults to the macOS program, which the hosted macOS CI and the sealed lane
+transcription audit without arguments. The walk starts from every workspace
+member with all features, so the graph is wider than the program: it also
+holds the release verifier and the crates of the other platform.
 """
 
 from __future__ import annotations
@@ -123,11 +125,17 @@ def _packages_by_identifier(metadata: dict[str, Any]) -> dict[str, dict[str, Any
 def _enabled_dependency_keys(
     package: dict[str, Any], node: dict[str, Any], identifier: str
 ) -> set[str]:
-    """Return the declaration keys that the resolved features of a package enable."""
+    """Return the declaration keys that the resolved features of a package enable.
+
+    Cargo resolves every local feature that a resolved feature enables, so a
+    resolved feature walks only its own entries. Metadata that leaves such a
+    feature out would hide what it enables, and is refused.
+    """
     features = node.get("features")
     table = package.get("features")
     if not isinstance(features, list) or not isinstance(table, dict):
         raise AuditContractError(f"cargo metadata has no resolved features for {identifier}")
+    resolved = {feature for feature in features if isinstance(feature, str)}
     enabled: set[str] = set()
     for feature in features:
         entries = table.get(feature) if isinstance(feature, str) else None
@@ -136,9 +144,14 @@ def _enabled_dependency_keys(
         for entry in entries:
             if entry.startswith("dep:"):
                 enabled.add(entry.removeprefix("dep:"))
-            elif "/" in entry and "?/" not in entry:
+            elif "/" in entry:
                 # `name/feature` enables `name`; the weak `name?/feature` does not.
-                enabled.add(entry.split("/", 1)[0])
+                if "?/" not in entry:
+                    enabled.add(entry.split("/", 1)[0])
+            elif entry not in resolved:
+                raise AuditContractError(
+                    f"{identifier} resolves feature {feature!r} without {entry!r}, which it enables"
+                )
     return enabled
 
 
@@ -168,19 +181,21 @@ def _dependency_is_built(
     ):
         raise AuditContractError(f"resolve node contains an invalid dependency: {identifier}")
     named = [item for item in declarations if item.get("name") == dependency_name]
-    renamed = [
-        item
-        for item in named
-        if isinstance(item.get("rename"), str)
-        and item["rename"].replace("-", "_") == extern_name
-    ]
-    candidates = renamed or [item for item in named if item.get("rename") is None]
     for kind in kinds:
-        matching = [
+        # One extern name can stand for a renamed declaration of one kind and
+        # an unrenamed one of another, so the kind and target come first.
+        same_kind = [
             item
-            for item in candidates
+            for item in named
             if item.get("kind") == kind.get("kind") and item.get("target") == kind.get("target")
         ]
+        renamed = [
+            item
+            for item in same_kind
+            if isinstance(item.get("rename"), str)
+            and item["rename"].replace("-", "_") == extern_name
+        ]
+        matching = renamed or [item for item in same_kind if item.get("rename") is None]
         if not matching or not all(isinstance(item.get("optional"), bool) for item in matching):
             raise AuditContractError(
                 f"{identifier} has no declaration for resolved dependency {extern_name}"

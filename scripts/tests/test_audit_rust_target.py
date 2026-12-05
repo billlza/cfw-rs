@@ -120,6 +120,11 @@ class TargetAuditTests(unittest.TestCase):
             ("implicit feature", WEAK_TABLE, ("alloc", "chrono_0_4", "default")),
             ("dep: in another feature", {"clock": ["dep:chrono_0_4"]}, ("clock",)),
             ("strong feature", {"alloc": ["chrono_0_4/alloc"]}, ("alloc",)),
+            (
+                "feature another feature enables",
+                {"clock": ["dep:chrono_0_4"], "default": ["clock"]},
+                ("clock", "default"),
+            ),
         ):
             with self.subTest(label):
                 self.assertEqual(
@@ -149,6 +154,27 @@ class TargetAuditTests(unittest.TestCase):
                 required["target"] = target
                 metadata["packages"][1]["dependencies"].append(required)
                 self.assertEqual(reachable_package_ids(metadata), {APP, WITH})
+
+    def test_a_rename_leaves_another_kind_of_dependency_under_its_extern_name(self) -> None:
+        # An optional `codec_sys = { package = "codec-sys", version = "2" }`
+        # and a build dependency `codec-sys = "1"` share the extern name.
+        older, newer = f"{REGISTRY}#codec-sys@1.0.0", f"{REGISTRY}#codec-sys@2.0.0"
+        metadata = graph(
+            (APP, {}, [], [declaration("with")], [edge("with", WITH)]),
+            (
+                WITH,
+                {"codec_sys": ["dep:codec_sys"]},
+                [],
+                [
+                    declaration("codec-sys", rename="codec_sys", optional=True),
+                    declaration("codec-sys", kind="build"),
+                ],
+                [edge("codec_sys", newer), edge("codec_sys", older, "build")],
+            ),
+            (older, {}, [], [], []),
+            (newer, {}, [], [], []),
+        )
+        self.assertEqual(reachable_package_ids(metadata), {APP, WITH, older})
 
     def test_renamed_declarations_follow_their_own_features(self) -> None:
         first, second = f"{REGISTRY}#indexmap@1.9.3", f"{REGISTRY}#indexmap@2.14.2"
@@ -230,11 +256,22 @@ class TargetAuditTests(unittest.TestCase):
         def unnamed_dependency(metadata):
             metadata["packages"][1]["name"] = None
 
+        def unresolved_local_feature(metadata):
+            metadata["packages"][1]["features"] = {
+                "clock": ["dep:chrono_0_4"],
+                "default": ["clock"],
+            }
+            metadata["resolve"]["nodes"][1]["features"] = ["default"]
+
         def nameless_package(metadata):
             metadata["packages"].append({"id": f"{REGISTRY}#x@1.0.0", "version": "1.0.0"})
 
         for mutate, message in (
             (undeclared, "does not declare resolved feature 'missing'"),
+            (
+                unresolved_local_feature,
+                "resolves feature 'default' without 'clock', which it enables",
+            ),
             (featureless, "no resolved features"),
             (kindless, "invalid dependency"),
             (undeclared_edge, "no declaration for resolved dependency chrono_0_4"),

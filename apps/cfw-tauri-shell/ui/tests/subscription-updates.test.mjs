@@ -64,17 +64,29 @@ test("the host's report is read whole or refused", () => {
         { id: "b", attempted_epoch_secs: 6, state: "failed", error: "timed out" },
       ],
     }),
-    { interval: "weekly", notes: new Map([["a", { state: "waiting" }], ["b", { state: "failed", error: "timed out" }]]) },
+    {
+      interval: "weekly",
+      notes: new Map([["a", { state: "waiting" }], ["b", { state: "failed", error: "timed out" }]]),
+      unlisted: null,
+    },
   );
   assert.deepEqual(
     UPDATE_INTERVAL_OPTIONS.map(({ value }) => subscriptionUpdatesFrom({ interval: value, profiles: [] }).interval),
     ["off", "six_hours", "twelve_hours", "daily", "weekly"],
+  );
+  assert.deepEqual(
+    subscriptionUpdatesFrom({ interval: "daily", profiles_unavailable: "profile entry is not canonical" }),
+    { interval: "daily", notes: new Map(), unlisted: "profile entry is not canonical" },
   );
   for (const malformed of [
     null,
     {},
     { interval: "hourly", profiles: [] },
     { interval: "daily" },
+    { interval: "daily", profiles: [], profiles_unavailable: "profile entry is not canonical" },
+    { interval: "daily", profiles_unavailable: "" },
+    { interval: "daily", profiles_unavailable: 5 },
+    { interval: "hourly", profiles_unavailable: "profile entry is not canonical" },
     { interval: "daily", profiles: {} },
     { interval: "daily", profiles: [null] },
     { interval: "daily", profiles: [{ state: "waiting" }] },
@@ -122,6 +134,25 @@ test("a read the host refuses, or answers in another shape, is shown and logged 
   host.respond("subscription_updates", report({ interval: "weekly" }));
   await updates.load();
   assert.deepEqual(shown(), { interval: "weekly", notes: [], error: null });
+});
+
+test("profiles the host cannot list leave the interval usable, with no notes and the reason logged", async () => {
+  const { updates } = controller();
+  state.subscriptionUpdates.notes.set("work", { state: "waiting" });
+  host.respond("subscription_updates", {
+    interval: "daily",
+    profiles_unavailable: "profile entry is not canonical: https://example.test/sub?token=abc123",
+  });
+  await updates.load();
+  assert.deepEqual(shown(), { interval: "daily", notes: [], error: null });
+  assert.deepEqual(logged(), [
+    ["error", "profile", "The Profiles page cannot show what automatic updates found: profile entry is not canonical: https://example.test/sub?token=[redacted]"],
+  ]);
+
+  host.respond("subscription_updates", report({ profiles: [{ id: "work", attempted_epoch_secs: 5, state: "waiting" }] }));
+  await updates.load();
+  assert.deepEqual(shown(), { interval: "daily", notes: [["work", { state: "waiting" }]], error: null });
+  assert.equal(logged().length, 1);
 });
 
 test("a read nobody waits for is rendered when it arrives, whatever it found", async () => {

@@ -601,8 +601,11 @@ its place, and brings them into force as a change of that file would:
 - automatic subscription updates are turned off.
 
 The file is renamed and the defaults are written while the app holds the lock
-of its settings. A write that fails renames the file back, and a kept name
-that is taken already changes nothing. A file refused for what it is rather
+of its settings. A write that fails renames the file back, and so does a flush
+of the folder that fails after the rename; a kept name that is taken already
+changes nothing. Other apps do not take that lock: a file that one of them,
+such as an editor or a backup restore, puts under the name meanwhile is kept,
+and so is the renamed file, and nothing is replaced. A file refused for what it is rather
 than for what it holds, such as a symbolic link, a file with a second link or
 one that other users can read, is listed without Replace…: the app leaves it
 where it is, to be put right by hand. So is a file whose read the lock of the

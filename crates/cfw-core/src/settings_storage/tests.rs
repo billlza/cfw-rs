@@ -7,6 +7,8 @@ use super::*;
 use crate::SettingsStoreError;
 use crate::test_support::{make_fifo, symlink, without_waiting};
 
+mod set_aside;
+
 const MAXIMUM: usize = 64;
 
 /// A scratch root removed with its contents at the end of the test.

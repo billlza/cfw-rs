@@ -414,6 +414,11 @@
   own, `ml_dsa_signature_invalid` or `ml_dsa_signature_mismatch`, and like
   every update that fails authentication it is not offered again until the
   app restarts or the published signature changes.
+- Check the signature file of an update before its archive is requested. A
+  file that is not one, names another archive, lacks its ML-DSA-65 signature
+  or was made with another minisign key now refuses the update at once, for
+  its authentication. While the archive could not be reached, such an update
+  failed as a network failure instead, and was offered again.
 
 ### Supply chain
 

@@ -91,7 +91,7 @@ async fn a_signature_file_made_before_the_second_signature_is_refused_before_any
     let keys = keys();
     let (_guard, scratch) = scratch();
     let destination = scratch.join("archive");
-    let downloaded = receive_verified_archive(
+    let downloaded = receive_checked(
         &keys,
         &legacy,
         bounds(None),

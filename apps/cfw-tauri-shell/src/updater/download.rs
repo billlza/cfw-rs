@@ -64,7 +64,7 @@ fn verify_archive_reader(
     maximum: u64,
 ) -> Result<[u8; 32]> {
     let signature = decode_signature(&authorization.signature)?;
-    let mut verifier = ArchiveVerifier::new(keys, &signature)?;
+    let mut verifier = ArchiveVerifier::new(keys, &signature, authorization)?;
     let mut total = 0_u64;
     let mut buffer = [0; 64 * 1024];
     loop {
@@ -84,7 +84,7 @@ fn verify_archive_reader(
     if total == 0 {
         return Err(UpdateError::EmptyArchive);
     }
-    verifier.finish(authorization)
+    verifier.finish()
 }
 
 /// Downloads the authorized archive and returns the SHA-256 of the exact
@@ -104,6 +104,11 @@ where
     F: FnMut(u64, Option<u64>) -> Result<()>,
 {
     let keys = embedded_keys()?;
+    let signature = decode_signature(&authorization.signature)?;
+    // What the signature file alone refuses is refused before the archive is
+    // requested, so such a release fails its authentication, and is
+    // remembered as failing it, also while its archive cannot be reached.
+    let verifier = ArchiveVerifier::new(&keys, &signature, authorization)?;
     let expected_url = authorization.download_url.clone();
     let client = external_https_client_builder()
         .map_err(|_| UpdateError::TlsProviderUnavailable)?
@@ -142,8 +147,7 @@ where
         chunk.map_err(|error| sanitized_network_error(DownloadFailureStage::ArchiveBody, &error))
     });
     receive_verified_archive(
-        &keys,
-        authorization,
+        verifier,
         ArchiveBounds {
             declared_length,
             maximum: MAX_UPDATE_ARCHIVE_BYTES,
@@ -165,8 +169,7 @@ struct ArchiveBounds {
 }
 
 async fn receive_verified_archive<S, B, F>(
-    keys: &UpdateKeys,
-    authorization: &UpdateAuthorization,
+    mut verifier: ArchiveVerifier<'_>,
     bounds: ArchiveBounds,
     chunks: S,
     destination: &Path,
@@ -178,11 +181,6 @@ where
     B: AsRef<[u8]>,
     F: FnMut(u64, Option<u64>) -> Result<()>,
 {
-    let signature = decode_signature(&authorization.signature)?;
-    // Reject an obviously replayed signature before any transfer. The same
-    // check is repeated after finalize(), when the comment is authenticated.
-    validate_signature_archive(&signature, &authorization.archive_name)?;
-    let mut verifier = ArchiveVerifier::new(keys, &signature)?;
     if let Some(declared) = bounds.declared_length
         && declared > bounds.maximum
     {
@@ -233,7 +231,7 @@ where
             actual: received,
         });
     }
-    let sha256 = verifier.finish(authorization)?;
+    let sha256 = verifier.finish()?;
     partial.commit()?;
     Ok(sha256)
 }
@@ -241,16 +239,26 @@ where
 /// Both signatures of one archive, checked over a single pass of its bytes.
 struct ArchiveVerifier<'a> {
     keys: &'a UpdateKeys,
-    signature: &'a Signature,
+    /// The archive that the trusted comment of the signature file names.
+    archive_name: &'a str,
     minisign: StreamVerifier<'a>,
     ml_dsa: MlDsaSignature,
     digests: ArchiveDigests,
 }
 
 impl<'a> ArchiveVerifier<'a> {
-    /// Refuses a signature file without a well-formed ML-DSA-65 signature
-    /// before any archive byte is read.
-    fn new(keys: &'a UpdateKeys, signature: &'a Signature) -> Result<Self> {
+    /// Refuses, before any archive byte is requested or read, a signature
+    /// file that cannot authenticate this archive: one that names another
+    /// archive, one without a well-formed ML-DSA-65 signature, and one made
+    /// with another minisign key.
+    fn new(
+        keys: &'a UpdateKeys,
+        signature: &'a Signature,
+        authorization: &'a UpdateAuthorization,
+    ) -> Result<Self> {
+        // The trusted comment is read here before minisign authenticates it:
+        // `finish` fails unless minisign then authenticates this comment.
+        validate_signature_archive(signature, &authorization.archive_name)?;
         let ml_dsa = MlDsaSignature::from_untrusted_comment(signature)?;
         let minisign = keys
             .minisign
@@ -258,7 +266,7 @@ impl<'a> ArchiveVerifier<'a> {
             .map_err(|_| UpdateError::SignatureVerification)?;
         Ok(Self {
             keys,
-            signature,
+            archive_name: &authorization.archive_name,
             minisign,
             ml_dsa,
             digests: ArchiveDigests::default(),
@@ -271,15 +279,14 @@ impl<'a> ArchiveVerifier<'a> {
     }
 
     /// Returns the SHA-256 of the archive once both signatures verify for
-    /// exactly this archive name.
-    fn finish(mut self, authorization: &UpdateAuthorization) -> Result<[u8; 32]> {
+    /// exactly the archive name that `new` checked.
+    fn finish(mut self) -> Result<[u8; 32]> {
         self.minisign
             .finalize()
             .map_err(|_| UpdateError::SignatureVerification)?;
-        validate_signature_archive(self.signature, &authorization.archive_name)?;
         let (sha256, sha512) = self.digests.finalize();
         self.ml_dsa
-            .verify(&self.keys.ml_dsa, &authorization.archive_name, &sha512)?;
+            .verify(&self.keys.ml_dsa, self.archive_name, &sha512)?;
         Ok(sha256)
     }
 }

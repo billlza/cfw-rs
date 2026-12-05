@@ -12,17 +12,18 @@ export function createProfileData({ cancelDelayTest, loadProvidersSnapshot, prov
   // For each profile, how often the subscription URL read for it was dropped.
   // A read that began before the last drop may answer for a changed URL.
   const sourceDrops = new Map();
-  // The change of each profile's subscription URL being saved.
+  // For each profile, the changes of its subscription URL being saved, each
+  // a promise that settles when its change has ended.
   const sourceChanges = new Map();
 
   /// A profile's subscription URL: `null` for a local profile, `undefined`
   /// when it could not be read. It is read once and kept on the profile that
   /// the list shows, also when the list was read again meanwhile. A read
-  /// waits for a change of the URL being saved, and one that began before a
-  /// change is made again after it.
+  /// waits until no change of the URL is being saved, and one that began
+  /// before a change is made again after it.
   async function resolveProfileSource(id) {
     for (;;) {
-      while (sourceChanges.has(id)) await sourceChanges.get(id);
+      while (sourceChanges.has(id)) await Promise.all(sourceChanges.get(id));
       const profile = state.profiles.find((item) => item.id === id);
       if (!profile) return undefined;
       if (profile.sourceUrl !== undefined) return profile.sourceUrl;
@@ -56,9 +57,9 @@ export function createProfileData({ cancelDelayTest, loadProvidersSnapshot, prov
 
   /// Saves a change of a profile's subscription URL with `save`. The URL read
   /// before is dropped while the change runs, so no menu or dialog opened
-  /// meanwhile offers it to be saved back, and a read of the URL waits for the
-  /// change. A refused change puts the URL read before back; after a saved
-  /// one, the stored URL is read again.
+  /// meanwhile offers it to be saved back, and a read of the URL waits for
+  /// every change being saved, whichever ends first. A refused change puts the
+  /// URL read before back; after a saved one, the stored URL is read again.
   async function saveProfileSource(id, save) {
     const before = state.profiles.find((item) => item.id === id);
     const known = { sourceUrl: before?.sourceUrl, sourceError: before?.sourceError ?? null };
@@ -66,7 +67,8 @@ export function createProfileData({ cancelDelayTest, loadProvidersSnapshot, prov
     const drops = sourceDrops.get(id);
     let ended;
     const change = new Promise((resolve) => { ended = resolve; });
-    sourceChanges.set(id, change);
+    const changes = sourceChanges.get(id) ?? new Set();
+    sourceChanges.set(id, changes.add(change));
     try {
       return await save();
     } catch (error) {
@@ -74,7 +76,8 @@ export function createProfileData({ cancelDelayTest, loadProvidersSnapshot, prov
       if (shown && sourceDrops.get(id) === drops) Object.assign(shown, known);
       throw error;
     } finally {
-      if (sourceChanges.get(id) === change) sourceChanges.delete(id);
+      changes.delete(change);
+      if (!changes.size) sourceChanges.delete(id);
       ended();
     }
   }

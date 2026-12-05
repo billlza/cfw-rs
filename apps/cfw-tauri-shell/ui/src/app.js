@@ -503,6 +503,10 @@ async function bootstrap() {
   // with one current read after both engine listeners are installed. Future
   // transitions use the listeners; reads never retry native reconciliation.
   await loadEngineStatus();
+  // A background update can save a subscription again in the same interval,
+  // as when the dashboard is reloaded while updates run, so the profiles are
+  // read again too, before the projection that belongs to the active one.
+  await loadProfilesSnapshot();
   await loadRuntimeProjection();
   renderPage();
   // The dashboard is ready without this read; the listener above hears what

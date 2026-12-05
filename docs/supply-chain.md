@@ -318,10 +318,17 @@ neither shipped program compiles chrono. The target audit therefore follows a
 resolved dependency only when one of its declarations is required or a
 resolved feature of the dependent enables it, and fails closed on an edge,
 feature or declaration it cannot account for. That removed fourteen packages
-from each program's audited graph (macOS 323 to 309, Windows 321 to 307), among
-them chrono, jiff, schemars 0.9 and 1, and zlib-rs. `cargo tree` with all
+from the audited graph of each target (macOS 323 to 309, Windows 321 to 307),
+among them chrono, jiff, schemars 0.9 and 1, and zlib-rs. `cargo tree` with all
 features lists none of the fourteen for either target, and every package it
 lists for the macOS program is still audited.
+
+The audited graph of a target starts from every crate of the workspace, with
+all features, not from the program alone. It therefore also covers the release
+verifier, `cfw-legacy-tombstone` and the crates of the other platform. On the
+Windows target, `cfw-apple-network` brings `core-foundation`,
+`security-framework` and their `-sys` crates, which the Windows program does
+not build. An advisory in any of them fails the audit all the same.
 
 `SING_BOX_VERSION` follows the newest upstream stable release, and its tag
 commit carries a verified upstream signature. The six patches were ported onto

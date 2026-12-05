@@ -17,10 +17,12 @@ therefore follows a resolved dependency only when one of its declarations is
 required or is enabled by a resolved feature of the dependent.  A resolved
 edge, feature or declaration that the walk cannot account for fails closed.
 
-The audited graph belongs to exactly one shipped program: ``--target`` names it
-from the closed set in ``publication.rust_targets`` and defaults to the macOS
-program, which the hosted macOS CI and the sealed lane transcription audit
-without arguments.
+The audited graph is that of exactly one shipped program's target:
+``--target`` names it from the closed set in ``publication.rust_targets`` and
+defaults to the macOS program, which the hosted macOS CI and the sealed lane
+transcription audit without arguments. The walk starts from every workspace
+member with all features, so the graph is wider than the program: it also
+holds the release verifier and the crates of the other platform.
 """
 
 from __future__ import annotations

@@ -403,6 +403,7 @@ class ExecutionBeforeVersionTests(unittest.TestCase):
                 f"rustToolchain={self.pins['RUST_VERSION']}-aarch64-apple-darwin",
                 f"spinCrateSha256={self.pins['TAURI_CLI_SPIN_CRATE_SHA256']}",
                 f"spinVersion={self.pins['TAURI_CLI_SPIN_VERSION']}",
+                f"patchedCargoLockSha256={self.pins['TAURI_CLI_PATCHED_CARGO_LOCK_SHA256']}",
                 f"upstreamCargoLockSha256={self.pins['TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256']}",
                 f"version={self.pins['TAURI_CLI_VERSION']}",
                 f"xcodeBuild={self.pins['XCODE_BUILD_VERSION']}",
@@ -535,7 +536,7 @@ class ReleaseConsumerContractTests(unittest.TestCase):
             '"$release_repository/scripts/release_rust_toolchain.py" verify-selected',
             '--selection "$rust_toolchain_selection"',
             'export CFW_RELEASE_RUST_TOOLCHAIN="$rust_toolchain_selection"',
-            'policy_tool_root="$release_home/.cfm-release-tooling/policy-$CARGO_AUDIT_VERSION-$CARGO_DENY_VERSION"',
+            'policy_tool_root="$release_home/.cfm-release-tooling/policy-$CARGO_AUDIT_VERSION-$CARGO_DENY_VERSION-$CARGO_AUDIT_PATCHED_CARGO_LOCK_SHA256"',
             'cargo_aux_bin="$policy_tool_root/bin"',
             'python_root="/opt/homebrew/Cellar/python@$python_series/$PYTHON_VERSION/',
             '/usr/bin:/bin:/usr/sbin:/sbin:$rust_bin:$cargo_aux_bin',
@@ -661,7 +662,7 @@ class ReleaseConsumerContractTests(unittest.TestCase):
                 / ".cfm-release-tooling"
                 / (
                     f"policy-{_pins()['CARGO_AUDIT_VERSION']}-"
-                    f"{_pins()['CARGO_DENY_VERSION']}"
+                    f"{_pins()['CARGO_DENY_VERSION']}-{_pins()['CARGO_AUDIT_PATCHED_CARGO_LOCK_SHA256']}"
                 )
             )
             selection = environment.get("CFW_RELEASE_RUST_TOOLCHAIN", "global")
@@ -1361,6 +1362,7 @@ LIBBOX_VET_PACKAGES=(".")
             "endpointConflictPatchSha256=$SING_BOX_ENDPOINT_CONFLICT_PATCH_SHA256",
             "profileProbePatchSha256=$SING_BOX_PROFILE_PROBE_PATCH_SHA256",
             "socksLifecyclePatchSha256=$SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256",
+            "tailscaleEmbeddingPatchSha256=$TAILSCALE_EMBEDDING_PATCH_SHA256",
             "patchedDiffSha256=$SING_BOX_PATCHED_DIFF_SHA256",
             "combinedDiffSha256=$SING_BOX_COMBINED_DIFF_SHA256",
             "patchedGoModSha256=$SING_BOX_PATCHED_GO_MOD_SHA256",
@@ -1402,7 +1404,7 @@ LIBBOX_VET_PACKAGES=(".")
             encoding="utf-8"
         )
         for fragment in (
-            "const LIBBOX_METADATA_KEYS: [&str; 28]",
+            "const LIBBOX_METADATA_KEYS: [&str; 29]",
             'require_metadata(&manifest, "xcodeVersion", xcode_version)?;',
             'require_metadata(&manifest, "xcodeBuild", xcode_build)?;',
             '"goToolchainTreeSha256"',
@@ -1410,11 +1412,13 @@ LIBBOX_VET_PACKAGES=(".")
             '"goModuleCacheTreeSha256"',
             '"archiveDeterminism"',
             '"zeroArDate-v1"',
-            "const SING_BOX_PATCH_PINS: [(&str, &str, &str); 6]",
+            "const SING_BOX_PATCH_PINS: [(&str, &str, &str); 7]",
             '"SING_BOX_ENDPOINT_CONFLICT_PATCH_PATH"',
             '"SING_BOX_ENDPOINT_CONFLICT_PATCH_SHA256"',
             '"SING_BOX_SOCKS_LIFECYCLE_PATCH_PATH"',
             '"SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256"',
+            '"TAILSCALE_EMBEDDING_PATCH_PATH"',
+            '"TAILSCALE_EMBEDDING_PATCH_SHA256"',
             "for (description, path_pin, sha256_pin) in SING_BOX_PATCH_PINS {",
             "sing-box {description} patch digest differs from {sha256_pin}",
             '("sourceTag", "SING_BOX_VERSION")',
@@ -1473,7 +1477,7 @@ LIBBOX_VET_PACKAGES=(".")
         accepted = run(REPOSITORY)
         self.assertEqual(accepted.returncode, 0, accepted.stderr.decode())
         patch_paths = [name for name in names if name.endswith("_PATCH_PATH")]
-        self.assertEqual(len(patch_paths), 6)
+        self.assertEqual(len(patch_paths), 7)
         tauri_config = "apps/cfw-tauri-shell/tauri.conf.json"
 
         def copy_inputs(destination: Path) -> None:
@@ -1972,8 +1976,12 @@ LIBBOX_VET_PACKAGES=(".")
         )
         self.assertNotIn("$lock_patch", installer)
         self.assertNotRegex(installer, r"(?m)^[^#\n]*\bgit\b[^\n]*\bapply\b")
+        reviewed_lock = installer.index(
+            'cfw_patch_tool_cargo_lock "$source_root" "$repo_root/$TAURI_CLI_LOCK_PATCH_PATH"',
+            upstream_lock_digest,
+        )
         spin_semantic_check = installer.index(
-            "official Tauri CLI lock has unexpected spin records", upstream_lock_digest
+            "reviewed Tauri CLI lock has unexpected spin records", reviewed_lock
         )
         workspace_manifest = installer.index(
             workspace_manifest_creation, spin_semantic_check
@@ -2345,6 +2353,7 @@ class PublicationToolchainBindingTests(unittest.TestCase):
                     f"rustToolchain={self.pins['RUST_VERSION']}-aarch64-apple-darwin",
                     f"spinCrateSha256={self.pins['TAURI_CLI_SPIN_CRATE_SHA256']}",
                     f"spinVersion={self.pins['TAURI_CLI_SPIN_VERSION']}",
+                    f"patchedCargoLockSha256={self.pins['TAURI_CLI_PATCHED_CARGO_LOCK_SHA256']}",
                     f"upstreamCargoLockSha256={self.pins['TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256']}",
                     f"version={self.pins['TAURI_CLI_VERSION']}",
                     f"xcodeBuild={self.xcode_build}",

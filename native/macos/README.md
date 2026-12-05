@@ -310,9 +310,9 @@ Apple references:
 `scripts/dependency_pins.env` pins sing-box `SING_BOX_VERSION` at commit
 `SING_BOX_COMMIT`, Go `GO_VERSION`, and gomobile `GOMOBILE_VERSION` at commit
 `GOMOBILE_COMMIT`; this document names those keys, never their values. The
-materialization step applies six digest-pinned patches in a
-fixed order, each at the path and digest its `SING_BOX_*_PATCH_PATH` and
-`SING_BOX_*_PATCH_SHA256` pins name:
+engine uses seven digest-pinned patches. Source materialization applies the
+first six to sing-box. Module preparation applies the seventh to Tailscale.
+The release contract binds the path and SHA-256 of each input.
 
 1. The security dependencies patch (`SING_BOX_SECURITY_PATCH_PATH`) updates the
    pinned Go module graph, including go-chi `v5.3.2`, `x/crypto v0.57.0`,
@@ -371,6 +371,17 @@ fixed order, each at the path and digest its `SING_BOX_*_PATCH_PATH` and
    connection. It also carries the isolated build-workspace step that applies
    the source-bound `sing` packet-address correction without changing the
    original source or the checksum-verified module cache.
+
+7. The Tailscale embedding patch (`TAILSCALE_EMBEDDING_PATCH_PATH`) preserves
+   the engine's DNS, interface selection, packet forwarding and log-upload
+   policy on the official Tailscale release. Preparation verifies the upstream
+   Go module and ZIP, applies the patch, and verifies the derived module
+   against the engine's go.sum. A local file proxy supplies that single module
+   during preparation. The build consumes the sealed cache. Both platforms
+   also scan the original Tailscale packages under their upstream module name.
+   The adapter keeps the sing-box gVisor stack for interoperability and uses
+   the WireGuard backend selected by the upstream Tailscale release. The
+   embedding hooks come from the [SagerNet integration](https://github.com/SagerNet/tailscale/tree/19fb802f42bee68b97609bfe09c73addc1d86176).
 
 `LibboxPacketEngineFactory` and `LibboxProxyEngineFactory` now construct
 `SourceBuiltLibboxRuntimeFactory`; `project.yml` links the same source-built

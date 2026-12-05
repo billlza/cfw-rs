@@ -359,6 +359,13 @@ libbox_validate_patches() {
   endpoint_conflict_patch_path="$(libbox_endpoint_conflict_patch_path "$repo_root")" || return 1
   profile_probe_patch_path="$(libbox_profile_probe_patch_path "$repo_root")" || return 1
   socks_lifecycle_patch_path="$(libbox_socks_lifecycle_patch_path "$repo_root")" || return 1
+  local tailscale_patch
+  tailscale_patch="$(libbox_repository_relative_path "$repo_root" "$TAILSCALE_EMBEDDING_PATCH_PATH" "Tailscale embedding patch")" || return 1
+  libbox_require_regular_file "$tailscale_patch" || return 1
+  if [[ "$(libbox_sha256 "$tailscale_patch")" != "$TAILSCALE_EMBEDDING_PATCH_SHA256" ]]; then
+    echo "error: Tailscale embedding patch digest mismatch" >&2
+    return 1
+  fi
   libbox_require_regular_file "$security_patch_path" || return 1
   libbox_require_regular_file "$raw_packet_patch_path" || return 1
   libbox_require_regular_file "$dns_failover_patch_path" || return 1
@@ -625,6 +632,7 @@ libbox_verify_xcframework_artifact() {
     --metadata "endpointConflictPatchSha256=$SING_BOX_ENDPOINT_CONFLICT_PATCH_SHA256" \
     --metadata "profileProbePatchSha256=$SING_BOX_PROFILE_PROBE_PATCH_SHA256" \
     --metadata "socksLifecyclePatchSha256=$SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256" \
+    --metadata "tailscaleEmbeddingPatchSha256=$TAILSCALE_EMBEDDING_PATCH_SHA256" \
     --metadata "patchedDiffSha256=$SING_BOX_PATCHED_DIFF_SHA256" \
     --metadata "combinedDiffSha256=$SING_BOX_COMBINED_DIFF_SHA256" \
     --metadata "patchedGoModSha256=$SING_BOX_PATCHED_GO_MOD_SHA256" \

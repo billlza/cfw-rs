@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createConnectionDiagnostics } from "../src/connection-diagnostics.js";
-import { httpVerdict, normalizedIp, stunRefused, udpComparison, udpProtectionNote } from "../src/connection-diagnostics-model.js";
+import { expectsStunRefusal, httpVerdict, normalizedIp, udpComparison } from "../src/connection-diagnostics-model.js";
 import { probeWebRtc } from "../src/connection-webrtc.js";
 
 const report = () => ({ observed_at_ms: 1793836800000, route: { kind: "engine_proxy", port: 7890 },
@@ -75,6 +75,109 @@ test("a host routing change invalidates results without waiting for the dashboar
   assert.match(view.render(), /These results predate a network change/u);
   assert.match(view.render(), /network configuration changed/u);
   assert.doesNotMatch(view.render(), /Observed UDP and HTTPS exits match/u);
+});
+
+test("a route change during ICE retains partial addresses and the timeout without attributing the exit", async () => {
+  let finish;
+  const { state, view } = protectedSetup(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = view.actions["diagnostic-udp"]();
+  state.engine.tunnelActive = false;
+  finish({ status: "failed", reason: "timeout", addresses: ["198.51.100.1", "2001:db8::1"] });
+  await pending;
+
+  const hidden = view.render();
+  assert.match(hidden, /network configuration changed/u);
+  assert.match(hidden, /UDP check timed out/u);
+  assert.doesNotMatch(hidden, /198\.51\.100\.1|2001:db8::1|still observed a UDP exit|UDP and HTTPS exits/u);
+  view.actions["diagnostic-hide"]();
+  const revealed = view.render();
+  assert.ok(revealed.includes("198.51.100.1") && revealed.includes("2001:db8::1"));
+});
+
+test("refreshing HTTPS retains the earlier UDP observations and their timeout", async () => {
+  const { view } = protectedSetup(async () => ({
+    status: "failed", reason: "timeout", addresses: ["203.0.113.77"],
+  }));
+  await view.actions["diagnostic-udp"]();
+  await view.actions["diagnostic-run"]();
+  assert.doesNotMatch(view.render(), /203\.0\.113\.77/u);
+  view.actions["diagnostic-hide"]();
+  const text = view.render();
+  assert.match(text, /203\.0\.113\.77/u);
+  assert.match(text, /UDP check timed out/u);
+  assert.match(text, /Different UDP and HTTPS exits observed/u);
+});
+
+test("matching addresses from incomplete ICE gathering are reported as a partial match", async () => {
+  for (const reason of ["timeout", "response_too_large"]) {
+    const { view } = protectedSetup(async () => ({
+      status: "failed", reason, addresses: ["198.51.100.1"],
+    }));
+    await view.actions["diagnostic-udp"]();
+    await view.actions["diagnostic-run"]();
+    const text = view.render();
+    assert.match(text, /UDP addresses gathered so far match/u);
+    assert.doesNotMatch(text, /Observed UDP and HTTPS exits match\./u);
+    assert.match(text, /still observed a UDP exit/u);
+    assert.match(text, reason === "timeout" ? /Verification is incomplete/u : /Response exceeded the limit/u);
+  }
+});
+
+test("a new HTTPS report cannot attribute UDP addresses collected on a previous route", async () => {
+  const { view } = protectedSetup(async () => ({
+    status: "failed", reason: "timeout", addresses: ["203.0.113.77"],
+  }));
+  await view.actions["diagnostic-udp"]();
+  view.onRoutingModeChanged();
+  await view.actions["diagnostic-run"]();
+  view.actions["diagnostic-hide"]();
+  const text = view.render();
+  assert.match(text, /203\.0\.113\.77/u);
+  assert.match(text, /UDP check timed out/u);
+  assert.match(text, /network configuration changed/u);
+  assert.doesNotMatch(text, /still observed a UDP exit|UDP and HTTPS exits/u);
+});
+
+test("macOS network changes during or between checks invalidate attribution even with the same engine", async () => {
+  for (const changeDuringIce of [true, false]) {
+    let revision = 1;
+    const { state, view } = setup(
+      async (command) => command === "connection_network_revision" ? revision : report(),
+      async () => {
+        if (changeDuringIce) revision++;
+        return { status: "failed", reason: "timeout", addresses: ["203.0.113.77"] };
+      },
+    );
+    state.payload = { product: { operating_system: "macos" } };
+    await view.actions["diagnostic-udp"]();
+    if (!changeDuringIce) revision++;
+    await view.actions["diagnostic-run"]();
+    view.actions["diagnostic-hide"]();
+    const text = view.render();
+    assert.match(text, /203\.0\.113\.77/u);
+    assert.match(text, /network configuration changed/u);
+    assert.match(text, /UDP check timed out/u);
+    assert.doesNotMatch(text, /UDP and HTTPS exits/u);
+  }
+});
+
+test("a failed Mac route observation keeps ICE addresses but cannot establish an exit comparison", async () => {
+  let reads = 0;
+  const { state, view } = setup(
+    async (command) => {
+      if (command !== "connection_network_revision") return report();
+      if (++reads === 4) throw new Error("private native error");
+      return 1;
+    },
+    async () => ({ status: "observed", addresses: ["203.0.113.77"] }),
+  );
+  state.payload = { product: { operating_system: "macos" } };
+  await view.actions["diagnostic-run"]();
+  await view.actions["diagnostic-udp"]();
+  view.actions["diagnostic-hide"]();
+  assert.match(view.render(), /203\.0\.113\.77/u);
+  assert.match(view.render(), /network path could not be verified/u);
+  assert.doesNotMatch(view.render(), /private native error|UDP and HTTPS exits/u);
 });
 
 test("cancellation reaches the owned request and a late result never appears", async () => {
@@ -154,6 +257,20 @@ test("UDP comparisons normalize IPv6 and do not compare different address famili
   assert.equal(udpComparison(["192.0.2.1"], report()), "different");
 });
 
+test("IPv6 UDP exits with a dotted tail compare by address and keep the gathering result", () => {
+  const reference = { ipv6: { status: "observed", value: "2001:db8::c000:201" } };
+  const same = "2001:db8::192.0.2.1";
+  const different = "2001:db8::192.0.2.2";
+  assert.equal(udpComparison([same], reference), "matched");
+  assert.equal(udpComparison([same], reference, false), "partial");
+  assert.equal(udpComparison([same, different], reference, false), "different");
+  assert.equal(udpComparison(["::ffff:c633:6401"], { ipv6: { status: "observed", value: "::ffff:198.51.100.1" } }), "matched");
+  assert.equal(udpComparison(["::ffff:198.51.100.1"], report()), "unconfirmed");
+  for (const invalid of ["2001:db8::192.00.2.1", "::ffff:192.0.2.256", "::ffff:192.0.2.1:1", "2001:db8::1]/"]) {
+    assert.equal(normalizedIp(invalid), null);
+  }
+});
+
 test("WebRTC is bounded, closes resources, and never treats missing candidates as protection", async () => {
   let peer;
   class Peer {
@@ -195,22 +312,14 @@ test("successful WebRTC reports only server-reflexive UDP candidates and closes 
   assert.equal(peer.closed, true);
 });
 
-test("STUN counts as refused only with the switch on, an active tunnel and a covered routing mode", () => {
+test("STUN refusal is expected only with the switch on, an active tunnel and a covered routing mode", () => {
   const on = { protection: true, tunnelActive: true, mode: "Rule" };
-  assert.equal(stunRefused(on), true);
-  assert.equal(stunRefused({ ...on, mode: "Global" }), true);
+  assert.equal(expectsStunRefusal(on), true);
+  assert.equal(expectsStunRefusal({ ...on, mode: "Global" }), true);
   for (const change of [{ protection: false }, { protection: undefined }, { protection: "true" }, { tunnelActive: false },
     { tunnelActive: undefined }, { mode: "Direct" }, { mode: null }, { mode: "rule" }]) {
-    assert.equal(stunRefused({ ...on, ...change }), false, JSON.stringify(change));
+    assert.equal(expectsStunRefusal({ ...on, ...change }), false, JSON.stringify(change));
   }
-  assert.equal(udpProtectionNote(null), null);
-  assert.equal(udpProtectionNote({ status: "failed", reason: "timeout", refused: false }), null);
-  assert.equal(udpProtectionNote({ status: "failed", reason: "timeout" }), null);
-  assert.equal(udpProtectionNote({ status: "failed", reason: "timeout", refused: true }), "expected");
-  assert.equal(udpProtectionNote({ status: "failed", reason: "no_udp_candidate", refused: true }), "expected");
-  assert.equal(udpProtectionNote({ status: "failed", reason: "webrtc_failed", refused: true }), null);
-  assert.equal(udpProtectionNote({ status: "unsupported", refused: true }), null);
-  assert.equal(udpProtectionNote({ status: "observed", addresses: ["198.51.100.1"], refused: true }), "escaped");
 });
 
 const protectedSetup = (webRtc) => {
@@ -220,28 +329,59 @@ const protectedSetup = (webRtc) => {
   return made;
 };
 
-test("a UDP check that finds no exit under WebRTC leak protection reports the expected refusal", async () => {
-  for (const reason of ["timeout", "no_udp_candidate"]) {
-    const { view } = protectedSetup(async () => ({ status: "failed", reason, addresses: [] }));
-    await view.actions["diagnostic-udp"]();
-    const html = view.render();
-    assert.match(html, /<p class="diagnostic-neutral">No UDP exit was observed, as expected: WebRTC leak protection refuses STUN in TUN Mode\.<\/p>/u, reason);
-    assert.doesNotMatch(html, /Timed out|does not prove protection/u, reason);
+test("an incomplete UDP check reports what failed with and without STUN protection", async () => {
+  for (const [reason, message] of [
+    ["timeout", /UDP check timed out\. Verification is incomplete\./u],
+    ["no_udp_candidate", /No public UDP candidate was observed/u],
+    ["webrtc_failed", /WebRTC could not complete the probe/u],
+  ]) {
+    for (const protection of [true, false]) {
+      const { state, view } = protectedSetup(async () => ({ status: "failed", reason, addresses: [] }));
+      state.toggles.webrtcLeakProtection = protection;
+      await view.actions["diagnostic-udp"]();
+      assert.match(view.render(), message);
+      assert.doesNotMatch(view.render(), /as expected|still observed a UDP exit/u);
+    }
   }
-  // Without the protection the same result stays an unexplained failure.
-  for (const change of [{ toggles: { webrtcLeakProtection: false } }, { mode: "Direct" }, { engine: { active: true, generation: 1, tunnelActive: false } }]) {
-    const { state, view } = protectedSetup(async () => ({ status: "failed", reason: "timeout", addresses: [] }));
-    Object.assign(state, change);
-    await view.actions["diagnostic-udp"]();
-    const html = view.render();
-    assert.match(html, /<p class="diagnostic-attention">Timed out<\/p>/u, JSON.stringify(change));
-    assert.doesNotMatch(html, /as expected/u, JSON.stringify(change));
+});
+
+test("a browser that reports addresses before timing out keeps the observations and the incomplete verdict", async () => {
+  const addresses = ["192.0.2.7", "2001:db8::7"];
+  class Peer {
+    createDataChannel() { return { close() {} }; }
+    async createOffer() { return {}; }
+    async setLocalDescription() {
+      for (const address of addresses) this.onicecandidate({ candidate: { type: "srflx", protocol: "udp", address } });
+      // Gathering on another interface never completes.
+    }
+    close() {}
   }
-  // Another failure is never explained by the protection.
-  const { view } = protectedSetup(async () => ({ status: "failed", reason: "webrtc_failed", addresses: [] }));
+  const { view } = protectedSetup(({ signal }) => probeWebRtc({ PeerConnection: Peer, signal, timeoutMs: 10 }));
   await view.actions["diagnostic-udp"]();
-  assert.match(view.render(), /WebRTC could not complete the probe/u);
-  assert.doesNotMatch(view.render(), /as expected/u);
+  const hidden = view.render();
+  assert.match(hidden, /still observed a UDP exit/u);
+  assert.match(hidden, /UDP check timed out\. Verification is incomplete\./u);
+  assert.doesNotMatch(hidden, /as expected|No public UDP candidate/u);
+  for (const address of addresses) assert.ok(!hidden.includes(address));
+  view.actions["diagnostic-hide"]();
+  for (const address of addresses) assert.ok(view.render().includes(address));
+});
+
+test("a candidate limit preserves the bounded observations and the reason gathering stopped", async () => {
+  let peer;
+  class Peer {
+    constructor() { peer = this; }
+    createDataChannel() { return { close() {} }; }
+    async createOffer() { return {}; }
+    async setLocalDescription() {}
+    close() {}
+  }
+  const check = probeWebRtc({ PeerConnection: Peer });
+  const addresses = Array.from({ length: 9 }, (_, i) => `192.0.2.${i + 1}`);
+  for (const address of [...addresses.slice(0, 8), addresses[0], addresses[8]]) {
+    peer.onicecandidate({ candidate: { type: "srflx", protocol: "udp", address } });
+  }
+  assert.deepEqual(await check, { status: "failed", reason: "response_too_large", addresses: addresses.slice(0, 8) });
 });
 
 test("a UDP exit observed under WebRTC leak protection is reported as a packet outside the tunnel", async () => {

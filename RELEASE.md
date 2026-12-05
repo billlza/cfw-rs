@@ -224,10 +224,11 @@ the earlier missing-link placeholders:
   requirement before exporting its typed protocol.
 
 The libbox input is upstream sing-box `SING_BOX_VERSION` at commit
-`SING_BOX_COMMIT` plus six digest-pinned repository
+`SING_BOX_COMMIT` plus seven digest-pinned repository
 patches: security dependency updates, the public raw-packet adapter, bounded
 DNS failover, structured loopback endpoint-conflict reporting, isolated profile
-probes, and SOCKS lifecycle/concurrency corrections. Each patch path and
+probes, SOCKS lifecycle/concurrency corrections, and the embedded Tailscale
+adapter. Each patch path and
 digest, the exact combined diff (`SING_BOX_COMBINED_DIFF_SHA256`), and the
 patched `go.mod`/`go.sum` digests are release inputs in
 `scripts/dependency_pins.env`, the authoritative store of pinned values;
@@ -395,6 +396,11 @@ TMPDIR="$tauri_install_tmp" ./scripts/run_release_ci_gate.sh install-tauri-cli
 ./scripts/run_release_ci_gate.sh prepare-libbox-modules \
   /absolute/path/to/patched-sing-box
 ```
+
+The cargo-audit and Tauri CLI installers verify their official crates and
+upstream lockfiles, then apply the checked-in patch for pin-project-lite
+0.2.19. Each verifies the entire resulting lockfile before invoking Cargo.
+The private policy tool directory includes the cargo-audit build lock digest.
 
 `CFW_RELEASE_RUST_TOOLCHAIN=global` retains the existing CI SDK location,
 `~/.rustup/toolchains/$RUST_VERSION-aarch64-apple-darwin`. Only an unset bootstrap

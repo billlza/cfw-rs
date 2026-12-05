@@ -39,12 +39,18 @@ Additional checks are explicit actions:
 - **Check UDP** gathers server-reflexive UDP ICE candidates through Cloudflare
   STUN, without camera or microphone access. It compares only matching IP
   families against the HTTPS observations. A timeout, unavailable WebRTC, or
-  absent candidate never becomes a protection verdict. Other applications and
-  browsers can have different routes. While Settings › Engine › WebRTC leak
-  protection refuses STUN (the switch on, TUN Mode active, Rule or Global
-  mode), a timeout or an absent candidate is reported as the expected refusal,
-  and an observed exit as STUN that left outside TUN. The note describes the
-  protection in force while the check ran, and this window only.
+  absent candidate leaves verification incomplete. A timeout preserves any
+  addresses already observed. When gathering ends early, a match covers
+  only the addresses collected so far. Running the HTTPS checks keeps the last
+  UDP result and its completion status. On macOS, each explicit check samples
+  system network-change notifications before and after the measurement.
+  If the path cannot be verified, the UDP result retains the addresses and
+  leaves their route unconfirmed. After a routing change, those addresses
+  remain visible on request until the next UDP check. Run a fresh UDP check
+  to compare exits on the new route. With WebRTC leak protection enabled
+  in active TUN Mode under Rule or Global, an observed exit raises a warning even if
+  gathering later times out. Other applications and browsers can have
+  different routes.
 
 HTTP 2xx establishes endpoint reachability; redirects, authentication, challenges,
 rate limits and other failures stay distinct. None proves account access or

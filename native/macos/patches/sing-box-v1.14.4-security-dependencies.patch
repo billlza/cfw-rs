@@ -645,7 +645,7 @@ index ff5e0f4f46623eb6a4ac98e440576ba47868c417..978b637e4f70aaa75fdcc500ff60680c
 -}
 -
 diff --git a/go.mod b/go.mod
-index 8d74d59a2927c0bc722df0b7298b83f4f11195ce..6cb9b43ccf6195a24038ce29ce3de6eb7792ce5e 100644
+index 8d74d59a2927c0bc722df0b7298b83f4f11195ce..5a06082a12ee3c60f62ff2380a6399e52d035bcb 100644
 --- a/go.mod
 +++ b/go.mod
 @@ -3 +3 @@ module github.com/sagernet/sing-box
@@ -700,9 +700,13 @@ index 8d74d59a2927c0bc722df0b7298b83f4f11195ce..6cb9b43ccf6195a24038ce29ce3de6eb
 @@ -43 +43 @@ require (
 -	github.com/sagernet/gomobile v0.1.12
 +	github.com/sagernet/gomobile v0.1.13
-@@ -66 +66 @@ require (
+@@ -62 +61,0 @@ require (
+-	github.com/sagernet/tailscale v1.102.1-sing-box-1.14-mod.5.0.20261019070639-79c1732442a9
+@@ -66 +65 @@ require (
 -	github.com/stretchr/testify v1.12.0
 +	github.com/stretchr/testify v1.12.1
+@@ -67,0 +67 @@ require (
++	github.com/tailscale/wireguard-go v0.0.0-20261204003109-5d2f71d36889
 @@ -69,10 +69,10 @@ require (
 -	go.uber.org/zap v1.27.1
 -	go4.org/netipx v0.0.0-20231129151722-fdeea329fbba
@@ -716,38 +720,40 @@ index 8d74d59a2927c0bc722df0b7298b83f4f11195ce..6cb9b43ccf6195a24038ce29ce3de6eb
 -	golang.org/x/text v0.40.0
 +	go.uber.org/zap v1.28.0
 +	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb
-+	golang.org/x/crypto v0.58.1-0.20261009181718-2f1f834330b2
++	golang.org/x/crypto v0.59.0
 +	golang.org/x/exp v0.0.0-20261014143641-f0251eb4aa3e
-+	golang.org/x/mod v0.42.0
++	golang.org/x/mod v0.43.0
 +	golang.org/x/net v0.62.0
-+	golang.org/x/sync v0.24.0
-+	golang.org/x/sys v0.49.0
-+	golang.org/x/term v0.47.0
-+	golang.org/x/text v0.43.0
++	golang.org/x/sync v0.25.0
++	golang.org/x/sys v0.50.0
++	golang.org/x/term v0.48.0
++	golang.org/x/text v0.44.0
 @@ -80,2 +80,2 @@ require (
 -	google.golang.org/grpc v1.79.1
 -	google.golang.org/protobuf v1.36.11
 +	google.golang.org/grpc v1.84.0
 +	google.golang.org/protobuf v1.36.12
-@@ -85,0 +86,2 @@ require (
+@@ -82,0 +83 @@ require (
++	tailscale.com v1.106.4
+@@ -85,0 +87,2 @@ require (
 +	cloud.google.com/go/auth/oauth2adapt v0.2.8 // indirect
 +	cloud.google.com/go/compute/metadata v0.9.0 // indirect
-@@ -89 +91 @@ require (
+@@ -89 +92 @@ require (
 -	github.com/ajg/form v1.5.1 // indirect
 +	github.com/ajg/form v1.9.0 // indirect
-@@ -91,3 +93,3 @@ require (
+@@ -91,3 +94,3 @@ require (
 -	github.com/alexbrainman/sspi v0.0.0-20231016080023-1a75b4708caa // indirect
 -	github.com/anchore/go-lzo v0.1.0 // indirect
 -	github.com/andybalholm/brotli v1.1.0 // indirect
 +	github.com/alexbrainman/sspi v0.0.0-20250919150558-7d374ff0d59e // indirect
 +	github.com/anchore/go-lzo v0.1.1 // indirect
 +	github.com/andybalholm/brotli v1.2.7 // indirect
-@@ -95 +97,3 @@ require (
+@@ -95 +98,3 @@ require (
 -	github.com/axiomhq/hyperloglog v0.0.0-20240319100328-84253e514e02 // indirect
 +	github.com/axiomhq/hyperloglog v0.3.0 // indirect
 +	github.com/bahlo/generic-list-go v0.2.0 // indirect
 +	github.com/buger/jsonparser v1.1.2 // indirect
-@@ -97,3 +101,4 @@ require (
+@@ -97,3 +102,4 @@ require (
 -	github.com/clipperhouse/uax29/v2 v2.2.0 // indirect
 -	github.com/coreos/go-iptables v0.7.1-0.20240112124308-65c67c9f46e6 // indirect
 -	github.com/coreos/go-oidc/v3 v3.17.0 // indirect
@@ -755,12 +761,13 @@ index 8d74d59a2927c0bc722df0b7298b83f4f11195ce..6cb9b43ccf6195a24038ce29ce3de6eb
 +	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 +	github.com/coreos/go-iptables v0.8.0 // indirect
 +	github.com/coreos/go-oidc/v3 v3.21.0 // indirect
-@@ -103,2 +108,2 @@ require (
+@@ -103,2 +109,3 @@ require (
 -	github.com/dgryski/go-metro v0.0.0-20180109044635-280f6062b5bc // indirect
 -	github.com/ebitengine/purego v0.10.0 // indirect
 +	github.com/dgryski/go-metro v0.0.0-20250106013310-edb8663e5e33 // indirect
++	github.com/djherbis/times v1.6.0 // indirect
 +	github.com/ebitengine/purego v0.11.0 // indirect
-@@ -106,4 +111,6 @@ require (
+@@ -106,4 +113,7 @@ require (
 -	github.com/fsnotify/fsnotify v1.9.0 // indirect
 -	github.com/fxamacker/cbor/v2 v2.9.0 // indirect
 -	github.com/gaissmai/bart v0.26.1 // indirect
@@ -769,83 +776,88 @@ index 8d74d59a2927c0bc722df0b7298b83f4f11195ce..6cb9b43ccf6195a24038ce29ce3de6eb
 +	github.com/fxamacker/cbor/v2 v2.9.4 // indirect
 +	github.com/gaissmai/bart v0.29.0 // indirect
 +	github.com/go-jose/go-jose/v4 v4.1.5 // indirect
-+	github.com/go-logr/logr v1.4.3 // indirect
++	github.com/go-json-experiment/json v0.0.0-20260820222146-c27c302e5fc3 // indirect
++	github.com/go-logr/logr v1.4.4 // indirect
 +	github.com/go-logr/stdr v1.2.2 // indirect
-@@ -111 +118 @@ require (
+@@ -111 +121 @@ require (
 -	github.com/go4org/hashtriemap v0.0.0-20251130024219-545ba229f689 // indirect
-+	github.com/go4org/hashtriemap v0.0.0-20260824042624-45fcf11fca0e // indirect
-@@ -116 +123 @@ require (
++	github.com/go4org/hashtriemap v0.0.0-20260925222741-44e5305f85d9 // indirect
+@@ -116 +126 @@ require (
 -	github.com/google/certificate-transparency-go v1.3.2 // indirect
 +	github.com/google/certificate-transparency-go v1.3.3 // indirect
-@@ -118,3 +125,2 @@ require (
+@@ -118,3 +128,3 @@ require (
 -	github.com/google/go-querystring v1.1.0 // indirect
 -	github.com/google/gopacket v1.1.19 // indirect
 -	github.com/google/nftables v0.2.1-0.20240414091927-5e242ec57806 // indirect
 +	github.com/google/go-querystring v1.2.0 // indirect
++	github.com/google/go-tpm v0.9.8 // indirect
 +	github.com/google/nftables v0.3.0 // indirect
-@@ -126,4 +132,6 @@ require (
+@@ -126,4 +136,8 @@ require (
 -	github.com/jackpal/go-nat-pmp v1.0.2 // indirect
 -	github.com/klauspost/compress v1.19.1 // indirect
 -	github.com/klauspost/cpuid/v2 v2.3.0 // indirect
 -	github.com/koron/go-ssdp v0.0.4 // indirect
 +	github.com/invopop/jsonschema v0.14.0 // indirect
 +	github.com/jackpal/go-nat-pmp v1.1.0 // indirect
++	github.com/jellydator/ttlcache/v3 v3.4.1 // indirect
 +	github.com/kamstrup/intmap v0.5.2 // indirect
 +	github.com/klauspost/compress v1.20.2 // indirect
 +	github.com/klauspost/cpuid/v2 v2.4.0 // indirect
 +	github.com/koron/go-ssdp v0.9.1 // indirect
-@@ -132,2 +140,2 @@ require (
++	github.com/kortschak/wol v0.0.0-20200729010619-da482cc4850a // indirect
+@@ -132,2 +146,2 @@ require (
 -	github.com/libp2p/go-netroute v0.2.1 // indirect
 -	github.com/mdlayher/socket v0.6.0 // indirect
 +	github.com/libp2p/go-netroute v0.4.0 // indirect
 +	github.com/mdlayher/socket v0.7.0 // indirect
-@@ -134,0 +143 @@ require (
+@@ -134,0 +149 @@ require (
 +	github.com/pb33f/ordered-map/v2 v2.3.1 // indirect
-@@ -136,2 +145,2 @@ require (
+@@ -136,2 +151,2 @@ require (
 -	github.com/pierrec/lz4/v4 v4.1.26 // indirect
 -	github.com/pion/dtls/v3 v3.1.5 // indirect
 +	github.com/pierrec/lz4/v4 v4.1.29 // indirect
 +	github.com/pion/dtls/v3 v3.1.8 // indirect
-@@ -139,2 +148,2 @@ require (
+@@ -139,2 +154,2 @@ require (
 -	github.com/pion/transport/v4 v4.0.2 // indirect
 -	github.com/pires/go-proxyproto v0.8.1 // indirect
 +	github.com/pion/transport/v4 v4.1.1 // indirect
 +	github.com/pires/go-proxyproto v0.15.0 // indirect
-@@ -142 +151 @@ require (
+@@ -142 +157 @@ require (
 -	github.com/safchain/ethtool v0.3.0 // indirect
 +	github.com/safchain/ethtool v0.7.0 // indirect
-@@ -172 +181 @@ require (
+@@ -172 +187 @@ require (
 -	github.com/smallstep/pkcs7 v0.1.1 // indirect
 +	github.com/smallstep/pkcs7 v0.2.3 // indirect
-@@ -173,0 +183 @@ require (
+@@ -173,0 +189 @@ require (
 +	github.com/standard-webhooks/standard-webhooks/libraries v0.0.1 // indirect
-@@ -175 +185 @@ require (
+@@ -175 +191 @@ require (
 -	github.com/tailscale/hujson v0.0.0-20260302212456-ecc657c15afd // indirect
 +	github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f // indirect
-@@ -178,3 +188,3 @@ require (
+@@ -178,3 +194,4 @@ require (
 -	github.com/tailscale/web-client-prebuilt v0.0.0-20250124233751-d4cd19a26976 // indirect
 -	github.com/tidwall/gjson v1.18.0 // indirect
 -	github.com/tidwall/match v1.1.1 // indirect
-+	github.com/tailscale/web-client-prebuilt v0.0.0-20251127225136-f19339b67368 // indirect
++	github.com/tailscale/web-client-prebuilt v0.0.0-20260917222731-e0ed2d0d0fea // indirect
++	github.com/tailscale/xnet v0.0.0-20240729143630-8497ac4dab2e // indirect
 +	github.com/tidwall/gjson v1.19.0 // indirect
 +	github.com/tidwall/match v1.2.0 // indirect
-@@ -187,0 +198,5 @@ require (
+@@ -187,0 +205,5 @@ require (
 +	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 +	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.61.0 // indirect
-+	go.opentelemetry.io/otel v1.44.0 // indirect
-+	go.opentelemetry.io/otel/metric v1.44.0 // indirect
-+	go.opentelemetry.io/otel/trace v1.44.0 // indirect
-@@ -189,0 +205,2 @@ require (
++	go.opentelemetry.io/otel v1.45.0 // indirect
++	go.opentelemetry.io/otel/metric v1.45.0 // indirect
++	go.opentelemetry.io/otel/trace v1.45.0 // indirect
+@@ -189,0 +212,2 @@ require (
 +	go.yaml.in/yaml/v3 v3.0.5 // indirect
 +	go.yaml.in/yaml/v4 v4.0.0-rc.2 // indirect
-@@ -191,3 +208,3 @@ require (
+@@ -191,3 +215,3 @@ require (
 -	golang.org/x/oauth2 v0.36.0 // indirect
 -	golang.org/x/time v0.15.0 // indirect
 -	golang.org/x/tools v0.47.0 // indirect
 +	golang.org/x/oauth2 v0.37.0 // indirect
 +	golang.org/x/time v0.16.0 // indirect
 +	golang.org/x/tools v0.52.0 // indirect
-@@ -195,4 +212,3 @@ require (
+@@ -195,4 +219,3 @@ require (
 -	golang.zx2c4.com/wireguard/windows v0.5.3 // indirect
 -	google.golang.org/genproto/googleapis/rpc v0.0.0-20251202230838-ff82c1b0f217 // indirect
 -	gopkg.in/yaml.v3 v3.0.1 // indirect
@@ -853,39 +865,44 @@ index 8d74d59a2927c0bc722df0b7298b83f4f11195ce..6cb9b43ccf6195a24038ce29ce3de6eb
 +	golang.zx2c4.com/wireguard/windows v1.0.1 // indirect
 +	google.golang.org/genproto/googleapis/rpc v0.0.0-20260911204522-f61a6ca850bd // indirect
 +	lukechampine.com/blake3 v1.4.1 // indirect
+@@ -200,0 +224,2 @@ require (
++
++replace tailscale.com v1.106.4 => cfm.invalid/tailscale v1.106.4-cfm.3
 diff --git a/go.sum b/go.sum
-index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca10209f21 100644
+index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..b4afcf499dec98fed316273d444a4c98ac937a17 100644
 --- a/go.sum
 +++ b/go.sum
-@@ -1,2 +1,3 @@
+@@ -1,2 +1,5 @@
 -c2sp.org/CCTV/age v0.0.0-20251208015420-e9274a7bdbfd h1:ZLsPO6WdZ5zatV4UfVpr7oAwLGRZ+sebTUruuM4Ra3M=
 -c2sp.org/CCTV/age v0.0.0-20251208015420-e9274a7bdbfd/go.mod h1:SrHC2C7r5GkDk8R+NFVzYy/sdj0Ypg9htaPXQq5Cqeo=
 +c2sp.org/CCTV/age v0.0.0-20260829155415-4448f2097b2d h1:Blprhc2SbChNZtWcU+BLTM4YdoqYAS9V7cJgOwJKyAs=
 +c2sp.org/CCTV/age v0.0.0-20260829155415-4448f2097b2d/go.mod h1:SrHC2C7r5GkDk8R+NFVzYy/sdj0Ypg9htaPXQq5Cqeo=
++cfm.invalid/tailscale v1.106.4-cfm.3 h1:PND5D8dGtIGv8gMiNPKqGDrHjL5NcIlIFfhqjK0buBI=
++cfm.invalid/tailscale v1.106.4-cfm.3/go.mod h1:qEIaqv5GmevXbVl1pCqhAVmsoIYRrJjDVWGWhXqF5W4=
 +cloud.google.com/go v0.26.0 h1:e0WKqKTd5BnrG8aKH3J3h+QvEIQtSUcf2n5UZ5ZgLtQ=
-@@ -3,0 +5,6 @@ cloud.google.com/go v0.26.0/go.mod h1:aQUYkXzVsufM+DwF1aE+0xfcU+56JwCaLick0ClmMT
+@@ -3,0 +7,6 @@ cloud.google.com/go v0.26.0/go.mod h1:aQUYkXzVsufM+DwF1aE+0xfcU+56JwCaLick0ClmMT
 +cloud.google.com/go/auth v0.20.0 h1:kXTssoVb4azsVDoUiF8KvxAqrsQcQtB53DcSgta74CA=
 +cloud.google.com/go/auth v0.20.0/go.mod h1:942/yi/itH1SsmpyrbnTMDgGfdy2BUqIKyd0cyYLc5Q=
 +cloud.google.com/go/auth/oauth2adapt v0.2.8 h1:keo8NaayQZ6wimpNSmW5OPc283g65QNIiLpZnkHRbnc=
 +cloud.google.com/go/auth/oauth2adapt v0.2.8/go.mod h1:XQ9y31RkqZCcwJWNSx2Xvric3RrU88hAYYbjDWYDL+c=
 +cloud.google.com/go/compute/metadata v0.9.0 h1:pDUj4QMoPejqq20dK0Pg2N4yG9zIkYGdBtwLoEkH9Zs=
 +cloud.google.com/go/compute/metadata v0.9.0/go.mod h1:E0bWwX5wTnLPedCKqk3pJmVgCBSM6qQI1yTBdEb3C10=
-@@ -6,2 +13,2 @@ code.pfad.fr/check v1.1.0/go.mod h1:NiUH13DtYsb7xp5wll0U4SXx7KhXQVCtRgdC96IPfoM=
+@@ -6,2 +15,2 @@ code.pfad.fr/check v1.1.0/go.mod h1:NiUH13DtYsb7xp5wll0U4SXx7KhXQVCtRgdC96IPfoM=
 -filippo.io/age v1.3.1 h1:hbzdQOJkuaMEpRCLSN1/C5DX74RPcNCk6oqhKMXmZi0=
 -filippo.io/age v1.3.1/go.mod h1:EZorDTYUxt836i3zdori5IJX/v2Lj6kWFU0cfh6C0D4=
 +filippo.io/age v1.3.2 h1:r6RSZLFSMm6rzKepZ7ZAYkKCu14f3/Me8c7uKYh7C8c=
 +filippo.io/age v1.3.2/go.mod h1:TH/Yr2sSRhCKbaH4XPxpUV0Us8Gv6txYUpiZQWz8Evk=
-@@ -11,0 +19,4 @@ filippo.io/hpke v0.4.0/go.mod h1:EmAN849/P3qdeK+PCMkDpDm83vRHM5cDipBJ8xbQLVY=
+@@ -11,0 +21,4 @@ filippo.io/hpke v0.4.0/go.mod h1:EmAN849/P3qdeK+PCMkDpDm83vRHM5cDipBJ8xbQLVY=
 +github.com/Azure/azure-sdk-for-go/sdk/azcore v1.23.2 h1:utpeoEeZjd+A8J41zvoLsOOrqXHhX1Kx/X/tCW9dEYQ=
 +github.com/Azure/azure-sdk-for-go/sdk/azcore v1.23.2/go.mod h1:iptorS+VYKFL2N6PnebpS91dubG35eAOEERnT4PJbQU=
 +github.com/Azure/azure-sdk-for-go/sdk/internal v1.12.0 h1:fhqpLE3UEXi9lPaBRpQ6XuRW0nU7hgg4zlmZZa+a9q4=
 +github.com/Azure/azure-sdk-for-go/sdk/internal v1.12.0/go.mod h1:7dCRMLwisfRH3dBupKeNCioWYUZ4SS09Z14H+7i8ZoY=
-@@ -17 +27,0 @@ github.com/RyuaNerin/testingutil v0.1.0/go.mod h1:yTqj6Ta/ycHMPJHRyO12Mz3VrvTloW
+@@ -17 +29,0 @@ github.com/RyuaNerin/testingutil v0.1.0/go.mod h1:yTqj6Ta/ycHMPJHRyO12Mz3VrvTloW
 -github.com/ajg/form v1.5.1 h1:t9c7v8JUKu/XxOGBU0yjNpaMloxGEJhUkqFRq0ibGeU=
-@@ -18,0 +29,2 @@ github.com/ajg/form v1.5.1/go.mod h1:uL1WgH+h2mgNtvBq0339dVnzXdBETtL2LeUXaIv25UY
+@@ -18,0 +31,2 @@ github.com/ajg/form v1.5.1/go.mod h1:uL1WgH+h2mgNtvBq0339dVnzXdBETtL2LeUXaIv25UY
 +github.com/ajg/form v1.9.0 h1:S01Z5HQq9ukm7hu1Kd7iWDN+e5mtLo+Xo3Uj+aj2UZc=
 +github.com/ajg/form v1.9.0/go.mod h1:HL757PzLyNkj5AIfptT6L+iGNeXTlnrr/oDePGc/y7Q=
-@@ -21,6 +33,6 @@ github.com/akutz/memconn v0.1.0/go.mod h1:Jo8rI7m0NieZyLI5e2CDlRdRqRRB4S7Xp77ukD
+@@ -21,6 +35,6 @@ github.com/akutz/memconn v0.1.0/go.mod h1:Jo8rI7m0NieZyLI5e2CDlRdRqRRB4S7Xp77ukD
 -github.com/alexbrainman/sspi v0.0.0-20231016080023-1a75b4708caa h1:LHTHcTQiSGT7VVbI0o4wBRNQIgn917usHWOd6VAffYI=
 -github.com/alexbrainman/sspi v0.0.0-20231016080023-1a75b4708caa/go.mod h1:cEWa1LVoE5KvSD9ONXsZrj0z6KqySlCCNKHlLzbqAt4=
 -github.com/anchore/go-lzo v0.1.0 h1:NgAacnzqPeGH49Ky19QKLBZEuFRqtTG9cdaucc3Vncs=
@@ -898,7 +915,7 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 +github.com/anchore/go-lzo v0.1.1/go.mod h1:3kLx0bve2oN1iDwgM1U5zGku1Tfbdb0No5qp1eL1fIk=
 +github.com/andybalholm/brotli v1.2.7 h1:UgafRPGMam5ySHfRkhthMqOFA6IFoeF3D7mWIDLjG5A=
 +github.com/andybalholm/brotli v1.2.7/go.mod h1:rzTDkvFWvIrjDXZHkuS16NPggd91W3kUSvPlQ1pLaKY=
-@@ -29,10 +41,44 @@ github.com/anmitsu/go-shlex v0.0.0-20200514113438-38f4b401e2be/go.mod h1:ySMOLuW
+@@ -29,10 +43,44 @@ github.com/anmitsu/go-shlex v0.0.0-20200514113438-38f4b401e2be/go.mod h1:ySMOLuW
 -github.com/anthropics/anthropic-sdk-go v1.26.0 h1:oUTzFaUpAevfuELAP1sjL6CQJ9HHAfT7CoSYSac11PY=
 -github.com/anthropics/anthropic-sdk-go v1.26.0/go.mod h1:qUKmaW+uuPB64iy1l+4kOSvaLqPXnHTTBKH6RVZ7q5Q=
 -github.com/anytls/sing-anytls v0.0.11 h1:w8e9Uj1oP3m4zxkyZDewPk0EcQbvVxb7Nn+rapEx4fc=
@@ -953,12 +970,12 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 +github.com/caddyserver/certmagic v0.25.6/go.mod h1:xq6cRNimqW+Tv91XNc5lNHs2XYTsLhQhYiH01H4AySs=
 +github.com/caddyserver/zerossl v0.1.6 h1:1yrhTx5DWi43wOJPQ+Y4mVl++EPmSqqT/4REW//lsas=
 +github.com/caddyserver/zerossl v0.1.6/go.mod h1:CxA0acn7oEGO6//4rtrRjYgEoa4MFw/XofZnrYwGqG4=
-@@ -47,2 +93,2 @@ github.com/client9/misspell v0.3.4/go.mod h1:qj6jICC3Q7zFZvVWo7KLAzC3yx5G7kyvSDk
+@@ -47,2 +95,2 @@ github.com/client9/misspell v0.3.4/go.mod h1:qj6jICC3Q7zFZvVWo7KLAzC3yx5G7kyvSDk
 -github.com/clipperhouse/uax29/v2 v2.2.0 h1:ChwIKnQN3kcZteTXMgb1wztSgaU+ZemkgWdohwgs8tY=
 -github.com/clipperhouse/uax29/v2 v2.2.0/go.mod h1:EFJ2TJMRUaplDxHKj1qAEhCtQPW2tJSwu5BF98AuoVM=
 +github.com/clipperhouse/uax29/v2 v2.7.0 h1:+gs4oBZ2gPfVrKPthwbMzWZDaAFPGYK72F0NJv2v7Vk=
 +github.com/clipperhouse/uax29/v2 v2.7.0/go.mod h1:EFJ2TJMRUaplDxHKj1qAEhCtQPW2tJSwu5BF98AuoVM=
-@@ -50,6 +96,6 @@ github.com/cncf/udpa/go v0.0.0-20191209042840-269d4d468f6f/go.mod h1:M8M6+tZqaGX
+@@ -50,6 +98,6 @@ github.com/cncf/udpa/go v0.0.0-20191209042840-269d4d468f6f/go.mod h1:M8M6+tZqaGX
 -github.com/coder/websocket v1.8.14 h1:9L0p0iKiNOibykf283eHkKUHHrpG7f65OE3BhhO7v9g=
 -github.com/coder/websocket v1.8.14/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
 -github.com/coreos/go-iptables v0.7.1-0.20240112124308-65c67c9f46e6 h1:8h5+bWd7R6AYUslN6c6iuZWTKsKxUFDlpnmilO6R2n0=
@@ -971,32 +988,34 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 +github.com/coreos/go-iptables v0.8.0/go.mod h1:Qe8Bv2Xik5FyTXwgIbLAnv2sWSBmvWdFETJConOQ//Q=
 +github.com/coreos/go-oidc/v3 v3.21.0 h1:wZo4Q9Pum8dYEj0eMUPrqR+kvuGkeUplbLpNCkBqoWM=
 +github.com/coreos/go-oidc/v3 v3.21.0/go.mod h1:DYCf24+ncYi+XkIH97GY1+dqoRlbaSI26KVTCI9SrY4=
-@@ -63,2 +109,2 @@ github.com/database64128/netx-go v0.1.1/go.mod h1:LNlYVipaYkQArRFDNNJ02VkNV+My9A
+@@ -63,2 +111,2 @@ github.com/database64128/netx-go v0.1.1/go.mod h1:LNlYVipaYkQArRFDNNJ02VkNV+My9A
 -github.com/database64128/tfo-go/v2 v2.3.2 h1:UhZMKiMq3swZGUiETkLBDzQnZBPSAeBMClpJGlnJ5Fw=
 -github.com/database64128/tfo-go/v2 v2.3.2/go.mod h1:GC3uB5oa4beGpCUbRb2ZOWP73bJJFmMyAVgQSO7r724=
 +github.com/database64128/tfo-go/v2 v2.4.2 h1:qpOgakBbvU0gqCZG4eL9q40OvKr/jAItkmkoTGU55fs=
 +github.com/database64128/tfo-go/v2 v2.4.2/go.mod h1:HPaLO89zsw0N8UHdscSr+ReLArAgt+Oc/AYC8rolC2k=
-@@ -66 +111,0 @@ github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSs
+@@ -66 +113,0 @@ github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSs
 -github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
-@@ -69,2 +114,2 @@ github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8Yc
+@@ -69,2 +116,2 @@ github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8Yc
 -github.com/dblohm7/wingoes v0.0.0-20240119213807-a09d6be7affa h1:h8TfIT1xc8FWbwwpmHn1J5i43Y0uZP97GqasGCzSRJk=
 -github.com/dblohm7/wingoes v0.0.0-20240119213807-a09d6be7affa/go.mod h1:Nx87SkVqTKd8UtT+xu7sM/l+LgXs6c0aHrlKusR+2EQ=
 +github.com/dblohm7/wingoes v0.0.0-20260526185140-fb298caac7ca h1:h1Awca4lQOspNR/2eeo04Ricn5NixDX9mb17WSAgLhQ=
 +github.com/dblohm7/wingoes v0.0.0-20260526185140-fb298caac7ca/go.mod h1:2TGl1jRJrRpbzykmg7asHm3h08TqutUgQqY5v9k/g3c=
-@@ -75,2 +120,2 @@ github.com/dgryski/go-camellia v0.0.0-20191119043421-69a8a13fb23d/go.mod h1:QX5Z
+@@ -75,2 +122,4 @@ github.com/dgryski/go-camellia v0.0.0-20191119043421-69a8a13fb23d/go.mod h1:QX5Z
 -github.com/dgryski/go-metro v0.0.0-20180109044635-280f6062b5bc h1:8WFBn63wegobsYAX0YjD+8suexZDga5CctH4CCTx2+8=
 -github.com/dgryski/go-metro v0.0.0-20180109044635-280f6062b5bc/go.mod h1:c9O8+fpSOX1DM8cPNSkX/qsBWdkD4yd2dpciOWQjpBw=
 +github.com/dgryski/go-metro v0.0.0-20250106013310-edb8663e5e33 h1:ucRHb6/lvW/+mTEIGbvhcYU3S8+uSNkuMjx/qZFfhtM=
 +github.com/dgryski/go-metro v0.0.0-20250106013310-edb8663e5e33/go.mod h1:c9O8+fpSOX1DM8cPNSkX/qsBWdkD4yd2dpciOWQjpBw=
-@@ -79,2 +124,2 @@ github.com/dnaeon/go-vcr v1.2.0/go.mod h1:R4UdLID7HZT3taECzJs4YgbbH6PIGXB6W/sc5O
++github.com/djherbis/times v1.6.0 h1:w2ctJ92J8fBvWPxugmXIv7Nz7Q3iDMKNx9v5ocVH20c=
++github.com/djherbis/times v1.6.0/go.mod h1:gOHeRAz2h+VJNZ5Gmc/o7iD9k4wW7NMVqieYCY99oc0=
+@@ -79,2 +128,2 @@ github.com/dnaeon/go-vcr v1.2.0/go.mod h1:R4UdLID7HZT3taECzJs4YgbbH6PIGXB6W/sc5O
 -github.com/ebitengine/purego v0.10.0 h1:QIw4xfpWT6GWTzaW5XEKy3HXoqrJGx1ijYHzTF0/ISU=
 -github.com/ebitengine/purego v0.10.0/go.mod h1:iIjxzd6CiRiOG0UyXP+V1+jWqUXVjPKLAI0mRfJZTmQ=
 +github.com/ebitengine/purego v0.11.0 h1:jhp/D+Nyv7UUW8HAcmcjt2N2rYrYi9m3SL21k0Ua/NI=
 +github.com/ebitengine/purego v0.11.0/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
-@@ -83,0 +129,2 @@ github.com/envoyproxy/protoc-gen-validate v0.1.0/go.mod h1:iSmxcyjqTsJpI2R4NaDN7
+@@ -83,0 +133,2 @@ github.com/envoyproxy/protoc-gen-validate v0.1.0/go.mod h1:iSmxcyjqTsJpI2R4NaDN7
 +github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeORc=
 +github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
-@@ -86,6 +133,6 @@ github.com/florianl/go-nfqueue/v2 v2.1.0/go.mod h1:8PKUM5rYoVFO5IZV1bifx4/b0jHAg
+@@ -86,6 +137,6 @@ github.com/florianl/go-nfqueue/v2 v2.1.0/go.mod h1:8PKUM5rYoVFO5IZV1bifx4/b0jHAg
 -github.com/fsnotify/fsnotify v1.9.0 h1:2Ml+OJNzbYCTzsxtv8vKSFD9PbJjmhYF14k/jKC7S9k=
 -github.com/fsnotify/fsnotify v1.9.0/go.mod h1:8jBTzvmWwFyi3Pb8djgCCO5IBqzKJ/Jwo8TRcHyHii0=
 -github.com/fxamacker/cbor/v2 v2.9.0 h1:NpKPmjDBgUfBms6tr6JZkTHtfFGcMKsw3eGcmD/sapM=
@@ -1009,35 +1028,41 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 +github.com/fxamacker/cbor/v2 v2.9.4/go.mod h1:vM4b+DJCtHn+zz7h3FFp/hDAI9WNWCsZj23V5ytsSxQ=
 +github.com/gaissmai/bart v0.29.0 h1:wO6HGE8g9YE0Wm0bCpYxwRzfQ4+fbJKOhL64e5ACGCI=
 +github.com/gaissmai/bart v0.29.0/go.mod h1:GREWQfTLRWz/c5FTOsIw+KkscuFkIV5t8Rp7Nd1Td5c=
-@@ -94,2 +141,2 @@ github.com/github/fakeca v0.1.0/go.mod h1:+bormgoGMMuamOscx7N91aOuUST7wdaJ2rNjeo
+@@ -94,2 +145,2 @@ github.com/github/fakeca v0.1.0/go.mod h1:+bormgoGMMuamOscx7N91aOuUST7wdaJ2rNjeo
 -github.com/go-chi/chi/v5 v5.2.5 h1:Eg4myHZBjyvJmAFjFvWgrqDTXFyOzjj7YIm3L3mu6Ug=
 -github.com/go-chi/chi/v5 v5.2.5/go.mod h1:X7Gx4mteadT3eDOMTsXzmI4/rwUpOwBHLpAfupzFJP0=
 +github.com/go-chi/chi/v5 v5.5.0 h1:xdKQ1dJmVJsmgahrXSKhUx8NyVPzpwdlyrrQFpMPJgg=
 +github.com/go-chi/chi/v5 v5.5.0/go.mod h1:d1IG7GtKPSjPyBP365PH8sAGVHk3qfB/IhjFNRH1wWM=
-@@ -98,2 +145,3 @@ github.com/go-chi/render v1.0.3/go.mod h1:/gr3hVkmYR0YlEy3LxCuVRFzEu9Ruok+gFqbIo
+@@ -98,2 +149,5 @@ github.com/go-chi/render v1.0.3/go.mod h1:/gr3hVkmYR0YlEy3LxCuVRFzEu9Ruok+gFqbIo
 -github.com/go-jose/go-jose/v4 v4.1.3 h1:CVLmWDhDVRa6Mi/IgCgaopNosCaHz7zrMeF9MlZRkrs=
 -github.com/go-jose/go-jose/v4 v4.1.3/go.mod h1:x4oUasVrzR7071A4TnHLGSPpNOm2a21K9Kf04k1rs08=
 +github.com/go-jose/go-jose/v4 v4.1.5 h1:RjgjO2LOtWOJKUC5wpwY9LR3B3vwVAz6JS2YHfYU6eA=
 +github.com/go-jose/go-jose/v4 v4.1.5/go.mod h1:x4oUasVrzR7071A4TnHLGSPpNOm2a21K9Kf04k1rs08=
++github.com/go-json-experiment/json v0.0.0-20260820222146-c27c302e5fc3 h1:UADEEmDKgfXbtnGJZ97beY5XLo9ZechG1nlU4KnRrkE=
++github.com/go-json-experiment/json v0.0.0-20260820222146-c27c302e5fc3/go.mod h1:tphK2c80bpPhMOI4v6bIc2xWywPfbqi1Z06+RcrMkDg=
 +github.com/go-logr/logr v1.2.2/go.mod h1:jdQByPbusPIv2/zmleS9BjJVeZ6kBagPoEUsqbVz/1A=
-@@ -106,2 +154,2 @@ github.com/go-ole/go-ole v1.3.0/go.mod h1:5LS6F96DhAwUc7C+1HLexzMXY1xGRSryjyPPKW
+@@ -101,0 +156 @@ github.com/go-logr/logr v1.4.3/go.mod h1:9T104GzyrTigFIr8wt5mBrctHMim0Nb2HLGrmQ4
++github.com/go-logr/logr v1.4.4/go.mod h1:9T104GzyrTigFIr8wt5mBrctHMim0Nb2HLGrmQ40KvY=
+@@ -106,2 +161,4 @@ github.com/go-ole/go-ole v1.3.0/go.mod h1:5LS6F96DhAwUc7C+1HLexzMXY1xGRSryjyPPKW
 -github.com/go4org/hashtriemap v0.0.0-20251130024219-545ba229f689 h1:0psnKZ+N2IP43/SZC8SKx6OpFJwLmQb9m9QyV9BC2f8=
 -github.com/go4org/hashtriemap v0.0.0-20251130024219-545ba229f689/go.mod h1:OGmRfY/9QEK2P5zCRtmqfbCF283xPkU2dvVA4MvbvpI=
 +github.com/go4org/hashtriemap v0.0.0-20260824042624-45fcf11fca0e h1:ZpjpNPLAkPzo4kGjruw82H26Dsec83ZmR5iiLfcbuTE=
 +github.com/go4org/hashtriemap v0.0.0-20260824042624-45fcf11fca0e/go.mod h1:OGmRfY/9QEK2P5zCRtmqfbCF283xPkU2dvVA4MvbvpI=
-@@ -112,2 +160,2 @@ github.com/gobwas/pool v0.2.1/go.mod h1:q8bcK0KcYlCgd9e7WYLm9LpyS+YeLd8JVDW6Wezm
++github.com/go4org/hashtriemap v0.0.0-20260925222741-44e5305f85d9 h1:J8S+Ms89nvHX1F9Ma2m3KhdTl41ZhbFKMyAJqvDA+iE=
++github.com/go4org/hashtriemap v0.0.0-20260925222741-44e5305f85d9/go.mod h1:OGmRfY/9QEK2P5zCRtmqfbCF283xPkU2dvVA4MvbvpI=
+@@ -112,2 +169,2 @@ github.com/gobwas/pool v0.2.1/go.mod h1:q8bcK0KcYlCgd9e7WYLm9LpyS+YeLd8JVDW6Wezm
 -github.com/godbus/dbus/v5 v5.2.2 h1:TUR3TgtSVDmjiXOgAAyaZbYmIeP3DPkld3jgKGV8mXQ=
 -github.com/godbus/dbus/v5 v5.2.2/go.mod h1:3AAv2+hPq5rdnr5txxxRwiGjPXamgoIHgz9FPBfOp3c=
 +github.com/godbus/dbus/v5 v5.2.4 h1:F2gUCy++NMIxGmo9J+z5le/+ZC8W1OgeR51P4i9ZB/U=
 +github.com/godbus/dbus/v5 v5.2.4/go.mod h1:3AAv2+hPq5rdnr5txxxRwiGjPXamgoIHgz9FPBfOp3c=
-@@ -133,2 +181,2 @@ github.com/google/btree v1.1.3/go.mod h1:qOPhT0dTNdNzV6Z/lhRX0YXUafgPLFUh+gZMl76
+@@ -133,2 +190,2 @@ github.com/google/btree v1.1.3/go.mod h1:qOPhT0dTNdNzV6Z/lhRX0YXUafgPLFUh+gZMl76
 -github.com/google/certificate-transparency-go v1.3.2 h1:9ahSNZF2o7SYMaKaXhAumVEzXB2QaayzII9C8rv7v+A=
 -github.com/google/certificate-transparency-go v1.3.2/go.mod h1:H5FpMUaGa5Ab2+KCYsxg6sELw3Flkl7pGZzWdBoYLXs=
 +github.com/google/certificate-transparency-go v1.3.3 h1:hq/rSxztSkXN2tx/3jQqF6Xc0O565UQPdHrOWvZwybo=
 +github.com/google/certificate-transparency-go v1.3.3/go.mod h1:iR17ZgSaXRzSa5qvjFl8TnVD5h8ky2JMVio+dzoKMgA=
-@@ -139 +186,0 @@ github.com/google/go-cmp v0.4.0/go.mod h1:v8dTdLbMG2kIc/vJvl+f65V22dbkXbowE6jgT/
+@@ -139 +195,0 @@ github.com/google/go-cmp v0.4.0/go.mod h1:v8dTdLbMG2kIc/vJvl+f65V22dbkXbowE6jgT/
 -github.com/google/go-cmp v0.5.2/go.mod h1:v8dTdLbMG2kIc/vJvl+f65V22dbkXbowE6jgT/gNBxE=
-@@ -143,6 +190,8 @@ github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX
+@@ -143,6 +199,10 @@ github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX
 -github.com/google/go-querystring v1.1.0 h1:AnCroh3fv4ZBgVIf1Iwtovgjaw/GiKJo8M8yD/fhyJ8=
 -github.com/google/go-querystring v1.1.0/go.mod h1:Kcdr2DB4koayq7X8pmAG4sNG59So17icRSOU623lUBU=
 -github.com/google/gopacket v1.1.19 h1:ves8RnFZPGiFnTS0uPQStjwru6uO6h+nlr9j6fL7kF8=
@@ -1046,18 +1071,20 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 -github.com/google/nftables v0.2.1-0.20240414091927-5e242ec57806/go.mod h1:Beg6V6zZ3oEn0JuiUQ4wqwuyqqzasOltcoXPtgLbFp4=
 +github.com/google/go-querystring v1.2.0 h1:yhqkPbu2/OH+V9BfpCVPZkNmUXhb2gBxJArfhIxNtP0=
 +github.com/google/go-querystring v1.2.0/go.mod h1:8IFJqpSRITyJ8QhQ13bmbeMBDfmeEJZD5A0egEOmkqU=
++github.com/google/go-tpm v0.9.8 h1:slArAR9Ft+1ybZu0lBwpSmpwhRXaa85hWtMinMyRAWo=
++github.com/google/go-tpm v0.9.8/go.mod h1:h9jEsEECg7gtLis0upRBQU+GhYVH6jMjrFxI8u6bVUY=
 +github.com/google/jsonschema-go v0.4.2 h1:tmrUohrwoLZZS/P3x7ex0WAVknEkBZM46iALbcqoRA8=
 +github.com/google/jsonschema-go v0.4.2/go.mod h1:r5quNTdLOYEz95Ru18zA0ydNbBuYoo9tgaYcxEYhJVE=
 +github.com/google/nftables v0.3.0 h1:bkyZ0cbpVeMHXOrtlFc8ISmfVqq5gPJukoYieyVmITg=
 +github.com/google/nftables v0.3.0/go.mod h1:BCp9FsrbF1Fn/Yu6CLUc9GGZFw/+hsxfluNXXmxBfRM=
 +github.com/google/s2a-go v0.1.9 h1:LGD7gtMgezd8a/Xak7mEWL0PjoTQFvpRudN895yqKW0=
 +github.com/google/s2a-go v0.1.9/go.mod h1:YA0Ei2ZQL3acow2O62kdp9UlnvMmU7kA6Eutn0dXayM=
-@@ -150,0 +200,4 @@ github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+
+@@ -150,0 +211,4 @@ github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+
 +github.com/googleapis/enterprise-certificate-proxy v0.3.15 h1:xolVQTEXusUcAA5UgtyRLjelpFFHWlPQ4XfWGc7MBas=
 +github.com/googleapis/enterprise-certificate-proxy v0.3.15/go.mod h1:vqVt9yG9480NtzREnTlmGSBmFrA+bzb0yl0TxoBQXOg=
 +github.com/googleapis/gax-go/v2 v2.22.0 h1:PjIWBpgGIVKGoCXuiCoP64altEJCj3/Ei+kSU5vlZD4=
 +github.com/googleapis/gax-go/v2 v2.22.0/go.mod h1:irWBbALSr0Sk3qlqb9SyJ1h68WjgeFuiOzI4Rqw5+aY=
-@@ -159,4 +212,6 @@ github.com/inconshreveable/mousetrap v1.1.0/go.mod h1:vpF70FUmC8bwa3OWnCshd2FqLf
+@@ -159,4 +223,8 @@ github.com/inconshreveable/mousetrap v1.1.0/go.mod h1:vpF70FUmC8bwa3OWnCshd2FqLf
 -github.com/insomniacslk/dhcp v0.0.0-20260220084031-5adc3eb26f91 h1:u9i04mGE3iliBh0EFuWaKsmcwrLacqGmq1G3XoaM7gY=
 -github.com/insomniacslk/dhcp v0.0.0-20260220084031-5adc3eb26f91/go.mod h1:qfvBmyDNp+/liLEYWRvqny/PEz9hGe2Dz833eXILSmo=
 -github.com/jackpal/go-nat-pmp v1.0.2 h1:KzKSgb7qkJvOUTqYl9/Hg/me3pWgBmERKrTGD7BdWus=
@@ -1068,15 +1095,17 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 +github.com/invopop/jsonschema v0.14.0/go.mod h1:ygm6C2EaVNMBDPpaPlnOA2pFAxBnxGjFlMZABxm9n2I=
 +github.com/jackpal/go-nat-pmp v1.1.0 h1:UInMLPV1VQdP860ggNiz0YxGvJH/bWzxL099y+1EdCs=
 +github.com/jackpal/go-nat-pmp v1.1.0/go.mod h1:m9o4DK1wHA4h2pPpErD5vwzWLf91tJcfNQ3QyUIbh5A=
-@@ -164,2 +219,2 @@ github.com/jessevdk/go-flags v1.4.0/go.mod h1:4FA24M0QyGHXBuZZK/XkWh8h0e1EYbRYJS
++github.com/jellydator/ttlcache/v3 v3.4.1 h1:bOdXmXiycyK6E6Qjyuj5vl+/vU3SCOoDs8a86NbHjAQ=
++github.com/jellydator/ttlcache/v3 v3.4.1/go.mod h1:j7LO12PNghFg5+0v9budMAT4rDK4JY969jb9vOdOBBk=
+@@ -164,2 +232,2 @@ github.com/jessevdk/go-flags v1.4.0/go.mod h1:4FA24M0QyGHXBuZZK/XkWh8h0e1EYbRYJS
 -github.com/jsimonetti/rtnetlink v1.4.1 h1:JfD4jthWBqZMEffc5RjgmlzpYttAVw1sdnmiNaPO3hE=
 -github.com/jsimonetti/rtnetlink v1.4.1/go.mod h1:xJjT7t59UIZ62GLZbv6PLLo8VFrostJMPBAheR6OM8w=
 +github.com/jsimonetti/rtnetlink v1.4.2 h1:Df9w9TZ3npHTyDn0Ev9e1uzmN2odmXd0QX+J5GTEn90=
 +github.com/jsimonetti/rtnetlink v1.4.2/go.mod h1:92s6LJdE+1iOrw+F2/RO7LYI2Qd8pPpFNNUYW06gcoM=
-@@ -167,0 +223,2 @@ github.com/jsimonetti/rtnetlink/v2 v2.2.0/go.mod h1:lbjDHxC+5RJ08lzPeA90Ls2pEoId
+@@ -167,0 +236,2 @@ github.com/jsimonetti/rtnetlink/v2 v2.2.0/go.mod h1:lbjDHxC+5RJ08lzPeA90Ls2pEoId
 +github.com/kamstrup/intmap v0.5.2 h1:qnwBm1mh4XAnW9W9Ue9tZtTff8pS6+s6iKF6JRIV2Dk=
 +github.com/kamstrup/intmap v0.5.2/go.mod h1:gWUVWHKzWj8xpJVFf5GC0O26bWmv3GqdnIX/LMT6Aq4=
-@@ -170,6 +227,6 @@ github.com/keybase/go-keychain v0.0.1/go.mod h1:PdEILRW3i9D8JcdM+FmY6RwkHGnhHxXw
+@@ -170,6 +240,8 @@ github.com/keybase/go-keychain v0.0.1/go.mod h1:PdEILRW3i9D8JcdM+FmY6RwkHGnhHxXw
 -github.com/klauspost/compress v1.19.1 h1:VsB4HPswih7mmZ8WleSFQ75c/Ui1M4trX5oAsJnhSlk=
 -github.com/klauspost/compress v1.19.1/go.mod h1:cwPg85FWrGar70rWktvGQj8/hthj3wpl0PGDogxkrSQ=
 -github.com/klauspost/cpuid/v2 v2.3.0 h1:S4CRMLnYUhGeDFDqkGriYKdfoFlDnMtqTiI/sFzhA9Y=
@@ -1089,27 +1118,29 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 +github.com/klauspost/cpuid/v2 v2.4.0/go.mod h1:19jmZ9mjzoF//ddRSUsv0zfBTJWh3QJh9FNxZTMrGxU=
 +github.com/koron/go-ssdp v0.9.1 h1:zvxbAAuJftJIZ8Jh8mda+LI7V92hYZf/sKprmOxpxwA=
 +github.com/koron/go-ssdp v0.9.1/go.mod h1:C43c047jWkDaeg9YuZlSh/QGqOieuWV6dbhWi/jcaLk=
-@@ -182,2 +239,2 @@ github.com/letsencrypt/challtestsrv v1.4.2/go.mod h1:GhqMqcSoeGpYd5zX5TgwA6er/1M
++github.com/kortschak/wol v0.0.0-20200729010619-da482cc4850a h1:+RR6SqnTkDLWyICxS1xpjCi/3dhyV+TgZwA6Ww3KncQ=
++github.com/kortschak/wol v0.0.0-20200729010619-da482cc4850a/go.mod h1:YTtCCM3ryyfiu4F7t8HQ1mxvp1UBdWM2r6Xa+nGWvDk=
+@@ -182,2 +254,2 @@ github.com/letsencrypt/challtestsrv v1.4.2/go.mod h1:GhqMqcSoeGpYd5zX5TgwA6er/1M
 -github.com/letsencrypt/pebble/v2 v2.10.0 h1:Wq6gYXlsY6ubqI3hhxsTzdyotvfdjFBxuwYqCLCnj/U=
 -github.com/letsencrypt/pebble/v2 v2.10.0/go.mod h1:Sk8cmUIPcIdv2nINo+9PB4L+ZBhzY+F9A1a/h/xmWiQ=
 +github.com/letsencrypt/pebble/v2 v2.10.1 h1:oKHx3lgN4e5Nno2LKTMrVx+b+NkDptkO9aDireiBDGE=
 +github.com/letsencrypt/pebble/v2 v2.10.1/go.mod h1:KtYhQ4YTjT5MtoCZ6RTCXlbrrz6cKyXROCuTpIUDJFY=
-@@ -186,2 +243,2 @@ github.com/libdns/acmedns v0.5.0/go.mod h1:X7UAFP1Ep9NpTwWpVlrZzJLR7epynAy0wrIxS
+@@ -186,2 +258,2 @@ github.com/libdns/acmedns v0.5.0/go.mod h1:X7UAFP1Ep9NpTwWpVlrZzJLR7epynAy0wrIxS
 -github.com/libdns/alidns v1.0.6 h1:/Ii428ty6WHFJmE24rZxq2taq++gh7rf9jhgLfp8PmM=
 -github.com/libdns/alidns v1.0.6/go.mod h1:RECwyQ88e9VqQVtSrvX76o1ux3gQUKGzMgxICi+u7Ec=
 +github.com/libdns/alidns v1.0.7 h1:0BhTUFlWIUyb5U7wujGqsyoeZkleUR/hMCtdZDS8Oc8=
 +github.com/libdns/alidns v1.0.7/go.mod h1:RECwyQ88e9VqQVtSrvX76o1ux3gQUKGzMgxICi+u7Ec=
-@@ -194,2 +251,2 @@ github.com/libp2p/go-nat v1.0.1-0.20250821073202-01afc089f138/go.mod h1:TXQg5tfS
+@@ -194,2 +266,2 @@ github.com/libp2p/go-nat v1.0.1-0.20250821073202-01afc089f138/go.mod h1:TXQg5tfS
 -github.com/libp2p/go-netroute v0.2.1 h1:V8kVrpD8GK0Riv15/7VN6RbUQ3URNZVosw7H2v9tksU=
 -github.com/libp2p/go-netroute v0.2.1/go.mod h1:hraioZr0fhBjG0ZRXJJ6Zj2IVEVNx6tDTFQfSmcq7mQ=
 +github.com/libp2p/go-netroute v0.4.0 h1:sZZx9hyANYUx9PZyqcgE/E1GUG3iEtTZHUEvdtXT7/Q=
 +github.com/libp2p/go-netroute v0.4.0/go.mod h1:Nkd5ShYgSMS5MUKy/MU2T57xFoOKvvLR92Lic48LEyA=
-@@ -198,2 +255,2 @@ github.com/logrusorgru/aurora v2.0.3+incompatible/go.mod h1:7rIyQOR62GCctdiQpZ/z
+@@ -198,2 +270,2 @@ github.com/logrusorgru/aurora v2.0.3+incompatible/go.mod h1:7rIyQOR62GCctdiQpZ/z
 -github.com/mattn/go-runewidth v0.0.27 h1:Feg/Oou5zI/wnpgDF6omIU0OokC9GxLC/WRknhVlIR0=
 -github.com/mattn/go-runewidth v0.0.27/go.mod h1:3qAiGCV4Koz/yuveO58qUefmUTRm8r0IGEXZ9jeHp/8=
 +github.com/mattn/go-runewidth v0.0.31 h1:1oCV4ReTlosDBc6rYRw5cL8S/4y8iv5oRl4SJ5IBgwo=
 +github.com/mattn/go-runewidth v0.0.31/go.mod h1:3qAiGCV4Koz/yuveO58qUefmUTRm8r0IGEXZ9jeHp/8=
-@@ -202,8 +259,8 @@ github.com/mdlayher/netlink v1.11.2/go.mod h1:uT2Yc/QLaZubzDpZIBi9d4GoeLwtp3x1AM
+@@ -202,8 +274,8 @@ github.com/mdlayher/netlink v1.11.2/go.mod h1:uT2Yc/QLaZubzDpZIBi9d4GoeLwtp3x1AM
 -github.com/mdlayher/socket v0.6.0 h1:ScZPaAGyO1icQnbFrhPM8mnXyMu9qukC1K4ZoM2IQKU=
 -github.com/mdlayher/socket v0.6.0/go.mod h1:q7vozUAnxSqnjHc12Fik5yUKIzfZ8ITCfMkhOtE9z18=
 -github.com/metacubex/utls v1.8.7 h1:Cp+yWkNTFkSihETgGWq34hlVFds5HpYWVOR1xovUVTs=
@@ -1126,18 +1157,20 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 +github.com/mholt/acmez/v3 v3.1.7/go.mod h1:Lwv6P/czh/AOq+c99tAzP68/VP92s+8y+hDs4FCgxvo=
 +github.com/miekg/dns v1.1.73 h1:uhT8nJxmTrPJYClxVxTCX+CVn6qnzSiybRk72Z6DgrE=
 +github.com/miekg/dns v1.1.73/go.mod h1:RW2Obtfd5NZHvOFe3zYG0W8koWOQtAzyHaLo8vASBuQ=
-@@ -211,0 +269,2 @@ github.com/mitchellh/go-ps v1.0.0/go.mod h1:J4lOc8z8yJs6vUwklHw2XEIiT4z4C40KtWVN
+@@ -211,0 +284,4 @@ github.com/mitchellh/go-ps v1.0.0/go.mod h1:J4lOc8z8yJs6vUwklHw2XEIiT4z4C40KtWVN
 +github.com/modelcontextprotocol/go-sdk v1.3.1 h1:TfqtNKOIWN4Z1oqmPAiWDC2Jq7K9OdJaooe0teoXASI=
 +github.com/modelcontextprotocol/go-sdk v1.3.1/go.mod h1:DgVX498dMD8UJlseK1S5i1T4tFz2fkBk4xogC3D15nw=
-@@ -214,2 +273,2 @@ github.com/nfnt/resize v0.0.0-20180221191011-83c6a9932646/go.mod h1:jpp1/29i3P1S
++github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 h1:C3w9PqII01/Oq1c1nUAm88MOHcQC9l5mIlSMApZMrHA=
++github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822/go.mod h1:+n7T8mK8HuQTcFwEeznm/DIxMOiR9yIdICNftLE1DvQ=
+@@ -214,2 +290,2 @@ github.com/nfnt/resize v0.0.0-20180221191011-83c6a9932646/go.mod h1:jpp1/29i3P1S
 -github.com/openai/openai-go/v3 v3.26.0 h1:bRt6H/ozMNt/dDkN4gobnLqaEGrRGBzmbVs0xxJEnQE=
 -github.com/openai/openai-go/v3 v3.26.0/go.mod h1:cdufnVK14cWcT9qA1rRtrXx4FTRsgbDPW7Ia7SS5cZo=
 +github.com/openai/openai-go/v3 v3.86.0 h1:OBq62xi3tSI9zMTm++XifNnfHKMpWfPKomS+Butvxyg=
 +github.com/openai/openai-go/v3 v3.86.0/go.mod h1:i+lM+NFmWP+Yd+fYKEaPxUINBx+vZtRmY5gaszSfsiQ=
-@@ -217,0 +277,2 @@ github.com/oschwald/maxminddb-golang v1.13.1/go.mod h1:K4pgV9N/GcK694KSTmVSDTODk
+@@ -217,0 +294,2 @@ github.com/oschwald/maxminddb-golang v1.13.1/go.mod h1:K4pgV9N/GcK694KSTmVSDTODk
 +github.com/pb33f/ordered-map/v2 v2.3.1 h1:5319HDO0aw4DA4gzi+zv4FXU9UlSs3xGZ40wcP1nBjY=
 +github.com/pb33f/ordered-map/v2 v2.3.1/go.mod h1:qxFQgd0PkVUtOMCkTapqotNgzRhMPL7VvaHKbd1HnmQ=
-@@ -220,4 +281,4 @@ github.com/philhofer/fwd v1.2.0/go.mod h1:RqIHx9QI14HlwKwm98g9Re5prTQ6LdeRQn+gXJ
+@@ -220,4 +298,4 @@ github.com/philhofer/fwd v1.2.0/go.mod h1:RqIHx9QI14HlwKwm98g9Re5prTQ6LdeRQn+gXJ
 -github.com/pierrec/lz4/v4 v4.1.26 h1:GrpZw1gZttORinvzBdXPUXATeqlJjqUG/D87TKMnhjY=
 -github.com/pierrec/lz4/v4 v4.1.26/go.mod h1:EoQMVJgeeEOMsCqCzqFm2O0cJvljX2nGZjcRIPL34O4=
 -github.com/pion/dtls/v3 v3.1.5 h1:9xJtVsHwMYeSjPp5Hh1FTis4DchnQWtnOa5o+6ygqfc=
@@ -1146,7 +1179,7 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 +github.com/pierrec/lz4/v4 v4.1.29/go.mod h1:EoQMVJgeeEOMsCqCzqFm2O0cJvljX2nGZjcRIPL34O4=
 +github.com/pion/dtls/v3 v3.1.8 h1:aLcgjZqzrYn5AbjSds4LvK2WI5VzJc1PencExyDjYis=
 +github.com/pion/dtls/v3 v3.1.8/go.mod h1:gz1K4jg6c+fq86oQMH4pilpCEOEPwmEr2jY+VcF/mkU=
-@@ -226,6 +287,6 @@ github.com/pion/logging v0.2.4/go.mod h1:DffhXTKYdNZU+KtJ5pyQDjvOAh/GsNSyv1lbkFb
+@@ -226,6 +304,6 @@ github.com/pion/logging v0.2.4/go.mod h1:DffhXTKYdNZU+KtJ5pyQDjvOAh/GsNSyv1lbkFb
 -github.com/pion/transport/v4 v4.0.2 h1:ifYlPqNwsy6aKQ9y8yzxXlHae5431ZrH2avkD/Rn6Tk=
 -github.com/pion/transport/v4 v4.0.2/go.mod h1:06hFI+jCFcok2X2MekVufNZ/uzNZXivGBPfviSVcjgM=
 -github.com/pires/go-proxyproto v0.8.1 h1:9KEixbdJfhrbtjpz/ZwCdWDD2Xem0NZ38qMYaASJgp0=
@@ -1159,17 +1192,22 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 +github.com/pires/go-proxyproto v0.15.0/go.mod h1:OXsCrKwrK2tXS9YrI5tkHx5xaQlO8FH3lFW76orFh24=
 +github.com/pkg/sftp v1.13.12 h1:Myhzy/ZzLPnCtE2F2WtDHsgs8RfgMnH2gfbHuCJhkMU=
 +github.com/pkg/sftp v1.13.12/go.mod h1:uNkH9roSXglNJqM+glJJi+TQXQUm0fXFWqCFmT8hsN0=
-@@ -237,2 +298,2 @@ github.com/russross/blackfriday/v2 v2.1.0/go.mod h1:+Rmxgy9KzJVeS9/2gXHxylqXiyQD
+@@ -233,0 +312,4 @@ github.com/prometheus/client_model v0.0.0-20190812154241-14fe0d1b01d4/go.mod h1:
++github.com/prometheus/client_model v0.6.3 h1:O0jaTVAYNxTHYInEPFJt5I3+sN8zqBtVMPTB1qyxiEo=
++github.com/prometheus/client_model v0.6.3/go.mod h1:gpN5P9S7Rr6Yr92PiQ+Ixvhf6JZEkF1dnxsYL2aPBEM=
++github.com/prometheus/common v0.71.0 h1:9KDAKb7Mj3HEVKyFCK6Dc/HIwlBzZIN2l7/lrHl3KK8=
++github.com/prometheus/common v0.71.0/go.mod h1:CLJ5H8TEsGX8bl31BdMkfhIZ+QmZ9tBPPotUxUbfcmk=
+@@ -237,2 +319,2 @@ github.com/russross/blackfriday/v2 v2.1.0/go.mod h1:+Rmxgy9KzJVeS9/2gXHxylqXiyQD
 -github.com/safchain/ethtool v0.3.0 h1:gimQJpsI6sc1yIqP/y8GYgiXn/NjgvpM0RNoWLVVmP0=
 -github.com/safchain/ethtool v0.3.0/go.mod h1:SA9BwrgyAqNo7M+uaL6IYbxpm5wk3L7Mm6ocLW+CJUs=
 +github.com/safchain/ethtool v0.7.0 h1:rlJzfDetsVvT61uz8x1YIcFn12akMfuPulHtZjtb7Is=
 +github.com/safchain/ethtool v0.7.0/go.mod h1:MenQKEjXdfkjD3mp2QdCk8B/hwvkrlOTm/FD4gTpFxQ=
-@@ -311,2 +372,2 @@ github.com/sagernet/gliderssh v0.3.4-0.20261023092853-e0cad6d28647/go.mod h1:FmW
+@@ -311,2 +393,2 @@ github.com/sagernet/gliderssh v0.3.4-0.20261023092853-e0cad6d28647/go.mod h1:FmW
 -github.com/sagernet/gomobile v0.1.12 h1:XwzjZaclFF96deLqwAgK8gU3w0M2A8qxgDmhV+A0wjg=
 -github.com/sagernet/gomobile v0.1.12/go.mod h1:A8l3FlHi2D/+mfcd4HHvk5DGFPW/ShFb9jHP5VmSiDY=
 +github.com/sagernet/gomobile v0.1.13 h1:foTOGKJetah9VwaJl1XJx5TswIAVg8NfYmHOhrOc95I=
 +github.com/sagernet/gomobile v0.1.13/go.mod h1:A8l3FlHi2D/+mfcd4HHvk5DGFPW/ShFb9jHP5VmSiDY=
-@@ -355,2 +416,6 @@ github.com/sagernet/ws v0.0.0-20231204124109-acfe8907c854/go.mod h1:LtfoSK3+NG57
+@@ -355,2 +437,6 @@ github.com/sagernet/ws v0.0.0-20231204124109-acfe8907c854/go.mod h1:LtfoSK3+NG57
 -github.com/smallstep/pkcs7 v0.1.1 h1:x+rPdt2W088V9Vkjho4KtoggyktZJlMduZAtRHm68LU=
 -github.com/smallstep/pkcs7 v0.1.1/go.mod h1:dL6j5AIz9GHjVEBTXtW+QliALcgM19RtXaTeyxI+AfA=
 +github.com/segmentio/asm v1.1.3 h1:WM03sfUOENvvKexOLp+pCqgb/WDjsi7EK8gIsICtzhc=
@@ -1178,41 +1216,52 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 +github.com/segmentio/encoding v0.5.4/go.mod h1:HS1ZKa3kSN32ZHVZ7ZLPLXWvOVIiZtyJnO1gPH1sKt0=
 +github.com/smallstep/pkcs7 v0.2.3 h1:bhoQ3TeZmdoXTatcwxCbk+FMcdsyr0gYrrW2Xq2qr+s=
 +github.com/smallstep/pkcs7 v0.2.3/go.mod h1:7STkdKhZaZe4xNEXTtY4j1NGeST1gYM4GA40kC5iqr8=
-@@ -361,0 +427,2 @@ github.com/spf13/pflag v1.0.10/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3A
+@@ -361,0 +448,2 @@ github.com/spf13/pflag v1.0.10/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3A
 +github.com/standard-webhooks/standard-webhooks/libraries v0.0.1 h1:uOfcYT+3QungH6tIGSVCR/Y3KJmgJiHcojJbMTPDZAI=
 +github.com/standard-webhooks/standard-webhooks/libraries v0.0.1/go.mod h1:L1MQhA6x4dn9r007T033lsaZMv9EmBAdXyU/+EF40fo=
-@@ -364,2 +431,2 @@ github.com/stretchr/testify v1.7.0/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/
+@@ -364,2 +452,2 @@ github.com/stretchr/testify v1.7.0/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/
 -github.com/stretchr/testify v1.12.0 h1:K6Mr6jO9JICuend/5xzTM03ydSV3vdNRYAdPSukj8uI=
 -github.com/stretchr/testify v1.12.0/go.mod h1:bOYBZb5qJ00vPzWfIqBUZPaxK8jWiXc6d3ErP4Ca9Gw=
 +github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 +github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
-@@ -370,2 +437,2 @@ github.com/tailscale/go-winio v0.0.0-20231025203758-c4f33415bf55/go.mod h1:4k4QO
+@@ -367,0 +456,2 @@ github.com/tailscale/certstore v0.1.1-0.20260409135935-3638fb84b77d/go.mod h1:Xr
++github.com/tailscale/gliderssh v0.3.4-0.20261026144310-31f7cf365d3a h1:LQfS++EBVN2Bk9/FbFjJmdP/CsebU0OupOX58tO4p04=
++github.com/tailscale/gliderssh v0.3.4-0.20261026144310-31f7cf365d3a/go.mod h1:wn16Km1EZOX4UEAyaZa3dBwfFGOJ7neck40NcwosJUw=
+@@ -370,2 +460,2 @@ github.com/tailscale/go-winio v0.0.0-20231025203758-c4f33415bf55/go.mod h1:4k4QO
 -github.com/tailscale/hujson v0.0.0-20260302212456-ecc657c15afd h1:Rf9uhF1+VJ7ZHqxrG8pJ6YacmHvVCmByDmGbAWCc/gA=
 -github.com/tailscale/hujson v0.0.0-20260302212456-ecc657c15afd/go.mod h1:EbW0wDK/qEUYI0A5bqq0C2kF8JTQwWONmGDBbzsxxHo=
 +github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f h1:9hiVElpCmKzsBKQHkBqZ8LGzt82iLfM8egxr4sew+Ys=
 +github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f/go.mod h1:8/zr1Tv0+cKpVtGCEB/7YfRXr2TszsMxMXLaT8YuBgU=
-@@ -376,2 +443,2 @@ github.com/tailscale/peercred v0.0.0-20250107143737-35a0c7bd7edc/go.mod h1:f93CX
+@@ -376,2 +466,7 @@ github.com/tailscale/peercred v0.0.0-20250107143737-35a0c7bd7edc/go.mod h1:f93CX
 -github.com/tailscale/web-client-prebuilt v0.0.0-20250124233751-d4cd19a26976 h1:UBPHPtv8+nEAy2PD8RyAhOYvau1ek0HDJqLS/Pysi14=
 -github.com/tailscale/web-client-prebuilt v0.0.0-20250124233751-d4cd19a26976/go.mod h1:agQPE6y6ldqCOui2gkIh7ZMztTkIQKH049tv8siLuNQ=
 +github.com/tailscale/web-client-prebuilt v0.0.0-20251127225136-f19339b67368 h1:0tpDdAj9sSfSZg4gMwNTdqMP592sBrq2Sm0w6ipnh7k=
 +github.com/tailscale/web-client-prebuilt v0.0.0-20251127225136-f19339b67368/go.mod h1:agQPE6y6ldqCOui2gkIh7ZMztTkIQKH049tv8siLuNQ=
-@@ -381,3 +448,2 @@ github.com/tidwall/gjson v1.14.2/go.mod h1:/wbyibRr2FHMks5tjHJ5F8dMZh3AcwJEMf5vl
++github.com/tailscale/web-client-prebuilt v0.0.0-20260917222731-e0ed2d0d0fea/go.mod h1:agQPE6y6ldqCOui2gkIh7ZMztTkIQKH049tv8siLuNQ=
++github.com/tailscale/wireguard-go v0.0.0-20261204003109-5d2f71d36889 h1:+09PwX5hiw7SSqiZfQ186I4e/UGLeml0ocuyd1F84xQ=
++github.com/tailscale/wireguard-go v0.0.0-20261204003109-5d2f71d36889/go.mod h1:Hl7pyu83xNjc1LY5e9apq2mWm8Hl76wRtJbwZ2XISqY=
++github.com/tailscale/xnet v0.0.0-20240729143630-8497ac4dab2e h1:zOGKqN5D5hHhiYUp091JqK7DPCqSARyUfduhGUY8Bek=
++github.com/tailscale/xnet v0.0.0-20240729143630-8497ac4dab2e/go.mod h1:orPd6JZXXRyuDusYilywte7k094d7dycXXU5YnWsrwg=
+@@ -381,3 +476,2 @@ github.com/tidwall/gjson v1.14.2/go.mod h1:/wbyibRr2FHMks5tjHJ5F8dMZh3AcwJEMf5vl
 -github.com/tidwall/gjson v1.18.0 h1:FIDeeyB800efLX89e5a8Y0BNH+LOngJyGrIWxG2FKQY=
 -github.com/tidwall/gjson v1.18.0/go.mod h1:/wbyibRr2FHMks5tjHJ5F8dMZh3AcwJEMf5vlfC0lxk=
 -github.com/tidwall/match v1.1.1 h1:+Ho715JplO36QYgwN9PGYNhgZvoUSc9X2c80KVTi+GA=
 +github.com/tidwall/gjson v1.19.0 h1:xwxm7n691Uf3u5OFjzngavjGTh55KX5q/9w9xHW88JU=
 +github.com/tidwall/gjson v1.19.0/go.mod h1:V37/opeE/JbLUOfH0QTXiNez2l0RUjYUhpT4szFQAfc=
-@@ -384,0 +451,2 @@ github.com/tidwall/match v1.1.1/go.mod h1:eRSPERbgtNPcGhD8UCthc6PmLEQXEWd3PRB5JT
+@@ -384,0 +479,2 @@ github.com/tidwall/match v1.1.1/go.mod h1:eRSPERbgtNPcGhD8UCthc6PmLEQXEWd3PRB5JT
 +github.com/tidwall/match v1.2.0 h1:0pt8FlkOwjN2fPt4bIl4BoNxb98gGHN2ObFEDkrfZnM=
 +github.com/tidwall/match v1.2.0/go.mod h1:eRSPERbgtNPcGhD8UCthc6PmLEQXEWd3PRB5JTxsfmM=
-@@ -400,0 +469,4 @@ github.com/x448/float16 v0.8.4/go.mod h1:14CWIYCyZA/cWjXOioeEpHeN/83MdbZDRQHoFcY
+@@ -393,0 +490,2 @@ github.com/tjfoc/gmsm v1.4.1/go.mod h1:j4INPkHWMrhJb38G+J6W4Tw0AbuN8Thu3PbdVYhVc
++github.com/u-root/u-root v0.16.0 h1:wY40O83MBVks97+Is0WlFlOPSwKQMIrWP9R1IsrExg8=
++github.com/u-root/u-root v0.16.0/go.mod h1:yL/XdSSW27PdGLgUh4MNRBy54mKM+TBLzpwiB4nwj90=
+@@ -400,0 +499,4 @@ github.com/x448/float16 v0.8.4/go.mod h1:14CWIYCyZA/cWjXOioeEpHeN/83MdbZDRQHoFcY
 +github.com/xyproto/randomstring v1.0.5 h1:YtlWPoRdgMu3NZtP45drfy1GKoojuR7hmRcnhZqKjWU=
 +github.com/xyproto/randomstring v1.0.5/go.mod h1:rgmS5DeNXLivK7YprL0pY+lTuhNQW3iGxZ18UQApw/E=
 +github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=
 +github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT040gmv5BQTMR2HP4=
-@@ -403 +474,0 @@ github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78/go.mod h1:aL8wCCfTfS
+@@ -403 +504,0 @@ github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78/go.mod h1:aL8wCCfTfS
 -github.com/yuin/goldmark v1.4.13/go.mod h1:6yULJ656Px+3vBD8DxQVa3kxgyrAnzto9xy5taEt/CY=
-@@ -412,10 +483,12 @@ go.opentelemetry.io/auto/sdk v1.2.1/go.mod h1:KRTj+aOaElaLi+wW1kO/DZRXwkF4C5xPbE
+@@ -412,10 +513,15 @@ go.opentelemetry.io/auto/sdk v1.2.1/go.mod h1:KRTj+aOaElaLi+wW1kO/DZRXwkF4C5xPbE
 -go.opentelemetry.io/otel v1.39.0 h1:8yPrr/S0ND9QEfTfdP9V+SiwT4E0G7Y5MO7p85nis48=
 -go.opentelemetry.io/otel v1.39.0/go.mod h1:kLlFTywNWrFyEdH0oj2xK0bFYZtHRYUdv1NklR/tgc8=
 -go.opentelemetry.io/otel/metric v1.39.0 h1:d1UzonvEZriVfpNKEVmHXbdf909uGTOQjA0HF0Ls5Q0=
@@ -1229,30 +1278,33 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 +go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.69.0/go.mod h1:z9+yiacE0IHRqM4qFfkbt/JYlmYXgss8GY/jXoNuPJI=
 +go.opentelemetry.io/otel v1.44.0 h1:JjwHmHpA4iZ3wBxluu2fbbE7j4kqlE8jXyAyPXH7HqU=
 +go.opentelemetry.io/otel v1.44.0/go.mod h1:BMgjTHL9WPRlRjL2oZCBTL4whCGtXch2H4BhOPIAyYc=
++go.opentelemetry.io/otel v1.45.0/go.mod h1:XZxIqPapzEYnhNSScF5DIqXhm/rYi0FzCe2XddAwZfQ=
 +go.opentelemetry.io/otel/metric v1.44.0 h1:1w0gILTcHdr3YI+ixLyjemwrVnsMURbTZFrSYCdDdmc=
 +go.opentelemetry.io/otel/metric v1.44.0/go.mod h1:8O7hanEPBNgEMmybD3s2VBKcgWOCsA6tzHBPODAiquo=
++go.opentelemetry.io/otel/metric v1.45.0/go.mod h1:HAPbm1nd3p1PmFH7v2dR+6BjXxw+Lq4a2+pndMAm08s=
 +go.opentelemetry.io/otel/sdk v1.44.0 h1:nHYwb9lK+fJPU/dnT6s7W7Z8itMWyqrnVfbheVYrZ58=
 +go.opentelemetry.io/otel/sdk v1.44.0/go.mod h1:Osuydd3Se74nqjAKxid74N5eC+jfEqfTegHRnq58oK0=
 +go.opentelemetry.io/otel/trace v1.44.0 h1:jxF5CsGYCe74MCRx2X4g7WsY/VBKRqqpNvXlX/6gtIk=
 +go.opentelemetry.io/otel/trace v1.44.0/go.mod h1:oLl1jrMQAVo6v3GAggN+1VH9VIz9iUSvW53sW1Q8PIE=
-@@ -426,2 +499,2 @@ go.uber.org/multierr v1.11.0/go.mod h1:20+QtiLqy0Nd6FdQB9TLXag12DsQkrbs3htMFfDN8
++go.opentelemetry.io/otel/trace v1.45.0/go.mod h1:qoJJA2xNMnxRrdISU/kLtfUH2wNeQbiv+jhs/CxI8bc=
+@@ -426,2 +532,2 @@ go.uber.org/multierr v1.11.0/go.mod h1:20+QtiLqy0Nd6FdQB9TLXag12DsQkrbs3htMFfDN8
 -go.uber.org/zap v1.27.1 h1:08RqriUEv8+ArZRYSTXy1LeBScaMpVSTBhCeaZYfMYc=
 -go.uber.org/zap v1.27.1/go.mod h1:GB2qFLM7cTU87MWRP2mPIjqfIDnGu+VIO4V/SdhGo2E=
 +go.uber.org/zap v1.28.0 h1:IZzaP1Fv73/T/pBMLk4VutPl36uNC+OSUh3JLG3FIjo=
 +go.uber.org/zap v1.28.0/go.mod h1:rDLpOi171uODNm/mxFcuYWxDsqWSAVkFdX4XojSKg/Q=
-@@ -430,0 +504,4 @@ go.yaml.in/yaml/v3 v3.0.4/go.mod h1:DhzuOOF2ATzADvBadXxruRBLzYTpT36CKvDb3+aBEFg=
+@@ -430,0 +537,4 @@ go.yaml.in/yaml/v3 v3.0.4/go.mod h1:DhzuOOF2ATzADvBadXxruRBLzYTpT36CKvDb3+aBEFg=
 +go.yaml.in/yaml/v3 v3.0.5 h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=
 +go.yaml.in/yaml/v3 v3.0.5/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
 +go.yaml.in/yaml/v4 v4.0.0-rc.2 h1:/FrI8D64VSr4HtGIlUtlFMGsm7H7pWTbj6vOLVZcA6s=
 +go.yaml.in/yaml/v4 v4.0.0-rc.2/go.mod h1:aZqd9kCMsGL7AuUv/m/PvWLdg5sjJsZ4oHDEnfPPfY0=
-@@ -433,2 +510,2 @@ go4.org/mem v0.0.0-20240501181205-ae6ca9944745/go.mod h1:reUoABIJ9ikfM5sgtSF3Wus
+@@ -433,2 +543,2 @@ go4.org/mem v0.0.0-20240501181205-ae6ca9944745/go.mod h1:reUoABIJ9ikfM5sgtSF3Wus
 -go4.org/netipx v0.0.0-20231129151722-fdeea329fbba h1:0b9z3AuHCjxk0x/opv64kcgZLBseWJUpBw5I82+2U4M=
 -go4.org/netipx v0.0.0-20231129151722-fdeea329fbba/go.mod h1:PLyyIXexvUFg3Owu6p/WfdlivPbZJsZdgWZlrGope/Y=
 +go4.org/netipx v0.0.0-20260823151212-3075585bcbeb h1:XBM4hvfwGAttkkiTIFfeigdfcL1xIfdKXqFdgiHGtDs=
 +go4.org/netipx v0.0.0-20260823151212-3075585bcbeb/go.mod h1:PLyyIXexvUFg3Owu6p/WfdlivPbZJsZdgWZlrGope/Y=
-@@ -436 +512,0 @@ golang.org/x/crypto v0.0.0-20190308221718-c2843e01d9a2/go.mod h1:djNgcEr1/C05ACk
+@@ -436 +545,0 @@ golang.org/x/crypto v0.0.0-20190308221718-c2843e01d9a2/go.mod h1:djNgcEr1/C05ACk
 -golang.org/x/crypto v0.0.0-20191011191535-87dc89f01550/go.mod h1:yigFU9vqHzYiE8UmvKecakEJjdnWj3jj499lnFckfCI=
-@@ -440,7 +516,4 @@ golang.org/x/crypto v0.0.0-20210513164829-c07d793c2f9a/go.mod h1:P+XmwS30IXTQdn5
+@@ -440,7 +549,6 @@ golang.org/x/crypto v0.0.0-20210513164829-c07d793c2f9a/go.mod h1:P+XmwS30IXTQdn5
 -golang.org/x/crypto v0.0.0-20210921155107-089bfa567519/go.mod h1:GvvjBRRGRdwPK5ydBHafDWAxML/pGHZbMvKqRZ5+Abc=
 -golang.org/x/crypto v0.13.0/go.mod h1:y6Z2r+Rw4iayiXXAIxJIDAJ1zMW4yaTpebo8fPOliYc=
 -golang.org/x/crypto v0.19.0/go.mod h1:Iy9bg/ha4yyC70EfRS8jz+B6ybOBKMaSxLj6P6oBDfU=
@@ -1264,12 +1316,14 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 +golang.org/x/crypto v0.58.0/go.mod h1:Xh+kl5A+M0gMiWDytH2Hhr5Z7WbNCpv/eB/EFgfSk+w=
 +golang.org/x/crypto v0.58.1-0.20261009181718-2f1f834330b2 h1:zGDaB+/Mus2mScKvZ23k+W9NAUbP56sNM9SptgvWI5A=
 +golang.org/x/crypto v0.58.1-0.20261009181718-2f1f834330b2/go.mod h1:Xh+kl5A+M0gMiWDytH2Hhr5Z7WbNCpv/eB/EFgfSk+w=
-@@ -448,2 +521,2 @@ golang.org/x/exp v0.0.0-20190121172915-509febef88a4/go.mod h1:CJ0aWSM057203Lf6IL
++golang.org/x/crypto v0.59.0 h1:xS2jhqYbzNrpvkWP2YTDf4TJwBy3ykR03i8vFDxEc7c=
++golang.org/x/crypto v0.59.0/go.mod h1:veDyUwATGs3c+vN3VfTbzViMGXeTBk3WyhBOkn+F/4U=
+@@ -448,2 +556,2 @@ golang.org/x/exp v0.0.0-20190121172915-509febef88a4/go.mod h1:CJ0aWSM057203Lf6IL
 -golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f h1:W3F4c+6OLc6H2lb//N1q4WpJkhzJCK5J6kUi1NTVXfM=
 -golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f/go.mod h1:J1xhfL/vlindoeF/aINzNzt2Bket5bjo9sdOYzOsU80=
 +golang.org/x/exp v0.0.0-20261014143641-f0251eb4aa3e h1:HgI6W1OolKK6tcV74is+rl9SMT0njsHlp0TbQiGXI/A=
 +golang.org/x/exp v0.0.0-20261014143641-f0251eb4aa3e/go.mod h1:DBoxwWhjaW8DJJw/YeM4zpeOKMC1FMXSblsYy+1mFSw=
-@@ -455,9 +528,2 @@ golang.org/x/lint v0.0.0-20190313153728-d0100b6bd8b3/go.mod h1:6SW0HCj/g11FgYtHl
+@@ -455,9 +563,4 @@ golang.org/x/lint v0.0.0-20190313153728-d0100b6bd8b3/go.mod h1:6SW0HCj/g11FgYtHl
 -golang.org/x/lint v0.0.0-20200302205851-738671d3881b/go.mod h1:3xt1FjdF8hUf6vQPIChWIBhFzV8gjjsPE/fR3IyQdNY=
 -golang.org/x/mod v0.1.1-0.20191105210325-c90efee705ee/go.mod h1:QqPTAvyqsEbceGzBzNggFXnrqF1CaUcvgkdR5Ot7KZg=
 -golang.org/x/mod v0.6.0-dev.0.20220419223038-86c51ed26bb4/go.mod h1:jJ57K6gSWd91VN4djpZkiMVwK6gcyfeH4XE8wZrZaV4=
@@ -1281,9 +1335,11 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 -golang.org/x/mod v0.37.0/go.mod h1:m8S8VeM9r4dzDwjrKO0a1sZP3YjeMamRRlD+fmR2Q/0=
 +golang.org/x/mod v0.42.0 h1:ICeL3t2L30ljSPHHxDnR4fqVcBt/zR2zJAb9juavmQg=
 +golang.org/x/mod v0.42.0/go.mod h1:u5fzIrRInkL8MaO1cbRkUHT64v303YIT5KEqpNr7jRs=
-@@ -469 +534,0 @@ golang.org/x/net v0.0.0-20190404232315-eb5bcb51f2a3/go.mod h1:t9HGtf8HONx5eT2rtn
++golang.org/x/mod v0.43.0 h1:MFuq5J6s35W9D3IjkwyWc9vHh0nENOrt5K8Iof4ofmg=
++golang.org/x/mod v0.43.0/go.mod h1:4ec1JnuyBz5+FIVhg86UsA39YG8BpnrZdJYSNHmGzHY=
+@@ -469 +571,0 @@ golang.org/x/net v0.0.0-20190404232315-eb5bcb51f2a3/go.mod h1:t9HGtf8HONx5eT2rtn
 -golang.org/x/net v0.0.0-20190620200207-3b0461eec859/go.mod h1:z5CRVTTTmAJ677TzLLGU+0bjPO0LkuOLi4/5GtJWs/s=
-@@ -473,8 +538,4 @@ golang.org/x/net v0.0.0-20210525063256-abc453219eb5/go.mod h1:9nx3DQGgdP8bBQD5qx
+@@ -473,8 +575,4 @@ golang.org/x/net v0.0.0-20210525063256-abc453219eb5/go.mod h1:9nx3DQGgdP8bBQD5qx
 -golang.org/x/net v0.0.0-20220722155237-a158d28d115b/go.mod h1:XRhObCWvk6IyKnWLug+ECip1KBveYUHfp+8e9klMJ9c=
 -golang.org/x/net v0.6.0/go.mod h1:2Tu9+aMcznHK/AK1HMvgo6xiTLG5rD5rZLDS+rp2Bjs=
 -golang.org/x/net v0.10.0/go.mod h1:0qNGK6F8kojg2nk9dLZ2mShWaEBan6FAoqfSigmmuDg=
@@ -1296,12 +1352,12 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 +golang.org/x/net v0.61.0/go.mod h1:WgDCOTH8iwtB66T4/GfI94AHo/hhdb7Hah9NDseQfiI=
 +golang.org/x/net v0.62.0 h1:18ELalfM5+XNRwzM2nYqXsZQ9ByS1uhj2O/U7+5jqRY=
 +golang.org/x/net v0.62.0/go.mod h1:WgDCOTH8iwtB66T4/GfI94AHo/hhdb7Hah9NDseQfiI=
-@@ -482,2 +543,2 @@ golang.org/x/oauth2 v0.0.0-20180821212333-d2e6202438be/go.mod h1:N/0e6XlmueqKjAG
+@@ -482,2 +580,2 @@ golang.org/x/oauth2 v0.0.0-20180821212333-d2e6202438be/go.mod h1:N/0e6XlmueqKjAG
 -golang.org/x/oauth2 v0.36.0 h1:peZ/1z27fi9hUOFCAZaHyrpWG5lwe0RJEEEeH0ThlIs=
 -golang.org/x/oauth2 v0.36.0/go.mod h1:YDBUJMTkDnJS+A4BP4eZBjCqtokkg1hODuPjwiGPO7Q=
 +golang.org/x/oauth2 v0.37.0 h1:JUlcxA8oAtauLfiH8FX2/FkAWHAdi0QtGCGc+hofE98=
 +golang.org/x/oauth2 v0.37.0/go.mod h1:IxwZNxUULJmpBFf9K/9NTMSIfZZuvuTy1gGxhigP/58=
-@@ -488,8 +549,2 @@ golang.org/x/sync v0.0.0-20210220032951-036812b2e83c/go.mod h1:RxMgew5VJxzue5/jJ
+@@ -488,8 +586,4 @@ golang.org/x/sync v0.0.0-20210220032951-036812b2e83c/go.mod h1:RxMgew5VJxzue5/jJ
 -golang.org/x/sync v0.0.0-20220722155255-886fb9371eb4/go.mod h1:RxMgew5VJxzue5/jJTE5uejpjVlOe/izrB70Jof72aM=
 -golang.org/x/sync v0.1.0/go.mod h1:RxMgew5VJxzue5/jJTE5uejpjVlOe/izrB70Jof72aM=
 -golang.org/x/sync v0.3.0/go.mod h1:FU7BRWz2tNW+3quACPkgCx/L+uEAv1htQ0V83Z9Rj+Y=
@@ -1312,13 +1368,16 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 -golang.org/x/sync v0.22.0/go.mod h1:9xrNwdLfx4jkKbNva9FpL6vEN7evnE43NNNJQ2LF3+0=
 +golang.org/x/sync v0.24.0 h1:iqiDrGoDgyuvAKrhLQthUEzU/R378N78gXbBjxed7oA=
 +golang.org/x/sync v0.24.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
-@@ -504,3 +558,0 @@ golang.org/x/sys v0.0.0-20210423082822-04245dca01da/go.mod h1:h1NjWce9XRLGQEsW7w
++golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
++golang.org/x/sync v0.25.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
+@@ -504,3 +598 @@ golang.org/x/sys v0.0.0-20210423082822-04245dca01da/go.mod h1:h1NjWce9XRLGQEsW7w
 -golang.org/x/sys v0.0.0-20210615035016-665e8c7367d1/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
 -golang.org/x/sys v0.0.0-20220520151302-bc2c85ada10a/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
 -golang.org/x/sys v0.0.0-20220722155257-8c9f86f7a55f/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
-@@ -508 +559,0 @@ golang.org/x/sys v0.1.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
++golang.org/x/sys v0.0.0-20220615213510-4f61da869c0c/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
+@@ -508 +599,0 @@ golang.org/x/sys v0.1.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
 -golang.org/x/sys v0.5.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
-@@ -510,8 +561,2 @@ golang.org/x/sys v0.6.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
+@@ -510,8 +601,4 @@ golang.org/x/sys v0.6.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
 -golang.org/x/sys v0.8.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
 -golang.org/x/sys v0.12.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
 -golang.org/x/sys v0.17.0/go.mod h1:/VUhepiaJMQUp4+oa/7Zr1D23ma6VTLIYjOOTFZPUcA=
@@ -1329,7 +1388,9 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 -golang.org/x/telemetry v0.0.0-20240228155512-f48c80bd79b2/go.mod h1:TeRTkGYfJXctD9OcfyVLyj2J3IxLnKwHJR8f4D8a3YE=
 +golang.org/x/sys v0.49.0 h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=
 +golang.org/x/sys v0.49.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
-@@ -519,9 +564,2 @@ golang.org/x/term v0.0.0-20201126162022-7de9c90e9dd1/go.mod h1:bj7SfCRtBDWHUb9sn
++golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
++golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
+@@ -519,9 +606,4 @@ golang.org/x/term v0.0.0-20201126162022-7de9c90e9dd1/go.mod h1:bj7SfCRtBDWHUb9sn
 -golang.org/x/term v0.0.0-20210927222741-03fcf44c2211/go.mod h1:jbD1KX2456YbFQfuXm/mYQcufACuNUgVhRMnK/tPxf8=
 -golang.org/x/term v0.5.0/go.mod h1:jMB1sMXY+tzblOD4FWmEbocvup2/aLOaQEp7JmGp78k=
 -golang.org/x/term v0.8.0/go.mod h1:xPskH00ivmX89bAKVGSKKtLOWNx2+17Eiy94tnKShWo=
@@ -1341,7 +1402,9 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 -golang.org/x/term v0.45.0/go.mod h1:9aqxs0blBcrm/n0L9QW0aRVD+ktan8ssZromtqJC43w=
 +golang.org/x/term v0.47.0 h1:cpyOwQkr2Nzxe2p6KnrTG7Ei2wtzjsuSjhpXXepZ/BM=
 +golang.org/x/term v0.47.0/go.mod h1:efAfAuG6RKABvg1ArGebRkvX6LXul14SM67o2e4mUCY=
-@@ -531,11 +569,4 @@ golang.org/x/text v0.3.6/go.mod h1:5Zoc/QRtKVWzQhOtBMvqHzDpF6irO9z98xDceosuGiQ=
++golang.org/x/term v0.48.0 h1:G6UU1eiSB8nl3DzeUGt7Mg+2SctI8tPS6Z5/mBt6cOk=
++golang.org/x/term v0.48.0/go.mod h1:BRDLHCZr2SUjIeBHHpRyQeC9xzSAVbzY2rvKgafnHf4=
+@@ -531,11 +613,6 @@ golang.org/x/text v0.3.6/go.mod h1:5Zoc/QRtKVWzQhOtBMvqHzDpF6irO9z98xDceosuGiQ=
 -golang.org/x/text v0.3.7/go.mod h1:u+2+/6zg+i71rQMx5EYifcz6MCKuco9NR6JIITiCfzQ=
 -golang.org/x/text v0.7.0/go.mod h1:mrYo+phRRbMaCq/xk9113O4dZlRixOauAjOtrjsXDZ8=
 -golang.org/x/text v0.9.0/go.mod h1:e1OnstbJyHTd6l/uOt8jFFHp6TRDWZR/bV3emEE/zU8=
@@ -1355,9 +1418,11 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 -golang.org/x/time v0.15.0/go.mod h1:Y4YMaQmXwGQZoFaVFk4YpCt4FLQMYKZe9oeV/f4MSno=
 +golang.org/x/text v0.43.0 h1:1QivrlhwAsnMOcqgOdl9my7s9OyZl8O5/UGUTJVXoWc=
 +golang.org/x/text v0.43.0/go.mod h1:hbSIYA/amXcRXTFSZqh8tWHEoqRvvbKPJ2uz/KU+a+s=
++golang.org/x/text v0.44.0 h1:YItdp/mQNGnsmrgpcdA5yQ3bnRxCfo/Tj/iByGW9GGo=
++golang.org/x/text v0.44.0/go.mod h1:S4FR1waQ9LbjQTls97SyRjDaUUVkaM+cXwwuG/G+MwY=
 +golang.org/x/time v0.16.0 h1:vMb6ptszcQMkcwiRTAuNNU50gom6++Q/6gY2hDM6VDE=
 +golang.org/x/time v0.16.0/go.mod h1:rVKOqvZeKvrDKTQiAHJ7wmwP0RzleSphoEA9RcdLA0s=
-@@ -547,10 +578,3 @@ golang.org/x/tools v0.0.0-20190524140312-2c0ae7006135/go.mod h1:RgjU9mgBXZiqYHBn
+@@ -547,10 +624,3 @@ golang.org/x/tools v0.0.0-20190524140312-2c0ae7006135/go.mod h1:RgjU9mgBXZiqYHBn
 -golang.org/x/tools v0.0.0-20191119224855-298f0cb1881e/go.mod h1:b+2E5dAYhXwXZwtnZ6UAqBI28+e2cm9otk0dWdXHAEo=
 -golang.org/x/tools v0.0.0-20200130002326-2f3ba24bd6e7/go.mod h1:TB2adYChydJhpapKDTa4BR/hXlZSLoq2Wpct/0txZ28=
 -golang.org/x/tools v0.1.12/go.mod h1:hNGJHUnrk76NpqgfD5Aqm5Crs+Hm0VOH/i9J2+nxYbc=
@@ -1371,10 +1436,10 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 +golang.org/x/tools v0.52.0 h1:ryxg4U63oaUYk7uOLTF37n43f4qgtGvqV4Ioit1BaEs=
 +golang.org/x/tools v0.52.0/go.mod h1:ItcP5UNaVGG+Yc4eIYmaFLNJ4soEopkx5Y2d4lcEurs=
 +golang.org/x/xerrors v0.0.0-20191204190536-9bdfabe68543 h1:E7g+9GITq07hpfrRu66IVDexMakfv52eLZ2CXBWiKr4=
-@@ -558,2 +581,0 @@ golang.org/x/xerrors v0.0.0-20191204190536-9bdfabe68543/go.mod h1:I/5z698sn9Ka8T
+@@ -558,2 +627,0 @@ golang.org/x/xerrors v0.0.0-20191204190536-9bdfabe68543/go.mod h1:I/5z698sn9Ka8T
 -golang.org/x/xerrors v0.0.0-20200804184101-5ec99f83aff1 h1:go1bK/D/BFZV2I8cIQd1NKEZ+0owSTG1fDTci4IqFcE=
 -golang.org/x/xerrors v0.0.0-20200804184101-5ec99f83aff1/go.mod h1:I/5z698sn9Ka8TeJc9MKroUUfqBBauWjQqLJ2OPfmY0=
-@@ -564,4 +586,6 @@ golang.zx2c4.com/wireguard/wgctrl v0.0.0-20241231184526-a9ab2273dd10/go.mod h1:T
+@@ -564,4 +632,6 @@ golang.zx2c4.com/wireguard/wgctrl v0.0.0-20241231184526-a9ab2273dd10/go.mod h1:T
 -golang.zx2c4.com/wireguard/windows v0.5.3 h1:On6j2Rpn3OEMXqBq00QEDC7bWSZrPIHKIus8eIuExIE=
 -golang.zx2c4.com/wireguard/windows v0.5.3/go.mod h1:9TEe8TJmtwyQebdFwAkEWOPr3prrtqm+REGFifP60hI=
 -gonum.org/v1/gonum v0.16.0 h1:5+ul4Swaf3ESvrOnidPp4GZbzf0mxVQpDCYUQE7OJfk=
@@ -1385,30 +1450,35 @@ index 8b2a7758323983a3c02a04bd37d03ea06f0f3e42..e819e567ae0a1753735d63017d5208ca
 +gonum.org/v1/gonum v0.17.0/go.mod h1:El3tOrEuMpv2UdMrbNlKEh9vd86bmQ6vqIcDwxEOc1E=
 +google.golang.org/api v0.278.0 h1:W7jiRvRi53VYFfZ/HoZjQBtJk7gOFbHD8ot1RzVZU6E=
 +google.golang.org/api v0.278.0/go.mod h1:B9TqLBwJqVjp1mtt7WeoQwWRwvu/400y5lETOql+giQ=
-@@ -572,2 +596,2 @@ google.golang.org/genproto v0.0.0-20190819201941-24fa4b261c55/go.mod h1:DMBHOl98
+@@ -572,2 +642,2 @@ google.golang.org/genproto v0.0.0-20190819201941-24fa4b261c55/go.mod h1:DMBHOl98
 -google.golang.org/genproto/googleapis/rpc v0.0.0-20251202230838-ff82c1b0f217 h1:gRkg/vSppuSQoDjxyiGfN4Upv/h/DQmIR10ZU8dh4Ww=
 -google.golang.org/genproto/googleapis/rpc v0.0.0-20251202230838-ff82c1b0f217/go.mod h1:7i2o+ce6H/6BluujYR+kqX3GKH+dChPTQU19wjRPiGk=
 +google.golang.org/genproto/googleapis/rpc v0.0.0-20260911204522-f61a6ca850bd h1:29LZPNIJg+GEmJwZXruJJRwqy/wnWAYZXDtROToV/aQ=
 +google.golang.org/genproto/googleapis/rpc v0.0.0-20260911204522-f61a6ca850bd/go.mod h1:DjtHYE8FKJLivXcBEjGwndXfIC23G0VpXiXKqG179uA=
-@@ -578,2 +602,2 @@ google.golang.org/grpc v1.31.0/go.mod h1:N36X2cJ7JwdamYAgDz+s+rVMFjt3numwzf/HckM
+@@ -578,2 +648,2 @@ google.golang.org/grpc v1.31.0/go.mod h1:N36X2cJ7JwdamYAgDz+s+rVMFjt3numwzf/HckM
 -google.golang.org/grpc v1.79.1 h1:zGhSi45ODB9/p3VAawt9a+O/MULLl9dpizzNNpq7flY=
 -google.golang.org/grpc v1.79.1/go.mod h1:KmT0Kjez+0dde/v2j9vzwoAScgEPx/Bw1CYChhHLrHQ=
 +google.golang.org/grpc v1.84.0 h1:soMyaPJ8pAak5PIQ0DGBUir0XRo2fRoMqhNWMLlLxO0=
 +google.golang.org/grpc v1.84.0/go.mod h1:ljCht0DrxQrXBDRTZp52Qxh3Ffk8CdYm2sj4O2QN2C0=
-@@ -586,3 +610,2 @@ google.golang.org/protobuf v1.23.0/go.mod h1:EGpADcykh3NcUnDUJcl1+ZksZNG86OlYog2
+@@ -586,3 +656,2 @@ google.golang.org/protobuf v1.23.0/go.mod h1:EGpADcykh3NcUnDUJcl1+ZksZNG86OlYog2
 -google.golang.org/protobuf v1.36.11 h1:fV6ZwhNocDyBLK0dj+fg8ektcVegBBuEolpbTQyBNVE=
 -google.golang.org/protobuf v1.36.11/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
 -gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405 h1:yhCVgyC4o1eVCa2tZl7eS0r+SDo693bJlVdllGtEeKM=
 +google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc=
 +google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
-@@ -594,2 +616,0 @@ gopkg.in/yaml.v3 v3.0.0-20200313102051-9f266ea9e77c/go.mod h1:K4uyk7z7BCEPqu6E+C
+@@ -594,2 +663,2 @@ gopkg.in/yaml.v3 v3.0.0-20200313102051-9f266ea9e77c/go.mod h1:K4uyk7z7BCEPqu6E+C
 -gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
 -gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
-@@ -600,2 +621,2 @@ howett.net/plist v1.0.1/go.mod h1:lqaXoTrLY4hg8tnEzNru53gicrbv7rrk+2xJA/7hw9g=
++gvisor.dev/gvisor v0.0.0-20261117040555-0303b2605d5e h1:C8oki8tmVQV5lF7v9bLrdxu4q5Q1tpybmOtQNUmRiHQ=
++gvisor.dev/gvisor v0.0.0-20261117040555-0303b2605d5e/go.mod h1:AGCFHJ8yer01MsPbOE1JJtEOoLx79kr4ranU2wAm67k=
+@@ -600,2 +669,2 @@ howett.net/plist v1.0.1/go.mod h1:lqaXoTrLY4hg8tnEzNru53gicrbv7rrk+2xJA/7hw9g=
 -lukechampine.com/blake3 v1.3.0 h1:sJ3XhFINmHSrYCgl958hscfIa3bw8x4DqMP3u1YvoYE=
 -lukechampine.com/blake3 v1.3.0/go.mod h1:0OFRp7fBtAylGVCO40o87sbupkyIGgbpv1+M1k1LM6k=
 +lukechampine.com/blake3 v1.4.1 h1:I3Smz7gso8w4/TunLKec6K2fn+kyKtDxr/xcQEN84Wg=
 +lukechampine.com/blake3 v1.4.1/go.mod h1:QFosUxmjB8mnrWFSNwKmvxHpfY72bmD2tQ0kBMM3kwo=
+@@ -603,0 +673,2 @@ software.sslmate.com/src/go-pkcs12 v0.4.0/go.mod h1:Qiz0EyvDRJjjxGyUQa2cCNZn/wMy
++tailscale.com v1.106.4 h1:ovVFRX+0ftg1mEtfiA6ZO+M3U5UGbQmZE7M9mgA4L7M=
++tailscale.com v1.106.4/go.mod h1:6EuGRqNJEPb8kqgFOFPWRc+/kOBZBMjOl/ita8NATWo=
 diff --git a/option/tls.go b/option/tls.go
 index 5c807d6763354cd7bf4f3ecb33ebb021aad31e07..074f0e2a6b4045a555f8a87e70e91feb918f9f47 100644
 --- a/option/tls.go
@@ -1423,3 +1493,893 @@ index 5c807d6763354cd7bf4f3ecb33ebb021aad31e07..074f0e2a6b4045a555f8a87e70e91feb
 +	PublicKey             string `json:"public_key,omitempty"`
 +	ShortID               string `json:"short_id,omitempty"`
 +	SupportX25519MLKEM768 bool   `json:"support_x25519mlkem768,omitempty"`
+diff --git a/experimental/boxdd/desktop_service.go b/experimental/boxdd/desktop_service.go
+index 1942f9fb1cc01145e10d81aa21fb2be3bd2e8c78..e1b09ad3cc70e9dc199652dcd6ec9c61ce97f2be 100644
+--- a/experimental/boxdd/desktop_service.go
++++ b/experimental/boxdd/desktop_service.go
+@@ -12 +12 @@ import (
+-	"github.com/sagernet/tailscale/atomicfile"
++	"tailscale.com/atomicfile"
+diff --git a/experimental/boxdd/settings.go b/experimental/boxdd/settings.go
+index 1c318f42149d00c53c0d9f95c61645e3564f3f3a..97cf26a251c131cf5da5f391512ed1687146ad86 100644
+--- a/experimental/boxdd/settings.go
++++ b/experimental/boxdd/settings.go
+@@ -10 +10 @@ import (
+-	"github.com/sagernet/tailscale/atomicfile"
++	"tailscale.com/atomicfile"
+diff --git a/experimental/boxdd/snapshot.go b/experimental/boxdd/snapshot.go
+index 408ba86305f0df45434396fb2ddfa9540c13ba20..c890a74e91cc9b6e6208d0ae4c1cb4a336793ea2 100644
+--- a/experimental/boxdd/snapshot.go
++++ b/experimental/boxdd/snapshot.go
+@@ -10 +10 @@ import (
+-	"github.com/sagernet/tailscale/atomicfile"
++	"tailscale.com/atomicfile"
+diff --git a/experimental/boxdd/user_token_windows.go b/experimental/boxdd/user_token_windows.go
+index 6fafe90e4ae826cf4fcc12910e88b4b3b1d91b76..2663ab593f67203130551023a2562b5bbe33a32f 100644
+--- a/experimental/boxdd/user_token_windows.go
++++ b/experimental/boxdd/user_token_windows.go
+@@ -17,2 +17,2 @@ import (
+-	"github.com/sagernet/tailscale/util/winutil"
+-	"github.com/sagernet/tailscale/util/winutil/winenv"
++	"tailscale.com/util/winutil"
++	"tailscale.com/util/winutil/winenv"
+diff --git a/protocol/tailscale/certificate_provider.go b/protocol/tailscale/certificate_provider.go
+index 30db9593f8516a22d2f0801f8d3edce27d29dc37..271b8122ad4b0d3bd722e635c51a5df70f993068 100644
+--- a/protocol/tailscale/certificate_provider.go
++++ b/protocol/tailscale/certificate_provider.go
+@@ -20 +20 @@ import (
+-	"github.com/sagernet/tailscale/client/local"
++	"tailscale.com/client/local"
+diff --git a/protocol/tailscale/embedded_exit_test.go b/protocol/tailscale/embedded_exit_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..1ec51330ea48c225047043d417fc2fe1b1858b60
+--- /dev/null
++++ b/protocol/tailscale/embedded_exit_test.go
+@@ -0,0 +1,362 @@
++//go:build with_gvisor && with_tailscale
++
++package tailscale_test
++
++import (
++	"bytes"
++	"context"
++	"crypto/rand"
++	"errors"
++	"io"
++	"net"
++	"net/http/httptest"
++	"net/netip"
++	"sync"
++	"testing"
++	"time"
++
++	box "github.com/sagernet/sing-box"
++	"github.com/sagernet/sing-box/include"
++	"github.com/sagernet/sing-box/option"
++	endpoint "github.com/sagernet/sing-box/protocol/tailscale"
++	M "github.com/sagernet/sing/common/metadata"
++	N "github.com/sagernet/sing/common/network"
++	"tailscale.com/derp/derpserver"
++	"tailscale.com/ipn"
++	"tailscale.com/ipn/ipnstate"
++	"tailscale.com/net/packet"
++	"tailscale.com/net/tsaddr"
++	"tailscale.com/tailcfg"
++	"tailscale.com/tsnet"
++	"tailscale.com/tstest/integration/testcontrol"
++	"tailscale.com/types/key"
++	"tailscale.com/types/logger"
++)
++
++func localControl(t *testing.T) *testcontrol.Server {
++	t.Helper()
++	relay := derpserver.New(key.NewNode(), logger.Discard)
++	httpRelay := httptest.NewTLSServer(derpserver.Handler(relay))
++	t.Cleanup(func() { relay.Close(); httpRelay.Close() })
++	node := &tailcfg.DERPNode{
++		Name: "local", RegionID: 1, HostName: "127.0.0.1", IPv4: "127.0.0.1", IPv6: "none",
++		DERPPort: httpRelay.Listener.Addr().(*net.TCPAddr).Port, STUNPort: -1, InsecureForTests: true,
++	}
++	control := &testcontrol.Server{
++		DERPMap: &tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{
++			1: {RegionID: 1, RegionCode: "test", Nodes: []*tailcfg.DERPNode{node}},
++		}},
++		DNSConfig: &tailcfg.DNSConfig{Proxied: true}, MagicDNSDomain: "privacy.test",
++		RequireAuthKey: "isolated-test-only", Logf: logger.Discard,
++	}
++	control.HTTPTestServer = httptest.NewServer(control)
++	t.Cleanup(control.HTTPTestServer.Close)
++	return control
++}
++
++func startExit(t *testing.T, ctx context.Context, control *testcontrol.Server, dir string,
++	responder tsnet.FallbackTCPHandler) (*tsnet.Server, *ipnstate.Status, func()) {
++	t.Helper()
++	exit := &tsnet.Server{
++		Dir: dir, Hostname: "exit-test", ControlURL: control.HTTPTestServer.URL,
++		AuthKey: control.RequireAuthKey, Dialer: N.SystemDialer, Logf: logger.Discard, UserLogf: logger.Discard,
++	}
++	closeExit := sync.OnceFunc(func() {
++		if err := exit.Close(); err != nil {
++			t.Errorf("close exit: %v", err)
++		}
++	})
++	t.Cleanup(closeExit)
++	status, err := exit.Up(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	client, err := exit.LocalClient()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err = client.EditPrefs(ctx, &ipn.MaskedPrefs{
++		Prefs: ipn.Prefs{AdvertiseRoutes: tsaddr.ExitRoutes()}, AdvertiseRoutesSet: true,
++	}); err != nil {
++		t.Fatal(err)
++	}
++	control.SetSubnetRoutes(status.Self.PublicKey, tsaddr.ExitRoutes())
++	exit.RegisterFallbackTCPHandler(responder)
++	return exit, status, closeExit
++}
++
++func startClient(t *testing.T, ctx context.Context, control *testcontrol.Server, exit netip.Addr) *endpoint.Endpoint {
++	t.Helper()
++	opts := &option.TailscaleEndpointOptions{
++		StateDirectory: t.TempDir(), Hostname: "client-test", Ephemeral: true,
++		ControlURL: control.HTTPTestServer.URL, AuthKey: control.RequireAuthKey, ExitNode: exit.String(),
++	}
++	engine, err := box.New(box.Options{
++		Context: include.Context(ctx),
++		Options: option.Options{
++			Log:       &option.LogOptions{Disabled: true},
++			Endpoints: []option.Endpoint{{Type: "tailscale", Tag: "private-exit", Options: opts}},
++		},
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = engine.Start(); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() {
++		if err := engine.Close(); err != nil {
++			t.Errorf("close client: %v", err)
++		}
++	})
++	value, ok := engine.Endpoint().Get("private-exit")
++	if !ok {
++		t.Fatal("endpoint missing")
++	}
++	client, ok := value.(*endpoint.Endpoint)
++	if !ok {
++		t.Fatalf("unexpected endpoint %T", value)
++	}
++	return client
++}
++
++// Only the exit can append its observed source to the caller's random challenge.
++func exitResponder(v4, v6 netip.AddrPort) tsnet.FallbackTCPHandler {
++	return func(src, dst netip.AddrPort) (func(net.Conn), bool) {
++		if dst != v4 && dst != v6 {
++			return nil, true
++		}
++		return func(conn net.Conn) {
++			defer conn.Close()
++			if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
++				return
++			}
++			var reply [48]byte
++			if _, err := io.ReadFull(conn, reply[:32]); err != nil {
++				return
++			}
++			source := src.Addr().As16()
++			copy(reply[32:], source[:])
++			conn.Write(reply[:])
++		}, true
++	}
++}
++
++var errIncorrectExitResponse = errors.New("incorrect exit response")
++
++func tcpProbe(ctx context.Context, client *endpoint.Endpoint, dst netip.AddrPort) (netip.Addr, error) {
++	short, cancel := context.WithTimeout(ctx, time.Second)
++	defer cancel()
++	conn, err := client.DialContext(short, "tcp", M.SocksaddrFromNetIP(dst))
++	if err != nil {
++		return netip.Addr{}, err
++	}
++	defer conn.Close()
++	deadline, _ := short.Deadline()
++	if err = conn.SetDeadline(deadline); err != nil {
++		return netip.Addr{}, err
++	}
++	var nonce [32]byte
++	if _, err = rand.Read(nonce[:]); err != nil {
++		return netip.Addr{}, err
++	}
++	if _, err = conn.Write(nonce[:]); err != nil {
++		return netip.Addr{}, err
++	}
++	var reply [48]byte
++	if _, err = io.ReadFull(conn, reply[:]); err != nil {
++		return netip.Addr{}, err
++	}
++	if !bytes.Equal(nonce[:], reply[:32]) {
++		return netip.Addr{}, errIncorrectExitResponse
++	}
++	return netip.AddrFrom16([16]byte(reply[32:])).Unmap(), nil
++}
++
++func waitForExit(t *testing.T, ctx context.Context, client *endpoint.Endpoint, dst netip.AddrPort) {
++	t.Helper()
++	var lastErr error
++	for attempt := 1; ; attempt++ {
++		v4, v6 := client.PortAddresses()
++		expected := v4
++		if dst.Addr().Is6() {
++			expected = v6
++		}
++		if expected.IsValid() {
++			observed, err := tcpProbe(ctx, client, dst)
++			if err == nil {
++				if observed != expected || !tsaddr.IsTailscaleIP(observed) {
++					t.Fatalf("exit observed %v, want client tunnel address %v", observed, expected)
++				}
++				t.Logf("verified exit on attempt %d", attempt)
++				return
++			}
++			var networkError net.Error
++			if !errors.As(err, &networkError) && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
++				t.Fatalf("invalid exit response: %v", err)
++			}
++			lastErr = err
++		}
++		select {
++		case <-ctx.Done():
++			t.Fatalf("exit to %s did not converge: %v (%v)", dst, ctx.Err(), lastErr)
++		case <-time.After(100 * time.Millisecond):
++		}
++	}
++}
++
++func checkDatagrams(t *testing.T, ctx context.Context, client *endpoint.Endpoint, exit *tsnet.Server, peer netip.Addr) {
++	t.Helper()
++	listener, err := exit.ListenPacket("udp", netip.AddrPortFrom(peer, 0).String())
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer listener.Close()
++	target, err := netip.ParseAddrPort(listener.LocalAddr().String())
++	if err != nil {
++		t.Fatal(err)
++	}
++	conn, err := client.DialContext(ctx, "udp", M.SocksaddrFromNetIP(target))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer conn.Close()
++	limit := time.Now().Add(3 * time.Second)
++	if err = listener.SetDeadline(limit); err != nil {
++		t.Fatal(err)
++	}
++	if err = conn.SetDeadline(limit); err != nil {
++		t.Fatal(err)
++	}
++	var nonce, echo [32]byte
++	if _, err = rand.Read(nonce[:]); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = conn.Write(nonce[:]); err != nil {
++		t.Fatal(err)
++	}
++	n, src, err := listener.ReadFrom(echo[:])
++	if err != nil || n != len(nonce) || echo != nonce {
++		t.Fatalf("UDP request to %s: bytes=%d err=%v", peer, n, err)
++	}
++	if _, err = listener.WriteTo(echo[:], src); err != nil {
++		t.Fatal(err)
++	}
++	clear(echo[:])
++	if _, err = io.ReadFull(conn, echo[:]); err != nil || echo != nonce {
++		t.Fatalf("UDP reply from %s: %v", peer, err)
++	}
++
++	const sourcePort = 34003
++	v4, v6 := client.PortAddresses()
++	local := v4
++	var header packet.Header
++	if peer.Is4() {
++		header = &packet.UDP4Header{IP4Header: packet.IP4Header{Src: v4, Dst: peer}, SrcPort: sourcePort, DstPort: target.Port()}
++	} else {
++		local = v6
++		header = &packet.UDP6Header{IP6Header: packet.IP6Header{Src: v6, Dst: peer}, SrcPort: sourcePort, DstPort: target.Port()}
++	}
++	// Deliver a whole TUN batch. Each packet must arrive exactly once, with its original source.
++	const batchSize = 12
++	batch := make([][]byte, batchSize)
++	for i := range batch {
++		nonce[31] = byte(i)
++		batch[i] = packet.Generate(header, nonce[:])
++	}
++	if err = client.WritePackets(batch); err != nil {
++		t.Fatalf("write %s batch: %v", peer, err)
++	}
++	var seen [batchSize]bool
++	for i := range batch {
++		n, src, err = listener.ReadFrom(echo[:])
++		if err != nil {
++			t.Fatalf("received %d of %d packets for %s: %v", i, batchSize, peer, err)
++		}
++		idx := int(echo[31])
++		if n != len(nonce) || !bytes.Equal(nonce[:31], echo[:31]) || idx >= batchSize || seen[idx] ||
++			src.String() != netip.AddrPortFrom(local, sourcePort).String() {
++			t.Fatal("raw UDP packet has an unexpected source, sequence or payload")
++		}
++		seen[idx] = true
++	}
++}
++
++func requireHybrid(t *testing.T, ctx context.Context, exit *tsnet.Server) {
++	t.Helper()
++	client, err := exit.LocalClient()
++	if err != nil {
++		t.Fatal(err)
++	}
++	for {
++		status, err := client.Status(ctx)
++		if err != nil {
++			t.Fatal(err)
++		}
++		for _, p := range status.Peer {
++			if p.Protocol == ipnstate.ProtocolWireGuardV1TSPQHybridV1 {
++				return
++			}
++		}
++		select {
++		case <-ctx.Done():
++			t.Fatal("missing negotiated hybrid WireGuard protocol")
++		case <-time.After(100 * time.Millisecond):
++		}
++	}
++}
++
++func TestEmbeddedTailscaleExit(t *testing.T) {
++	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
++	defer cancel()
++	trap, err := net.Listen("tcp4", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer trap.Close()
++	direct := make(chan struct{})
++	go func() {
++		if c, err := trap.Accept(); err == nil {
++			close(direct)
++			c.Close()
++		}
++	}()
++	port := uint16(trap.Addr().(*net.TCPAddr).Port)
++	v4 := netip.AddrPortFrom(netip.MustParseAddr("192.0.2.23"), port)
++	v6 := netip.AddrPortFrom(netip.MustParseAddr("2001:db8::23"), port)
++	control := localControl(t)
++	state := t.TempDir()
++	respond := exitResponder(v4, v6)
++	exit, identity, stop := startExit(t, ctx, control, state, respond)
++	client := startClient(t, ctx, control, identity.TailscaleIPs[0])
++	waitForExit(t, ctx, client, v4)
++	client.InterfaceUpdated(ctx)
++	waitForExit(t, ctx, client, v6)
++	peer4, peer6 := exit.TailscaleIPs()
++	if !peer4.Is4() || !peer6.Is6() {
++		t.Fatal("test exit did not acquire both overlay address families")
++	}
++	checkDatagrams(t, ctx, client, exit, peer4)
++	checkDatagrams(t, ctx, client, exit, peer6)
++	requireHybrid(t, ctx, exit)
++	stop()
++	if _, err = tcpProbe(ctx, client, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port)); err == nil {
++		t.Fatal("unexpected connection with exit offline")
++	}
++	select {
++	case <-direct:
++		t.Fatal("traffic reached host while exit was unavailable")
++	case <-time.After(250 * time.Millisecond):
++	}
++	_, restored, _ := startExit(t, ctx, control, state, respond)
++	if restored.Self.ID != identity.Self.ID || restored.Self.PublicKey != identity.Self.PublicKey {
++		t.Fatal("restored a different exit identity")
++	}
++	client.InterfaceUpdated(ctx)
++	waitForExit(t, ctx, client, v4)
++	select {
++	case <-direct:
++		t.Fatal("traffic reached host during reconnect")
++	default:
++	}
++}
+diff --git a/protocol/tailscale/endpoint.go b/protocol/tailscale/endpoint.go
+index 4d0c8d27ba9e421cf7c767f7d86a3fa26aa1823d..a5f3bfd44d0fcb3acff73fa607d20c7a5d0bd918 100644
+--- a/protocol/tailscale/endpoint.go
++++ b/protocol/tailscale/endpoint.go
+@@ -49,16 +49,16 @@ import (
+-	tailscaleroot "github.com/sagernet/tailscale"
+-	_ "github.com/sagernet/tailscale/feature/relayserver"
+-	"github.com/sagernet/tailscale/ipn"
+-	tsDNS "github.com/sagernet/tailscale/net/dns"
+-	nDNSResolver "github.com/sagernet/tailscale/net/dns/resolver"
+-	"github.com/sagernet/tailscale/net/netmon"
+-	"github.com/sagernet/tailscale/net/netns"
+-	"github.com/sagernet/tailscale/net/tsaddr"
+-	tsTUN "github.com/sagernet/tailscale/net/tstun"
+-	"github.com/sagernet/tailscale/tailcfg"
+-	"github.com/sagernet/tailscale/tsnet"
+-	"github.com/sagernet/tailscale/types/nettype"
+-	"github.com/sagernet/tailscale/version"
+-	"github.com/sagernet/tailscale/wgengine"
+-	"github.com/sagernet/tailscale/wgengine/router"
+-	"github.com/sagernet/tailscale/wgengine/wgcfg"
++	tailscaleroot "tailscale.com"
++	_ "tailscale.com/feature/relayserver"
++	"tailscale.com/ipn"
++	tsDNS "tailscale.com/net/dns"
++	nDNSResolver "tailscale.com/net/dns/resolver"
++	"tailscale.com/net/netmon"
++	"tailscale.com/net/netns"
++	"tailscale.com/net/tsaddr"
++	tsTUN "tailscale.com/net/tstun"
++	"tailscale.com/tailcfg"
++	"tailscale.com/tsnet"
++	"tailscale.com/types/nettype"
++	"tailscale.com/version"
++	"tailscale.com/wgengine"
++	"tailscale.com/wgengine/router"
++	"tailscale.com/wgengine/wgcfg"
+diff --git a/protocol/tailscale/hostinfo_tvos.go b/protocol/tailscale/hostinfo_tvos.go
+index d8e391bb58f1ec42e119f728ce7e18371e4f0287..1244848caf0c1db05f8290cbaacc710b518511ac 100644
+--- a/protocol/tailscale/hostinfo_tvos.go
++++ b/protocol/tailscale/hostinfo_tvos.go
+@@ -5,8 +5 @@ package tailscale
+-import (
+-	_ "unsafe"
+-
+-	"github.com/sagernet/tailscale/types/lazy"
+-)
+-
+-//go:linkname isAppleTV github.com/sagernet/tailscale/version.isAppleTV
+-var isAppleTV lazy.SyncValue[bool]
++import "tailscale.com/version"
+@@ -15 +8 @@ func init() {
+-	isAppleTV.Set(true)
++	version.SetAppleTV()
+diff --git a/protocol/tailscale/ping.go b/protocol/tailscale/ping.go
+index 5d046a910aa88e6bacf64fdeb45439ea0cb58872..1170e51d96c2ef44795c2fb6f2ad50003d9c19a9 100644
+--- a/protocol/tailscale/ping.go
++++ b/protocol/tailscale/ping.go
+@@ -11,2 +11,2 @@ import (
+-	"github.com/sagernet/tailscale/ipn/ipnstate"
+-	"github.com/sagernet/tailscale/tailcfg"
++	"tailscale.com/ipn/ipnstate"
++	"tailscale.com/tailcfg"
+diff --git a/protocol/tailscale/platform_tvos.go b/protocol/tailscale/platform_tvos.go
+index c9875dbb646279bfa86d6d886d4b7873af93c2d6..8a2c272e34280b6c3cce68e467a683b5e4ed91ae 100644
+--- a/protocol/tailscale/platform_tvos.go
++++ b/protocol/tailscale/platform_tvos.go
+@@ -5 +5 @@ package tailscale
+-import "github.com/sagernet/tailscale/version"
++import "tailscale.com/version"
+diff --git a/protocol/tailscale/port.go b/protocol/tailscale/port.go
+index 39f8dd384b5aba65d25b1d33fdb6affe719ef430..5e71d32501b1eaaa67e1e24e8eefc27856272bbe 100644
+--- a/protocol/tailscale/port.go
++++ b/protocol/tailscale/port.go
+@@ -5,0 +6 @@ import (
++	"context"
+@@ -6,0 +8 @@ import (
++	"time"
+@@ -16,3 +18,3 @@ import (
+-	tsTUN "github.com/sagernet/tailscale/net/tstun"
+-	"github.com/sagernet/tailscale/types/ipproto"
+-	"github.com/sagernet/tailscale/wgengine/filter"
++	tsTUN "tailscale.com/net/tstun"
++	"tailscale.com/types/ipproto"
++	"tailscale.com/wgengine/filter"
+@@ -107,2 +109,5 @@ func (t *Endpoint) DetachReturn(returnPath tun.Return) error {
+-	if t.returnPath == returnPath {
+-		t.returnPath = nil
++	if t.returnPath == nil || t.returnPath != returnPath {
++		return nil
++	}
++	if err := t.wgEngine.SetReturnPath(nil); err != nil {
++		return err
+@@ -109,0 +115 @@ func (t *Endpoint) DetachReturn(returnPath tun.Return) error {
++	t.returnPath = nil
+@@ -117 +123,5 @@ func (t *Endpoint) WritePackets(packets [][]byte) error {
+-	unmatched, err := t.wgEngine.InputPackets(packets)
++	// The upstream injection queue can hold one packet. Allow its reader to
++	// drain a normal TUN batch, but bound backpressure from a stalled device.
++	ctx, cancel := context.WithTimeout(t.ctx, time.Second)
++	defer cancel()
++	unmatched, err := t.wgEngine.InputPackets(ctx, packets)
+diff --git a/protocol/tailscale/status.go b/protocol/tailscale/status.go
+index bd1630edfb12cedbe4d3b8df63c30feb67ed7795..9538dd7315e820466834f06a7226e24e4e81445f 100644
+--- a/protocol/tailscale/status.go
++++ b/protocol/tailscale/status.go
+@@ -11,2 +11,2 @@ import (
+-	"github.com/sagernet/tailscale/ipn"
+-	"github.com/sagernet/tailscale/ipn/ipnstate"
++	"tailscale.com/ipn"
++	"tailscale.com/ipn/ipnstate"
+diff --git a/protocol/tailscale/taildrop.go b/protocol/tailscale/taildrop.go
+index 78359a6bf5e70d01b2c99e8782a2afef660dddfa..09ba3a6505e9f1c2ccd7fe8cf108cf1816140227 100644
+--- a/protocol/tailscale/taildrop.go
++++ b/protocol/tailscale/taildrop.go
+@@ -33,4 +33,4 @@ import (
+-	"github.com/sagernet/tailscale/ipn/ipnlocal"
+-	"github.com/sagernet/tailscale/tailcfg"
+-	"github.com/sagernet/tailscale/util/backoff"
+-	"github.com/sagernet/tailscale/util/httphdr"
++	"tailscale.com/ipn/ipnlocal"
++	"tailscale.com/tailcfg"
++	"tailscale.com/util/backoff"
++	"tailscale.com/util/httphdr"
+diff --git a/protocol/tailscale/taildrop_send.go b/protocol/tailscale/taildrop_send.go
+index cdd7d112d832a3108911ffdf72bac39861bb58f7..69ae8b0040a0c23110be50bd9dd330d899cf5da6 100644
+--- a/protocol/tailscale/taildrop_send.go
++++ b/protocol/tailscale/taildrop_send.go
+@@ -24,2 +24,2 @@ import (
+-	"github.com/sagernet/tailscale/ipn"
+-	"github.com/sagernet/tailscale/tailcfg"
++	"tailscale.com/ipn"
++	"tailscale.com/tailcfg"
+diff --git a/protocol/tailscale/tailssh/recording.go b/protocol/tailscale/tailssh/recording.go
+index 9077eaa651d2faf81bca7a2d2040e9dbf5595a6c..6a67c0925363a4f248485d1f096084b8a3229e5a 100644
+--- a/protocol/tailscale/tailssh/recording.go
++++ b/protocol/tailscale/tailssh/recording.go
+@@ -22,3 +22,3 @@ import (
+-	"github.com/sagernet/tailscale/sessionrecording"
+-	"github.com/sagernet/tailscale/tailcfg"
+-	"github.com/sagernet/tailscale/types/key"
++	"tailscale.com/sessionrecording"
++	"tailscale.com/tailcfg"
++	"tailscale.com/types/key"
+diff --git a/protocol/tailscale/tailssh/server.go b/protocol/tailscale/tailssh/server.go
+index 6cc49dffc772afa902cbfd49b8d08bdf713c6964..5d00fae175fb6dcec96087557e88063d31b22f07 100644
+--- a/protocol/tailscale/tailssh/server.go
++++ b/protocol/tailscale/tailssh/server.go
+@@ -31,5 +31,5 @@ import (
+-	tsDNS "github.com/sagernet/tailscale/net/dns"
+-	"github.com/sagernet/tailscale/tailcfg"
+-	"github.com/sagernet/tailscale/tsnet"
+-	"github.com/sagernet/tailscale/wgengine/router"
+-	"github.com/sagernet/tailscale/wgengine/wgcfg"
++	tsDNS "tailscale.com/net/dns"
++	"tailscale.com/tailcfg"
++	"tailscale.com/tsnet"
++	"tailscale.com/wgengine/router"
++	"tailscale.com/wgengine/wgcfg"
+diff --git a/protocol/tailscale/tailssh/server_helper_windows.go b/protocol/tailscale/tailssh/server_helper_windows.go
+index 4792fc7114a783e051407c4db530bada6afb54ab..785403e090e1b0e45746aab3b02291065cd9c322 100644
+--- a/protocol/tailscale/tailssh/server_helper_windows.go
++++ b/protocol/tailscale/tailssh/server_helper_windows.go
+@@ -16 +16 @@ import (
+-	"github.com/sagernet/tailscale/util/winutil"
++	"tailscale.com/util/winutil"
+diff --git a/protocol/tailscale/tailssh/session_windows.go b/protocol/tailscale/tailssh/session_windows.go
+index 4d07f729031aee2f03a17f8621237482efa7473e..f5c8525ea21f5ea28e62043a271a5a8da137fb42 100644
+--- a/protocol/tailscale/tailssh/session_windows.go
++++ b/protocol/tailscale/tailssh/session_windows.go
+@@ -16,2 +16,2 @@ import (
+-	"github.com/sagernet/tailscale/util/winutil"
+-	"github.com/sagernet/tailscale/util/winutil/conpty"
++	"tailscale.com/util/winutil"
++	"tailscale.com/util/winutil/conpty"
+diff --git a/protocol/tailscale/tailssh/user_unix.go b/protocol/tailscale/tailssh/user_unix.go
+index b53cdf44fcbfe35baeeb27d44b72b436333e2da5..b78e867da797b9fe6e2d6243fb6aa94c8425d13a 100644
+--- a/protocol/tailscale/tailssh/user_unix.go
++++ b/protocol/tailscale/tailssh/user_unix.go
+@@ -10 +10 @@ import (
+-	"github.com/sagernet/tailscale/util/osuser"
++	"tailscale.com/util/osuser"
+diff --git a/protocol/tailscale/tun_device_unix.go b/protocol/tailscale/tun_device_unix.go
+index d4bc7ced130a54574b8e437fad37d12a3f1a5068..e9eeb1fe366f5b2bb5d6be7e3ef9ca6711b584dd 100644
+--- a/protocol/tailscale/tun_device_unix.go
++++ b/protocol/tailscale/tun_device_unix.go
+@@ -15 +15 @@ import (
+-	wgTun "github.com/sagernet/wireguard-go/tun"
++	wgTun "github.com/tailscale/wireguard-go/tun"
+@@ -19,9 +19,11 @@ type tunDeviceAdapter struct {
+-	tun        singTun.Tun
+-	linuxTUN   singTun.LinuxTUN
+-	events     chan wgTun.Event
+-	mtu        int
+-	logger     logger.ContextLogger
+-	debugTun   bool
+-	readCount  atomic.Uint32
+-	writeCount atomic.Uint32
+-	closeOnce  sync.Once
++	tun         singTun.Tun
++	linuxTUN    singTun.LinuxTUN
++	readBuffers [][]byte
++	readSizes   []int
++	events      chan wgTun.Event
++	mtu         int
++	logger      logger.ContextLogger
++	debugTun    bool
++	readCount   atomic.Uint32
++	writeCount  atomic.Uint32
++	closeOnce   sync.Once
+@@ -55 +57,4 @@ func (a *tunDeviceAdapter) File() *os.File {
+-func (a *tunDeviceAdapter) Read(bufs [][]byte, sizes []int, offset int) (count int, err error) {
++func (a *tunDeviceAdapter) Read(slab []byte, packets []wgTun.ReadPacket) (int, error) {
++	if len(packets) == 0 || len(slab) <= 2*wgTun.ReadPacketSpacing {
++		return 0, wgTun.ErrTooManySegments
++	}
+@@ -57,5 +62,4 @@ func (a *tunDeviceAdapter) Read(bufs [][]byte, sizes []int, offset int) (count i
+-		n, err := a.linuxTUN.BatchRead(bufs, offset-singTun.PacketOffset, sizes)
+-		if err == nil {
+-			for i := range n {
+-				a.debugPacket("read", bufs[i][offset:offset+sizes[i]])
+-			}
++		stride := wgTun.ReadPacketSpacing + a.mtu
++		batchSize := min(len(packets), (len(slab)-wgTun.ReadPacketSpacing)/stride)
++		if batchSize < 1 {
++			return 0, wgTun.ErrTooManySegments
+@@ -63,10 +67,3 @@ func (a *tunDeviceAdapter) Read(bufs [][]byte, sizes []int, offset int) (count i
+-		return n, err
+-	}
+-	if offset < singTun.PacketOffset {
+-		return 0, io.ErrShortBuffer
+-	}
+-	readBuf := bufs[0][offset-singTun.PacketOffset:]
+-	n, err := a.tun.Read(readBuf)
+-	if err == nil {
+-		if n < singTun.PacketOffset {
+-			return 0, io.ErrUnexpectedEOF
++		if cap(a.readBuffers) < batchSize {
++			a.readBuffers = make([][]byte, batchSize)
++			a.readSizes = make([]int, batchSize)
+@@ -74,3 +71,14 @@ func (a *tunDeviceAdapter) Read(bufs [][]byte, sizes []int, offset int) (count i
+-		sizes[0] = n - singTun.PacketOffset
+-		a.debugPacket("read", readBuf[singTun.PacketOffset:n])
+-		return 1, nil
++		buffers := a.readBuffers[:batchSize]
++		for i := range buffers {
++			buffers[i] = slab[i*stride : (i+1)*stride]
++		}
++		count, err := a.linuxTUN.BatchRead(buffers, wgTun.ReadPacketSpacing-singTun.PacketOffset, a.readSizes[:batchSize])
++		for i := range count {
++			offset := i*stride + wgTun.ReadPacketSpacing
++			packets[i] = wgTun.ReadPacket{Offset: offset, Size: a.readSizes[i]}
++			a.debugPacket("read", slab[offset:offset+a.readSizes[i]])
++		}
++		if errors.Is(err, singTun.ErrTooManySegments) {
++			err = wgTun.ErrTooManySegments
++		}
++		return count, err
+@@ -77,0 +86,2 @@ func (a *tunDeviceAdapter) Read(bufs [][]byte, sizes []int, offset int) (count i
++	readBuf := slab[wgTun.ReadPacketSpacing-singTun.PacketOffset : len(slab)-wgTun.ReadPacketSpacing]
++	n, err := a.tun.Read(readBuf)
+@@ -81 +91,9 @@ func (a *tunDeviceAdapter) Read(bufs [][]byte, sizes []int, offset int) (count i
+-	return 0, err
++	if n <= singTun.PacketOffset || n > len(readBuf) {
++		if err != nil {
++			return 0, err
++		}
++		return 0, io.ErrUnexpectedEOF
++	}
++	packets[0] = wgTun.ReadPacket{Offset: wgTun.ReadPacketSpacing, Size: n - singTun.PacketOffset}
++	a.debugPacket("read", readBuf[singTun.PacketOffset:n])
++	return 1, err
+@@ -84 +102 @@ func (a *tunDeviceAdapter) Read(bufs [][]byte, sizes []int, offset int) (count i
+-func (a *tunDeviceAdapter) Write(bufs [][]byte, offset int) (count int, err error) {
++func (a *tunDeviceAdapter) Write(bufs [][]byte, offset int) (int, error) {
+@@ -86,2 +104,2 @@ func (a *tunDeviceAdapter) Write(bufs [][]byte, offset int) (count int, err erro
+-		for i := range bufs {
+-			a.debugPacket("write", bufs[i][offset:])
++		if offset < a.linuxTUN.FrontHeadroom() {
++			return 0, io.ErrShortBuffer
+@@ -89,7 +107,5 @@ func (a *tunDeviceAdapter) Write(bufs [][]byte, offset int) (count int, err erro
+-		return a.linuxTUN.BatchWrite(bufs, offset)
+-	}
+-	for _, packet := range bufs {
+-		a.debugPacket("write", packet[offset:])
+-		if singTun.PacketOffset > 0 {
+-			clear(packet[offset-singTun.PacketOffset : offset])
+-			singTun.PacketFillHeader(packet[offset-singTun.PacketOffset:], singTun.PacketIPVersion(packet[offset:]))
++		for _, buf := range bufs {
++			if offset < 0 || offset >= len(buf) {
++				return 0, io.ErrShortBuffer
++			}
++			a.debugPacket("write", buf[offset:])
+@@ -97,2 +113 @@ func (a *tunDeviceAdapter) Write(bufs [][]byte, offset int) (count int, err erro
+-		_, err = a.tun.Write(packet[offset-singTun.PacketOffset:])
+-		if err != nil {
++		if _, err := a.linuxTUN.BatchWrite(bufs, offset); err != nil {
+@@ -100,0 +116,7 @@ func (a *tunDeviceAdapter) Write(bufs [][]byte, offset int) (count int, err erro
++		return len(bufs), nil
++	}
++	for i, buf := range bufs {
++		if err := writeTunPacket(a.tun, buf, offset); err != nil {
++			return i, err
++		}
++		a.debugPacket("write", buf[offset:])
+@@ -102,2 +124 @@ func (a *tunDeviceAdapter) Write(bufs [][]byte, offset int) (count int, err erro
+-	// WireGuard will not read count.
+-	return 0, nil
++	return len(bufs), nil
+diff --git a/protocol/tailscale/tun_device_windows.go b/protocol/tailscale/tun_device_windows.go
+index 37f813cb1bfd3e3136e4966e9f8bbdc29e1d85a3..2d26644907135b3b6781364daa2e33e16589d849 100644
+--- a/protocol/tailscale/tun_device_windows.go
++++ b/protocol/tailscale/tun_device_windows.go
+@@ -13 +13 @@ import (
+-	wgTun "github.com/sagernet/wireguard-go/tun"
++	wgTun "github.com/tailscale/wireguard-go/tun"
+@@ -69 +69,4 @@ func (a *tunDeviceAdapter) File() *os.File {
+-func (a *tunDeviceAdapter) Read(bufs [][]byte, sizes []int, offset int) (count int, err error) {
++func (a *tunDeviceAdapter) Read(slab []byte, packets []wgTun.ReadPacket) (int, error) {
++	if len(packets) == 0 || len(slab) <= 2*wgTun.ReadPacketSpacing {
++		return 0, wgTun.ErrTooManySegments
++	}
+@@ -75 +78,5 @@ func (a *tunDeviceAdapter) Read(bufs [][]byte, sizes []int, offset int) (count i
+-	sizes[0] = copy(bufs[0][offset-singTun.PacketOffset:], packet)
++	dst := slab[wgTun.ReadPacketSpacing : len(slab)-wgTun.ReadPacketSpacing]
++	if len(packet) > len(dst) {
++		return 0, wgTun.ErrTooManySegments
++	}
++	packets[0] = wgTun.ReadPacket{Offset: wgTun.ReadPacketSpacing, Size: copy(dst, packet)}
+@@ -79,8 +86,4 @@ func (a *tunDeviceAdapter) Read(bufs [][]byte, sizes []int, offset int) (count i
+-func (a *tunDeviceAdapter) Write(bufs [][]byte, offset int) (count int, err error) {
+-	for _, packet := range bufs {
+-		if singTun.PacketOffset > 0 {
+-			singTun.PacketFillHeader(packet[offset-singTun.PacketOffset:], singTun.PacketIPVersion(packet[offset:]))
+-		}
+-		_, err = a.tun.Write(packet[offset-singTun.PacketOffset:])
+-		if err != nil {
+-			return 0, err
++func (a *tunDeviceAdapter) Write(bufs [][]byte, offset int) (int, error) {
++	for i, buf := range bufs {
++		if err := writeTunPacket(a.tun, buf, offset); err != nil {
++			return i, err
+@@ -89 +92 @@ func (a *tunDeviceAdapter) Write(bufs [][]byte, offset int) (count int, err erro
+-	return 0, nil
++	return len(bufs), nil
+diff --git a/service/derp/service.go b/service/derp/service.go
+index 923fbf7fcc8d9b82fc489cc9a2eaa7585598e7fb..3760a72c38917379cf3ab37d1b8a50d74930845b 100644
+--- a/service/derp/service.go
++++ b/service/derp/service.go
+@@ -39,9 +39,9 @@ import (
+-	"github.com/sagernet/tailscale/client/local"
+-	"github.com/sagernet/tailscale/derp"
+-	"github.com/sagernet/tailscale/derp/derphttp"
+-	"github.com/sagernet/tailscale/derp/derpserver"
+-	"github.com/sagernet/tailscale/net/netmon"
+-	"github.com/sagernet/tailscale/net/stun"
+-	"github.com/sagernet/tailscale/net/wsconn"
+-	"github.com/sagernet/tailscale/tsweb"
+-	"github.com/sagernet/tailscale/types/key"
++	"tailscale.com/client/local"
++	"tailscale.com/derp"
++	"tailscale.com/derp/derphttp"
++	"tailscale.com/derp/derpserver"
++	"tailscale.com/net/netmon"
++	"tailscale.com/net/stun"
++	"tailscale.com/net/wsconn"
++	"tailscale.com/tsweb"
++	"tailscale.com/types/key"
+diff --git a/protocol/tailscale/tun_packet.go b/protocol/tailscale/tun_packet.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e7a6b6c1cab9ec288965b934dbcdffd4a9b2235
+--- /dev/null
++++ b/protocol/tailscale/tun_packet.go
+@@ -0,0 +1,26 @@
++//go:build with_gvisor
++
++package tailscale
++
++import (
++	"io"
++
++	singTun "github.com/sagernet/sing-tun"
++)
++
++// WireGuard counts packets; the platform TUN returns bytes.
++func writeTunPacket(device io.Writer, buffer []byte, offset int) error {
++	if offset < singTun.PacketOffset || offset >= len(buffer) {
++		return io.ErrShortBuffer
++	}
++	frame := buffer[offset-singTun.PacketOffset:]
++	if singTun.PacketOffset > 0 {
++		clear(frame[:singTun.PacketOffset])
++		singTun.PacketFillHeader(frame, singTun.PacketIPVersion(buffer[offset:]))
++	}
++	n, err := device.Write(frame)
++	if err == nil && n != len(frame) {
++		return io.ErrShortWrite
++	}
++	return err
++}
+diff --git a/protocol/tailscale/tun_packet_test.go b/protocol/tailscale/tun_packet_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..7e992a16bb46e7f926b36584ffa98ae977483b13
+--- /dev/null
++++ b/protocol/tailscale/tun_packet_test.go
+@@ -0,0 +1,79 @@
++//go:build with_gvisor
++
++package tailscale
++
++import (
++	"bytes"
++	"errors"
++	"io"
++	"testing"
++
++	"tailscale.com/net/tstun"
++	"tailscale.com/wgengine"
++
++	singTun "github.com/sagernet/sing-tun"
++)
++
++type droppingTunWriter struct{}
++
++func (droppingTunWriter) Write([]byte) (int, error) { return 0, nil }
++
++func TestTunWriteReportsDroppedOrIncompletePackets(t *testing.T) {
++	const headroom = 64
++	buf := make([]byte, headroom+20)
++	buf[headroom] = 0x45
++	var written bytes.Buffer
++	if err := writeTunPacket(&written, buf, headroom); err != nil {
++		t.Fatal(err)
++	}
++	if got, want := written.Bytes(), buf[headroom-singTun.PacketOffset:]; !bytes.Equal(got, want) {
++		t.Fatal("incorrect packet frame")
++	}
++	if err := writeTunPacket(droppingTunWriter{}, buf, headroom); !errors.Is(err, io.ErrShortWrite) {
++		t.Fatalf("dropped packet: %v", err)
++	}
++	for _, invalid := range []int{-1, len(buf)} {
++		if err := writeTunPacket(&written, buf, invalid); !errors.Is(err, io.ErrShortBuffer) {
++			t.Fatalf("invalid offset %d: %v", invalid, err)
++		}
++	}
++}
++
++type observedReturn struct{ calls int }
++
++func (r *observedReturn) ReturnHeadroom() int                     { return 0 }
++func (r *observedReturn) ReturnPackets(packets [][]byte) [][]byte { r.calls++; return packets }
++
++type observedEngine struct {
++	wgengine.ExportedUserspaceEngine
++	target tstun.ReturnPath
++}
++
++func (e *observedEngine) SetReturnPath(p tstun.ReturnPath) error { e.target = p; return nil }
++
++func TestEndpointDetachClearsTheDecryptionReturnPath(t *testing.T) {
++	engine := new(observedEngine)
++	e := &Endpoint{wgEngine: engine}
++	first, second := new(observedReturn), new(observedReturn)
++	if err := e.AttachReturn(first); err != nil {
++		t.Fatal(err)
++	}
++	if err := e.DetachReturn(second); err != nil {
++		t.Fatal(err)
++	}
++	if engine.target != first {
++		t.Fatal("detaching an unrelated path cleared the live one")
++	}
++	if err := e.DetachReturn(first); err != nil {
++		t.Fatal(err)
++	}
++	if engine.target != nil || e.returnPath != nil {
++		t.Fatal("decrypted packets can still be delivered to the detached path")
++	}
++	if err := e.AttachReturn(second); err != nil {
++		t.Fatal(err)
++	}
++	if engine.target != second {
++		t.Fatal("replacement return path not installed")
++	}
++}

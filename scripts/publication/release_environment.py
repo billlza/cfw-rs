@@ -484,7 +484,10 @@ def release_tool_environment(
         policy_tool_root = (
             release_home
             / ".cfm-release-tooling"
-            / f"policy-{pins['CARGO_AUDIT_VERSION']}-{pins['CARGO_DENY_VERSION']}"
+            / (
+                f"policy-{pins['CARGO_AUDIT_VERSION']}-{pins['CARGO_DENY_VERSION']}-"
+                f"{pins['CARGO_AUDIT_PATCHED_CARGO_LOCK_SHA256']}"
+            )
         )
         cargo_aux_bin = policy_tool_root / "bin"
         python_series = python_version.rsplit(".", 1)[0]

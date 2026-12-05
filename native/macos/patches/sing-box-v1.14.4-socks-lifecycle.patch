@@ -1,9 +1,9 @@
 diff --git a/cmd/cfm-build-workspace/main.go b/cmd/cfm-build-workspace/main.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..505a9e4df2dff2da20967b6576baea586a805ef1
+index 0000000000000000000000000000000000000000..80021acc6beba2b60e284f2bb0298d5fd41571d0
 --- /dev/null
 +++ b/cmd/cfm-build-workspace/main.go
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,190 @@
 +// Build an isolated workspace with the source-bound sing v0.9.7-0.20261023115459-5dc452e537bf packet-address
 +// correction. The original source and checksum-verified module cache stay intact.
 +package main
@@ -122,7 +122,9 @@ index 0000000000000000000000000000000000000000..505a9e4df2dff2da20967b6576baea58
 +		return "", errors.New("build workspace must be outside the verified module directory")
 +	}
 +	goMod, err := os.ReadFile(filepath.Join(realSource, "go.mod"))
-+	if err != nil || !strings.Contains(string(goMod), "\tgithub.com/sagernet/sing v0.9.7-0.20261023115459-5dc452e537bf\n") || strings.Contains(string(goMod), "replace ") {
++	const tailscaleReplacement = "\nreplace tailscale.com v1.106.4 => cfm.invalid/tailscale v1.106.4-cfm.3\n"
++	rest, hasTailscaleReplacement := strings.CutSuffix(string(goMod), tailscaleReplacement)
++	if err != nil || !strings.Contains(string(goMod), "\tgithub.com/sagernet/sing v0.9.7-0.20261023115459-5dc452e537bf\n") || !hasTailscaleReplacement || strings.Contains(rest, "replace ") {
 +		return "", errors.New("unexpected sing-box module declaration")
 +	}
 +	// Validate and rewrite both files before creating the isolated workspace.
@@ -194,7 +196,7 @@ index 0000000000000000000000000000000000000000..505a9e4df2dff2da20967b6576baea58
 +}
 diff --git a/cmd/cfm-build-workspace/main_test.go b/cmd/cfm-build-workspace/main_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..38285c7d2745a2842aa3bd22e4c7cbf9988291ba
+index 0000000000000000000000000000000000000000..8ff9d7d73c229dfc6590cd3525b383f94685d7b6
 --- /dev/null
 +++ b/cmd/cfm-build-workspace/main_test.go
 @@ -0,0 +1,102 @@
@@ -222,7 +224,7 @@ index 0000000000000000000000000000000000000000..38285c7d2745a2842aa3bd22e4c7cbf9
 +	if err = os.Mkdir(source, 0o700); err != nil {
 +		t.Fatal(err)
 +	}
-+	goMod := []byte("module github.com/sagernet/sing-box\n\nrequire (\n\tgithub.com/sagernet/sing v0.9.7-0.20261023115459-5dc452e537bf\n)\n")
++	goMod := []byte("module github.com/sagernet/sing-box\n\nrequire (\n\tgithub.com/sagernet/sing v0.9.7-0.20261023115459-5dc452e537bf\n)\n\nreplace tailscale.com v1.106.4 => cfm.invalid/tailscale v1.106.4-cfm.3\n")
 +	if err = os.WriteFile(filepath.Join(source, "go.mod"), goMod, 0o600); err != nil {
 +		t.Fatal(err)
 +	}

@@ -228,7 +228,8 @@ fn latency_probe_leaves_tailscale_endpoints_to_the_running_core() {
     let mixed = json!({"outbounds":[tailscale(), wireguard(),
         {"type":"selector","tag":"auto","outbounds":["ts","wg"],"default":"ts"},
         {"type":"selector","tag":"only-ts","outbounds":["ts"]},
-        {"type":"selector","tag":"nested","outbounds":["only-ts"]}],
+        {"type":"selector","tag":"nested","outbounds":["only-ts"]},
+        {"type":"selector","tag":"via-wg","outbounds":["ts","wg"],"default":"wg"}],
         "route":{"final":"auto"}});
     let profile = ValidatedSingBoxProfile::parse(&mixed.to_string()).expect("mixed profile");
     let projected = profile
@@ -258,21 +259,18 @@ fn latency_probe_leaves_tailscale_endpoints_to_the_running_core() {
     assert_eq!(endpoints.len(), 1);
     assert_eq!(endpoints[0]["type"], "wireguard");
     let outbounds = template["outbounds"].as_array().expect("outbounds");
-    let tags = outbounds
-        .iter()
-        .map(|outbound| outbound["tag"].as_str().expect("tag"))
-        .collect::<Vec<_>>();
     assert!(
-        !tags.contains(&"only-ts") && !tags.contains(&"nested"),
-        "{tags:?}"
+        outbounds
+            .iter()
+            .any(|outbound| *outbound == json!({"type":"block","tag":"ts"}))
     );
     let auto = outbounds
         .iter()
         .find(|outbound| outbound["tag"] == "auto")
         .expect("auto group");
-    assert_eq!(auto["outbounds"], json!(["wg"]));
-    assert!(auto.get("default").is_none());
-    assert_eq!(probe.excluded_tags(), ["nested", "only-ts", "ts"]);
+    assert_eq!(auto["outbounds"], json!(["ts", "wg"]));
+    assert_eq!(auto["default"], "ts");
+    assert_eq!(probe.excluded_tags(), ["auto", "nested", "only-ts", "ts"]);
     let pointers = probe
         .credential_slots()
         .iter()
@@ -285,4 +283,50 @@ fn latency_probe_leaves_tailscale_endpoints_to_the_running_core() {
             "/endpoints/0/peers/0/pre_shared_key"
         ]
     );
+}
+
+#[test]
+fn offline_probe_keeps_detours_and_credentials_bound_to_the_saved_path() {
+    let parent = json!({"type":"selector","tag":"parent","outbounds":["mixed","local"]});
+    let group = json!({"type":"selector","tag":"mixed","outbounds":["ts","local"]});
+    let remote =
+        tls_profile(json!({"enabled":true,"server_name":"proxy.example.com"}))["outbounds"][0]
+            .clone();
+    let remote_tag = remote["tag"].as_str().expect("remote tag").to_owned();
+    let document = json!({
+        "outbounds":[parent,group,{"type":"selector","tag":"only-ts","outbounds":["ts"]},
+            tailscale(),remote,{"type":"direct","tag":"local"}],
+        "detours":{remote_tag.clone():"parent"},"route":{"final":"mixed"}
+    });
+    let profile = ValidatedSingBoxProfile::parse(&document.to_string()).expect("mixed profile");
+    for (selected, unavailable) in [("ts", true), ("local", false)] {
+        let selected_profile = profile.with_selected_outbound("mixed", selected).unwrap();
+        let probe = selected_profile
+            .project_proxy_probe(
+                PROFILE_ID,
+                ProjectionMode::SystemProxy,
+                &EngineSettings::default(),
+            )
+            .expect("one unavailable group cannot invalidate another node's credential slot");
+        for tag in ["mixed", "parent", remote_tag.as_str()] {
+            assert_eq!(
+                probe.excluded_tags().iter().any(|s| s == tag),
+                unavailable,
+                "{tag}"
+            );
+        }
+        let template: Value = serde_json::from_str(probe.as_json()).unwrap();
+        let slot = &probe.credential_slots()[0];
+        let outbound = &template["outbounds"][usize::from(slot.outbound_index())];
+        assert_eq!(outbound["tag"], remote_tag.as_str());
+        assert_eq!(outbound["detour"], "parent");
+        assert_eq!(template.pointer(slot.json_pointer()), Some(&json!("")));
+        assert!(
+            template["dns"]["servers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|server| server["detour"] == "mixed")
+        );
+    }
 }

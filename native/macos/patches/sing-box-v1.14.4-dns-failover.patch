@@ -5887,9 +5887,22 @@ index 9124a587e2b44fbaa0277edfc9105c91c2a17f0e..ac6a4495bca514394058dbd87623edc8
 +		}
 +	}
 diff --git a/protocol/tailscale/dns_transport.go b/protocol/tailscale/dns_transport.go
-index cd6b2964cc8bf13089eca98d9ff6647e838c6465..594547d8111df0b57bdb7de7df7056e96cde02a6 100644
+index cd6b2964cc8bf13089eca98d9ff6647e838c6465..0d986a7d77f761caf977d2f59edb2519dd11db44 100644
 --- a/protocol/tailscale/dns_transport.go
 +++ b/protocol/tailscale/dns_transport.go
+@@ -29,6 +29,6 @@ import (
+-	nDNS "github.com/sagernet/tailscale/net/dns"
+-	nDNSResolver "github.com/sagernet/tailscale/net/dns/resolver"
+-	"github.com/sagernet/tailscale/types/dnstype"
+-	"github.com/sagernet/tailscale/util/dnsname"
+-	"github.com/sagernet/tailscale/wgengine/router"
+-	"github.com/sagernet/tailscale/wgengine/wgcfg"
++	nDNS "tailscale.com/net/dns"
++	nDNSResolver "tailscale.com/net/dns/resolver"
++	"tailscale.com/types/dnstype"
++	"tailscale.com/util/dnsname"
++	"tailscale.com/wgengine/router"
++	"tailscale.com/wgengine/wgcfg"
 @@ -198 +198 @@ func (t *DNSTransport) createResolver(resolverScope *adapter.Scope, directDialer
 -		myDialer = dialer.NewResolveDialer(t.ctx, myDialer, false, "", adapter.DNSQueryOptions{Transport: bootstrapTransport}, 0)
 +		myDialer = dialer.NewResolveDialer(t.ctx, myDialer, false, "", nil, adapter.DNSQueryOptions{Transport: bootstrapTransport}, 0)

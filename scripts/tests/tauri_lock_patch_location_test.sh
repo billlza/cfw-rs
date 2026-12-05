@@ -1,5 +1,5 @@
 #!/bin/bash -p
-# Prove official lock integrity and Cargo workspace isolation in both staging locations.
+# Prove upstream and reviewed lock integrity and workspace isolation in both staging locations.
 set -euo pipefail
 umask 077
 unset CDPATH
@@ -10,6 +10,8 @@ readonly repo_root
 source "$repo_root/scripts/dependency_pins.env"
 # shellcheck source=scripts/release_python_launcher.sh
 source "$repo_root/scripts/release_python_launcher.sh"
+# shellcheck source=scripts/tool_cargo_lock.sh
+source "$repo_root/scripts/tool_cargo_lock.sh"
 # Exact Cargo.lock from the checksum-pinned crates.io archive. Keep the fixture
 # offline and independent of an installed Tauri CLI.
 readonly upstream_lock_fixture="$repo_root/scripts/tests/fixtures/tauri-cli-$TAURI_CLI_VERSION.Cargo.lock"
@@ -54,7 +56,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-verify_official_lock_location() {
+verify_reviewed_lock_location() {
   [[ $# -eq 2 ]] || return 2
   local fixture_root="$1"
   local expect_parent_repository="$2"
@@ -65,18 +67,22 @@ verify_official_lock_location() {
   local checked_lock discovered_repository
   /bin/mkdir -m 0700 "$staging" "$source_root"
   /usr/bin/install -m 0600 "$upstream_lock_fixture" "$cargo_lock"
+  cfw_patch_tool_cargo_lock "$source_root" "$repo_root/$TAURI_CLI_LOCK_PATCH_PATH" \
+    "$TAURI_CLI_LOCK_PATCH_SHA256" "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" \
+    "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256"
+  /usr/bin/install -m 0600 "$cargo_lock" "$fixture_root/reviewed.lock"
   /usr/bin/install -m 0600 "$cargo_lock" "$workspace_lock"
   for checked_lock in "$cargo_lock" "$workspace_lock"; do
-    printf '%s  %s\n' "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$checked_lock" |
+    printf '%s  %s\n' "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$checked_lock" |
       /usr/bin/shasum -a 256 --check >/dev/null
     printf '\n# deliberate lock corruption\n' >>"$checked_lock"
-    if printf '%s  %s\n' "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$checked_lock" |
+    if printf '%s  %s\n' "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$checked_lock" |
         /usr/bin/shasum -a 256 --check >"$fixture_root/tamper.stdout" 2>"$fixture_root/tamper.stderr"; then
-      echo "error: modified official lock was accepted: $checked_lock" >&2
+      echo "error: modified reviewed lock was accepted: $checked_lock" >&2
       return 1
     fi
-    /usr/bin/install -m 0600 "$upstream_lock_fixture" "$checked_lock"
-    /usr/bin/cmp -s "$checked_lock" "$upstream_lock_fixture"
+    /usr/bin/install -m 0600 "$fixture_root/reviewed.lock" "$checked_lock"
+    /usr/bin/cmp -s "$checked_lock" "$fixture_root/reviewed.lock"
   done
   if [[ "$expect_parent_repository" == "yes" ]]; then
     discovered_repository="$(/usr/bin/git -C "$source_root" rev-parse --show-toplevel)"
@@ -300,8 +306,8 @@ readonly inside_root outside_root
 repository_manifest_before="$(/usr/bin/shasum -a 256 "$repo_root/Cargo.toml" | /usr/bin/awk '{print $1}')"
 repository_lock_before="$(/usr/bin/shasum -a 256 "$repo_root/Cargo.lock" | /usr/bin/awk '{print $1}')"
 repository_status_before="$(/usr/bin/git -C "$repo_root" status --porcelain=v1 --untracked-files=all)"
-verify_official_lock_location "$inside_root" yes
-verify_official_lock_location "$outside_root" no
+verify_reviewed_lock_location "$inside_root" yes
+verify_reviewed_lock_location "$outside_root" no
 verify_cargo_workspace_location "$inside_root" yes
 verify_cargo_workspace_location "$outside_root" no
 repository_manifest_after="$(/usr/bin/shasum -a 256 "$repo_root/Cargo.toml" | /usr/bin/awk '{print $1}')"
@@ -312,12 +318,12 @@ repository_status_after="$(/usr/bin/git -C "$repo_root" status --porcelain=v1 --
   exit 1
 }
 [[ "$repository_lock_after" == "$repository_lock_before" ]] || {
-  echo "error: Tauri official lock and workspace location test changed the repository Cargo.lock" >&2
+  echo "error: Tauri reviewed lock and workspace location test changed the repository Cargo.lock" >&2
   exit 1
 }
 [[ "$repository_status_after" == "$repository_status_before" ]] || {
-  echo "error: Tauri official lock and workspace location test changed the parent repository" >&2
+  echo "error: Tauri reviewed lock and workspace location test changed the parent repository" >&2
   exit 1
 }
 
-echo "Tauri official lock and workspace location test passed"
+echo "Tauri reviewed lock and workspace location test passed"

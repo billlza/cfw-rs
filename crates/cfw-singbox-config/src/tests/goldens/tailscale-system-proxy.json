@@ -232,6 +232,10 @@
       {
         "tag": "cfw-direct",
         "type": "direct"
+      },
+      {
+        "tag": "ts",
+        "type": "block"
       }
     ],
     "route": {

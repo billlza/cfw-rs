@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.2 - Unreleased
+## 0.5.2 — 2026-12-03
 
 ### Interface
 
@@ -266,6 +266,20 @@
 
 ### Network
 
+- Embed Tailscale 1.106.4 in the engine used by the proxy and Packet Tunnel.
+  Compatible peers can negotiate hybrid post-quantum WireGuard handshakes.
+  The adapter forwards tunnel packet batches to the selected peer and clears
+  the return path when an interface detaches.
+
+- Allow 3000 ms per node in a manual latency test on the Proxies page,
+  including for a saved profile while the core is off.
+- Report a saved node as unavailable for offline testing when its selected
+  route depends on Tailscale. The test keeps the saved selection even when a
+  direct route is also available.
+- Keep observed WebRTC addresses and the timeout result when running the
+  HTTPS checks. An incomplete check qualifies a match as covering only the
+  addresses already gathered. On macOS, a network change between or during
+  checks marks the UDP result as belonging to an earlier or uncertain route.
 - Add Settings › Engine › TCP concurrency, on by default. When a name has
   several addresses, the core connects to them at once and keeps the first
   connection that opens. It used to try one address after another and move
@@ -390,9 +404,12 @@
   where a browser's WebRTC traffic never passes through the app, and nothing
   in release evidence projections. It does not hide an address a browser
   reads from the Mac's own interfaces once a page has camera or microphone
-  permission. Connection diagnostics reports a UDP check that finds no exit
-  as the expected refusal, and one that finds an exit as STUN that left
-  outside TUN. Earlier builds refuse a settings file saved with it on, so
+  permission. Connection diagnostics preserves UDP exits observed before a
+  timeout and reports incomplete verification. If CFM changes routes during
+  the check, collected addresses stay visible on request and the route must
+  be checked again. An observed exit under
+  protection raises a warning even if gathering later times out. Earlier
+  builds refuse a settings file saved with it on, so
   turn it off before installing one.
 - Refuse a node, a DNS server or a WireGuard address written as an
   IPv4-mapped IPv6 address, such as `::ffff:127.0.0.1`, when the IPv4

@@ -3,6 +3,8 @@
 mod dns;
 mod http;
 mod ip_information;
+#[cfg(target_os = "macos")]
+mod network_revision;
 mod session;
 mod types;
 

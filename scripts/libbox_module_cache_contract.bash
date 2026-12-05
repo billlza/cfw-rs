@@ -10,6 +10,7 @@ LIBBOX_GOMOBILE_BIND_PACKAGES=(
 )
 
 LIBBOX_RACE_TEST_PACKAGES=(
+  "./protocol/tailscale"
   "./experimental/libbox"
   "./route"
   "./route/rule"
@@ -44,6 +45,7 @@ LIBBOX_COMPILE_TEST_PACKAGES=(
 )
 
 LIBBOX_VET_PACKAGES=(
+  "./protocol/tailscale"
   "./common/tls"
   "./common/urltest"
   "./adapter/outbound"

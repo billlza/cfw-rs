@@ -43,6 +43,7 @@ PINNED_TAURI_METADATA = (
     "rustToolchain=1.99.1-aarch64-apple-darwin",
     "spinCrateSha256=3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e",
     "spinVersion=0.9.9",
+    "patchedCargoLockSha256=a675d69d077f4f3d57ace50a9fd481dfd675b27f412237e598ce5e7feda4dc98",
     "upstreamCargoLockSha256=c1a00985e0e36225856ac9edfaabb2d5cf7eb78a1bb6b5e7277647674e7ed367",
     "version=2.12.4",
     "xcodeBuild=27B52",

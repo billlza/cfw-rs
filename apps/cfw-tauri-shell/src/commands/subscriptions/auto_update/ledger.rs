@@ -115,7 +115,18 @@ struct Attempt {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct UiSubscriptionUpdates {
     interval: UpdateInterval,
-    profiles: Vec<UiProfileUpdate>,
+    #[serde(flatten)]
+    notes: UiNotes,
+}
+
+/// What the attempts left for the stored profiles, or why it cannot be told.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum UiNotes {
+    Profiles(Vec<UiProfileUpdate>),
+    /// The stored profiles could not be listed, so what the attempts left
+    /// cannot be matched to them.
+    ProfilesUnavailable(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -288,15 +299,27 @@ impl SubscriptionUpdates {
         let attempts = self.attempts()?;
         Ok(UiSubscriptionUpdates {
             interval: self.followed(),
-            profiles: attempts
-                .iter()
-                .map(|(id, attempt)| UiProfileUpdate {
-                    id: id.clone(),
-                    attempted_epoch_secs: attempt.at,
-                    outcome: attempt.outcome.clone(),
-                })
-                .collect(),
+            notes: UiNotes::Profiles(
+                attempts
+                    .iter()
+                    .map(|(id, attempt)| UiProfileUpdate {
+                        id: id.clone(),
+                        attempted_epoch_secs: attempt.at,
+                        outcome: attempt.outcome.clone(),
+                    })
+                    .collect(),
+            ),
         })
+    }
+
+    /// The followed interval, without what the attempts left: the stored
+    /// profiles could not be listed, for `reason`. The notes are kept for a
+    /// read that lists them.
+    pub(super) fn view_unlisted(&self, reason: String) -> UiSubscriptionUpdates {
+        UiSubscriptionUpdates {
+            interval: self.followed(),
+            notes: UiNotes::ProfilesUnavailable(reason),
+        }
     }
 }
 

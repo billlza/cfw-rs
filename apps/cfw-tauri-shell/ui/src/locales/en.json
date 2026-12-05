@@ -1037,6 +1037,7 @@
   "New subscription content is available. Applying it restarts the core.": "New subscription content is available. Applying it restarts the core.",
   "New subscription content is available.": "New subscription content is available.",
   "Automatic update failed: {error}": "Automatic update failed: {error}",
+  "The Profiles page cannot show what automatic updates found: {error}": "The Profiles page cannot show what automatic updates found: {error}",
   "Apply update": "Apply update",
   "{name} updated automatically": "{name} updated automatically",
   "Automatic subscription updates are unavailable: {error}": "Automatic subscription updates are unavailable: {error}",

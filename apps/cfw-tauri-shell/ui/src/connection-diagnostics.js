@@ -6,43 +6,67 @@ import { diagnosticFailure, expectsStunRefusal, httpVerdict, udpComparison } fro
 export function createConnectionDiagnostics({ state, runtime, invoke, renderPage, webRtc = probeWebRtc, requestId = () => crypto.randomUUID() }) {
   const model = { active: null, hidden: true, report: null, dns: null, udp: null, information: null, error: null, binding: null };
   let routingChanges = 0;
+  let networkRevision = null;
   const binding = () => JSON.stringify([
-    runtime.engineIdentityEpoch, state.engine, state.mode, routingChanges,
+    runtime.engineIdentityEpoch, state.engine, state.mode, routingChanges, networkRevision,
     state.proxyGroups?.map((group) => [group.name, group.now]),
   ]);
   const stale = () => model.binding !== null && model.binding !== binding();
   const ip = (value) => model.hidden ? t("Hidden") : value;
   const html = (value) => escapeHtml(String(value));
 
+  async function observeMacNetwork() {
+    try {
+      const revision = await invoke("connection_network_revision");
+      if (!Number.isInteger(revision) || revision < 0 || revision > 0xffffffff) throw new TypeError("invalid network revision");
+      networkRevision = revision;
+      return true;
+    } catch {
+      // An unavailable observer cannot establish that the path stayed put.
+      networkRevision = null;
+      return false;
+    }
+  }
+
   async function run(kind, address) {
     if (model.active) return;
-    const captured = binding();
-    if (stale() || kind === "connectivity") {
-      model.report = null; model.dns = null; model.udp = null; model.information = null;
-    }
-    if (kind === "information") model.information = null;
-    if (kind === "dns") model.dns = null;
-    if (kind === "udp") model.udp = null;
-    model.binding = captured;
     model.error = null;
     const id = requestId();
     const abort = new AbortController();
     const active = { id, kind, abort };
     model.active = active;
-    renderPage();
     try {
+      const observeNetwork = state.payload?.product?.operating_system === "macos";
+      const observedStart = !observeNetwork || await observeMacNetwork();
+      if (abort.signal.aborted) throw new Error("cancelled");
+      if (kind === "information" && observedStart && stale()) throw new Error("runtime_changed");
+      const captured = binding();
+      if (stale() || kind === "connectivity") {
+        model.report = null; model.dns = null; model.information = null;
+      }
+      if (kind === "information") model.information = null;
+      if (kind === "dns") model.dns = null;
+      if (kind === "udp") model.udp = null;
+      model.binding = captured;
+      renderPage();
+      if (!observedStart && kind !== "udp") throw new Error("network_observation_unavailable");
       let value;
       if (kind === "udp") {
         // The result is read against the protection in force while it ran.
         const refusalExpected = expectsStunRefusal({ protection: state.toggles?.webrtcLeakProtection, tunnelActive: state.engine?.tunnelActive, mode: state.mode });
-        value = { ...await webRtc({ signal: abort.signal }), refusalExpected };
+        value = { ...await webRtc({ signal: abort.signal }), refusalExpected, binding: captured };
       }
       else if (kind === "connectivity") value = await invoke("connection_diagnostics", { requestId: id });
       else if (kind === "dns") value = await invoke("connection_dns_check", { requestId: id });
       else if (kind === "information") value = await invoke("connection_ip_information", { requestId: id, ip: address });
       else throw new TypeError("unknown diagnostic kind");
       if (abort.signal.aborted) throw new Error("cancelled");
-      if (binding() !== captured) {
+      const observedEnd = !observeNetwork || await observeMacNetwork();
+      if (abort.signal.aborted) throw new Error("cancelled");
+      if (!observedStart || !observedEnd) {
+        if (kind !== "udp") throw new Error("network_observation_unavailable");
+        value.routeUnverified = true;
+      } else if (binding() !== captured) {
         if (kind !== "udp") throw new Error("runtime_changed");
         // ICE observations still belong to this run, even when their route is uncertain.
         value.routeChanged = true;
@@ -106,12 +130,15 @@ export function createConnectionDiagnostics({ state, runtime, invoke, renderPage
     if (!value) return "";
     const rows = [];
     if (value.addresses.length) rows.push(`<strong>${html(value.addresses.map(ip).join(" · "))}</strong>`);
-    if (value.routeChanged) {
+    if (value.routeUnverified) {
+      rows.push(`<p class="diagnostic-attention">${html(diagnosticFailure("network_observation_unavailable"))}</p>`);
+    } else if (value.routeChanged || value.binding !== binding()) {
       rows.push(`<p class="diagnostic-attention">${html(diagnosticFailure("runtime_changed"))}</p>`);
     } else if (value.addresses.length) {
-      const comparison = udpComparison(value.addresses, stale() ? null : model.report);
+      const comparison = udpComparison(value.addresses, stale() ? null : model.report, value.status === "observed");
       const messages = {
         matched: t("Observed UDP and HTTPS exits match."),
+        partial: t("The UDP addresses gathered so far match the HTTPS exits."),
         different: t("Different UDP and HTTPS exits observed. Review your routing and TUN settings."),
         unconfirmed: t("No comparable HTTPS result; run connectivity checks first."),
       };

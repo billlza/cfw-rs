@@ -13,6 +13,7 @@ const REASONS = {
   no_udp_candidate: "No public UDP candidate was observed; this does not prove protection.",
   webrtc_failed: "WebRTC could not complete the probe", node_selection_unavailable: "The current node selection could not be verified",
   clock_unavailable: "The system clock is unavailable",
+  network_observation_unavailable: "The network path could not be verified.",
 };
 
 export function diagnosticFailure(reason) {
@@ -51,10 +52,11 @@ export function expectsStunRefusal({ protection, tunnelActive, mode }) {
   return protection === true && tunnelActive === true && (mode === "Rule" || mode === "Global");
 }
 
-export function udpComparison(addresses, report) {
+export function udpComparison(addresses, report, gatheringComplete = true) {
   const references = [report?.ipv4, report?.ipv6].filter((item) => item?.status === "observed").map((item) => normalizedIp(item.value));
   const comparable = addresses.map(normalizedIp).filter((ip) => ip && references.some((ref) => ref && ref.includes(":") === ip.includes(":")));
   if (!comparable.length) return "unconfirmed";
   if (comparable.some((ip) => !references.includes(ip))) return "different";
-  return comparable.length === addresses.length ? "matched" : "unconfirmed";
+  if (comparable.length !== addresses.length) return "unconfirmed";
+  return gatheringComplete ? "matched" : "partial";
 }

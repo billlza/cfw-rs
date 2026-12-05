@@ -21,6 +21,7 @@ export const UI_COMMANDS = Object.freeze([
   "close_all_connections",
   "close_connection",
   "connection_diagnostics",
+  "connection_network_revision",
   "connection_dns_check",
   "connection_ip_information",
   "cancel_connection_diagnostics",

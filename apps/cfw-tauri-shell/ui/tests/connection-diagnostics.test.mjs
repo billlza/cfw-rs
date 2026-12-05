@@ -94,6 +94,92 @@ test("a route change during ICE retains partial addresses and the timeout withou
   assert.ok(revealed.includes("198.51.100.1") && revealed.includes("2001:db8::1"));
 });
 
+test("refreshing HTTPS retains the earlier UDP observations and their timeout", async () => {
+  const { view } = protectedSetup(async () => ({
+    status: "failed", reason: "timeout", addresses: ["203.0.113.77"],
+  }));
+  await view.actions["diagnostic-udp"]();
+  await view.actions["diagnostic-run"]();
+  assert.doesNotMatch(view.render(), /203\.0\.113\.77/u);
+  view.actions["diagnostic-hide"]();
+  const text = view.render();
+  assert.match(text, /203\.0\.113\.77/u);
+  assert.match(text, /UDP check timed out/u);
+  assert.match(text, /Different UDP and HTTPS exits observed/u);
+});
+
+test("matching addresses from incomplete ICE gathering are reported as a partial match", async () => {
+  for (const reason of ["timeout", "response_too_large"]) {
+    const { view } = protectedSetup(async () => ({
+      status: "failed", reason, addresses: ["198.51.100.1"],
+    }));
+    await view.actions["diagnostic-udp"]();
+    await view.actions["diagnostic-run"]();
+    const text = view.render();
+    assert.match(text, /UDP addresses gathered so far match/u);
+    assert.doesNotMatch(text, /Observed UDP and HTTPS exits match\./u);
+    assert.match(text, /still observed a UDP exit/u);
+    assert.match(text, reason === "timeout" ? /Verification is incomplete/u : /Response exceeded the limit/u);
+  }
+});
+
+test("a new HTTPS report cannot attribute UDP addresses collected on a previous route", async () => {
+  const { view } = protectedSetup(async () => ({
+    status: "failed", reason: "timeout", addresses: ["203.0.113.77"],
+  }));
+  await view.actions["diagnostic-udp"]();
+  view.onRoutingModeChanged();
+  await view.actions["diagnostic-run"]();
+  view.actions["diagnostic-hide"]();
+  const text = view.render();
+  assert.match(text, /203\.0\.113\.77/u);
+  assert.match(text, /UDP check timed out/u);
+  assert.match(text, /network configuration changed/u);
+  assert.doesNotMatch(text, /still observed a UDP exit|UDP and HTTPS exits/u);
+});
+
+test("macOS network changes during or between checks invalidate attribution even with the same engine", async () => {
+  for (const changeDuringIce of [true, false]) {
+    let revision = 1;
+    const { state, view } = setup(
+      async (command) => command === "connection_network_revision" ? revision : report(),
+      async () => {
+        if (changeDuringIce) revision++;
+        return { status: "failed", reason: "timeout", addresses: ["203.0.113.77"] };
+      },
+    );
+    state.payload = { product: { operating_system: "macos" } };
+    await view.actions["diagnostic-udp"]();
+    if (!changeDuringIce) revision++;
+    await view.actions["diagnostic-run"]();
+    view.actions["diagnostic-hide"]();
+    const text = view.render();
+    assert.match(text, /203\.0\.113\.77/u);
+    assert.match(text, /network configuration changed/u);
+    assert.match(text, /UDP check timed out/u);
+    assert.doesNotMatch(text, /UDP and HTTPS exits/u);
+  }
+});
+
+test("a failed Mac route observation keeps ICE addresses but cannot establish an exit comparison", async () => {
+  let reads = 0;
+  const { state, view } = setup(
+    async (command) => {
+      if (command !== "connection_network_revision") return report();
+      if (++reads === 4) throw new Error("private native error");
+      return 1;
+    },
+    async () => ({ status: "observed", addresses: ["203.0.113.77"] }),
+  );
+  state.payload = { product: { operating_system: "macos" } };
+  await view.actions["diagnostic-run"]();
+  await view.actions["diagnostic-udp"]();
+  view.actions["diagnostic-hide"]();
+  assert.match(view.render(), /203\.0\.113\.77/u);
+  assert.match(view.render(), /network path could not be verified/u);
+  assert.doesNotMatch(view.render(), /private native error|UDP and HTTPS exits/u);
+});
+
 test("cancellation reaches the owned request and a late result never appears", async () => {
   let finish;
   const calls = [];

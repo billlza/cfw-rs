@@ -89,6 +89,33 @@ fn projected_tag(outbound: &Value) -> String {
         .to_owned()
 }
 
+/// A transient selector has no cached choice. Sing-box uses its configured
+/// default, or its first member. An ordinary node may itself dial via a detour.
+fn exclude_dependent_probes(root: &Map<String, Value>, excluded: &mut BTreeSet<String>) {
+    let nodes = ["outbounds", "endpoints"]
+        .into_iter()
+        .filter_map(|key| root.get(key)?.as_array())
+        .flatten();
+    loop {
+        let before = excluded.len();
+        for node in nodes.clone() {
+            let via = if node["type"] == "selector" {
+                node["default"]
+                    .as_str()
+                    .or_else(|| node["outbounds"][0].as_str())
+            } else {
+                node["detour"].as_str()
+            };
+            if via.is_some_and(|tag| excluded.contains(tag)) {
+                excluded.insert(projected_tag(node));
+            }
+        }
+        if excluded.len() == before {
+            break;
+        }
+    }
+}
+
 impl ProjectedConfig {
     /// A transient, outbound-only view for explicit node latency tests. The
     /// normal projection remains the source of protocol/DNS/credential policy;
@@ -178,8 +205,8 @@ impl ProjectedConfig {
         // A Tailscale endpoint registers a tailnet node from its persistent
         // state directory. A transient probe would register a second node from
         // the same key, or fail outright on a single-use key, so the probe
-        // leaves those endpoints out together with every group left without a
-        // member, and the slots of the remaining endpoints move up with them.
+        // leaves the endpoint out. Its tag must still reject requests from
+        // selectors, DNS servers and detours that depend on it.
         let mut excluded = BTreeSet::new();
         let mut endpoint_positions = Vec::new();
         if let Some(Value::Array(endpoints)) = root.get_mut("endpoints") {
@@ -202,40 +229,18 @@ impl ProjectedConfig {
         {
             root.remove("endpoints");
         }
-        if let Some(Value::Array(outbounds)) = root.get_mut("outbounds") {
-            while !excluded.is_empty() {
-                let mut emptied = Vec::new();
-                for outbound in outbounds.iter_mut() {
-                    if outbound["type"] != "selector" {
-                        continue;
-                    }
-                    let tag = projected_tag(outbound);
-                    let Some(Value::Array(members)) = outbound.get_mut("outbounds") else {
-                        continue;
-                    };
-                    members.retain(|member| {
-                        !member
-                            .as_str()
-                            .is_some_and(|member| excluded.contains(member))
-                    });
-                    if members.is_empty() {
-                        emptied.push(tag);
-                    } else if outbound["default"]
-                        .as_str()
-                        .is_some_and(|default| excluded.contains(default))
-                    {
-                        outbound
-                            .as_object_mut()
-                            .expect("selector projection is an object")
-                            .remove("default");
-                    }
-                }
-                if emptied.is_empty() {
-                    break;
-                }
-                outbounds.retain(|outbound| !emptied.contains(&projected_tag(outbound)));
-                excluded.extend(emptied);
-            }
+        if !excluded.is_empty() {
+            // Append to preserve the indices of credential-bearing outbounds.
+            let outbounds = root
+                .get_mut("outbounds")
+                .and_then(Value::as_array_mut)
+                .expect("the runtime projection always includes an outbounds array");
+            outbounds.extend(
+                excluded
+                    .iter()
+                    .map(|tag| json!({"type":"block", "tag":tag})),
+            );
+            exclude_dependent_probes(&root, &mut excluded);
         }
         let credential_slots = self
             .credential_slots
@@ -300,8 +305,7 @@ impl ProxyProbe {
         &self.json
     }
 
-    /// Tags the probe cannot measure: Tailscale endpoints, whose node state
-    /// belongs to the running core, and groups left without a member.
+    /// Tailscale endpoints and nodes whose selected path depends on them.
     pub fn excluded_tags(&self) -> &[String] {
         &self.excluded_tags
     }

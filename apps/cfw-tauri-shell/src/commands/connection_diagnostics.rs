@@ -177,6 +177,16 @@ mod tests {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub(crate) fn connection_network_revision(
+    window: WebviewWindow,
+    gate: State<'_, DiagnosticsGate>,
+) -> Result<u32, String> {
+    require_main(&window)?;
+    gate.network_revision().map_err(str::to_owned)
+}
+
 #[tauri::command]
 pub(crate) async fn connection_diagnostics(
     window: WebviewWindow,

@@ -14,6 +14,8 @@ struct GateState {
 pub(crate) struct DiagnosticsGate {
     state: Mutex<GateState>,
     pub(super) resolvers: Arc<Semaphore>,
+    #[cfg(target_os = "macos")]
+    network: Mutex<super::network_revision::NetworkRevision>,
 }
 
 impl Default for DiagnosticsGate {
@@ -21,6 +23,8 @@ impl Default for DiagnosticsGate {
         Self {
             state: Mutex::new(GateState::default()),
             resolvers: Arc::new(Semaphore::new(4)),
+            #[cfg(target_os = "macos")]
+            network: Mutex::default(),
         }
     }
 }
@@ -31,6 +35,14 @@ pub(crate) struct Activity<'a> {
 }
 
 impl DiagnosticsGate {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn network_revision(&self) -> Result<u32, &'static str> {
+        self.network
+            .lock()
+            .map_err(|_| "network_observation_unavailable")?
+            .read()
+    }
+
     pub(crate) fn begin(&self, id: Uuid, lookup: bool) -> Result<Activity<'_>, String> {
         let mut state = self
             .state

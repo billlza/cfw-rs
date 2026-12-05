@@ -10,8 +10,9 @@
 
 use std::future::Future;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
 
-use futures_util::future::{BoxFuture, FutureExt as _, Shared, WeakShared};
+use futures_util::future::{self, BoxFuture, FutureExt as _, Shared, WeakShared};
 use tokio::sync::OwnedMutexGuard;
 
 use super::error::{Result, UpdateError};
@@ -21,16 +22,22 @@ pub(super) type CheckAnswer = std::result::Result<serde_json::Value, Arc<UpdateE
 
 type MadeCheck = BoxFuture<'static, CheckAnswer>;
 
-#[derive(Default)]
-pub(super) struct CheckLine {
-    /// Held by the check or recheck whose turn it is. Tokio's mutex is fair:
-    /// it is handed over in the order it was asked for.
-    turn: Arc<tokio::sync::Mutex<()>>,
-    joinable: Arc<Mutex<Joinable>>,
-}
+/// The place of a check or recheck in the line, which ends with its turn.
+type Place = BoxFuture<'static, OwnedMutexGuard<()>>;
 
 #[derive(Default)]
-struct Joinable {
+pub(super) struct CheckLine {
+    asked: Arc<Mutex<Asked>>,
+}
+
+/// What a check or recheck asked for finds in the line: the check it may
+/// join, and the place it takes. Each takes them under this lock, so the
+/// places are taken in the order the checks and rechecks were asked for.
+#[derive(Default)]
+struct Asked {
+    /// Held by the check or recheck whose turn it is. Tokio's mutex is fair:
+    /// it is handed over in the order the places were taken.
+    turn: Arc<tokio::sync::Mutex<()>>,
     /// How many checks were made.
     made: u64,
     /// The check made last, by its number, until it ends or a recheck is
@@ -54,25 +61,21 @@ impl CheckLine {
     where
         F: Future<Output = Result<serde_json::Value>> + Send + 'static,
     {
-        let mut joinable = self.joinable.lock().map_err(|_| UpdateError::StateLock)?;
-        if let Some(joined) = joinable
-            .check
-            .as_ref()
-            .and_then(|(_, check)| check.upgrade())
-        {
+        let mut asked = self.asked.lock().map_err(|_| UpdateError::StateLock)?;
+        if let Some(joined) = asked.check.as_ref().and_then(|(_, check)| check.upgrade()) {
             return Ok(joined);
         }
-        let number = joinable
+        let number = asked
             .made
             .checked_add(1)
             .ok_or(UpdateError::StateCounterExhausted)?;
         let ended = Ended {
-            joinable: Arc::clone(&self.joinable),
+            asked: Arc::clone(&self.asked),
             number,
         };
-        let turn = Arc::clone(&self.turn);
+        let place = asked.place();
         let made = async move {
-            let _turn = turn.lock_owned().await;
+            let _turn = place.await;
             let answer = check.await.map_err(Arc::new);
             // A check asked for from now on is made anew.
             drop(ended);
@@ -83,8 +86,8 @@ impl CheckLine {
         let held = made
             .downgrade()
             .expect("a check that was never polled has not ended");
-        joinable.made = number;
-        joinable.check = Some((number, held));
+        asked.made = number;
+        asked.check = Some((number, held));
         Ok(made)
     }
 
@@ -92,31 +95,52 @@ impl CheckLine {
     /// for before it. A check asked for from now on is made after this
     /// recheck, and joins no check asked for before it.
     pub(super) async fn recheck_turn(&self) -> Result<OwnedMutexGuard<()>> {
-        self.joinable
-            .lock()
-            .map_err(|_| UpdateError::StateLock)?
-            .check = None;
-        Ok(Arc::clone(&self.turn).lock_owned().await)
+        Ok(self.recheck_place()?.await)
+    }
+
+    /// The place in line of the recheck asked for now. It is taken as the
+    /// check made last stops being joinable, so no check asked for from now
+    /// on can take its place first.
+    fn recheck_place(&self) -> Result<Place> {
+        let mut asked = self.asked.lock().map_err(|_| UpdateError::StateLock)?;
+        asked.check = None;
+        Ok(asked.place())
+    }
+}
+
+impl Asked {
+    /// A place in line after every check and recheck asked for before.
+    fn place(&self) -> Place {
+        let mut place = Arc::clone(&self.turn).lock_owned().boxed();
+        // Tokio's mutex queues a request for the turn when it is first
+        // polled, or hands the turn over at once if it is free. The task that
+        // waits for the place polls it again later, and its waker replaces
+        // this one, which wakes nothing. A turn handed over before then is
+        // found by that poll.
+        match place.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(turn) => future::ready(turn).boxed(),
+            Poll::Pending => place,
+        }
     }
 }
 
 /// Takes a check out of the line's joinable place as it ends, also when it
 /// is dropped because nobody awaits it any more.
 struct Ended {
-    joinable: Arc<Mutex<Joinable>>,
+    asked: Arc<Mutex<Asked>>,
     number: u64,
 }
 
 impl Drop for Ended {
     fn drop(&mut self) {
-        match self.joinable.lock() {
-            Ok(mut joinable) => {
-                if joinable
+        match self.asked.lock() {
+            Ok(mut asked) => {
+                if asked
                     .check
                     .as_ref()
                     .is_some_and(|(number, _)| *number == self.number)
                 {
-                    joinable.check = None;
+                    asked.check = None;
                 }
             }
             Err(_) => eprintln!("updater check line lock failed while a check ended"),

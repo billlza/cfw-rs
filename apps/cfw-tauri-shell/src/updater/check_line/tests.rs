@@ -1,7 +1,9 @@
 //! The order of the checks for updates and of the rechecks, driven with
 //! checks and rechecks whose answers and turns the tests give.
 
+use std::pin::pin;
 use std::sync::Mutex;
+use std::task::{Context, Waker};
 
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -56,15 +58,48 @@ fn ask_recheck(
     turns: &Turns,
     name: &'static str,
 ) -> (oneshot::Sender<()>, JoinHandle<Result<()>>) {
+    let line = Arc::clone(line);
+    hold_turn(turns, name, async move { line.recheck_turn().await })
+}
+
+/// Waits for the turn of the recheck whose place in line is `place`, in a
+/// task of its own, as `ask_recheck` does.
+fn wait_for_turn(
+    place: Place,
+    turns: &Turns,
+    name: &'static str,
+) -> (oneshot::Sender<()>, JoinHandle<Result<()>>) {
+    hold_turn(turns, name, async move { Ok(place.await) })
+}
+
+/// Waits for `turn` in a task of its own, which notes the turn as `name`
+/// and holds it until the test releases it.
+fn hold_turn(
+    turns: &Turns,
+    name: &'static str,
+    turn: impl Future<Output = Result<OwnedMutexGuard<()>>> + Send + 'static,
+) -> (oneshot::Sender<()>, JoinHandle<Result<()>>) {
     let (release, released) = oneshot::channel();
-    let (line, turns) = (Arc::clone(line), turns.clone());
-    let recheck = tokio::spawn(async move {
-        let _turn = line.recheck_turn().await?;
+    let turns = turns.clone();
+    let held = tokio::spawn(async move {
+        let _turn = turn.await?;
         turns.take(name);
         released.await.expect("the test releases each turn taken");
         Ok(())
     });
-    (release, recheck)
+    (release, held)
+}
+
+/// Spends the budget Tokio gives the task that runs the test, as a busy
+/// task may have spent it when it asks for a place in line.
+fn spend_budget() {
+    let mut context = Context::from_waker(Waker::noop());
+    let spent = (0..1024).any(|_| {
+        pin!(tokio::task::consume_budget())
+            .poll(&mut context)
+            .is_pending()
+    });
+    assert!(spent, "the task has spent its budget");
 }
 
 /// Lets every task that can go on do so.
@@ -311,6 +346,99 @@ async fn a_check_nobody_awaits_any_more_gives_up_its_turn_and_is_not_joined() {
     answer.send(Ok(found("0.5.2"))).expect("the check is made");
     assert_eq!(
         ended(made, "the check").await.expect("answer"),
+        found("0.5.2")
+    );
+}
+
+#[tokio::test]
+async fn a_check_asked_for_once_a_recheck_took_its_place_is_made_after_it() {
+    let (line, turns) = (Arc::new(CheckLine::default()), Turns::default());
+    let (answer, before) = check(&turns, "before");
+    let before = ask_check(&line, before);
+    settle().await;
+    // The recheck takes its place, and only later waits for its turn, as a
+    // recheck on another thread may when a check is asked for meanwhile.
+    let place = line.recheck_place().expect("the recheck's place");
+    let (later_answer, after) = check(&turns, "after");
+    let after = ask_check(&line, after);
+    settle().await;
+    let (release, recheck) = wait_for_turn(place, &turns, "recheck");
+    answer
+        .send(Ok(found("0.5.2")))
+        .expect("the earlier check is made");
+    assert_eq!(
+        ended(before, "the earlier check").await.expect("answer"),
+        found("0.5.2")
+    );
+    settle().await;
+    assert_eq!(
+        turns.taken(),
+        ["before", "recheck"],
+        "the recheck has its turn before the check asked for after it"
+    );
+    release.send(()).expect("the recheck holds its turn");
+    ended(recheck, "the recheck").await.expect("its turn");
+    settle().await;
+    assert_eq!(turns.taken(), ["before", "recheck", "after"]);
+    later_answer
+        .send(Ok(found("0.5.3")))
+        .expect("the later check is made");
+    assert_eq!(
+        ended(after, "the later check").await.expect("answer"),
+        found("0.5.3")
+    );
+}
+
+#[tokio::test]
+async fn a_recheck_asked_for_once_a_check_was_made_waits_for_it() {
+    let (line, turns) = (Arc::new(CheckLine::default()), Turns::default());
+    let (answer, made) = check(&turns, "check");
+    // The check is made, and only later awaited, as a check on another
+    // thread may be when a recheck is asked for meanwhile.
+    let made = line.joined_or_made(made).expect("the check");
+    let place = line.recheck_place().expect("the recheck's place");
+    let (release, recheck) = wait_for_turn(place, &turns, "recheck");
+    settle().await;
+    assert!(
+        turns.taken().is_empty(),
+        "the recheck waits for the check asked for before it"
+    );
+    let made = tokio::spawn(made);
+    settle().await;
+    assert_eq!(turns.taken(), ["check"]);
+    answer.send(Ok(found("0.5.2"))).expect("the check is made");
+    assert_eq!(
+        ended(made, "the check").await.expect("answer"),
+        found("0.5.2")
+    );
+    settle().await;
+    assert_eq!(turns.taken(), ["check", "recheck"]);
+    release.send(()).expect("the recheck holds its turn");
+    ended(recheck, "the recheck").await.expect("its turn");
+}
+
+#[tokio::test]
+async fn a_recheck_takes_its_place_also_when_its_task_spent_its_budget() {
+    let (line, turns) = (Arc::new(CheckLine::default()), Turns::default());
+    spend_budget();
+    let place = line.recheck_place().expect("the recheck's place");
+    let (answer, after) = check(&turns, "after");
+    let after = ask_check(&line, after);
+    settle().await;
+    assert!(
+        turns.taken().is_empty(),
+        "the check asked for after the recheck waits for it"
+    );
+    let (release, recheck) = wait_for_turn(place, &turns, "recheck");
+    settle().await;
+    assert_eq!(turns.taken(), ["recheck"]);
+    release.send(()).expect("the recheck holds its turn");
+    ended(recheck, "the recheck").await.expect("its turn");
+    settle().await;
+    assert_eq!(turns.taken(), ["recheck", "after"]);
+    answer.send(Ok(found("0.5.2"))).expect("the check is made");
+    assert_eq!(
+        ended(after, "the check").await.expect("answer"),
         found("0.5.2")
     );
 }

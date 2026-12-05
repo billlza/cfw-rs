@@ -257,6 +257,20 @@ test("UDP comparisons normalize IPv6 and do not compare different address famili
   assert.equal(udpComparison(["192.0.2.1"], report()), "different");
 });
 
+test("IPv6 UDP exits with a dotted tail compare by address and keep the gathering result", () => {
+  const reference = { ipv6: { status: "observed", value: "2001:db8::c000:201" } };
+  const same = "2001:db8::192.0.2.1";
+  const different = "2001:db8::192.0.2.2";
+  assert.equal(udpComparison([same], reference), "matched");
+  assert.equal(udpComparison([same], reference, false), "partial");
+  assert.equal(udpComparison([same, different], reference, false), "different");
+  assert.equal(udpComparison(["::ffff:c633:6401"], { ipv6: { status: "observed", value: "::ffff:198.51.100.1" } }), "matched");
+  assert.equal(udpComparison(["::ffff:198.51.100.1"], report()), "unconfirmed");
+  for (const invalid of ["2001:db8::192.00.2.1", "::ffff:192.0.2.256", "::ffff:192.0.2.1:1", "2001:db8::1]/"]) {
+    assert.equal(normalizedIp(invalid), null);
+  }
+});
+
 test("WebRTC is bounded, closes resources, and never treats missing candidates as protection", async () => {
   let peer;
   class Peer {

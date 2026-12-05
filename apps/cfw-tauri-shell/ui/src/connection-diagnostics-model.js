@@ -29,22 +29,20 @@ export function httpVerdict(status) {
   return { tone: "attention", label: t("HTTP error") };
 }
 
-// Expand IPv6 for comparisons, so compression/case cannot invent a difference.
+// Compare IPv6 literals in canonical form, including those with a dotted IPv4 tail.
 export function normalizedIp(value) {
   if (typeof value !== "string") return null;
   if (/^\d{1,3}(\.\d{1,3}){3}$/u.test(value)) {
     const parts = value.split(".");
     return parts.every((part) => Number(part) <= 255 && String(Number(part)) === part) ? parts.join(".") : null;
   }
-  if (!value.includes(":") || !/^[0-9a-f:]+$/iu.test(value)) return null;
-  const parts = value.toLowerCase().split("::");
-  if (parts.length > 2) return null;
-  const left = parts[0] ? parts[0].split(":") : [];
-  const right = parts.length === 2 && parts[1] ? parts[1].split(":") : [];
-  if (![...left, ...right].every((part) => /^[0-9a-f]{1,4}$/u.test(part))) return null;
-  const missing = 8 - left.length - right.length;
-  if ((parts.length === 1 && missing !== 0) || (parts.length === 2 && missing < 1)) return null;
-  return [...left, ...Array(missing).fill("0"), ...right].map((part) => part.padStart(4, "0")).join(":");
+  if (!value.includes(":") || value.length > 45 || /[^0-9a-f:.]/iu.test(value)) return null;
+  try {
+    return new URL(`http://[${value}]/`).hostname.slice(1, -1);
+  } catch (error) {
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
 }
 
 // The mode and switch determine the expected route policy for this check.

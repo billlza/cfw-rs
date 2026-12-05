@@ -10,6 +10,7 @@ import { normalizeSettingsSnapshot, normalizeLaunchAtLoginState } from "./settin
 
 export function createSettingsController({
   windowGlass, renderPage, renderGlassOverlays, loadProfilesSnapshot, runtimeSettingsUI, closeGlassDialog, loadUnreadableSettings,
+  loadSubscriptionUpdates,
 }) {
   /// Applies a `SettingsSnapshot`. The preference store holds exactly seven
   /// renderer-owned fields; everything the 0.3.5 file used to carry now lives in
@@ -180,14 +181,18 @@ export function createSettingsController({
       appendLog("info", "settings", t("Preferences saved"));
       renderPage();
     },
-    // Settings shows two stores, the preferences and the runtime network
-    // settings, and this reads both again, each for itself, and which of the
-    // saved files cannot be read: no read waits for another, and the page is
-    // drawn again as each of them ends. The projected endpoint is not read
+    // Settings shows three stores, the preferences, the runtime network
+    // settings and the interval of background subscription updates, and this
+    // reads each of them again, each for itself, and which of the saved files
+    // cannot be read: no read waits for another, and the page is drawn again
+    // as each of them ends. The host follows the interval it reads, so one
+    // put right by hand is in force again. The projected endpoint is not read
     // here. Its answers are taken in the order they arrive, so one that
     // arrives late would put an older port back over the port a change has
     // shown since.
-    "reload-settings": () => Promise.all([reloadNetworkSettings(), reloadPreferences(), loadUnreadableSettings()]),
+    "reload-settings": () => Promise.all([
+      reloadNetworkSettings(), reloadPreferences(), loadUnreadableSettings(), loadSubscriptionUpdates(),
+    ]),
     "reset-settings": async () => {
       if (state.settingsUnavailableReason) throw new Error(state.settingsUnavailableReason);
       // WKWebView often swallows window.confirm — use in-app glass dialog.

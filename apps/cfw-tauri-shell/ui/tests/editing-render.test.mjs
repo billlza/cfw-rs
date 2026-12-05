@@ -12,7 +12,7 @@ function fixture() {
     addEventListener: (name, callback) => events.set(name, callback),
   };
   const field = (attribute = 'filter["quoted"]', tag = "INPUT") => ({
-    tagName: tag, type: "text", disabled: false,
+    tagName: tag, type: "text", disabled: false, isConnected: true,
     selectionStart: 2, selectionEnd: 4, selectionDirection: "backward",
     scrollTop: 12, scrollLeft: 8,
     closest: () => root, getAttributeNames: () => ["data-field", "value"],
@@ -158,4 +158,95 @@ test("markup is replaced exactly once whether or not anything was scrolled", () 
   keep(root, "third", ["rules"]);
   assert.equal(root.replacements, 3);
   assert.equal(root.innerHTML, "third");
+});
+
+/// A dialog opened over the proxies page, with an input method composing in
+/// its field.
+function composingInDialog(f) {
+  const dialog = {};
+  f.editing.renderOverlays(["proxies", dialog], () => {});
+  const editor = f.field("dialog-field");
+  f.document.activeElement = editor;
+  f.events.get("compositionstart")({ target: editor });
+  return { dialog, editor };
+}
+
+test("a draw of the overlays alone leaves a render of the page put off for a composition owed, for the next frame", () => {
+  const f = fixture();
+  const { dialog, editor } = composingInDialog(f);
+  f.editing.render(["proxies", dialog], () => assert.fail("the composition must not be replaced"));
+  let overlays = 0;
+  f.editing.renderOverlays(["proxies", null], () => { editor.isConnected = false; overlays += 1; });
+  assert.equal(overlays, 1, "the dialog that closed is drawn at once");
+  assert.equal(f.frames.length, 1);
+  assert.equal(f.renders(), 0);
+  f.frames.shift()();
+  assert.equal(f.renders(), 1, "the page is rendered once");
+  f.events.get("compositionend")({ target: editor });
+  assert.equal(f.frames.length, 0, "nothing is owed any more");
+});
+
+test("a draw of the overlays alone asks for no render of the page when none is owed", () => {
+  const f = fixture();
+  let overlays = 0;
+  f.editing.renderOverlays(["proxies", {}], () => { overlays += 1; });
+  f.editing.renderOverlays(["proxies", null], () => { overlays += 1; });
+  assert.equal(overlays, 2);
+  assert.equal(f.frames.length, 0);
+  assert.equal(f.renders(), 0);
+});
+
+test("a draw of the overlays alone waits for a composition in them as a render of the page does", () => {
+  const f = fixture();
+  const { dialog, editor } = composingInDialog(f);
+  f.editing.renderOverlays(["proxies", dialog], () => assert.fail("the composition must not be replaced"));
+  assert.equal(f.frames.length, 0);
+  f.events.get("compositionend")({ target: editor });
+  f.frames.shift()();
+  assert.equal(f.renders(), 1);
+});
+
+test("a composition that starts before the owed render's frame puts the render off again", () => {
+  const f = fixture();
+  const { dialog, editor } = composingInDialog(f);
+  f.editing.render(["proxies", dialog], () => assert.fail("the composition must not be replaced"));
+  f.editing.renderOverlays(["proxies", null], () => { editor.isConnected = false; });
+  const page = f.field();
+  f.events.get("compositionstart")({ target: page });
+  f.frames.shift()();
+  assert.equal(f.renders(), 0, "the page waits for the new composition");
+  f.events.get("compositionend")({ target: page });
+  f.frames.shift()();
+  assert.equal(f.renders(), 1);
+});
+
+test("a dialog dismissed between the end of a composition and the owed render's frame leaves that frame its render", () => {
+  const f = fixture();
+  const { dialog, editor } = composingInDialog(f);
+  f.editing.render(["proxies", dialog], () => assert.fail("the composition must not be replaced"));
+  f.events.get("compositionend")({ target: editor });
+  assert.equal(f.frames.length, 1);
+  f.editing.renderOverlays(["proxies", null], () => { editor.isConnected = false; });
+  assert.equal(f.frames.length, 1, "the frame already asked for renders the page");
+  f.frames.shift()();
+  assert.equal(f.renders(), 1);
+});
+
+test("a draw of the overlays alone leaves a composition in the page going on, and the page waits for it", () => {
+  const f = fixture();
+  const editor = f.field();
+  f.document.activeElement = editor;
+  f.events.get("compositionstart")({ target: editor });
+  f.editing.render(["proxies"], () => assert.fail("the composition must not be replaced"));
+  const dialog = {};
+  let overlays = 0;
+  f.editing.renderOverlays(["proxies", dialog], () => { overlays += 1; });
+  assert.equal(overlays, 1, "the dialog that opened is drawn at once");
+  for (const frame of f.frames.splice(0)) frame();
+  assert.equal(f.renders(), 0, "the page waits for the composition in its field");
+  f.editing.render(["proxies", dialog], () => assert.fail("the composition must not be replaced"));
+  f.events.get("compositionend")({ target: editor });
+  assert.equal(f.frames.length, 1);
+  f.frames.shift()();
+  assert.equal(f.renders(), 1);
 });

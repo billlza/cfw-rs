@@ -31,13 +31,19 @@
   it. The Profiles page kept the URL it had read before: the dialog showed
   that URL when it was opened again, so saving it once more, even only to
   rename the profile, wrote the old URL back; and Update in the context menu
-  stayed disabled for a profile that had just been given a URL.
+  stayed disabled for a profile that had just been given a URL. While the
+  change is being saved, the items of the context menu that need the URL
+  wait for it, and then for the URL to be read again.
 - Offer a profile's Settings only once its subscription URL has been read.
   Settings opened before the read had finished, or after it had failed,
   showed an empty URL field, and saving it, even only to rename the profile,
   removed the subscription URL and made the profile a local one. While the
   URL is being read, or when it could not be read, Settings is disabled with
   the reason, as Update is.
+- Keep a profile's subscription URL that was read while the list of profiles
+  was read again. Opening the context menu reads the URL, and a refresh of
+  the list during that read left the items that need it disabled with
+  "Reading this profile…" until the menu was opened again.
 - Open the Network settings, turn Allow LAN off and change the log level
   while the page refreshes the saved settings too. Each of the three read
   the settings first and gave up when a refresh began before that read was

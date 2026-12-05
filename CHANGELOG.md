@@ -263,6 +263,10 @@
   before. Previous and Next on the Proxies and Rules pages at the first or
   last page, and nodes that cannot be chosen, were dimmed already and now
   show that cursor too.
+- Describe DNS leak protection in Settings › Engine as refusing the
+  connections to port 853 that reach the core in TUN Mode. It said every
+  connection, while a query that leaves outside the tunnel, such as one
+  scoped to a LAN interface, is not covered.
 
 ### Network
 

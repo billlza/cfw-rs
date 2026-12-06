@@ -532,8 +532,9 @@ advisories without a safe compatible release remain release blockers unless the
 dependency is proven unreachable in the shipped target and the project owner
 accepts the exact documented boundary; advisory IDs are never silently ignored.
 `rust-target-audit` derives the exact `aarch64-apple-darwin` all-features resolve
-graph before running `cargo-audit` with vulnerability and warning advisories
-denied. It disables only cargo-audit's duplicate per-package yanked query. The
+graph of the whole workspace before running `cargo-audit` with vulnerability
+and warning advisories denied. It disables only cargo-audit's duplicate
+per-package yanked query. The
 graph follows a resolved dependency only when one of its declarations is
 required or a resolved feature of the dependent enables it (`dep:name` or
 `name/feature`). Cargo also keeps an optional dependency that only a weak

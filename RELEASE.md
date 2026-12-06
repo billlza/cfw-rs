@@ -1,5 +1,7 @@
 # macOS release gate
 
+CFM 正常退出时会停止服务并恢复代理设置。历史构建与采集条件记录在下文。日常故障处理见[文档入口](docs/README.md)。
+
 This project releases only an arm64 application for macOS 15 or newer. A green
 Rust, JavaScript, or Swift unit-test lane is necessary but does not establish a
 releasable Network Extension product.
@@ -7,66 +9,66 @@ releasable Network Extension product.
 > **v0.4.0 policy calibration:** the executable ordinary-GA versus assurance
 > boundary is recorded in
 > [`docs/release/ga-assurance-policy-v040.md`](docs/release/ga-assurance-policy-v040.md).
-> The release has one candidate identity: build 40070. Build 40030 is retired
+> The release has one candidate identity: build 40073. Build 40030 is retired
 > unbuilt as `retired_unbuilt_policy_superseded`; it must never be rebuilt,
 > signed, installed, or used as a validation companion. Build 40031 is retired
 > after candidate freeze and a failed private signing attempt, before canonical
 > signed output; its immutable history is recorded in
-> [`docs/release/ga-build-40031-retirement.md`](docs/release/ga-build-40031-retirement.md).
+> [`docs/release/ga-build-40031-retirement.md`](docs/release/lessons-and-history.md#ga-build-40031).
 > Build 40032 is likewise retired after candidate freeze and one terminal
 > private signing attempt, before Host signing or canonical output; see
-> [`docs/release/ga-build-40032-retirement.md`](docs/release/ga-build-40032-retirement.md).
+> [`docs/release/ga-build-40032-retirement.md`](docs/release/lessons-and-history.md#ga-build-40032).
 > Build 40033 is likewise retired after candidate freeze and one terminal
 > private signing attempt; its distribution-mode failure occurred before Host
 > signing or canonical output. See
-> [`docs/release/ga-build-40033-retirement.md`](docs/release/ga-build-40033-retirement.md).
+> [`docs/release/ga-build-40033-retirement.md`](docs/release/lessons-and-history.md#ga-build-40033).
 > Build 40034 is likewise retired after candidate freeze and one terminal
 > private signing attempt. Its nested roles and outer Host were signed, but a
 > post-sign Tombstone manifest schema mismatch stopped the transaction before
 > canonical output or notarization. See
-> [`docs/release/ga-build-40034-retirement.md`](docs/release/ga-build-40034-retirement.md).
+> [`docs/release/ga-build-40034-retirement.md`](docs/release/lessons-and-history.md#ga-build-40034).
 > Build 40035 is likewise retired after candidate freeze and one terminal
 > private signing attempt. Complete private signed-output verification failed
 > before canonical output or notarization; the durable journal does not support
 > a narrower root-cause claim. See
-> [`docs/release/ga-build-40035-retirement.md`](docs/release/ga-build-40035-retirement.md).
+> [`docs/release/ga-build-40035-retirement.md`](docs/release/lessons-and-history.md#ga-build-40035).
 > Build 40036 completed canonical signing, Apple notarization, stapling, and
 > Gatekeeper assessment, then retired before install because publication
 > contract corrections changed its frozen release-source/product-input identity.
 > See
-> [`docs/release/ga-build-40036-retirement.md`](docs/release/ga-build-40036-retirement.md).
+> [`docs/release/ga-build-40036-retirement.md`](docs/release/lessons-and-history.md#ga-build-40036).
 > Build 40037 likewise completed candidate freeze and one private signing
 > attempt. The helper returned success and wrote a complete transformation
 > receipt, but a later mandatory read-only replay failed before publish-ready,
 > canonical output, or notarization. Its frozen terminal history is recorded in
-> [`docs/release/ga-build-40037-retirement.md`](docs/release/ga-build-40037-retirement.md).
+> [`docs/release/ga-build-40037-retirement.md`](docs/release/lessons-and-history.md#ga-build-40037).
 > Build 40038 likewise completed candidate freeze and one private signing
 > attempt. The helper returned success, but the attempt failed before a
 > transformation receipt, canonical output, or notarization was durably
 > created. Its frozen terminal history is recorded in
-> [`docs/release/ga-build-40038-retirement.md`](docs/release/ga-build-40038-retirement.md).
+> [`docs/release/ga-build-40038-retirement.md`](docs/release/lessons-and-history.md#ga-build-40038).
 > Build 40039 completed freeze and canonical signing, then its notarization
 > submission ended with an unknown outcome. The required SOCKS5 product changes
 > cannot be added to those frozen bytes. Its consumed lineage is retired while
 > the original notarization transaction remains quarantined; see
-> [`docs/release/ga-build-40039-retirement.md`](docs/release/ga-build-40039-retirement.md).
+> [`docs/release/ga-build-40039-retirement.md`](docs/release/lessons-and-history.md#ga-build-40039).
 > Build 40040 completed freeze and canonical signing, but two subsequently
 > published SSH advisories require an `x/crypto` dependency change. It is
 > retired before any Apple submission, with its original bytes and receipts
 > preserved; see
-> [`docs/release/ga-build-40040-retirement.md`](docs/release/ga-build-40040-retirement.md).
+> [`docs/release/ga-build-40040-retirement.md`](docs/release/lessons-and-history.md#ga-build-40040).
 > Build 40041 completed notarization, packaging and the 40019→40041 install,
 > but GA runtime acceptance could not be collected: the application's legacy
 > cutover preflight attributed the live Clash for Windows network to the
 > retired installation, and acceptance requires that network to be preserved.
 > It is retired after install with its bytes, receipts, seals and journals
 > preserved; see
-> [`docs/release/ga-build-40041-retirement.md`](docs/release/ga-build-40041-retirement.md).
+> [`docs/release/ga-build-40041-retirement.md`](docs/release/lessons-and-history.md#ga-build-40041).
 > Build 40042 was frozen, signed and notarized, but its own frozen source
 > cannot pass the local lane reproduction: one release-tooling test read the
 > ambient toolchain selection the lane collector exports. It is retired after
 > notarization with its bytes and receipts preserved; see
-> [`docs/release/ga-build-40042-retirement.md`](docs/release/ga-build-40042-retirement.md).
+> [`docs/release/ga-build-40042-retirement.md`](docs/release/lessons-and-history.md#ga-build-40042).
 > Build 40043 completed signing, notarization, packaging and the 40041→40043
 > install. Before GA runtime collection started, importing authenticated
 > profiles exposed a product defect: the native credential receipt encoded an
@@ -74,71 +76,85 @@ releasable Network Extension product.
 > was also misclassified as vault corruption. The correction changes shipped
 > application code, so 40043 is retired after install with all original
 > evidence preserved; see
-> [`docs/release/ga-build-40043-retirement.md`](docs/release/ga-build-40043-retirement.md).
+> [`docs/release/ga-build-40043-retirement.md`](docs/release/lessons-and-history.md#ga-build-40043).
 > Build 40044 completed signing, notarization, both package sets and the
 > 40043→40044 installation. Its migration handoff child then exited when the
 > normal parent exit was misclassified as a kernel process-identity failure.
 > Correcting this product code required successor 40045. The 40044 application,
 > packages, receipts and installation journals remain unchanged; see
-> [`docs/release/ga-build-40044-retirement.md`](docs/release/ga-build-40044-retirement.md).
+> [`docs/release/ga-build-40044-retirement.md`](docs/release/lessons-and-history.md#ga-build-40044).
 > Build 40045 completed application notarization and the 40044→40045 install.
 > The requested normal-start behavior removes mandatory legacy migration
 > preparation and confirmation, and rejects a real foreign System Proxy
 > conflict without changing that owner's settings. These application changes
 > require successor 40046. All 40045 bytes, source/legal evidence and journals
 > remain preserved; see
-> [`docs/release/ga-build-40045-retirement.md`](docs/release/ga-build-40045-retirement.md).
+> [`docs/release/ga-build-40045-retirement.md`](docs/release/lessons-and-history.md#ga-build-40045).
 > Build 40046 completed installation but omitted the real compiled runtime.
 > Its native runtime and profile-display repairs shipped in 40047; see
-> [`ga-build-40046-retirement.md`](docs/release/ga-build-40046-retirement.md).
+> [`ga-build-40046-retirement.md`](docs/release/lessons-and-history.md#ga-build-40046).
 > Build 40047 completed installation but still blocked explicit System Proxy
 > takeover and service recovery. Those product corrections shipped in 40048; see
-> [`ga-build-40047-retirement.md`](docs/release/ga-build-40047-retirement.md).
+> [`ga-build-40047-retirement.md`](docs/release/lessons-and-history.md#ga-build-40047).
 > 40048 exposed authorization waiting inside engine startup and a late-disconnect
 > crash. Their fixes require 40054; see
-> [`ga-build-40048-retirement.md`](docs/release/ga-build-40048-retirement.md).
+> [`ga-build-40048-retirement.md`](docs/release/lessons-and-history.md#ga-build-40048).
 > Build 40054 passed installed System Proxy start and restoration, then exposed
 > an obsolete Tunnel credential encoding at the Authority boundary. The product
 > correction required 40055; see
-> [`ga-build-40054-retirement.md`](docs/release/ga-build-40054-retirement.md).
+> [`ga-build-40054-retirement.md`](docs/release/lessons-and-history.md#ga-build-40054).
 > Build 40055 reached first-time VPN consent and the real Provider, exposing a
 > five-second human-consent deadline and the wrong provider-start API. The
 > corrections were included in 40061; see
-> [`ga-build-40055-retirement.md`](docs/release/ga-build-40055-retirement.md).
+> [`ga-build-40055-retirement.md`](docs/release/lessons-and-history.md#ga-build-40055).
 > Build 40061 was signed, notarized and installed. The approved client-parity
 > product changes require 40062; see
-> [`ga-build-40061-retirement.md`](docs/release/ga-build-40061-retirement.md).
+> [`ga-build-40061-retirement.md`](docs/release/lessons-and-history.md#ga-build-40061).
 > Build 40062 completed installation but exposed native command and editing
 > failures. Their product corrections require 40063; see
-> [`ga-build-40062-retirement.md`](docs/release/ga-build-40062-retirement.md).
+> [`ga-build-40062-retirement.md`](docs/release/lessons-and-history.md#ga-build-40062).
 > Build 40063 completed installation and local proxy checks, then exposed
 > stale heartbeat and stop deadlines crossing owner generations. Their
 > native product correction requires 40064; see
-> [`ga-build-40063-retirement.md`](docs/release/ga-build-40063-retirement.md).
+> [`ga-build-40063-retirement.md`](docs/release/lessons-and-history.md#ga-build-40063).
 > Build 40064 completed installed local and pure-TUN traffic checks, then
 > exposed rejected owner stop proofs after a system VPN disconnect. Build
 > 40065 fixes that state transition and adds an IPv6 DNS preference for
 > IPv4-only exits while retaining IPv6 packet capture; see
-> [`ga-build-40064-retirement.md`](docs/release/ga-build-40064-retirement.md).
+> [`ga-build-40064-retirement.md`](docs/release/lessons-and-history.md#ga-build-40064).
 > Build 40065 passed installed local, pure-TUN and combined proxy traffic,
 > but reconnect after a system VPN stop retained an already released owner.
 > Build 40066 corrects that coordinator contract; see
-> [`ga-build-40065-retirement.md`](docs/release/ga-build-40065-retirement.md).
+> [`ga-build-40065-retirement.md`](docs/release/lessons-and-history.md#ga-build-40065).
 > Build 40066 completed signing and notarization. Before installation,
 > native stop regressions also required exact completed-generation handling
 > when a Host missed the final status observation. This requires 40067; see
-> [`ga-build-40066-retirement.md`](docs/release/ga-build-40066-retirement.md).
+> [`ga-build-40066-retirement.md`](docs/release/lessons-and-history.md#ga-build-40066).
 > The compatible dependency refresh changes the engine and native product inputs,
 > requiring 40068. Its frozen predecessor remains preserved; see
-> [`ga-build-40067-retirement.md`](docs/release/ga-build-40067-retirement.md).
+> [`ga-build-40067-retirement.md`](docs/release/lessons-and-history.md#ga-build-40067).
 > Build 40068's TUN start then exposed a ticket expiry during macOS extension
 > startup. The product correction requires 40069; installed 40068 and its
 > notarization evidence remain preserved. See
-> [`ga-build-40068-retirement.md`](docs/release/ga-build-40068-retirement.md).
+> [`ga-build-40068-retirement.md`](docs/release/lessons-and-history.md#ga-build-40068).
 > Build 40069 works for the user. The direct IPv6 DNS switch and correction of
 > manual-preference precedence change application code and require 40070; see
-> [`ga-build-40069-retirement.md`](docs/release/ga-build-40069-retirement.md).
-> A passing policy or source check alone does not consume build 40070. Its
+> [`ga-build-40069-retirement.md`](docs/release/lessons-and-history.md#ga-build-40069).
+> Build 40070 was signed, notarized, stapled and installed. A supported M5
+> MacBook Air then exposed a black, unresponsive dashboard at launch. Bounding
+> renderer presentation and startup waits changes application bytes and requires
+> 40071; see
+> [`ga-build-40070-retirement.md`](docs/release/lessons-and-history.md#ga-build-40070).
+> Build 40071 was signed, notarized, stapled and installed. Live paired probes
+> then showed its SOCKS setup expiring after five seconds while the same node
+> completed negotiation and delivered HTTPS responses with a longer budget.
+> Correcting the protocol setup budget changes libbox bytes and requires 40072;
+> see [`ga-build-40071-retirement.md`](docs/release/lessons-and-history.md#ga-build-40071).
+> Build 40072 completed signing, notarization and local installation. Adding
+> four UI languages, native menu localization and persisted language selection
+> changes application bytes and requires 40073; see
+> [`ga-build-40072-retirement.md`](docs/release/lessons-and-history.md#ga-build-40072).
+> A passing policy or source check alone does not consume build 40073. Its
 > first durable candidate freeze does, after which only supported recovery may
 > reuse those exact frozen bytes and their append-only transaction identities.
 
@@ -164,7 +180,7 @@ not a recovery mechanism.
 A changed whole-repository commit or release-source checksum does not by itself
 establish a product change. In particular, the test-isolation failure recorded
 for retired 40042 is historical evidence of a workflow limitation, not a rule
-for retiring later candidates. Preserve 40070 while repairing evidence tooling.
+for retiring later candidates. Preserve 40073 while repairing evidence tooling.
 The current frozen product-input v1 document includes the complete source
 identity; its digest cannot alone distinguish product and evidence changes.
 Do not relabel that document or claim that a newer test suite ran at its commit.
@@ -344,14 +360,14 @@ the complete failed preparation with `git worktree move` in a new private
 history path outside the main workspace. Preserve its source, generated inputs,
 attempt logs and original receipt; the receipt remains in the original main
 Git administrative directory and does not authorize the moved history path.
-Recreate the fixed `target/release-worktrees/40070` path at the verified new
+Recreate the fixed `target/release-worktrees/40073` path at the verified new
 commit, create an empty `target` with mode `0700`, and run
-`scripts/authorize_release_worktree.sh 40070` from the main checkout before
+`scripts/authorize_release_worktree.sh 40073` from the main checkout before
 copying and revalidating managed dependency inputs. Never edit the old receipt
 or copy it into the new registration. Git may name the new administrative
 directory `400491`; scope identity comes from the reciprocal worktree path and
 receipt, not this suffix. This is another preparation attempt using build
-40070, not candidate retirement or a new build allocation.
+40073, not candidate retirement or a new build allocation.
 These reversible checkout, enrollment, input-copy and environment-preflight
 steps, followed by the candidate build, may run in parallel with hosted CI for
 the same source commit. Required local source/build admission checks still run
@@ -712,8 +728,8 @@ the sealed publication evidence but remains fail closed until that evidence has
 been prepared, legally reviewed, and finalized for the exact signed app. It has
 no success override and accepts only:
 
-- `target/candidates/0.4.0/ga/40070/signed/Clash for Mac.app` as the signed binary root;
-- `target/candidates/0.4.0/ga/40070/stage-inputs/publication` as the final evidence root.
+- `target/candidates/0.4.0/ga/40073/signed/Clash for Mac.app` as the signed binary root;
+- `target/candidates/0.4.0/ga/40073/stage-inputs/publication` as the final evidence root.
 
 It never scans or accepts `target/release`, which retains historical 0.3.5
 signed artifacts containing the old core/helper layout.
@@ -758,8 +774,8 @@ been signed, notarized, and stapled. Tools use the fixed frozen checkout for
 all product inputs and outputs:
 
 ```bash
-publication_artifact_repository="$PWD/target/release-worktrees/40070"
-publication_ga="$publication_artifact_repository/target/candidates/0.4.0/ga/40070"
+publication_artifact_repository="$PWD/target/release-worktrees/40073"
+publication_ga="$publication_artifact_repository/target/candidates/0.4.0/ga/40073"
 publication_inputs="$publication_ga/stage-inputs"
 publication_libbox="$publication_artifact_repository/target/sources/sing-box-v1.14.1-patched"
 
@@ -793,7 +809,7 @@ the old approval and record the comparison separately. The current closure
 record must name its own digest and current release authorization; it must not
 pretend that the earlier reviewer saw a subsequently rebuilt source archive.
 
-### Single-GA 40070 release sequence
+### Single-GA 40073 release sequence
 
 The canonical allocation ledger is
 [`docs/release/build-allocations-v040.json`](docs/release/build-allocations-v040.json).
@@ -843,18 +859,24 @@ notarization, both packages and installation. Runtime diagnosis then proved
 that its native target had omitted the real libbox implementation. The fix
 changes application bytes and required build 40047. Preserve all 40046 bytes
 and receipts. See
-[`ga-build-40046-retirement.md`](docs/release/ga-build-40046-retirement.md).
+[`ga-build-40046-retirement.md`](docs/release/lessons-and-history.md#ga-build-40046).
 40047 completed application notarization and installation, then exposed an
 existing-proxy rejection and a service-registration recovery cycle. Their fixes
 shipped in 40048. The completed 40047 installation supplies the exact predecessor
 identity for 40047 -> 40048; its frozen validator preserves the original receipt
-semantics. See [`ga-build-40047-retirement.md`](docs/release/ga-build-40047-retirement.md).
+semantics. See [`ga-build-40047-retirement.md`](docs/release/lessons-and-history.md#ga-build-40047).
 40048 then completed installation but failed actual System Proxy activation
 while awaiting macOS authorization. 40054 separates authorization from runtime
 startup and fixes repeated revocation after quarantine. The preserved 40048
 signed tree is its predecessor; see
-[`ga-build-40048-retirement.md`](docs/release/ga-build-40048-retirement.md).
-Build 40070 is the sole `active_ga` identity. Local installation and smoke
+[`ga-build-40048-retirement.md`](docs/release/lessons-and-history.md#ga-build-40048).
+Build 40070 completed signing, notarization, packaging and installation before
+its bounded-startup product correction required successor 40071; see
+[`ga-build-40070-retirement.md`](docs/release/lessons-and-history.md#ga-build-40070).
+Build 40072 added the SOCKS setup-budget correction and passed local traffic
+checks. The requested internationalization changes application bytes and requires
+build 40073; see [`ga-build-40072-retirement.md`](docs/release/lessons-and-history.md#ga-build-40072).
+Build 40073 is the sole `active_ga` identity. Local installation and smoke
 testing do not require the public-release evidence or claim GA acceptance.
 
 Run the sequence below from one clean release commit. Source, CI, preflight, or
@@ -866,7 +888,7 @@ confirm that no freeze intent or signing mutation exists, then preserve the
 old preflight tree under a unique private history path. The builder refuses to
 overwrite an existing preflight root. Once
 `candidate-freeze/intent.json` exists, recovery may only continue an exact
-supported 40070 transaction without changing application or nested-code
+supported 40073 transaction without changing application or nested-code
 signature bytes. A transaction in the explicit post-receipt
 `verification_blocked` state may reopen and verify only its complete exact
 private work and receipt; it must not invoke the signing helper or receipt
@@ -914,7 +936,7 @@ wire proof.
 
    ```bash
    CFW_RELEASE_RUST_TOOLCHAIN=private \
-   CFW_BUILD_NUMBER=40070 \
+   CFW_BUILD_NUMBER=40073 \
    NOTARY_PROFILE=clashformac-notary \
    MACOS_SIGN_IDENTITY='Developer ID Application: Zi ang Li (YKUPL7Z869)' \
    HOST_PROVISIONING_PROFILE_PATH=/absolute/path/to/host.provisionprofile \
@@ -1003,9 +1025,9 @@ wire proof.
 
    ```bash
    scripts/run_sealed_evidence_manifest.sh collect-ci-lanes \
-     --artifact-repository /absolute/operator/target/release-worktrees/40070 \
-     --output /absolute/operator/target/release-worktrees/40070/target/candidates/0.4.0/ga/40070/stage-inputs/local-ci-lanes.json \
-     --journal /absolute/private/history/local-ci-40070
+     --artifact-repository /absolute/operator/target/release-worktrees/40073 \
+     --output /absolute/operator/target/release-worktrees/40073/target/candidates/0.4.0/ga/40073/stage-inputs/local-ci-lanes.json \
+     --journal /absolute/private/history/local-ci-40073
    ```
 
    Run this entry from the clean operator checkout. The explicit artifact path
@@ -1044,7 +1066,7 @@ wire proof.
    fixed recovery entry:
 
    ```bash
-   CFW_BUILD_NUMBER=40070 NOTARY_PROFILE=clashformac-notary \
+   CFW_BUILD_NUMBER=40073 NOTARY_PROFILE=clashformac-notary \
      scripts/build_signed_candidate.sh --resume-signing
    ```
 
@@ -1058,7 +1080,7 @@ wire proof.
    A helper failure, an interruption after signing may have started but before
    one complete receipt-bound output was durably recorded, or any other
    ambiguous signing state requires preserving the attempt, retiring build
-   40070, and allocating a successor. Never create fresh timestamped signature
+   40073, and allocating a successor. Never create fresh timestamped signature
    bytes under the same frozen build.
 
    When Apple upload traffic needs the running local proxy, explicitly set
@@ -1071,7 +1093,7 @@ wire proof.
    recover only with that observed ID:
 
    ```bash
-   CFW_BUILD_NUMBER=40070 NOTARY_PROFILE=clashformac-notary \
+   CFW_BUILD_NUMBER=40073 NOTARY_PROFILE=clashformac-notary \
      scripts/build_signed_candidate.sh --recover-notarization-id UUID
    ```
 
@@ -1105,7 +1127,7 @@ wire proof.
 
    Run post-freeze stage verification, packaging, installation, journal export and
    runtime acceptance from the clean **operator checkout** containing the
-   fixed `target/release-worktrees/40070` artifact checkout. These operations
+   fixed `target/release-worktrees/40073` artifact checkout. These operations
    never fall back to treating the operator checkout as artifact source.
    Publication preparation/draft/finalization remain artifact-source operations;
    keep their already reviewed fixed outputs in the frozen checkout. A corrected
@@ -1172,18 +1194,38 @@ wire proof.
    is added to the installer.
 
    ```bash
-   scripts/run_archive_install_history.sh --previous-build 40069
+   scripts/run_archive_install_history.sh --previous-build 40070
    scripts/run_current_service_transaction.sh --decommission
    scripts/run_dormant_app_install.sh --install
    scripts/run_current_service_transaction.sh --recommission
    scripts/run_ga_acceptance_journal_export.sh --export
    ```
 
+   If only the DNS observation changes after a completed decommission and
+   before an installation journal exists, use the explicit continuation:
+
+   ```bash
+   scripts/run_current_service_transaction.sh --continue-after-dns-change
+   ```
+
+   This command changes no network setting, registration or application. It
+   revalidates both exact applications, the unchanged environment, dormant CFM,
+   and two matching live CFW observations. CFW processes, binaries, proxy,
+   routes and TUN must still match the original teardown; only the DNS digest
+   may differ, and the live guard still requires CFW's exact DNS binding.
+   A separate immutable record binds the old and new guards to the original
+   intent and completed decommission event. It explicitly records a gap; it
+   never reports unchanged DNS across that gap or rewrites old events.
+   Installation and subsequent service actions each protect the new complete
+   guard before and after every mutation. Export retains both guard segments
+   and the continuation. Changed identities, other network changes, an already
+   started installation, or a second differing continuation remain blockers.
+
    The history step is needed when the preceding completed installation still
    occupies the fixed producer paths. It validates both terminal journals and
    the exact installed predecessor under the existing maintenance, service and
    install locks. It retains their original bytes beneath
-   `/Applications/.com.bill.clashformac.install-history-v1/40069`, with a durable
+   `/Applications/.com.bill.clashformac.install-history-v1/40070`, with a durable
    intent and completion receipt. A retry resumes the same two renames;
    pending work, contradictory records, changed bytes or unsafe paths block it.
    It neither changes network/service state nor removes an application bundle.
@@ -1243,7 +1285,7 @@ wire proof.
    environment; it must not overwrite an already published container;
 7. after the atomic journal export verifies, run the fixed GA runtime collector.
    It independently reopens the DMG set, proves the DMG's
-   contained app equals the installed 40070 tree, derives all twelve required
+   contained app equals the installed 40073 tree, derives all twelve required
    checks from bounded command output and packet captures, and proves shutdown
    restored the CFW guard. Before any command, `collection-intent-v3` stores a
    fresh complete CFW baseline and binds the closed installation/service
@@ -1379,7 +1421,7 @@ audit retention described in
 The trust-policy profile is inside the receipt-signed policy digest, so a v4
 aggregate or a receipt issued under the former policy digest cannot be
 relabelled as v5. This does not close the same-machine, two-clean-OS physical gate or authorize
-build 40070. No updater key, Apple notarization key, local private key, or older
+build 40073. No updater key, Apple notarization key, local private key, or older
 RS256 receipt may substitute for this trust root.
 
 On the provisioned release Mac, invoke updater packaging through its executable
@@ -1411,10 +1453,10 @@ Tauri; neither the password nor a caller-selected key/signer path enters argv.
 Release assets do not become uploadable as independent files. The updater
 archive, signature, `latest.json`, and the verifier's embedded-public-key
 receipt are sealed and atomically published as
-`target/candidates/0.4.0/ga/40070/packages/updater/vVERSION/`. The DMG, accepted result,
+`target/candidates/0.4.0/ga/40073/packages/updater/vVERSION/`. The DMG, accepted result,
 normalized log, private Gatekeeper evidence, submission receipt, and artifact
 manifest are sealed and atomically published for release operations as
-`target/candidates/0.4.0/ga/40070/packages/dmg/vVERSION/`. The canonical seals bind exact
+`target/candidates/0.4.0/ga/40073/packages/dmg/vVERSION/`. The canonical seals bind exact
 names, sizes, SHA-256 values, version/build/source identity, official URL, and
 verification result. Each component seal also binds the exact
 `Clash for Mac.app.manifest.json` digest and signed-app tree SHA-256. The
@@ -1439,7 +1481,7 @@ scripts/release_publication_gate.sh --upload-assets 0.4.0
 ```
 
 The atomic
-`ga/40070/packages/distribution/vVERSION/distribution-set.seal.json` joins the
+`ga/40073/packages/distribution/vVERSION/distribution-set.seal.json` joins the
 same signed app and app manifest to both package seals and every DMG/updater
 asset. It also binds the complete publication-evidence tree and records direct
 digests for the sealed outer Evidence Manifest, machine closure, inventory,

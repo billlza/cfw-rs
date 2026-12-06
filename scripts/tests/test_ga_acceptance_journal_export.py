@@ -22,14 +22,14 @@ from scripts.publication.durable_file import (
 )
 
 
-# The recorded predecessor is the installed 40069 with its real frozen tree
+# The recorded predecessor is the installed 40072 with its real frozen tree
 # identity; the install journal is only readable against the exact predecessor
 # it names, and that predecessor selects the current service vocabulary.
 PREVIOUS = install.AppIdentity(
-    "0.4.0", "40069", install.INSTALLED_40069_PREDECESSOR.tree_sha256
+    "0.4.0", "40072", install.INSTALLED_40072_PREDECESSOR.tree_sha256
 )
 CANDIDATE = install.CandidateIdentity(
-    app=install.AppIdentity("0.4.0", "40070", "b" * 64),
+    app=install.AppIdentity("0.4.0", "40073", "b" * 64),
     manifest_sha256="c" * 64,
     repository_commit="d" * 40,
     release_source_sha256="e" * 64,
@@ -244,6 +244,7 @@ class GAAcceptanceJournalExportTests(unittest.TestCase):
         for predecessor in (
             install.INSTALLED_40019_PREDECESSOR,
             install.INSTALLED_40041_PREDECESSOR,
+            install.INSTALLED_40071_PREDECESSOR,
         ):
             with self.subTest(previous=predecessor.build_number):
                 fixture = JournalExportFixture(
@@ -888,7 +889,7 @@ class JournalExportSourceContractTests(unittest.TestCase):
                 journal_export.PREVIOUS_BUILD,
                 journal_export.GA_BUILD,
             ),
-            ("0.4.0", "40069", "40070"),
+            ("0.4.0", "40072", "40073"),
         )
         self.assertEqual(
             journal_export.ENVIRONMENT_RELATIVE,

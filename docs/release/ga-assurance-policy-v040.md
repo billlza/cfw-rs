@@ -1,5 +1,7 @@
 # v0.4.0 GA and assurance policy calibration
 
+CFM 正常退出时会停止服务并恢复代理设置。历史构建与采集条件记录在下文。日常故障处理见[文档入口](../README.md)。
+
 Status: **accepted executable policy; GA evidence pending**.
 
 This decision corrects the release-policy boundary for v0.4.0. The executable
@@ -10,22 +12,22 @@ passes for the single candidate below.
 
 ## One releasable application identity
 
-Build 40070 is the only application identity eligible for signing, notarization,
+Build 40073 is the only application identity eligible for signing, notarization,
 installation, acceptance, and publication for the v0.4.0 GA. Its allocation does
 not establish that any of these stages has completed. The DMG and updater
-archive must contain the exact same 40070 application tree.
+archive must contain the exact same 40073 application tree.
 
 Build 40030 must not be built, signed, submitted to Apple, installed, or used as
-a substitute for 40070 evidence. It is recorded as
-`retired_unbuilt_policy_superseded`; 40070 is the single `active_ga` build.
+a substitute for 40073 evidence. It is recorded as
+`retired_unbuilt_policy_superseded`; 40073 is the single `active_ga` build.
 
 Build 40031 completed candidate freeze and began one private signing attempt,
 but no canonical signed output or notarization submission was produced. It is
 permanently recorded as
 `retired_after_candidate_freeze_before_canonical_signing_output`; its frozen
 root and failed attempt remain immutable under
-[`ga-build-40031-retirement.md`](ga-build-40031-retirement.md). Build 40031
-must not be rebuilt, resumed, promoted, installed, or substituted for 40070.
+[`ga-build-40031-retirement.md`](lessons-and-history.md#ga-build-40031). Build 40031
+must not be rebuilt, resumed, promoted, installed, or substituted for 40073.
 
 Build 40032 also completed candidate freeze and began one private signing
 attempt. Five nested products were signed, but the fixed verifier rejected the
@@ -33,8 +35,8 @@ private transaction root before Host signing because its inner and outer path
 contracts differed. No canonical signed output or notarization submission was
 produced. Build 40032 is permanently recorded with the same consumed status;
 its frozen root and failed attempt remain immutable under
-[`ga-build-40032-retirement.md`](ga-build-40032-retirement.md). It must not be
-resumed, rebuilt, promoted, installed, or substituted for 40070.
+[`ga-build-40032-retirement.md`](lessons-and-history.md#ga-build-40032). It must not be
+resumed, rebuilt, promoted, installed, or substituted for 40073.
 
 Build 40033 completed candidate freeze and began one private signing attempt.
 Five nested products were signed, but the private helper's `umask 077` caused
@@ -43,8 +45,8 @@ distribution-mode verifier rejected the staged application before Host
 signing. No canonical signed output or notarization submission was produced.
 Build 40033 is permanently recorded with the same consumed status; its frozen
 root and failed attempt remain immutable under
-[`ga-build-40033-retirement.md`](ga-build-40033-retirement.md). It must not be
-resumed, rebuilt, promoted, installed, or substituted for 40070.
+[`ga-build-40033-retirement.md`](lessons-and-history.md#ga-build-40033). It must not be
+resumed, rebuilt, promoted, installed, or substituted for 40073.
 
 Build 40034 completed candidate freeze and one private signing attempt. Its
 five nested roles and outer Host were correctly Developer ID signed, but the
@@ -52,8 +54,8 @@ post-sign Tombstone verifier's exact metadata schema omitted the two mandatory
 pre-sign lineage fields. The fail-closed verifier rejected the attempt before
 canonical output or notarization. Build 40034 is permanently recorded with the
 same consumed status; its frozen root and failed attempt remain immutable under
-[`ga-build-40034-retirement.md`](ga-build-40034-retirement.md). It must not be
-resumed, rebuilt, promoted, installed, or substituted for 40070.
+[`ga-build-40034-retirement.md`](lessons-and-history.md#ga-build-40034). It must not be
+resumed, rebuilt, promoted, installed, or substituted for 40073.
 
 Build 40035 completed candidate freeze and entered one private signing attempt.
 The attempt terminated with `signed_output_verification_failed` during complete
@@ -61,8 +63,8 @@ private signed-output verification, before canonical output or notarization.
 The durable journal does not identify a narrower failing substage. Build 40035
 is permanently recorded with the same consumed status; its frozen root and
 failed attempt remain immutable under
-[`ga-build-40035-retirement.md`](ga-build-40035-retirement.md). It must not be
-resumed, rebuilt, promoted, installed, or substituted for 40070.
+[`ga-build-40035-retirement.md`](lessons-and-history.md#ga-build-40035). It must not be
+resumed, rebuilt, promoted, installed, or substituted for 40073.
 
 Build 40036 completed candidate freeze, canonical Developer ID signing, Apple
 notarization, stapling, and Gatekeeper assessment. Publication preparation then
@@ -70,8 +72,8 @@ exposed verifier and code-closure contract defects whose correction changes the
 tracked release-source identity bound into the frozen product input. Build
 40036 is permanently recorded as `retired_after_notarization_before_install`;
 its signed lineage and receipts remain immutable under
-[`ga-build-40036-retirement.md`](ga-build-40036-retirement.md). It must not be
-resumed, rebuilt, installed, packaged, promoted, or substituted for 40070.
+[`ga-build-40036-retirement.md`](lessons-and-history.md#ga-build-40036). It must not be
+resumed, rebuilt, installed, packaged, promoted, or substituted for 40073.
 
 Build 40037 completed candidate freeze and one private signing attempt. The
 signing helper returned success and a complete transformation receipt was
@@ -82,8 +84,8 @@ frozen implementation recorded a terminal failure with no recovery transition,
 so build 40037 is permanently recorded as
 `retired_after_candidate_freeze_before_canonical_signing_output`; its immutable
 history is retained under
-[`ga-build-40037-retirement.md`](ga-build-40037-retirement.md). It must not be
-resumed, rebuilt, signed again, promoted, installed, or substituted for 40070.
+[`ga-build-40037-retirement.md`](lessons-and-history.md#ga-build-40037). It must not be
+resumed, rebuilt, signed again, promoted, installed, or substituted for 40073.
 
 Build 40038 completed candidate freeze and one private signing attempt. The
 signing helper returned success and the Host plus five nested code objects were
@@ -93,8 +95,8 @@ written. The journal reached terminal `failed/signing_transformation_failed`;
 there is no canonical output or Apple submission. Build 40038 is permanently
 recorded as `retired_after_candidate_freeze_before_canonical_signing_output`;
 its immutable history is retained under
-[`ga-build-40038-retirement.md`](ga-build-40038-retirement.md). It must not be
-resumed, rebuilt, signed again, promoted, installed, or substituted for 40070.
+[`ga-build-40038-retirement.md`](lessons-and-history.md#ga-build-40038). It must not be
+resumed, rebuilt, signed again, promoted, installed, or substituted for 40073.
 
 Build 40039 completed candidate freeze and canonical signing. Its original
 notarization transaction retains `outcome_unknown` without a durably bound
@@ -102,10 +104,10 @@ submission ID. The required SOCKS5 support changes application inputs, so the
 consumed build is recorded as
 `retired_product_change_notarization_outcome_unknown`; its immutable history is
 retained under
-[`ga-build-40039-retirement.md`](ga-build-40039-retirement.md). The original
+[`ga-build-40039-retirement.md`](lessons-and-history.md#ga-build-40039). The original
 external transaction remains quarantined and may be reconciled read-only. It
 must not be resubmitted, rebuilt, re-signed, installed, relabelled, or used as
-40070 evidence. This successor is for changed product bytes, not recovery of
+40073 evidence. This successor is for changed product bytes, not recovery of
 the unknown Apple transaction.
 
 Build 40040 completed candidate freeze and canonical signing, but newly
@@ -113,10 +115,10 @@ published SSH advisories require an `x/crypto` update that changes product
 inputs. It is recorded as
 `retired_security_dependency_change_before_notarization`; its immutable
 history is retained under
-[`ga-build-40040-retirement.md`](ga-build-40040-retirement.md). No Apple
+[`ga-build-40040-retirement.md`](lessons-and-history.md#ga-build-40040). No Apple
 submission was started for that candidate. Its source, signed bytes, original
 receipts and historical hosted CI must remain unchanged; none may be
-relabelled, rebuilt, re-signed, installed, promoted or used as 40070 evidence.
+relabelled, rebuilt, re-signed, installed, promoted or used as 40073 evidence.
 
 Build 40041 completed candidate freeze, canonical signing, Apple notarization,
 Gatekeeper assessment, sealed DMG and updater packaging, and the 40019 → 40041
@@ -127,9 +129,9 @@ acceptance requires that network to be preserved, so the one-way cutover could
 never be confirmed. It is recorded as
 `retired_product_change_after_install_before_ga_runtime_acceptance`; its
 immutable history is retained under
-[`ga-build-40041-retirement.md`](ga-build-40041-retirement.md). Its bytes,
+[`ga-build-40041-retirement.md`](lessons-and-history.md#ga-build-40041). Its bytes,
 receipts, seals and journals must remain unchanged; none may be relabelled,
-rebuilt, re-signed, promoted or used as 40070 evidence. Its completed
+rebuilt, re-signed, promoted or used as 40073 evidence. Its completed
 40041-to-40043 installation remains historical migration evidence.
 
 Build 40042 completed candidate freeze, canonical signing, Apple notarization
@@ -140,10 +142,10 @@ absence of the `CFW_TOOLCHAIN_ROOT` selection that the lane collector exports
 for every lane. It is recorded as
 `retired_after_notarization_before_install_lane_test_not_hermetic`; its
 immutable history is retained under
-[`ga-build-40042-retirement.md`](ga-build-40042-retirement.md). No package,
+[`ga-build-40042-retirement.md`](lessons-and-history.md#ga-build-40042). No package,
 installation, acceptance or publication was produced. Its bytes, receipts and
 lane record must remain unchanged; none may be relabelled, rebuilt, re-signed,
-promoted or used as 40070 evidence.
+promoted or used as 40073 evidence.
 
 Build 40043 completed canonical signing, Apple notarization, both package sets
 and the 40041-to-40043 installation. Before GA runtime collection started,
@@ -152,7 +154,7 @@ receipt. Rust rejected that response and misclassified the rejection as vault
 corruption. Repairing the candidate's producer and error boundary changes product
 code, so 40043 is recorded as
 `retired_product_change_after_install_before_ga_runtime_acceptance` under
-[`ga-build-40043-retirement.md`](ga-build-40043-retirement.md). The profile was
+[`ga-build-40043-retirement.md`](lessons-and-history.md#ga-build-40043). The profile was
 not committed; its absence does not prove that the prior vault write did not
 occur. Preserve the signed application, original evidence, installation
 journals and vault state. Its subsequent 40043-to-40044 installation remains
@@ -165,7 +167,7 @@ StartMigration exposed a product defect: the handoff child treated the parent
 process's normal exit as an unrecoverable identity-query error and closed.
 The correction changes the application, so 40044 is recorded as
 `retired_product_change_after_install_before_ga_runtime_acceptance`; see
-[`ga-build-40044-retirement.md`](ga-build-40044-retirement.md). No Tunnel Confirm,
+[`ga-build-40044-retirement.md`](lessons-and-history.md#ga-build-40044). No Tunnel Confirm,
 legacy retirement deletion, GA acceptance seal or publication occurred.
 The frozen application, package sets, failed attempts, installed journals,
 side backup and vault state remain unchanged. Its completed 40044-to-40045
@@ -177,7 +179,7 @@ and confirmation from normal mode startup and reject actual foreign System
 Proxy ownership without changing that owner's settings. Because these changes
 affect application bytes, 40045 is recorded as
 `retired_product_change_after_install_before_ga_runtime_acceptance`; see
-[`ga-build-40045-retirement.md`](ga-build-40045-retirement.md). This retirement is
+[`ga-build-40045-retirement.md`](lessons-and-history.md#ga-build-40045). This retirement is
 not caused by a collector failure or a legitimate CFW restart. No legacy
 Prepare/Confirm or retirement deletion, GA acceptance seal, publication seal
 or public release completed. Preserve its frozen source, signed app, source/
@@ -187,38 +189,38 @@ archive was produced, and GA runtime collection did not start. Its completed 400
 Build 40046 completed notarization, both packages and installation, then
 exposed the omitted compiled libbox implementation. Correcting the native
 product and profile display required 40047; see
-[`ga-build-40046-retirement.md`](ga-build-40046-retirement.md). All original
+[`ga-build-40046-retirement.md`](lessons-and-history.md#ga-build-40046). All original
 40046 artifacts and journals remain preserved. 40047 completed application
 notarization and installation, then exposed the existing-proxy rejection and
 service-registration recovery cycle. Their fixes shipped in 40048; see
-[`ga-build-40047-retirement.md`](ga-build-40047-retirement.md). 40048 then
+[`ga-build-40047-retirement.md`](lessons-and-history.md#ga-build-40047). 40048 then
 failed runtime activation while waiting for macOS authorization. Its successor
 40050 moves authorization before runtime startup and fixes repeated revocation
-after quarantine; see [`ga-build-40048-retirement.md`](ga-build-40048-retirement.md).
+after quarantine; see [`ga-build-40048-retirement.md`](lessons-and-history.md#ga-build-40048).
 40050 completed signing, notarization and local installation, then exposed a
 durable cleanup quarantine that startup recovery incorrectly rejected. 40062
 corrects that product behavior and snapshot encoding; see
-[`ga-build-40050-retirement.md`](ga-build-40050-retirement.md).
+[`ga-build-40050-retirement.md`](lessons-and-history.md#ga-build-40050).
 No public release or GA acceptance completed.
 
 Build 40060 completed signing, notarization and installation. Build 40061
 changes product bytes to fix SOCKS handshake cancellation, wildcard UDP relay
 compatibility and the upstream UDP association cleanup race. Its predecessor
 receipts and installed-profile data remain preserved; see
-[`ga-build-40060-retirement.md`](ga-build-40060-retirement.md).
+[`ga-build-40060-retirement.md`](lessons-and-history.md#ga-build-40060).
 
 Build 40061 completed signing, notarization and installation. Build 40062
 changes actual product inputs for independent local proxy use, online profile
 transactions, providers, DNS policy, editable network settings, capacity, HTTP/TLS
 and explicit background controls. Its predecessor receipts remain immutable; see
-[`ga-build-40061-retirement.md`](ga-build-40061-retirement.md).
+[`ga-build-40061-retirement.md`](lessons-and-history.md#ga-build-40061).
 
 Build 40062 completed signing, notarization and installation, then failed
 Off-mode latency and independent local proxy startup at native protocol
 boundaries. Build 40063 corrects those product defects, exact failed-start
 cleanup, local-mode service retirement and editing focus. The frozen 40062
 application and all prior receipts remain intact; see
-[`ga-build-40062-retirement.md`](ga-build-40062-retirement.md).
+[`ga-build-40062-retirement.md`](lessons-and-history.md#ga-build-40062).
 
 Build 40063 completed signing, notarization, installation and real local
 proxy use. Repeated lifecycle operations exposed stale supervisor clocks
@@ -226,7 +228,7 @@ that could revoke or quarantine a newly bound owner. Build 40064 makes
 heartbeat binding, renewal and deadline enforcement atomic in the Authority
 core; the five-second timeout and exact cleanup proofs remain required.
 Preserve the failed installed state, original receipts and signed bytes; see
-[`ga-build-40063-retirement.md`](ga-build-40063-retirement.md).
+[`ga-build-40063-retirement.md`](lessons-and-history.md#ga-build-40063).
 
 Build 40064 completed signing, notarization and installation. Local proxy
 and pure-TUN TCP/UDP passed with an IPv4 DNS policy for the tested proxy exit.
@@ -234,7 +236,7 @@ System-originated VPN stop exposed an Active owner-stop attestation rejection.
 40065 accepts that exact authenticated proof into Stopping while retaining
 the independent Host Off barrier, and exposes IPv6 DNS separately from
 IPv6 Tunnel capture. Its product changes require a successor; see
-[`ga-build-40064-retirement.md`](ga-build-40064-retirement.md).
+[`ga-build-40064-retirement.md`](lessons-and-history.md#ga-build-40064).
 
 Build 40065 passed installed local, pure-TUN and combined System Proxy TCP/UDP
 traffic, DNS-family control, offline latency tests and ordinary stop. A system
@@ -242,7 +244,7 @@ VPN disconnect reached native Off, but the application retained the released
 owner and rejected reconnect by replaying Stop. Build 40066 consumes the
 authenticated global Off result while retaining failed-query and identity
 protections. Its changed Host bytes require a successor; see
-[`ga-build-40065-retirement.md`](ga-build-40065-retirement.md).
+[`ga-build-40065-retirement.md`](lessons-and-history.md#ga-build-40065).
 
 Build 40066 completed signing and notarization but was not installed. Native
 stop tests reproduced rejection of an already released owner, including when
@@ -250,24 +252,37 @@ the Host had not consumed the final status observation. Build 40067 requires
 the exact durable generation cursor and independent global Off before
 acknowledging that completed stop. Active-owner authentication and cleanup
 remain unchanged; see
-[`ga-build-40066-retirement.md`](ga-build-40066-retirement.md).
+[`ga-build-40066-retirement.md`](lessons-and-history.md#ga-build-40066).
 
 Build 40067's frozen transaction is preserved. The requested dependency
 refresh produced successor 40068; see
-[`ga-build-40067-retirement.md`](ga-build-40067-retirement.md).
+[`ga-build-40067-retirement.md`](lessons-and-history.md#ga-build-40067).
 
 Build 40068 was installed and reproduced a Tunnel startup ticket expiry before
 libbox started. Its installed tree and notarization evidence remain preserved.
 The corrected startup/error/retry path changes product bytes and requires
-successor 40069; see [`ga-build-40068-retirement.md`](ga-build-40068-retirement.md).
+successor 40069; see [`ga-build-40068-retirement.md`](lessons-and-history.md#ga-build-40068).
 
 Build 40069 was installed and the user confirmed ordinary networking works.
 The direct IPv6 DNS control and manual-preference correction change product
-bytes, requiring 40070; see [`ga-build-40069-retirement.md`](ga-build-40069-retirement.md).
+bytes, requiring 40070; see [`ga-build-40069-retirement.md`](lessons-and-history.md#ga-build-40069).
+
+Build 40070 was signed, notarized, stapled and installed. A supported M5
+MacBook Air then exposed a black, unresponsive dashboard at launch. The
+bounded renderer-presentation, OS-query, Keychain and cross-process lock
+correction changes Host and UI bytes, requiring 40071; see
+[`ga-build-40070-retirement.md`](lessons-and-history.md#ga-build-40070).
+
+Build 40071 was signed, notarized, stapled and installed. Paired live probes and
+real DNS/SOCKS fixtures demonstrated premature five-second setup cancellation.
+The corrected protocol budget changes libbox bytes, requiring 40073; see
+[`ga-build-40071-retirement.md`](lessons-and-history.md#ga-build-40071). Its original
+signed application, notarization receipt and failed network samples remain
+immutable; subsequent successful samples do not turn that acceptance into a pass.
 
 The 40042 retirement is retained as a historical allocation decision. Its
 test-isolation correction did not establish changed product bytes; it must not
-be used as precedent to retire 40070 for a collector, test, documentation, or
+be used as precedent to retire 40073 for a collector, test, documentation, or
 verifier correction. The existing product-input v1 document hashes the complete
 release source and therefore does not implement the independent product-input
 classification required by the lifecycle policy. Until that boundary exists,
@@ -409,7 +424,7 @@ Every GA-required gate is explicit and fail closed. The GA manifest must bind:
 - the signed and notarized DMG seal, plus an updater archive, updater signature,
   manifest, official URL, and exact application-tree binding when updater
   publication is enabled;
-- an exact-DMG install and 40069-to-40070 migration on a fixed Apple Silicon
+- an exact-DMG install and 40072-to-40073 migration on a fixed Apple Silicon
   GA environment, including launch, service registration, System Extension and
   Network Extension approval, and real TCP, UDP, and DNS traffic;
 - shutdown and restoration of Network Extension, proxy, DNS, and route state;
@@ -448,7 +463,7 @@ pending, foreign-environment, or mixed-candidate export cannot authorize GA
 acceptance.
 
 The fixed container path is
-`target/candidates/0.4.0/ga/40070/stage-inputs/ga-acceptance/migration-journals`.
+`target/candidates/0.4.0/ga/40073/stage-inputs/ga-acceptance/migration-journals`.
 It contains exactly the private `dormant-install.json`, the complete
 `service-transaction` directory, `export-intent.json`, and
 `export-receipt.json`. The sole environment document is
@@ -578,7 +593,7 @@ ordinary source result cannot authorize assurance receipts.
 The implementation must expose three closed stages without skip flags or
 fallback success:
 
-1. `prepackage` verifies the exact 40070 application, source and CI identity,
+1. `prepackage` verifies the exact 40073 application, source and CI identity,
    signing, notarization, Gatekeeper result, and license/source closure. Only a
    passing prepackage manifest may create the candidate DMG and updater sets.
 2. `ga-acceptance` freezes and binds the DMG and updater set seals, then installs
@@ -611,7 +626,7 @@ override may turn missing evidence into success.
 
 The release-policy implementation must preserve all of these invariants:
 
-1. replaces the validation/final pair with one enforced `ga_build=40070`;
+1. replaces the validation/final pair with one enforced `ga_build=40073`;
 2. keeps build 40030 unbuilt; builds 40031/40032/40033/40034/40035 consumed and
    failed; build 40036 consumed, notarized, then retired before install; and
    build 40037 consumed and retired after private signed-work verification but
@@ -622,7 +637,7 @@ The release-policy implementation must preserve all of these invariants:
    and builds 40040/40041/40042/40043/40044/40045 retain their distinct retired statuses;
    all remain permanently outside every active notarization, installation,
    and review path;
-3. performs the existing guarded 40069-to-40070 migration directly;
+3. performs the existing guarded 40072-to-40073 migration directly;
 4. splits prepackage authorization from final publication authorization;
 5. binds exact-DMG acceptance and updater-set identity before upload;
 6. extracts the shared GA artifact core from the current final-candidate graph;
@@ -635,6 +650,6 @@ The release-policy implementation must preserve all of these invariants:
 
 All nine items and their fail-closed tests are required together. Even when the
 source implementation passes, ordinary GA authorization exists only after the
-immutable 40070 prepackage, GA-acceptance, and publication stages have each
+immutable 40073 prepackage, GA-acceptance, and publication stages have each
 reopened and accepted their real inputs. The assurance extension cannot replace
 a missing GA stage.

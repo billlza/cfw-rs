@@ -120,10 +120,10 @@ AUTHORITY_SIGNING_CRITICAL_BLOCK = "\n".join(
 # not an authentication mechanism and do not defend against the repository
 # owner. The release-freeze source digest independently binds the raw file.
 AUTHORITY_SIGNING_PREFIX_SHA256 = (
-    "676a7af8f9b0896bc853ba32f95661089d1e77e6336de5bc060b8fe372df7d33"
+    "4b610451278932f1761370ab7c61bace4e8735bee30d646bc63c093d01f8ab56"
 )
 AUTHORITY_SIGNING_SUFFIX_SHA256 = (
-    "5b9c7b37da80208d438925798de2252c4c7ccbab4eba7f754b90d454f34e2ffc"
+    "6e0f0d550090308bd0996bb78ba4bee600ea5a8a384cfe0f2fedd380e16e6ee2"
 )
 DEPLOYMENT_TARGET = "15.0"
 TOMBSTONE_PROVENANCE_COMMAND = "\n".join(

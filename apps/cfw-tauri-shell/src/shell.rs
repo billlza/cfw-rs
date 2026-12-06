@@ -7,18 +7,22 @@ use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem,
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
-use crate::commands::{controller_client_for_app, silent_start_enabled};
+use crate::commands::controller_client_for_app;
 use crate::lifecycle::request_shutdown;
 use crate::updater::check_for_updates;
 
 const PRODUCT_NAME: &str = "Clash for Mac";
-const TRAY_ID: &str = "cfw-tray";
+pub(crate) const TRAY_ID: &str = "cfw-tray";
 const APP_MENU_ABOUT_ID: &str = "about";
 const APP_MENU_CHECK_UPDATE_ID: &str = "check-update";
 const APP_MENU_QUIT_ID: &str = "quit";
+const APP_MENU_DIAGNOSTICS_ID: &str = "diagnostic-logs";
+const APP_MENU_RELOAD_ID: &str = "reload-dashboard";
 const TRAY_DASHBOARD_ID: &str = "dashboard";
 const TRAY_ABOUT_ID: &str = "tray-about";
 const TRAY_QUIT_ID: &str = "tray-quit";
+const TRAY_DIAGNOSTICS_ID: &str = "tray-diagnostic-logs";
+const TRAY_RELOAD_ID: &str = "tray-reload-dashboard";
 /// Bounds on what a controller response may add to the menu bar. A hostile or
 /// broken controller cannot grow the tray without limit.
 const MAX_TRAY_GROUPS: usize = 24;
@@ -55,6 +59,8 @@ enum AppMenuAction {
     OpenPage(MainPage),
     CheckForUpdates(MainPage),
     Quit,
+    OpenDiagnostics,
+    ReloadDashboard,
 }
 
 fn app_menu_action(id: &str) -> Option<AppMenuAction> {
@@ -62,6 +68,8 @@ fn app_menu_action(id: &str) -> Option<AppMenuAction> {
         APP_MENU_ABOUT_ID => Some(AppMenuAction::OpenPage(MainPage::Feedback)),
         APP_MENU_CHECK_UPDATE_ID => Some(AppMenuAction::CheckForUpdates(MainPage::Feedback)),
         APP_MENU_QUIT_ID => Some(AppMenuAction::Quit),
+        APP_MENU_DIAGNOSTICS_ID => Some(AppMenuAction::OpenDiagnostics),
+        APP_MENU_RELOAD_ID => Some(AppMenuAction::ReloadDashboard),
         _ => None,
     }
 }
@@ -72,6 +80,8 @@ enum TrayAction {
     Quit,
     ProxySelection,
     Engine(TrayEngineAction),
+    OpenDiagnostics,
+    ReloadDashboard,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +98,8 @@ fn tray_action(id: &str) -> TrayAction {
         TRAY_DASHBOARD_ID => TrayAction::OpenPage(MainPage::General),
         TRAY_ABOUT_ID => TrayAction::OpenPage(MainPage::Feedback),
         TRAY_QUIT_ID => TrayAction::Quit,
+        TRAY_DIAGNOSTICS_ID => TrayAction::OpenDiagnostics,
+        TRAY_RELOAD_ID => TrayAction::ReloadDashboard,
         "core-start" => TrayAction::Engine(TrayEngineAction::StartCore),
         "core-stop" => TrayAction::Engine(TrayEngineAction::StopCore),
         "proxy-enable" => TrayAction::Engine(TrayEngineAction::SystemProxy(true)),
@@ -172,21 +184,21 @@ pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let about = MenuItem::with_id(
         app,
         APP_MENU_ABOUT_ID,
-        "About Clash for Mac",
+        crate::i18n::text(app, "About Clash for Mac"),
         true,
         None::<&str>,
     )?;
     let check_update = MenuItem::with_id(
         app,
         APP_MENU_CHECK_UPDATE_ID,
-        "Check for Update…",
+        crate::i18n::text(app, "Check for Update…"),
         true,
         None::<&str>,
     )?;
     let quit = MenuItem::with_id(
         app,
         APP_MENU_QUIT_ID,
-        "Quit Clash for Mac",
+        crate::i18n::text(app, "Quit Clash for Mac"),
         true,
         Some("CmdOrCtrl+Q"),
     )?;
@@ -197,36 +209,50 @@ pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         &[
             &about,
             &check_update,
+            &MenuItem::with_id(
+                app,
+                APP_MENU_RELOAD_ID,
+                crate::i18n::text(app, "Reload dashboard"),
+                true,
+                None::<&str>,
+            )?,
+            &MenuItem::with_id(
+                app,
+                APP_MENU_DIAGNOSTICS_ID,
+                crate::i18n::text(app, "Open diagnostic logs…"),
+                true,
+                None::<&str>,
+            )?,
             &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::services(app, None)?,
+            &PredefinedMenuItem::services(app, Some(&crate::i18n::text(app, "Services")))?,
             &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::hide(app, None)?,
-            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::hide(app, Some(&crate::i18n::text(app, "Hide Clash for Mac")))?,
+            &PredefinedMenuItem::hide_others(app, Some(&crate::i18n::text(app, "Hide Others")))?,
             &PredefinedMenuItem::separator(app)?,
             &quit,
         ],
     )?;
     let edit = Submenu::with_items(
         app,
-        "Edit",
+        crate::i18n::text(app, "Edit"),
         true,
         &[
-            &PredefinedMenuItem::undo(app, None)?,
-            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::undo(app, Some(&crate::i18n::text(app, "Undo")))?,
+            &PredefinedMenuItem::redo(app, Some(&crate::i18n::text(app, "Redo")))?,
             &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::cut(app, None)?,
-            &PredefinedMenuItem::copy(app, None)?,
-            &PredefinedMenuItem::paste(app, None)?,
-            &PredefinedMenuItem::select_all(app, None)?,
+            &PredefinedMenuItem::cut(app, Some(&crate::i18n::text(app, "Cut")))?,
+            &PredefinedMenuItem::copy(app, Some(&crate::i18n::text(app, "Copy")))?,
+            &PredefinedMenuItem::paste(app, Some(&crate::i18n::text(app, "Paste")))?,
+            &PredefinedMenuItem::select_all(app, Some(&crate::i18n::text(app, "Select All")))?,
         ],
     )?;
     let window = Submenu::with_items(
         app,
-        "Window",
+        crate::i18n::text(app, "Window"),
         true,
         &[
-            &PredefinedMenuItem::minimize(app, None)?,
-            &PredefinedMenuItem::maximize(app, None)?,
+            &PredefinedMenuItem::minimize(app, Some(&crate::i18n::text(app, "Minimize")))?,
+            &PredefinedMenuItem::maximize(app, Some(&crate::i18n::text(app, "Zoom")))?,
         ],
     )?;
     Menu::with_items(app, &[&app_menu, &edit, &window])
@@ -253,6 +279,8 @@ pub(crate) fn handle_app_menu_event(app: &AppHandle, id: &str) {
             });
         }
         Some(AppMenuAction::Quit) => request_shell_shutdown(app, 0),
+        Some(AppMenuAction::OpenDiagnostics) => open_diagnostic_logs(app),
+        Some(AppMenuAction::ReloadDashboard) => request_dashboard_reload(app),
         None => {}
     }
 }
@@ -273,6 +301,8 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             TrayAction::Quit => request_shell_shutdown(app, 0),
             TrayAction::ProxySelection => handle_tray_proxy_event(app, event.id.as_ref()),
             TrayAction::Engine(action) => handle_tray_engine_event(app, action),
+            TrayAction::OpenDiagnostics => open_diagnostic_logs(app),
+            TrayAction::ReloadDashboard => request_dashboard_reload(app),
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
@@ -295,30 +325,96 @@ fn request_shell_shutdown(app: &AppHandle, exit_code: i32) {
     }
 }
 
+fn open_diagnostic_logs(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let worker = app.clone();
+        if let Err(error) = crate::startup_state::prepare_off_main(move || {
+            worker.state::<crate::diagnostics::Diagnostics>().flush()
+        })
+        .await
+        {
+            eprintln!("diagnostic export flush failed: {error}");
+        }
+        if let Err(error) = crate::commands::reveal_logs_directory().await {
+            emit_shell_error(&app, "diagnostic_folder_unavailable", error);
+        }
+    });
+}
+
+fn request_dashboard_reload(app: &AppHandle) {
+    if let Err(error) = reload_dashboard(app) {
+        emit_shell_error(app, "dashboard_reload_failed", error);
+    }
+}
+
+pub(crate) fn reload_dashboard(app: &AppHandle) -> Result<(), String> {
+    if app.state::<crate::LaunchContext>().is_migration_handoff() {
+        return Err("Reload is unavailable during migration handoff".into());
+    }
+    app.get_webview_window("main")
+        .ok_or_else(|| "main dashboard window is unavailable".to_owned())
+        .and_then(|window| window.reload().map_err(|error| error.to_string()))
+}
+
 fn build_tray_menu(
     app: &AppHandle,
     snapshot: &EngineSnapshot,
     groups: &[TrayProxyGroup],
     route_mode: Option<&str>,
 ) -> tauri::Result<Menu<Wry>> {
-    let dashboard = MenuItem::with_id(app, TRAY_DASHBOARD_ID, "Dashboard", true, None::<&str>)?;
-    let about = MenuItem::with_id(app, TRAY_ABOUT_ID, "About", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, TRAY_QUIT_ID, "Quit", true, None::<&str>)?;
+    let dashboard = MenuItem::with_id(
+        app,
+        TRAY_DASHBOARD_ID,
+        crate::i18n::text(app, "Dashboard"),
+        true,
+        None::<&str>,
+    )?;
+    let about = MenuItem::with_id(
+        app,
+        TRAY_ABOUT_ID,
+        crate::i18n::text(app, "About"),
+        true,
+        None::<&str>,
+    )?;
+    let quit = MenuItem::with_id(
+        app,
+        TRAY_QUIT_ID,
+        crate::i18n::text(app, "Quit"),
+        true,
+        None::<&str>,
+    )?;
     let separator = PredefinedMenuItem::separator(app)?;
 
-    let mut items: Vec<Box<dyn IsMenuItem<Wry>>> = vec![Box::new(dashboard)];
+    let mut items: Vec<Box<dyn IsMenuItem<Wry>>> = vec![
+        Box::new(dashboard),
+        Box::new(MenuItem::with_id(
+            app,
+            TRAY_RELOAD_ID,
+            crate::i18n::text(app, "Reload dashboard"),
+            true,
+            None::<&str>,
+        )?),
+        Box::new(MenuItem::with_id(
+            app,
+            TRAY_DIAGNOSTICS_ID,
+            crate::i18n::text(app, "Open diagnostic logs…"),
+            true,
+            None::<&str>,
+        )?),
+    ];
     let ready = ready_mode(snapshot);
     items.push(Box::new(MenuItem::with_id(
         app,
         "core-start",
-        "Start local core",
+        crate::i18n::text(app, "Start local core"),
         snapshot.desired_mode == EngineMode::Off,
         None::<&str>,
     )?));
     items.push(Box::new(MenuItem::with_id(
         app,
         "core-stop",
-        "Stop core",
+        crate::i18n::text(app, "Stop core"),
         snapshot.desired_mode != EngineMode::Off || snapshot.state != EngineState::Off,
         None::<&str>,
     )?));
@@ -339,7 +435,7 @@ fn build_tray_menu(
         items.push(Box::new(CheckMenuItem::with_id(
             app,
             if active { disabled_id } else { enabled_id },
-            label,
+            crate::i18n::text(app, label),
             true,
             active,
             None::<&str>,
@@ -354,7 +450,7 @@ fn build_tray_menu(
         route_items.push(Box::new(CheckMenuItem::with_id(
             app,
             id,
-            label,
+            crate::i18n::text(app, label),
             ready.is_some(),
             route_mode.is_some_and(|mode| mode.eq_ignore_ascii_case(label)),
             None::<&str>,
@@ -366,7 +462,7 @@ fn build_tray_menu(
         .collect::<Vec<&dyn IsMenuItem<Wry>>>();
     items.push(Box::new(Submenu::with_items(
         app,
-        "Routing mode",
+        crate::i18n::text(app, "Routing mode"),
         ready.is_some(),
         &route_references,
     )?));
@@ -517,6 +613,13 @@ fn start_tray_state_updates(app: AppHandle) {
 }
 
 pub(crate) fn handle_tray_engine_event(app: &AppHandle, action: TrayEngineAction) {
+    if let Err(error) = app
+        .state::<crate::startup_state::NativeStartup>()
+        .require_ready()
+    {
+        emit_shell_error(app, "native_initialization_pending", error);
+        return;
+    }
     if app.state::<crate::LaunchContext>().is_migration_handoff() {
         emit_shell_error(
             app,
@@ -565,6 +668,13 @@ pub(crate) fn handle_tray_engine_event(app: &AppHandle, action: TrayEngineAction
 }
 
 fn handle_tray_proxy_event(app: &AppHandle, id: &str) {
+    if let Err(error) = app
+        .state::<crate::startup_state::NativeStartup>()
+        .require_ready()
+    {
+        emit_shell_error(app, "native_initialization_pending", error);
+        return;
+    }
     if !id.starts_with(TRAY_PROXY_ID_PREFIX) {
         return;
     }
@@ -596,9 +706,6 @@ fn handle_tray_proxy_event(app: &AppHandle, id: &str) {
 }
 
 pub(crate) fn apply_silent_start(app: &AppHandle) -> Result<(), String> {
-    if !silent_start_enabled()? {
-        return Ok(());
-    }
     app.set_activation_policy(tauri::ActivationPolicy::Accessory)
         .map_err(|error| error.to_string())?;
     app.set_dock_visibility(false)
@@ -638,6 +745,7 @@ fn show_main_page_result(app: &AppHandle, page: MainPage) -> Result<(), String> 
         .ok_or_else(|| "main window is unavailable".to_string())?;
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())?;
+    app.state::<crate::LaunchContext>().note_window_presented();
     app.emit("cfw://page", page.id())
         .map_err(|error| error.to_string())
 }

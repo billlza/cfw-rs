@@ -1,9 +1,17 @@
 # Changelog
 
+- Add Simplified Chinese, Traditional Chinese, English and Japanese with Settings → Appearance → Language, system-language matching, and localized native menus. Language changes preserve the active network session.
+
 ## 0.4.0 - Unreleased
 
 ### Everyday proxy use and compatibility
 
+- Keep native initialization and settings I/O off the macOS main thread; a slow
+  Keychain or file lock no longer blocks window events or quitting. Cancelled
+  initialization cannot install a late engine, and window saving uses a single
+  background queue without holding the window-event lock during disk writes.
+- Load saved preferences independently of the optional macOS Login Item query,
+  and preserve newer user changes when that query finishes late.
 - Run the local core independently of System Proxy and TUN; keep an explicit full stop.
 - Import, update and select profiles while connected, validating candidates and
   restoring the previous runtime after failed replacement or catalog commit.
@@ -21,6 +29,13 @@
 
 ### Network operation and imported policy
 
+- Give SOCKS protocol negotiation its own default handshake budget while
+  retaining the TCP socket timeout, explicit setup deadlines and cancellation.
+  Slow successful authentication and a failed primary DNS query no longer
+  consume the entire setup budget before negotiation or DNS fallback can finish.
+- Revalidate the same runtime after a transient read-only status-query failure,
+  without restarting the core or interrupting its connections. Identity,
+  permission and cleanup failures still require their existing explicit recovery.
 - Require the production libbox adapter at compilation so a signed application
   cannot silently omit its real runtime. Failed starts no longer paint active switches.
 - Allow System Proxy and TUN independently or together using one engine owner.

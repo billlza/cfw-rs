@@ -1,222 +1,30 @@
 # Clash for Mac (`cfw-rs`)
 
-Clash for Mac is an Apple Silicon-only network client for macOS 15 and newer.
-Android and iOS are not application targets. An iOS device may be used as an
-independent physical-validation peer when its harness and evidence are bound
-separately; that does not add an iOS product or compatibility surface.
-The isolated [`tools/physical-transport-peer-ios`](tools/physical-transport-peer-ios/README.md)
-project is test infrastructure only. Its signed arm64 app, hash-selected
-physical iPhone lifecycle, dynamic RFC1918 endpoint, three TCP/EOF server
-receipts, and exact uninstall proof are now the active `lan-bypass` support
-source for Packet evidence; this does not place iOS code in the release bundle.
-The target data plane is a source-built sing-box/libbox engine behind Apple
-Network Extension APIs. The retired root-helper, mihomo, clash-rs, downloaded
-core, Clash REST/WebSocket, custom-script, and PAC execution paths are not
-release fallbacks.
+Apple Silicon / macOS 网络客户端。本工作区保留 0.4 分支源码与后续未提交工作；本机当前安装版本、0.5 开发工作区和此分支分别核对。先读 [文档入口](docs/README.md)，按任务选择构建说明或历史故障，不再从几十份退休记录中推断现状。
 
-## Architecture
+## 故障后恢复系统直连
 
-```text
-Tauri UI
-  -> cfw-application::EngineModeCoordinator
-     -> System Proxy: signed user ProxyAgent -> libbox mixed inbound
-     -> Tunnel: Host Bridge -> NETunnelProviderManager
-                            -> Packet Tunnel System Extension -> libbox
-```
+需要恢复系统直连时，可通过菜单或 Command-Q 正常退出 CFM。退出时应用会停止服务并恢复代理设置。详见[故障处理说明](docs/README.md)。
 
-- `cfw-engine-api` owns versioned engine types and native boundary messages.
-- `cfw-singbox-config` validates a typed app-owned profile schema using safe
-  sing-box outbound field shapes and creates deterministic native projections.
-- `cfw-application` serializes all mode transitions. Proxy and Tunnel always
-  transition through Off and never fall back to the retired engine.
-- `cfw-apple-network` is the Rust-facing Apple adapter boundary.
-- `native/macos` contains the Swift 6 Host Bridge, signed user ProxyAgent,
-  Packet Tunnel System Extension, shared protocol, and bounded public
-  `NEPacketTunnelFlow` packet pump.
+## 模块与契约
 
-System Proxy and Tunnel can be enabled independently or together. Combined mode
-uses one Packet Tunnel engine with a loopback mixed listener and NetworkExtension
-proxy settings. A mode is active only when the
-observed runtime identity, generation, configuration digest, and readiness all
-match the requested projection.
+- `cfw-engine-api`：版本化的引擎类型和 native 边界消息。
+- `cfw-application`：协调模式切换、所有权、失败及恢复。
+- `cfw-singbox-config`：受支持配置的类型校验与 native 投影。
+- `cfw-apple-network` 与 `native/macos`：Host Bridge、ProxyAgent、Packet Tunnel 及 Apple 平台边界。
+- UI 和安装行为以当前分支的构建输入为准；0.5 原生 UI 的实现/验收不要套用旧 Tauri 描述。
 
-The profile validator implements a closed typed subset: one to 128 uniquely
-tagged `direct`, `block`, SOCKS5, Shadowsocks, VMess, VLESS (including Reality),
-Trojan, Hysteria2, AnyTLS, TUIC v5 and selector outbounds. Ordered domain, IP,
-process, port, network and country rules can route to declared tags. Country
-rules use app-owned sing-box rule-set downloads. Persistent JSON contains canonical credential references,
-never passwords, UUID values, private keys, or other secrets. TUIC keeps its
-UUID and password in two independently typed references. Projection emits only
-empty credential placeholders and closed injection slots. User-defined
-DNS/services, remote resources inside profiles, scripts, executable paths, raw
-credentials, and unknown fields are rejected. Subscription import is a
-boundary conversion into that schema: typed profile JSON passes through;
-restricted upstream sing-box `outbounds` JSON, Clash Meta YAML `proxies`
-lists, Shadowsocks SIP008 JSON, and node-URI bundles (`ss://`, `vmess://`,
-`vless://`, `trojan://`, `hysteria2://`, `anytls://`, `tuic://`) are converted with bounded parsers
-whose secrets go straight to the credential vault, never into the stored
-profile. VMess accepts both the traditional base64-JSON form and the
-URL-shaped AEAD form without `alterId`. VMess/VLESS packet encoding and the closed HTTP/H2, WebSocket, gRPC,
-HTTPUpgrade, and V2Ray QUIC transport shapes are preserved. Mihomo HTTP
-imports preserve a closed method/path/Host subset and reject nondeterministic
-multi-path or arbitrary custom-header semantics. Hysteria2 accepts canonical,
-non-overlapping multi-port sets and a fixed bounded hop interval from its
-official URI, Mihomo YAML, or sing-box JSON; randomized interval ranges that
-require sing-box 1.14 remain rejected by the pinned 1.13 runtime. VLESS Vision rejects V2Ray
-transport streams and accepts only omitted or XUDP packet encoding. XHTTP and
-unknown transport semantics fail closed. Hysteria2 and TUIC use QUIC TLS and
-reject uTLS and Reality; AnyTLS uses the standard TLS path and may use the
-schema's uTLS and Reality options. Every enabled remote TLS transport and authenticated DoH
-projection has a product-owned TLS 1.2 minimum that profiles cannot lower;
-normal negotiation prefers TLS 1.3, and QUIC always requires TLS 1.3. TUIC also
-projects 0-RTT as explicitly disabled. Subscription and update clients are
-HTTPS-only and use the same single TLS 1.2-or-newer negotiation policy without
-retry-based protocol fallback. Subscription downloads explicitly request
-identity encoding and reject compressed responses they cannot safely decode.
-Shadowsocks 2022 imports require SIP002 plain percent-encoded userinfo and
-validate every standard-base64 PSK in a single- or multi-user key chain against
-the selected method before any credential reaches the vault batch.
-Credential entry
-queries only missing references and submits them as one bounded, zeroized
-batch to the immutable shared-Keychain vault. Existing UUIDs are not
-re-prompted; same-value retries are idempotent across profile audiences and
-rotation requires a new UUID plus a profile update. Two-phase, revision-bound garbage collection removes
-only entries absent from every selected or staged managed profile. Signed
-entitlement and physical runtime proof remain release gates, so current source
-must not yet claim a credential-bearing data plane can start in a release
-build.
+System Proxy、Tunnel 及组合模式需要区分。发现进程、服务注册、签名/公证通过、实际数据转发和退出恢复是不同结果；不能互相代替。凭据继续由既有受限存储/传输边界处理，配置中不写明文秘密。旧 root helper、下载替代核心或未经验证的 fallback 不是修复入口。
 
-## Current implementation boundary
+Android/iOS 不是本项目的应用目标；[iOS 物理测试 peer](tools/physical-transport-peer-ios/README.md) 仅是单独绑定身份和证据的测试设施。
 
-The repository fails closed while the native data plane is being completed.
-System Proxy and TUN use the normal network switches. They validate the selected
-profile, credentials, native permissions and runtime ownership when starting;
-missing retirement markers and retained legacy configuration or cache files do
-not disable networking. Startup failures remain visible beside the controls.
-An enabled external system proxy is a real conflict and is rejected before any
-proxy preference is written. A running or launchable old CFM helper also requires
-attention; unrelated applications are not terminated or reconfigured.
+## 开发与发布
 
-Legacy maintenance is a separate, explicit Settings action. The legacy privileged
-TUN path cannot start a core; its one-release tombstone exists only to unregister
-the old service. Normal startup never runs it or deletes legacy data. Unfinished
-network transactions still require explicit recovery, and corrupted journals
-remain errors. Optional one-way retirement retains its ownership, confirmation,
-DNS review and recovery checks. Editing modern preferences does not require
-retirement and later maintenance preserves those edits.
-
-The Swift Network Extension foundation and packet-pump tests are present, but a
-release is blocked until all of the following are proven:
-
-- authenticated global-context XPC replaces the invalid user App Group file,
-  Data Protection Keychain cursor, and cross-context file-lock assumptions;
-- the host and ProxyAgent share a dedicated credential Keychain access group;
-  Tunnel secrets cross authenticated Host XPC only in memory for authority-side
-  injection, and no secret enters an App Group, journal, log, or public digest;
-- missing-only provisioning, presence queries, in-memory injection, and
-  revision-bound garbage collection pass under the installed signed identities;
-- the pinned libbox source exposes a supported packet contract compatible with
-  the public packet pump;
-- the libbox adapter replaces the explicit `libboxNotLinked` failure in both
-  ProxyAgent and Packet Tunnel targets;
-- Developer ID identity, Network Extension provisioning, System Extension
-  approval, signing, notarization, staple, and Gatekeeper checks pass on clean
-  macOS 15 and current macOS Apple Silicon machines;
-- real IPv4, IPv6, UDP/QUIC, DNS, route, weak-network recovery, throughput,
-  resource, and soak gates pass.
-
-Engine DNS projection does not use the host resolver. In both System Proxy and
-Tunnel, numeric direct bootstrap servers are referenced only while resolving a
-domain-named proxy endpoint. Every ordinary engine query and route-level
-destination lookup uses certificate-verified DoH detoured through the selected
-outbound; Tunnel additionally hijacks packet-flow port 53 into that same
-authenticated path. This is acyclic because authenticated DoH endpoints are
-numeric and the selected outbound's own domain endpoint has an explicit direct
-bootstrap pair. The pinned source patch gives both roles one bounded fallback
-for rejected responses or transport errors. Each resolver is attempted at most
-once, cancellation never triggers fallback, and two failures preserve both
-causes. A source-built libbox carrying that patch and physical capture proof
-remain release blockers; upstream sing-box 1.13 without the patch must not be
-described as providing this failover.
-
-There is no private-API or old-helper fallback if one of these gates fails.
-
-## Pinned toolchain and dependencies
-
-Release inputs are recorded in
-[`scripts/dependency_pins.env`](./scripts/dependency_pins.env). Important pins:
-
-- Rust 1.97.1
-- Node.js 24.18.0 LTS
-- Go 1.26.6
-- SagerNet gomobile v0.1.13
-- cargo-deny 0.20.2
-- sing-box/libbox v1.13.15 at
-  `3708fa18766cda1f11b77f6ed9c7bd61688f17df`
-- Apple provider reference at
-  `afb1ac6fd63aeb4660f39b21bde4a3f52cdee9fa`
-
-The Apple provider repository is semantic reference material only. In
-particular, code that obtains a packet-flow file descriptor through KVC is not
-used.
-
-## Development
-
-Every change follows the standards in
-[`docs/engineering-standards.md`](./docs/engineering-standards.md): fail-fast
-error handling, no silent fallbacks, zero warnings, and CI-parity verification
-before delivery.
-
-On macOS 15+ Apple Silicon:
-
-```sh
-./scripts/assert_apple_silicon.sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-targets --all-features
-
-cd apps/cfw-tauri-shell
-npm ci
-npm run build
-
-cd ../../native/macos
-swift test -Xswiftc -warnings-as-errors
-```
-
-The UI build writes only generated files under
-`apps/cfw-tauri-shell/ui/dist`; generated JavaScript is not maintained as
-source.
-
-## Source-built libbox
-
-Tool acquisition and module-cache preparation are explicit networked steps.
-The actual libbox build is offline and accepts only the materialized source
-whose upstream commit, dependency-security patch, public packet-flow adapter
-patch, DNS-failover patch, structured endpoint-conflict patch, and combined
-source diff all match their pins:
-
-```sh
-./scripts/run_release_ci_gate.sh prepare-cargo-workspace-inputs
-./scripts/run_release_ci_gate.sh bootstrap-policy-tools
-./scripts/run_release_ci_gate.sh bootstrap-release-toolchain
-./scripts/run_release_ci_gate.sh fetch-libbox-upstream \
-  /absolute/path/to/clean-upstream-sing-box
-./scripts/run_release_ci_gate.sh materialize-libbox-source \
-  /absolute/path/to/clean-upstream-sing-box \
-  /absolute/path/to/patched-sing-box
-./scripts/run_release_ci_gate.sh prepare-libbox-modules \
-  /absolute/path/to/patched-sing-box
-./scripts/run_release_ci_gate.sh libbox-vulnerability-scan \
-  /absolute/path/to/patched-sing-box
-./scripts/run_release_ci_gate.sh build-libbox \
-  /absolute/path/to/patched-sing-box
-```
-
-The build refuses a different commit, any diff beyond the exact four-patch
-series, a wrong Go/gomobile toolchain, changed module files, existing output,
-or missing offline module cache. It records a path-independent SHA-256 tree
-manifest for the produced XCFramework. See
-[`docs/supply-chain.md`](./docs/supply-chain.md).
+- [工程规则](docs/engineering-standards.md) 定义错误、资源、验证边界。
+- 实际工具链与依赖版本来自 [dependency_pins.env](scripts/dependency_pins.env)、各锁文件及对应构建 receipt，不在本页再维护会漂移的版本副本。
+- [供应链说明](docs/supply-chain.md) 定义 source-built libbox、固定补丁与产物来源检查；不手工替换 vendor 二进制。
+- [RELEASE.md](RELEASE.md) 定义本分支的构建与发布程序；[构建分配台账](docs/release/build-allocations-v040.json) 确定身份状态。
+- [历史故障](docs/release/lessons-and-history.md) 保留已经发生的失败和经验；历史通过不自动继承给新代码或新安装。
 
 ## License
 

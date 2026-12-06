@@ -6,6 +6,7 @@ import { invoke } from "./ipc.js";
 import { t } from "./i18n.js";
 import { appendLog } from "./app-log.js";
 import { askForDialog } from "./dialog-requests.js";
+import { unreadSourceReason } from "./native-profile-menu.js";
 
 // The fields of a dialog whose text is kept in the dialog as it is typed, by
 // the kind of the dialog, and the key that keeps each.
@@ -15,7 +16,7 @@ const TYPED_FIELDS = new Map([
 ]);
 
 export function createProfileDialogs({
-  renderPage, renderGlassOverlays, closeGlassDialog, loadProfilesSnapshot, invokeProfileChange, forgetProfileSource,
+  renderPage, renderGlassOverlays, closeGlassDialog, loadProfilesSnapshot, invokeProfileChange, saveProfileSource,
 }) {
   /// A refused deletion keeps its dialog open and is reported in the log.
   async function confirmProfileDeletion(dialog, id) {
@@ -95,16 +96,22 @@ export function createProfileDialogs({
       `);
   }
 
+  /// The dialog saves both fields back. A URL not known yet is never drawn as
+  /// an empty field, whose saving would remove the subscription URL: Save
+  /// waits for it.
   function renderSettingsDialog(dialog, profile) {
+    const url = dialog.url ?? profile.sourceUrl;
+    const unread = url === undefined ? escapeHtml(unreadSourceReason(profile, t)) : null;
     return (`
         <div class="glass-dialog-backdrop" data-glass-dismiss></div>
         <div class="glass-dialog" role="dialog" aria-label="${escapeHtml(t("Edit profile information"))}">
           <h3>${escapeHtml(t("Edit profile information"))}</h3>
           <label>${escapeHtml(t("Name"))}<input data-glass-settings-name value="${escapeHtml(dialog.name ?? profile.name)}" /></label>
-          <label>URL<input data-glass-settings-url value="${escapeHtml(dialog.url ?? profile.sourceUrl ?? "")}" placeholder="https://..." /></label>
+          <label>URL<input data-glass-settings-url value="${escapeHtml(url ?? "")}" placeholder="https://..."${unread ? " disabled" : ""} /></label>
+          ${unread ? `<p class="glass-dialog-copy" role="status">${unread}</p>` : ""}
           <div class="glass-dialog-actions">
             <button type="button" class="glass-btn ghost" data-glass-dismiss>${escapeHtml(t("Cancel"))}</button>
-            <button type="button" class="glass-btn" data-glass-settings-confirm="${escapeHtml(profile.id)}">${escapeHtml(t("Save"))}</button>
+            <button type="button" class="glass-btn" data-glass-settings-confirm="${escapeHtml(profile.id)}"${unread ? ` disabled title="${unread}"` : ""}>${escapeHtml(t("Save"))}</button>
           </div>
         </div>
       `);
@@ -186,9 +193,10 @@ export function createProfileDialogs({
         const name = document.querySelector("[data-glass-settings-name]")?.value?.trim() ?? "";
         const url = document.querySelector("[data-glass-settings-url]")?.value?.trim() ?? "";
         const dialog = state.glassDialog;
+        // The dialog shows what it saves while the change runs.
+        if (dialog?.kind === "settings" && dialog.id === id) Object.assign(dialog, { name, url });
         try {
-          await invoke("update_profile_info", { id, name, url });
-          forgetProfileSource(id);
+          await saveProfileSource(id, () => invoke("update_profile_info", { id, name, url }));
           await loadProfilesSnapshot();
           closeGlassDialog(dialog);
           appendLog("info", "profile", t("Profile settings saved: {name}", { name: name }));

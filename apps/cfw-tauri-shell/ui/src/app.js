@@ -162,7 +162,7 @@ const { renderProviders, loadProvidersSnapshot, bindProviderButtons, handleProvi
 });
 
 const {
-  loadProfilesSnapshot, loadSavedProfilePolicy, resolveProfileSource, forgetProfileSource, invokeProfileChange, selectProfileById,
+  loadProfilesSnapshot, loadSavedProfilePolicy, resolveProfileSource, saveProfileSource, invokeProfileChange, selectProfileById,
   applyActiveProfile,
 } = createProfileData({
   cancelDelayTest, loadProvidersSnapshot, providerSelectionChanged, loadEngineStatus, loadRuntimeProjection,
@@ -207,7 +207,7 @@ const { dismissNativeProfileMenu, openProfileContextMenu, runProfileMenuAction }
 const updates = createUpdateController({ renderPage, renderGlassOverlays, overlayOpen, closeGlassDialog });
 const { takeAnnouncedUpdate, openProductAboutDialog, updateInstall } = updates;
 const profileDialogs = createProfileDialogs({
-  renderPage, renderGlassOverlays, closeGlassDialog, loadProfilesSnapshot, invokeProfileChange, forgetProfileSource,
+  renderPage, renderGlassOverlays, closeGlassDialog, loadProfilesSnapshot, invokeProfileChange, saveProfileSource,
 });
 const { showInvalidProfileSource } = profileDialogs;
 const diagnosticsDialogs = createDiagnosticsDialogs({ renderPage, renderGlassOverlays, runtimeProjectionActionAllowed });

@@ -8,6 +8,7 @@
 // missing reason therefore fails in CI instead of in the app.
 import assert from "node:assert/strict";
 import { applyStartupPreferences } from "./startup-preferences.mjs";
+import { raceStartup } from "./startup-race.mjs";
 
 const listeners = new Map();
 const callbacks = new Map();
@@ -418,13 +419,7 @@ globalThis.window.__TAURI_INTERNALS__ = {
   },
   async invoke(command, args) {
     if (command === "plugin:event|listen") {
-      if (args.event === "cfw://engine-event" && startupRaceCase === "listen-refused") {
-        throw new Error("engine listener registration refused");
-      }
-      listeners.set(args.event, callbacks.get(args.handler));
-      if (args.event === "cfw://engine-event" && startupRaceCase === "after-subscribe") {
-        await completeInitialNativeReconciliation();
-      }
+      await startupRace.listen(args.event, () => listeners.set(args.event, callbacks.get(args.handler)));
       return nextCallbackId;
     }
     if (command === "plugin:event|unlisten") return null;
@@ -441,57 +436,13 @@ globalThis.window.__TAURI_INTERNALS__ = {
   },
 };
 
-// Execute the real bootstrap under deterministic native/event timing. The
-// matrix test runs this harness in fresh Node processes for the other cases.
-const startupRaceCase = process.env.CFM_TEST_STARTUP_RACE ?? "running";
-assert.ok(["running", "off", "failed", "listen-refused", "after-subscribe", "stale-read"].includes(startupRaceCase));
+// Execute the real bootstrap under deterministic native/event timing.
+const startupRace = raceStartup({ responses, listeners, runningEngine: RUNNING_ENGINE, offEngine: OFF_ENGINE });
+const startupRaceCase = startupRace.scenario;
 // The automatic check for updates, which the host answers only once a test
 // does in a renderer started with CFM_TEST_STARTUP_CHECK=held.
 const heldStartupCheck = process.env.CFM_TEST_STARTUP_CHECK === "held" ? deferred() : null;
 if (heldStartupCheck) responses.check_for_updates = () => heldStartupCheck.promise;
-const initialProfilesSnapshot = responses.profiles_snapshot;
-let nativeCompletionBeforeListener = false;
-let initialCompletionDelivered = false;
-const pendingEngine = {
-  ...OFF_ENGINE,
-  snapshot: { desired_mode: "off", generation: 1, config_digest: null,
-    state: { state: "failed", generation: 1, target: "off",
-      error: "native startup reconciliation is pending" } },
-};
-const failedReconciliation = {
-  ...pendingEngine,
-  startup_recovery_available: true,
-  snapshot: { ...pendingEngine.snapshot,
-    state: { ...pendingEngine.snapshot.state, error: "native service status unavailable" } },
-};
-responses.engine_snapshot = pendingEngine;
-async function completeInitialNativeReconciliation() {
-  if (initialCompletionDelivered) return;
-  initialCompletionDelivered = true;
-  responses.profiles_snapshot = initialProfilesSnapshot;
-  responses.engine_snapshot = startupRaceCase === "off" ? OFF_ENGINE
-    : startupRaceCase === "failed" ? failedReconciliation : RUNNING_ENGINE;
-  const listener = listeners.get("cfw://engine-event");
-  nativeCompletionBeforeListener = !listener;
-  if (startupRaceCase === "stale-read") {
-    responses.engine_snapshot = () => {
-      const delayed = deferred();
-      responses.engine_snapshot = RUNNING_ENGINE;
-      queueMicrotask(async () => {
-        try {
-          await listeners.get("cfw://engine-event")({ event: "cfw://engine-event", payload: { type: "snapshot_changed" } });
-          delayed.resolve(OFF_ENGINE);
-        } catch (error) { delayed.reject(error); }
-      });
-      return delayed.promise;
-    };
-  }
-  if (listener) await listener({ event: "cfw://engine-event", payload: { type: "snapshot_changed" } });
-}
-responses.profiles_snapshot = async () => {
-  if (startupRaceCase !== "after-subscribe") await completeInitialNativeReconciliation();
-  return initialProfilesSnapshot;
-};
 
 // The page loads the dashboard through its entry module.
 await import("../../src/main.js");
@@ -508,6 +459,7 @@ try {
   ]);
 } finally { clearTimeout(bootstrapDeadline); }
 const startupObservedEngine = structuredClone(state.engine);
+const { nativeCompletionBeforeListener } = startupRace.observed;
 const startupInvocationCommands = invoked.slice();
 const responsiveBeforeLoginItemReply = bootstrapReady && listeners.has("cfw://page");
 const loginItemWasPending = state.launchAtLogin.liveStatus === "checking";

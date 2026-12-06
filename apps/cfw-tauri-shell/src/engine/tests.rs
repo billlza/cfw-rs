@@ -286,6 +286,8 @@ mod profile_change;
 
 #[path = "tests/restoration.rs"]
 mod restoration;
+/// For tests of what reads the engine's endpoint state.
+pub(crate) use restoration::poison_endpoint_state;
 /// For tests of the commands that run in the engine queue.
 pub(crate) use restoration::{
     RestorationRightsBridge, bind_controller, engine_whose_off_cannot_be_proven,

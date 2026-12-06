@@ -16,7 +16,9 @@ pub(crate) use preparation::{
     EngineCapabilities, EngineShutdownOutcome, EngineStatusPayload, StagedEndpointRebind,
     prepare_managed_engine,
 };
-pub(crate) use runtime_access::{ready_runtime, start_engine_event_forwarder};
+pub(crate) use runtime_access::{
+    RuntimeControllerAccess, RuntimeControllerError, ready_runtime, start_engine_event_forwarder,
+};
 pub(crate) use runtime_settings::{
     PreferencesBasis, RegisteredChange, RequestedChange, SAVED_PREFERENCES_NOT_IN_FORCE,
     SavedRuntimePreferences, admit_runtime_preferences_change, change_runtime_preferences,

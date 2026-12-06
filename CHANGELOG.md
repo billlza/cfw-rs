@@ -343,7 +343,11 @@
   1.2 or newer is required)`. Fake addresses now answer only lookups that
   arrive through the tunnel, and while a tunnel runs a download asks the
   core's own resolver for the real addresses and, as in every mode, connects
-  only to globally reachable ones. The DNS query tool, and lookups through
+  only to globally reachable ones. It asks the core it started with, and only
+  while that core runs: once the core stops or restarts, the download fails
+  with `DNS query was not sent: the engine stopped or restarted` rather than
+  send its lookups, which carry the controller's secret, to a port the core
+  no longer holds. The DNS query tool, and lookups through
   the proxy listeners, now get real answers in a fake-IP profile too. A DNS
   lookup that fails or is refused now says so instead of naming TLS.
 - Keep the selected profile and the network settings while a stop of the

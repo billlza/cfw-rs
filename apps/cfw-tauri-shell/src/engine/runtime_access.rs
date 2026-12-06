@@ -89,17 +89,96 @@ pub(super) fn read_active_controller_access(
     generation: u64,
     config_digest: &str,
 ) -> Result<EngineControllerAccess, String> {
-    let binding = endpoints
-        .read()
-        .map_err(|_| "engine endpoint state lock is poisoned".to_owned())?;
-    let expected = ActiveControllerBinding {
+    let runtime = ActiveControllerBinding {
         generation,
         config_digest: config_digest.to_owned(),
     };
-    if binding.active.as_ref() != Some(&expected) {
-        return Err("active engine identity does not match the controller binding".into());
+    bound_controller_access(endpoints, &runtime).map_err(|error| error.to_string())
+}
+
+fn bound_controller_access(
+    endpoints: &RwLock<EngineEndpointBinding>,
+    runtime: &ActiveControllerBinding,
+) -> Result<EngineControllerAccess, RuntimeControllerError> {
+    let binding = endpoints
+        .read()
+        .map_err(|_| RuntimeControllerError::EndpointStateUnreadable)?;
+    if binding.active.as_ref() != Some(runtime) {
+        return Err(RuntimeControllerError::NotBound);
     }
     Ok(binding.controller.clone())
+}
+
+/// Why the controller of one engine runtime cannot be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum RuntimeControllerError {
+    /// The runtime is not the engine's ready runtime with the controller
+    /// bound to it: the controller is not bound to it yet, or it stopped, or
+    /// another runtime took its place.
+    #[error("active engine identity does not match the controller binding")]
+    NotBound,
+    #[error("engine endpoint state lock is poisoned")]
+    EndpointStateUnreadable,
+}
+
+/// The controller of one engine runtime, for work that goes on after it
+/// starts, such as a download's lookups. Each use checks again what a
+/// controller command checks when it starts: that the runtime is the
+/// engine's ready runtime, and that the controller is bound to it. A
+/// controller that stopped no longer owns its port, which any process may
+/// then take, and a request to it carries the controller's secret.
+#[derive(Clone)]
+pub(crate) struct RuntimeControllerAccess {
+    coordinator: EngineModeCoordinator,
+    endpoints: Arc<RwLock<EngineEndpointBinding>>,
+    runtime: ActiveControllerBinding,
+}
+
+impl RuntimeControllerAccess {
+    /// The controller bound to this runtime, while it is the one that runs.
+    pub(crate) fn current(&self) -> Result<EngineControllerAccess, RuntimeControllerError> {
+        let snapshot = self.coordinator.snapshot();
+        let runs = ready_runtime(self.coordinator.runtime_platform(), &snapshot)
+            .is_some_and(|runtime| controller_binding_of(runtime) == self.runtime);
+        if !runs {
+            return Err(RuntimeControllerError::NotBound);
+        }
+        bound_controller_access(&self.endpoints, &self.runtime)
+    }
+}
+
+/// Names the runtime only.
+impl std::fmt::Debug for RuntimeControllerAccess {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RuntimeControllerAccess")
+            .field("generation", &self.runtime.generation)
+            .field("config_digest", &self.runtime.config_digest)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ManagedEngine {
+    /// The controller access of `runtime`, which the caller read as the
+    /// engine's ready runtime.
+    pub(crate) fn runtime_controller_access(
+        &self,
+        runtime: &RuntimeIdentity,
+    ) -> RuntimeControllerAccess {
+        RuntimeControllerAccess {
+            coordinator: self.coordinator.clone(),
+            endpoints: self.endpoints.clone(),
+            runtime: controller_binding_of(runtime),
+        }
+    }
+}
+
+/// What the controller is bound to while `runtime` runs.
+fn controller_binding_of(runtime: &RuntimeIdentity) -> ActiveControllerBinding {
+    ActiveControllerBinding {
+        generation: runtime.context.generation,
+        config_digest: runtime.config_digest.clone(),
+    }
 }
 
 /// Shared desktop identity policy for endpoints, controller commands and tray
@@ -136,10 +215,7 @@ pub(super) fn record_endpoint_runtime(
             let runtime = ready_runtime(platform, snapshot).ok_or_else(|| {
                 "coordinator returned a state that cannot bind controller access".to_owned()
             })?;
-            Some(ActiveControllerBinding {
-                generation: runtime.context.generation,
-                config_digest: runtime.config_digest.clone(),
-            })
+            Some(controller_binding_of(runtime))
         }
     };
     endpoints

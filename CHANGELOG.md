@@ -348,7 +348,9 @@
   while that core runs: once the core stops or restarts, the download fails
   with `DNS query was not sent: the engine stopped or restarted` rather than
   send its lookups, which carry the controller's secret, to a port the core
-  no longer holds. The DNS query tool, and lookups through
+  no longer holds. Such a download's connection gets the time the core's
+  lookups may take, up to 12 seconds, on top of its own 10, so a slow answer
+  no longer ends it as a timeout. The DNS query tool, and lookups through
   the proxy listeners, now get real answers in a fake-IP profile too. A DNS
   lookup that fails or is refused now says so instead of naming TLS.
 - Keep the selected profile and the network settings while a stop of the

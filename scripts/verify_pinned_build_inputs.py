@@ -110,7 +110,7 @@ PINNED_MANIFEST_FIELDS = frozenset(
 # complete path-to-fragment mapping. It is an exact policy checksum, not an
 # authentication mechanism or a claim that the repository resists its owner.
 REQUIRED_ARTIFACT_BINDINGS_SHA256 = (
-    "8042bf5042e7d2abe6e8846bd94349ffe1113498e3286ff9152bea4e44544a4d"
+    "a4657f7cf8015459ed13d0091921f380d2e787a4d19a447d7f4d2a9f654ab034"
 )
 # Level 1 identity of the complete path-to-source-digest release-freeze map.
 # It detects accidental or unreviewed drift; it is not authentication and does
@@ -118,7 +118,7 @@ REQUIRED_ARTIFACT_BINDINGS_SHA256 = (
 # excluded to avoid a recursive self-hash.
 ARTIFACT_SOURCE_DIGEST_SELF_EXCLUSION = "scripts/verify_pinned_build_inputs.py"
 REQUIRED_ARTIFACT_SOURCE_DIGESTS_SHA256 = (
-    "8c3bafe0c9208b00a316ecc2a417dd0a9d7d2ec0bce9fc92a09176467ce0e6ef"
+    "5227be48d9ce34c47ae22c9f8c2cfabb9a3b4a47510c2727ac87386f2cfa958a"
 )
 # Level 1 structural identities for the fixed release-policy functions.  AST
 # identities deliberately omit source locations so formatting cannot alter the

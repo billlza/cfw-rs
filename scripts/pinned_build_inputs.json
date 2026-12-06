@@ -2065,8 +2065,9 @@
       "MAX_EXPANDED_BYTES"
     ],
     "CHANGELOG.md": [
-      "opens the official DMG release page",
-      "longer downloads, extracts, or swaps its own installed bundle",
+      "official DMG release page stays available",
+      "kept only if the complete stream matches the release",
+      "one atomic rename and starts the new application",
       "SMAppService"
     ],
     "crates/cfw-release-verifier/src/main.rs": [
@@ -3440,10 +3441,10 @@
     "scripts/release_publication_path_contract.sh": "cd45f5141177728280d448834065ae1a217ec9d5c5b9f3dbac9ee372a815a60b",
     "scripts/release_workspace_secret_gate.sh": "4cec57910016a47dbc311a162d9229f9b30ad66d1e20f8fc99d96018e4e72499",
     "scripts/release_secret_material_blocker.py": "f0ff202fdd8b206ad78a1d63ed662186e10e84a76d52f9c28861c1570f2a65b1",
-    "RELEASE.md": "50b0c9f394c0d83343bb6b5dd065d0a871975728f602a3042f0e9b68292cfd51",
+    "RELEASE.md": "eb6cba8d233e17a7c8ebbfbe6b3907af2db71bbd09fdf2ca0c48de582b07d143",
     "scripts/updater_signing_launcher.py": "dad1c4307f05adc05a9ec729abe3a2871d6a53c5375ea323845694c4f8898f60",
-    "scripts/validate_updater_archive.py": "bb731b99dc30d10961db39ee6a39bd1e29d3090907d11d6e1d31eac15416e482",
-    "CHANGELOG.md": "2a281b866903a8364dc3bd1a2ef9a443b1b0ef326309beaf9a9e594b5fe7215b",
+    "scripts/validate_updater_archive.py": "bee48aab736554ebeb0772687eaa44cea81426bcdc27d5581d399331b5814dca",
+    "CHANGELOG.md": "12487296a6bb402c8cd42e9a278813929a36602bd3694a0d5692ed870b142b84",
     "crates/cfw-release-verifier/src/main.rs": "0ab2b47e53ccbbff56524c4f90259e915d0bf5a8aa55a0785fa677b34ecff4a1",
     "scripts/validate_notary_archive.py": "099ff41742da304d34ec8b92dd3b3c4f96d064f21bde697b21f5c99c2393f283",
     "scripts/tauri_host_skeleton.sh": "d8a7560f9062083cba8dd53af9fefecf15e134396b460b3ba0ae898b6a17a56d",

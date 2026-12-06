@@ -139,6 +139,7 @@ const automationSettingsUI = createAutomationSettingsUI({ state, invoke, renderP
   dismissOtherDialogs: () => { runtimeSettingsUI.close(); state.glassDialog = null; state.profileContextMenu = null; } });
 
 import { createProxyDelayTest } from "./proxy-delay-test.js";
+import { createUpdateInstall, installAfterCheck, updateInstallView } from "./update-install.js";
 const runProxyDelayTest = createProxyDelayTest({ state, runtime, view: proxyView, invoke, activeProfile, engineIsOff,
   controllerActionAllowed, captureEngineIdentityToken, engineIdentityTokenIsCurrent, appendLog, renderPage, errorText, delayFailureLabel });
 const renderGeneral = createGeneralView({ state, escapeHtml, engineStateLabel, engineToggleCapability, launchAtLoginPresentation, modeHasTunnel, modeHasSystemProxy, renderMigrationBanner, renderRowReason, renderCatLogo, generalIconButton, renderRowNote, renderInlineSwitch, tunnelValueLabel, systemProxyValueLabel, REASONS, RUNTIME_LOG_LEVELS });
@@ -660,7 +661,9 @@ function applyUpdateInfo(payload) {
     notes: payload.notes ?? null,
     date: payload.date ?? null,
     error: payload.error ?? null,
+    install: payload.install ?? null,
   };
+  state.updateInstall = installAfterCheck(state.updateInstall, state.updateInfo);
 }
 
 function invalidateUpdateAuthorization(error) {
@@ -695,6 +698,7 @@ function openProductAboutDialog(options = {}) {
         notes: options.result.notes ?? null,
         error: options.result.error ?? null,
         date: options.result.date ?? null,
+        install: options.result.install ?? null,
       }
     : state.updateInfo;
   const phase = options.phase
@@ -709,6 +713,28 @@ function openProductAboutDialog(options = {}) {
     },
   };
   renderGlassOverlays();
+}
+
+/// Shows what the user must be told about an earlier update installation,
+/// unless another overlay is open at that moment: that one is not replaced,
+/// and the log entry is then the only report.
+function showUpdateNotice(notice) {
+  if (overlayOpen()) return;
+  state.glassDialog = { kind: "info", payload: notice };
+  renderGlassOverlays();
+}
+
+const updateInstall = createUpdateInstall({
+  state, invoke, appendLog, errorText, sleep,
+  notify: showUpdateNotice,
+  onChange: () => { if (state.glassDialog?.kind === "product-about") renderGlassOverlays(); },
+});
+
+/// Run once per page load. What the previous installation attempt left behind
+/// is logged, a failure of that attempt or of its review is also shown, and
+/// an installation the host still holds is shown again.
+export async function reportPreviousUpdateInstall() {
+  await updateInstall.resolveOutcome();
 }
 
 function productAboutStatusText(payload) {
@@ -985,6 +1011,10 @@ function profileMenuIcon(kind) {
     trash: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 4h6l1 2h4v2H4V6h4l1-2zm1 5h2v9h-2V9zm4 0h2v9h-2V9zM7 9h2v9H7V9z"/></svg>`,
   };
   return icons[kind] ?? icons.gear;
+}
+
+function overlayOpen() {
+  return Boolean(state.profileContextMenu || state.glassDialog || state.runtimeSettingsDialog || state.automationDialog);
 }
 
 function closeGlassOverlays() {
@@ -1569,11 +1599,14 @@ function renderGlassOverlays() {
     } else if (dialog.kind === "product-about") {
       const product = state.payload.product;
       const version = product.version ?? "—";
-      const status = productAboutStatusText(dialog.payload);
       const update = dialog.payload?.update;
       const phase = dialog.payload?.phase ?? (dialog.payload?.checking ? "checking" : "idle");
-      const busy = phase === "checking";
-      const canOpen = Boolean(update?.available && update?.version && !busy);
+      const installView = updateInstallView(update, state.updateInstall);
+      const status = phase === "checking" ? productAboutStatusText(dialog.payload)
+        : installView.status ?? productAboutStatusText(dialog.payload);
+      const busy = phase === "checking" || installView.busy;
+      const canOpen = Boolean(update?.available && update?.version && !busy && installView.offerDownloadPage);
+      const installAction = phase === "checking" ? null : installView.primary;
       const notes = update?.notes ? `<p class="product-about-notes">${escapeHtml(String(update.notes).slice(0, 280))}</p>` : "";
       const primaryLabel = phase === "checking"
         ? "Checking…"
@@ -1593,8 +1626,10 @@ function renderGlassOverlays() {
           <div class="product-about-status">${escapeHtml(status)}</div>
           ${notes}
           <div class="glass-dialog-actions column">
-            ${canOpen ? `<button type="button" class="glass-btn" data-glass-open-update>${primaryLabel}</button>` : ""}
-            ${busy && !canOpen ? `<button type="button" class="glass-btn" disabled>${primaryLabel}</button>` : ""}
+            ${installAction ? `<button type="button" class="glass-btn" data-glass-update-${installAction.action}>${escapeHtml(installAction.label)}</button>` : ""}
+            ${canOpen ? `<button type="button" class="glass-btn${installAction ? " ghost" : ""}" data-glass-open-update>${primaryLabel}</button>` : ""}
+            ${phase === "checking" ? `<button type="button" class="glass-btn" disabled>${primaryLabel}</button>` : ""}
+            ${installView.cancel ? `<button type="button" class="glass-btn ghost" data-glass-update-cancel>${escapeHtml(t("Cancel"))}</button>` : ""}
             <button type="button" class="glass-btn ghost" data-glass-check-update ${busy ? "disabled" : ""}>${phase === "checking" ? "Checking…" : t("Check for Update")}</button>
             <button type="button" class="glass-btn ghost" data-glass-dismiss ${busy ? "disabled" : ""}>${escapeHtml(t("Close"))}</button>
           </div>
@@ -1920,6 +1955,16 @@ function bindGlassOverlayEvents() {
       }
     });
   });
+
+  for (const [selector, action] of [
+    ["[data-glass-update-install]", updateInstall.prepare],
+    ["[data-glass-update-commit]", updateInstall.commit],
+    ["[data-glass-update-cancel]", updateInstall.cancel],
+  ]) {
+    document.querySelectorAll(selector).forEach((button) => {
+      button.addEventListener("click", () => action());
+    });
+  }
 
   document.querySelectorAll("[data-glass-open-update]").forEach((button) => {
     button.addEventListener("click", async () => {
@@ -2722,7 +2767,7 @@ function bindGlobalEvents() {
   editingRender.bind();
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && (state.profileContextMenu || state.glassDialog || state.runtimeSettingsDialog || state.automationDialog)) {
+    if (event.key === "Escape" && overlayOpen()) {
       event.preventDefault();
       closeGlassOverlays();
     }
@@ -4098,6 +4143,8 @@ async function bootstrap() {
     }
   });
 
+  await listen("cfw://update-progress", (event) => updateInstall.onProgress(event.payload));
+
   await listen("cfw://connections-snapshot", (event) => {
     if (state.connectionPaused) return;
     const payload = validatedStreamEventPayload(
@@ -4205,6 +4252,9 @@ async function bootstrap() {
   await acknowledgeMigrationHandoffRendererReady();
   window.__CFM_STARTUP__?.ready();
   void startupSettings.then(refreshStartupLoginItemStatus);
+
+  // The migration handoff instance has no update surface and never asks.
+  if (!state.migrationHandoff) await reportPreviousUpdateInstall();
 
   // Register every listener before the automatic check. The setup-time check
   // used to race this subscription and could lose the only availability event.

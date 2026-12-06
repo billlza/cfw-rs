@@ -116,7 +116,10 @@ test("renderer pages are exactly the shared page contract", () => {
 
 test("every command the dashboard invokes exists in generate_handler!", () => {
   const handlers = handlerCommands();
-  assert.equal(handlers.size, 90, "the release command surface includes bounded startup diagnostics and admitted reload");
+  assert.equal(handlers.size, 94, "the release command surface includes bounded startup diagnostics, admitted reload and the four update installation commands");
+  for (const command of ["prepare_update_install", "cancel_update_install", "commit_update_install", "resolve_update_install"]) {
+    assert.ok(handlers.has(command), `${command} is part of the update installation surface`);
+  }
   const missing = [...invoked.keys()].filter((command) => !handlers.has(command));
   assert.deepEqual(missing, [], `dashboard invokes commands that do not exist: ${missing.join(", ")}`);
 });

@@ -13,6 +13,7 @@ mod lifecycle;
 mod main_run_loop_driver;
 #[cfg(feature = "physical-release-evidence")]
 mod packet_evidence_transport;
+mod private_store;
 mod release_observation;
 mod service_maintenance;
 mod shell;
@@ -64,7 +65,10 @@ use legacy::{
 use lifecycle::{AppLifecycle, quit_app, request_shutdown};
 use shell::{TrayMenuState, build_app_menu, focus_main_window, handle_app_menu_event};
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
-use updater::{UpdaterSecurityState, check_for_updates, open_available_update};
+use updater::{
+    UpdateInstallLease, UpdaterSecurityState, cancel_update_install, check_for_updates,
+    commit_update_install, open_available_update, prepare_update_install, resolve_update_install,
+};
 use window_state::{WindowBoundsManager, handle_window_bounds_event};
 
 fn settings_store() -> Result<SettingsStore, String> {
@@ -132,10 +136,18 @@ fn main() {
         LaunchMode::Dashboard => {
             let available = settings_store().and_then(|store| {
                 store.ensure_layout().map_err(|error| error.to_string())?;
-                MigrationHandoffLease::acquire(&store.paths().app_home).map(std::mem::drop)
+                MigrationHandoffLease::acquire(&store.paths().app_home).map(std::mem::drop)?;
+                // The installer process holds this lease while it unregisters
+                // services and exchanges the bundles. No dashboard may start
+                // underneath that exchange.
+                UpdateInstallLease::acquire(&store.paths().app_home)
+                    .map(std::mem::drop)
+                    .map_err(|error| error.to_string())
             });
             if let Err(error) = available {
-                eprintln!("dashboard launch blocked while migration handoff is active: {error}");
+                eprintln!(
+                    "dashboard launch blocked while a migration handoff or update installation is active: {error}"
+                );
                 std::process::exit(STARTUP_ADMISSION_EXIT_CODE);
             }
             LaunchContext::dashboard()
@@ -169,6 +181,9 @@ fn main() {
                 std::process::exit(70);
             }
             return;
+        }
+        LaunchMode::FinishUpdate { transaction } => {
+            std::process::exit(updater::run_update_finisher(&transaction));
         }
         #[cfg(feature = "physical-release-evidence")]
         LaunchMode::PacketEvidence => {
@@ -251,6 +266,10 @@ fn main() {
         delete_profile,
         check_for_updates,
         open_available_update,
+        prepare_update_install,
+        cancel_update_install,
+        commit_update_install,
+        resolve_update_install,
         controller_snapshot,
         controller_version,
         providers_snapshot,
@@ -437,6 +456,10 @@ mod tests {
             "set_tun_enabled",
             "check_for_updates",
             "open_available_update",
+            "prepare_update_install",
+            "cancel_update_install",
+            "commit_update_install",
+            "resolve_update_install",
             "refresh_tray_menu",
             "begin_migration_handoff",
             "reload_dashboard",

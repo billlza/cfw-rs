@@ -3306,6 +3306,278 @@ mod tests {
         app_result.expect("typed semantic failure");
     }
 
+    // This backend exercises the real coordinator and Packet transaction without
+    // installing or contacting a native engine. Unexpected modes are test bugs.
+    #[derive(Default)]
+    struct TimeoutProtocolBackend {
+        status: std::sync::Mutex<cfw_engine_api::NativeEngineStatus>,
+        starts: std::sync::Mutex<Vec<String>>,
+        stops: std::sync::atomic::AtomicUsize,
+    }
+
+    impl cfw_engine_api::EngineBackend for TimeoutProtocolBackend {
+        fn check_configuration(
+            &self,
+            _request: cfw_engine_api::EngineStartRequest,
+        ) -> cfw_engine_api::BackendFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn start_local_proxy(
+            &self,
+            _request: cfw_engine_api::EngineStartRequest,
+        ) -> cfw_engine_api::BackendFuture<'_, RuntimeIdentity> {
+            panic!("local proxy is outside the timeout protocol fixture")
+        }
+
+        fn stop_local_proxy(
+            &self,
+            _context: EngineCommandContext,
+        ) -> cfw_engine_api::BackendFuture<'_, ()> {
+            panic!("local proxy is outside the timeout protocol fixture")
+        }
+
+        fn start_system_proxy(
+            &self,
+            _request: cfw_engine_api::EngineStartRequest,
+        ) -> cfw_engine_api::BackendFuture<'_, RuntimeIdentity> {
+            panic!("system proxy is outside the timeout protocol fixture")
+        }
+
+        fn stop_system_proxy(
+            &self,
+            _context: EngineCommandContext,
+        ) -> cfw_engine_api::BackendFuture<'_, ()> {
+            panic!("system proxy is outside the timeout protocol fixture")
+        }
+
+        fn authorize_tunnel_configuration(
+            &self,
+            _request: cfw_engine_api::EngineStartRequest,
+        ) -> cfw_engine_api::BackendFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn query_status(
+            &self,
+        ) -> cfw_engine_api::BackendFuture<'_, cfw_engine_api::NativeEngineStatus> {
+            Box::pin(async move { Ok(self.status.lock().expect("status lock").clone()) })
+        }
+
+        fn install_tunnel(
+            &self,
+            _context: EngineCommandContext,
+        ) -> cfw_engine_api::BackendFuture<'_, cfw_engine_api::TunnelInstallOutcome> {
+            Box::pin(async { Ok(cfw_engine_api::TunnelInstallOutcome::Ready) })
+        }
+
+        fn cancel_tunnel_install(
+            &self,
+            _context: EngineCommandContext,
+        ) -> cfw_engine_api::BackendFuture<'_, ()> {
+            panic!("tunnel installation must not be cancelled in this fixture")
+        }
+
+        fn start_tunnel(
+            &self,
+            request: cfw_engine_api::EngineStartRequest,
+        ) -> cfw_engine_api::BackendFuture<'_, RuntimeIdentity> {
+            Box::pin(async move {
+                self.starts
+                    .lock()
+                    .expect("starts lock")
+                    .push(request.config_digest.clone());
+                let runtime = RuntimeIdentity {
+                    owner: EngineOwner::PacketTunnelSystemExtension,
+                    context: request.context,
+                    config_digest: request.config_digest,
+                    ready: true,
+                };
+                *self.status.lock().expect("status lock") =
+                    cfw_engine_api::NativeEngineStatus::Tunnel {
+                        runtime: runtime.clone(),
+                    };
+                Ok(runtime)
+            })
+        }
+
+        fn stop_tunnel(
+            &self,
+            _context: EngineCommandContext,
+        ) -> cfw_engine_api::BackendFuture<'_, ()> {
+            Box::pin(async move {
+                self.stops.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                *self.status.lock().expect("status lock") = cfw_engine_api::NativeEngineStatus::Off;
+                Ok(())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn late_test_acknowledgement_masks_timeout_after_one_bounded_restore() {
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+        use cfw_application::EngineModeCoordinator;
+        use cfw_engine_api::EngineSessionIdentity;
+        use cfw_singbox_config::{EngineSettings, ValidatedSingBoxProfile};
+
+        use crate::engine::packet_evidence::execute_packet_evidence_transaction_with;
+
+        // The control arm sends the expected seq7 after the test-stage timeout.
+        // The other arm inserts the same delayed seq5 the collector can emit
+        // after getaddrinfo returns. Receipt seq6 is the gate, not a sleep.
+        for late_test_ack in [false, true] {
+            let backend = Arc::new(TimeoutProtocolBackend::default());
+            let coordinator = EngineModeCoordinator::spawn(
+                backend.clone(),
+                EngineSessionIdentity {
+                    installation_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".to_owned(),
+                    config_epoch: 1,
+                },
+            );
+            let initial = coordinator
+                .set_mode(
+                    EngineMode::Tunnel,
+                    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".to_owned(),
+                    ValidatedSingBoxProfile::direct(),
+                    EngineSettings::default(),
+                )
+                .await
+                .expect("fixture baseline");
+            let now = now_unix_ms().expect("time");
+            let session_id = if late_test_ack { "1" } else { "2" }.repeat(64);
+            let (app, mut collector, peer) = async_pair();
+            let request = app_ticket_request(now, peer, &session_id);
+            let ticket_root = tempdir().expect("ticket root");
+            let ticket_store = ticket_store(ticket_root.path());
+            let mut replay = SessionReplayGuard::default();
+            let finalizers = Arc::new(AtomicUsize::new(0));
+            let finalizer_count = finalizers.clone();
+            let transaction_coordinator = coordinator.clone();
+            let app_side = run_app_protocol(
+                app,
+                peer,
+                &mut replay,
+                &ticket_store,
+                u32::MAX,
+                move |case, stages| async move {
+                    let PacketEvidenceStages {
+                        begin_capture,
+                        exercise_test,
+                        finish_capture,
+                    } = stages;
+                    let stages = PacketEvidenceStages::new(
+                        begin_capture,
+                        exercise_test,
+                        move |terminal| async move {
+                            finalizer_count.fetch_add(1, Ordering::SeqCst);
+                            finish_capture(terminal).await
+                        },
+                    );
+                    let sequence = AtomicU64::new(0);
+                    execute_packet_evidence_transaction_with(
+                        transaction_coordinator,
+                        case,
+                        stages,
+                        Duration::from_secs(1),
+                        move |_snapshot, _ipv6| Ok(sequence.fetch_add(1, Ordering::SeqCst) + 1),
+                        |_dns_case, _baseline, _test, _restore| Ok(4),
+                    )
+                    .await
+                },
+            );
+            let collector_side = async {
+                send_ticketed_app_request(&mut collector, &request).await;
+                let baseline: HostBaselineObserved = collector.receive().await.expect("baseline");
+                validate_host_baseline(&baseline, &session_id, "dns-a-primary")
+                    .expect("exact baseline");
+                collector
+                    .send(&CollectorStageResponse::Complete(CollectorStageComplete {
+                        case_id: "dns-a-primary".to_owned(),
+                        document: "cfw-packet-collector-capture-started-v5".to_owned(),
+                        schema_version: PROTOCOL_VERSION,
+                        sequence: CAPTURE_STARTED_SEQUENCE,
+                        session_id: session_id.clone(),
+                    }))
+                    .await
+                    .expect("capture started");
+                let test: HostTestObserved = collector.receive().await.expect("test observed");
+                validate_host_test(&test, &baseline, &session_id, "dns-a-primary")
+                    .expect("exact test");
+
+                // No seq5 has been submitted. Only the real engine stage timer
+                // can make this transaction restore and publish seq6 now.
+                let restored: HostBaselineRestored = collector.receive().await.expect("restore");
+                validate_host_restored(
+                    &restored,
+                    &baseline,
+                    Some(&test),
+                    &session_id,
+                    "dns-a-primary",
+                )
+                .expect("exact restoration before acknowledgement");
+                assert_eq!(
+                    restored.restore.config_digest,
+                    baseline.baseline.config_digest
+                );
+                if late_test_ack {
+                    collector
+                        .send(&cancellation(
+                            &session_id,
+                            "dns-a-primary",
+                            TEST_SUBMITTED_SEQUENCE,
+                            "cfw-packet-collector-test-submit-failed-v5",
+                        ))
+                        .await
+                        .expect("late seq5 after proven restore");
+                } else {
+                    collector
+                        .send(&CollectorStageResponse::Complete(CollectorStageComplete {
+                            case_id: "dns-a-primary".to_owned(),
+                            document: "cfw-packet-collector-capture-completed-v5".to_owned(),
+                            schema_version: PROTOCOL_VERSION,
+                            sequence: CAPTURE_COMPLETED_SEQUENCE,
+                            session_id: session_id.clone(),
+                        }))
+                        .await
+                        .expect("exact terminal acknowledgement");
+                }
+                let final_response: HostFinalResponse = collector.receive().await.expect("final");
+                let HostFinalResponse::Failed(failed) = final_response else {
+                    panic!("timed-out transaction must never publish success");
+                };
+                validate_host_failed(&failed, &session_id, "dns-a-primary")
+                    .expect("exact typed failure");
+                let expected = if late_test_ack {
+                    "capture_control_failed"
+                } else {
+                    "capture_timeout"
+                };
+                assert_eq!(failed.code, expected);
+                failed.code
+            };
+            let (app_result, final_code) = tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(app_side, collector_side)
+            })
+            .await
+            .expect("timeout and restoration must finish within the outer bound");
+            app_result.expect("typed failure was delivered");
+            assert_eq!(finalizers.load(Ordering::SeqCst), 1);
+            let starts = backend.starts.lock().expect("starts lock");
+            assert_eq!(starts.len(), 3, "baseline, fixed test, exactly one restore");
+            assert_eq!(starts[0], starts[2]);
+            assert_ne!(starts[0], starts[1]);
+            assert_eq!(backend.stops.load(Ordering::SeqCst), 2);
+            let restored = coordinator.snapshot();
+            assert_eq!(restored.config_digest, initial.config_digest);
+            assert_eq!(restored.desired_mode, initial.desired_mode);
+            assert!(matches!(restored.state, EngineState::TunnelActive { .. }));
+            eprintln!(
+                "late_test_ack={late_test_ack} final_code={final_code} restores=1 finalizers=1 success=false"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn aborted_engine_path_requires_collector_terminal_cleanup_before_failure() {
         let now = now_unix_ms().expect("time");

@@ -389,3 +389,26 @@ fn app_paths_separate_new_json_from_legacy_yaml() {
         Some(WINDOW_STATE_FILE_NAME)
     );
 }
+
+#[test]
+fn a_contended_settings_lock_times_out_without_inventing_defaults() {
+    use std::os::fd::AsRawFd;
+    use std::time::Duration;
+
+    let (root, store) = test_store("contended-startup");
+    store.write(&UiPreferences::default()).unwrap();
+    let guard = fs::File::open(&store.paths().app_home).unwrap();
+    assert_eq!(unsafe { libc::flock(guard.as_raw_fd(), libc::LOCK_EX) }, 0);
+    let (reply, result) = std::sync::mpsc::sync_channel(1);
+    let reader = std::thread::spawn(move || {
+        reply.send(store.read_or_default()).unwrap();
+    });
+    let observed = result.recv_timeout(Duration::from_secs(5));
+    // Release even on failure so this regression also terminates against the
+    // old, unbounded flock implementation.
+    drop(guard);
+    reader.join().unwrap();
+    assert!(observed.is_ok_and(|result| result.is_err()), "startup settings read remained blocked until the test released the lock");
+    fs::remove_dir_all(root).unwrap();
+}
+

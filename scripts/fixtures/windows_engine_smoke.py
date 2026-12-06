@@ -52,6 +52,32 @@ def socks_request(port: int, command: int, destination: tuple[str, int]) -> tupl
         raise
 
 
+def check_udp_order(port: int, first: int, second: int, payload: bytes) -> dict[str, object]:
+    """Two distinct origins on one SOCKS association and one IPv4 client socket."""
+    stream, relay = socks_request(port, 3, ("0.0.0.0", 0))
+    with stream, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+        require(relay[0] == "127.0.0.1" and relay[1] != 0, "unexpected UDP relay")
+        client.settimeout(3)
+        first_family = socket.AF_INET if first == 4 else socket.AF_INET6
+        second_family = socket.AF_INET if second == 4 else socket.AF_INET6
+        with socket.socket(first_family, socket.SOCK_DGRAM) as origin_a, socket.socket(second_family, socket.SOCK_DGRAM) as origin_b:
+            for index, origin in enumerate((origin_a, origin_b)):
+                ipv4 = origin.family == socket.AF_INET
+                address = "127.0.0.1" if ipv4 else "::1"
+                origin.bind((address, 0))
+                origin.settimeout(3)
+                header = bytes((0, 0, 0, 1 if ipv4 else 4)) + socket.inet_pton(origin.family, address)
+                header += struct.pack("!H", origin.getsockname()[1])
+                body = payload + bytes((first, second, index))
+                client.sendto(header + body, relay)
+                data, forwarder = origin.recvfrom(4096)
+                require(data == body, "UDP origin received the wrong datagram")
+                origin.sendto(data, forwarder)
+                reply, sender = client.recvfrom(4096)
+                require(sender == relay and reply == header + body, "UDP relay returned the wrong origin or data")
+    return {"families": [first, second], "origin_receipts": 2, "verified_replies": 2}
+
+
 class TcpRow(ctypes.Structure):
     _fields_ = [(name, ctypes.c_uint32) for name in
                 ("state", "local_address", "local_port", "remote_address", "remote_port", "pid")]
@@ -126,27 +152,6 @@ def smoke(artifacts: Path) -> dict[str, object]:
     http_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     http_thread = threading.Thread(target=http_server.serve_forever, daemon=True)
     http_thread.start()
-    udp_server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    udp_server.bind(("127.0.0.1", 0))
-    udp_server.settimeout(0.25)
-    udp_address = udp_server.getsockname()
-    udp_stop = threading.Event()
-    udp_failures: queue.Queue[BaseException] = queue.Queue()
-
-    def echo_udp() -> None:
-        while not udp_stop.is_set():
-            try:
-                data, peer = udp_server.recvfrom(4096)
-                require(data == payload, "unexpected UDP fixture payload")
-                udp_server.sendto(data, peer)
-            except socket.timeout:
-                continue
-            except BaseException as error:
-                udp_failures.put(error)
-                return
-
-    udp_thread = threading.Thread(target=echo_udp, daemon=True)
-    udp_thread.start()
     mixed_reservation, mixed_port = reserve_port()
     api_reservation, api_port = reserve_port()
     token = f"fixture-token-{nonce}"
@@ -226,15 +231,8 @@ def smoke(artifacts: Path) -> dict[str, object]:
                         "SOCKS TCP did not deliver the exact fixture bytes")
                 require(observed.get(timeout=2) == f"/socks-{nonce}", "SOCKS destination did not observe the request")
                 response.close()
-            stream, relay = socks_request(mixed_port, 3, ("0.0.0.0", 0))
-            with stream, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
-                require(relay[0] == "127.0.0.1" and relay[1] != 0, "SOCKS UDP relay escaped the loopback fixture")
-                client.settimeout(5)
-                packet = b"\x00\x00\x00\x01" + socket.inet_aton("127.0.0.1") + struct.pack("!H", udp_address[1]) + payload
-                client.sendto(packet, relay)
-                reply, sender = client.recvfrom(4096)
-                require(sender == relay and reply == packet, "SOCKS UDP did not deliver the exact fixture datagram")
-            require(udp_failures.empty(), "UDP fixture failed")
+            udp_orders = [check_udp_order(mixed_port, first, second, payload)
+                          for first in (4, 6) for second in (4, 6)]
             require(process.poll() is None, "engine stopped during loopback checks")
             # This fixture verifies forced child cleanup only. Graceful owner
             # shutdown and OS proxy/TUN recovery require the product backend.
@@ -248,6 +246,7 @@ def smoke(artifacts: Path) -> dict[str, object]:
                 "authenticated_controller": True, "unauthenticated_controller_rejected": True,
                 "listener_owner_pid_verified": True, "listener_cleanup_observation": "GetExtendedTcpTable",
                 "http_proxy": True, "socks_tcp": True, "socks_udp": True,
+                "socks_udp_orders": udp_orders,
                 "forced_termination_listener_cleanup": True, "graceful_shutdown_verified": False,
                 "system_proxy_modified": False, "tun_installed": False, "release_accepted": False}
     finally:
@@ -256,13 +255,10 @@ def smoke(artifacts: Path) -> dict[str, object]:
         if process is not None and process.poll() is None:
             process.kill()
             process.wait(timeout=10)
-        udp_stop.set()
-        udp_thread.join(timeout=2)
-        udp_server.close()
         http_server.shutdown()
         http_server.server_close()
         http_thread.join(timeout=2)
-        require(not udp_thread.is_alive() and not http_thread.is_alive(), "fixture thread cleanup did not finish")
+        require(not http_thread.is_alive(), "fixture thread cleanup did not finish")
 
 
 def main() -> None:

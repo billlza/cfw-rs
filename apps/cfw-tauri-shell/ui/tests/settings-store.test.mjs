@@ -19,7 +19,7 @@ function controller(overrides = {}) {
   const windowGlass = { refresh: spy() };
   const d = { windowGlass, renderPage: spy(), renderGlassOverlays: spy(), loadProfilesSnapshot: spy(async () => true),
     runtimeSettingsUI: { reload: spy(async () => false) }, closeGlassDialog: spy(),
-    loadUnreadableSettings: spy(async () => {}), ...overrides };
+    loadUnreadableSettings: spy(async () => {}), loadSubscriptionUpdates: spy(async () => {}), ...overrides };
   return { d, settings: createSettingsController(d) };
 }
 
@@ -109,8 +109,10 @@ test("Reload From Disk reads the network settings again and says when that read 
     assert.equal(reload.count(), 4);
     assert.equal(state.settingsUnavailableReason, "The saved preferences cannot be read: preferences are unreadable");
     assert.ok(latest(2).includes("error: The saved preferences cannot be read: preferences are unreadable"));
-    // Each reload also asks which saved files cannot be read.
+    // Each reload also asks which saved files cannot be read, and reads the
+    // interval of background updates again.
     assert.equal(d.loadUnreadableSettings.count(), 4);
+    assert.equal(d.loadSubscriptionUpdates.count(), 4);
   } finally {
     state.runtimeSettingsError = null;
     state.settingsUnavailableReason = null;
@@ -125,17 +127,29 @@ test("Reload From Disk reads each store for itself and draws the page as each re
   };
   const turns = async () => { for (let turn = 0; turn < 8; turn += 1) await new Promise((resolve) => setImmediate(resolve)); };
   let network = pending();
-  const { d, settings } = controller({ runtimeSettingsUI: { reload: () => network.promise } });
-  // The network settings are not answered yet: the preferences are read,
-  // reported and drawn without them.
+  const interval = pending();
+  const { d, settings } = controller({
+    runtimeSettingsUI: { reload: () => network.promise }, loadSubscriptionUpdates: () => interval.promise,
+  });
+  // Neither the network settings nor the interval of background updates are
+  // answered yet: the preferences are read, reported and drawn without them.
   host.respond("read_settings_snapshot", snapshotOf());
   const first = settings.actions["reload-settings"]();
   await turns();
   assert.deepEqual(messages(), ["Preferences reloaded from disk"]);
   assert.equal(d.renderPage.count(), 1);
   network.refuse(new Error("settings store is locked"));
-  await first;
+  await turns();
   assert.equal(lastLog().message, "Network settings failed: settings store is locked");
+  assert.equal(d.renderPage.count(), 2);
+  // The reload ends with the read of the interval, which draws what it found
+  // itself.
+  let ended = false;
+  void first.then(() => { ended = true; });
+  await turns();
+  assert.equal(ended, false);
+  interval.answer();
+  await first;
   assert.equal(d.renderPage.count(), 2);
   // The preferences are not answered yet: what the read of the network
   // settings came to is drawn without them.

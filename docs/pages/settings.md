@@ -492,9 +492,11 @@ Notes:
 Off by default. The interval (every 6 or 12 hours, every day, every week) is
 stored in `cfw-subscription-settings.json`, apart from the preferences and
 from the runtime and automation settings, so an earlier build never reads it.
-A stored value this build does not know leaves updates off and disables the
-setting, which then shows the reason, until the file is replaced (see Settings
-files that cannot be read).
+The app reads the file at startup, whenever the dashboard loads and on Reload
+From Disk, and follows what it reads. A stored value this build does not know
+turns updates off, as Off does, and disables the setting, which then shows the
+reason, until a read finds a value it knows: the file replaced, or put right
+by hand (see Settings files that cannot be read).
 
 While the app runs, a subscription is due one interval after its profile was
 last saved: imported, updated, or saved in the editor. Choosing a node and a
@@ -540,9 +542,11 @@ schedule starts again from each profile's saved time. Updating a profile by
 hand, or changing its name or address, clears its note at once; saving it in
 the editor clears it at the next look. Turning updates off clears every note
 and ends the look that is under way: a download that ends after that is
-neither saved nor noted, while a save that has already begun is completed.
-Choosing another interval ends that look in the same way, and the look that
-follows at once downloads again what is still due.
+neither saved nor noted, even when updates were turned on again meanwhile,
+while a save that has already begun is completed but leaves no note. Choosing
+another interval ends that look in the same way, also when the first interval
+is chosen again before the download ends, and the look that follows at once
+downloads again what is still due.
 
 A failure is noted only while the profile is still stored exactly as it was
 when its download began. Once the profile was updated by hand, edited,

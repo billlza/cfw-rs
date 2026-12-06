@@ -170,6 +170,7 @@ const {
 const settings = createSettingsController({
   windowGlass, renderPage, renderGlassOverlays, loadProfilesSnapshot, runtimeSettingsUI, closeGlassDialog,
   loadUnreadableSettings: () => unreadableSettings.loadAndRender(),
+  loadSubscriptionUpdates: () => subscriptionUpdates.loadAndRender(),
 });
 const {
   applyPersistedSettings, resetPersistedSettingsToSafeState, persistedSettingsFromUi, loadSettingsSnapshot,

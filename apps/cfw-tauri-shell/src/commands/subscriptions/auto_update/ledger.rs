@@ -3,6 +3,7 @@
 //! interval is stored; a restart begins with an empty ledger.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::SystemTime;
 
@@ -129,6 +130,9 @@ pub(crate) struct SubscriptionUpdates {
     /// The interval the scheduler follows: the stored preference, once it was
     /// read. It changes only under the lock of `attempts`.
     interval: watch::Sender<UpdateInterval>,
+    /// How many times the followed interval has changed. It changes with the
+    /// interval, under the lock of `attempts`.
+    changes: AtomicU64,
     /// What the attempts left. Empty for as long as updates are off.
     attempts: Mutex<BTreeMap<String, Attempt>>,
     /// Held while the stored preference is read or written and handed to the
@@ -136,10 +140,26 @@ pub(crate) struct SubscriptionUpdates {
     pub(super) preference: tokio::sync::Mutex<()>,
 }
 
+/// The ledger as one look uses it. The look ends once the followed interval
+/// has changed since the look began, even if it changed back.
+#[derive(Clone, Copy)]
+pub(super) struct LookLedger<'a> {
+    pub(super) updates: &'a SubscriptionUpdates,
+    began: u64,
+}
+
+impl LookLedger<'_> {
+    /// Whether the followed interval has changed since the look began.
+    pub(super) fn interval_changed(&self) -> bool {
+        self.updates.changes.load(Ordering::Relaxed) != self.began
+    }
+}
+
 impl Default for SubscriptionUpdates {
     fn default() -> Self {
         Self {
             interval: watch::channel(UpdateInterval::Off).0,
+            changes: AtomicU64::new(0),
             attempts: Mutex::new(BTreeMap::new()),
             preference: tokio::sync::Mutex::new(()),
         }
@@ -152,11 +172,14 @@ impl SubscriptionUpdates {
     /// still runs then leaves nothing behind: see [`Self::remember`].
     pub(super) fn follow(&self, interval: UpdateInterval) -> Result<(), String> {
         let mut attempts = self.attempts()?;
-        self.interval.send_if_modified(|followed| {
+        let changed = self.interval.send_if_modified(|followed| {
             let different = *followed != interval;
             *followed = interval;
             different
         });
+        if changed {
+            self.changes.fetch_add(1, Ordering::Relaxed);
+        }
         if interval == UpdateInterval::Off {
             attempts.clear();
         }
@@ -166,6 +189,14 @@ impl SubscriptionUpdates {
     /// The interval the scheduler follows.
     pub(super) fn followed(&self) -> UpdateInterval {
         *self.interval.borrow()
+    }
+
+    /// Begins a look: the ledger as the look uses it.
+    pub(super) fn begin_look(&self) -> LookLedger<'_> {
+        LookLedger {
+            updates: self,
+            began: self.changes.load(Ordering::Relaxed),
+        }
     }
 
     /// Hears every later change of the followed interval.

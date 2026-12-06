@@ -69,6 +69,10 @@ pub enum SettingsStoreError {
     LegacySourceChanged,
     #[error("the settings file can be read, or there is none, so nothing was replaced")]
     NothingToReplace,
+    #[error(
+        "a settings file took its name while it was being replaced; that file was kept, and nothing was replaced"
+    )]
+    NameTakenMeanwhile,
     #[error("legacy settings are invalid at line {line}: {message}")]
     InvalidLegacySettings { line: usize, message: String },
     #[error("legacy settings contain duplicate or aliased values for {key}")]

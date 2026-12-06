@@ -59,6 +59,8 @@ actor NativeBridgeCoordinator {
   let configurationStore: any NativeConfigurationStoring
   let engineLease: any NativeEngineLeaseInspecting
   let credentialVault: any NativeCredentialVaulting
+  let authority: any AuthorityClient
+  let authorityService: any GlobalAuthorityServiceControlling
   var activeMutation: UUID?
   var pendingInstallationContext: EngineCommandContext?
 
@@ -67,13 +69,17 @@ actor NativeBridgeCoordinator {
     tunnel: any TunnelHostBridging,
     configurationStore: any NativeConfigurationStoring,
     engineLease: any NativeEngineLeaseInspecting,
-    credentialVault: any NativeCredentialVaulting
+    credentialVault: any NativeCredentialVaulting,
+    authority: any AuthorityClient,
+    authorityService: any GlobalAuthorityServiceControlling
   ) {
     self.proxy = proxy
     self.tunnel = tunnel
     self.configurationStore = configurationStore
     self.engineLease = engineLease
     self.credentialVault = credentialVault
+    self.authority = authority
+    self.authorityService = authorityService
   }
 
   func execute(_ command: NativeBridgeCommand) async throws -> NativeBridgeResult {
@@ -113,6 +119,11 @@ actor NativeBridgeCoordinator {
   }
 
   func queryStatus() async throws -> NativeEngineStatus {
+    do {
+      try authorityService.ensureRegistered()
+    } catch {
+      throw Self.map(error)
+    }
     async let proxyObservation = Self.observe { try await self.proxy.snapshot() }
     async let tunnelObservation = Self.observe { try await self.tunnel.snapshot() }
     let (proxyObservationValue, tunnelObservationValue) = await (

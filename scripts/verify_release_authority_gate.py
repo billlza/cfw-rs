@@ -9,7 +9,7 @@ class AuthorityGateContractError(RuntimeError):
     pass
 
 
-GUARD = "GlobalAuthorityReleaseGate.requireStartAuthorization()"
+GUARD = "GlobalAuthorityReleaseGate.requireStartAuthorization("
 MUTATION_PATTERN = (
     r"TunnelStartPayloadCodec|CrossProcessEngineLeaseStore|startVPNTunnel|"
     r"saveToPreferences|configurationStore\.persist|credentialVault\.resolve|"
@@ -136,31 +136,25 @@ def verify_repository(root: Path) -> None:
         (
             "native/macos/Sources/CFWNativeBridge/NativeEngineOperations.swift",
             "func startSystemProxy(",
-            "preflightCredentials(request)",
+            "configurationStore.persist",
             "Host System Proxy",
         ),
         (
-            "native/macos/Sources/CFWNativeBridge/NativeEngineOperations.swift",
-            "func startTunnel(",
-            "credentialVault.resolve",
-            "Host Tunnel coordinator",
-        ),
-        (
             "native/macos/Sources/CFWAppleNetwork/HostBridge.swift",
-            "public func startTunnel(",
-            "save(manager)",
+            "enum TicketOnlyTunnelStartFlow",
+            "manager.saveDescriptorOnly",
             "Host Tunnel preferences",
         ),
         (
-            "native/macos/Sources/CFWProxyAgent/ProxyAgentService.swift",
-            "case .startSystemProxy:",
+            "native/macos/Sources/CFWProxyAgent/ProxyAuthorityOwnership.swift",
+            "private func performStart(",
             "lifecycle.start",
             "ProxyAgent",
         ),
         (
-            "native/macos/Sources/CFWPacketTunnel/PacketTunnelProvider.swift",
-            "public override func startTunnel(",
-            "startCoordinator.start",
+            "native/macos/Sources/CFWPacketTunnel/TunnelTicketStartCoordinator.swift",
+            "private func performStart(",
+            "sessionLifecycle.start",
             "Packet Tunnel Provider",
         ),
     ]

@@ -174,10 +174,16 @@ public struct HostTunnelStartPreparation: Sendable {
 public struct HostPreparedTunnelStart: Sendable {
   public let ticket: StartTicket
   public let descriptor: ConfigurationDescriptor
+  public let ownerContext: AuthorityOwnerContext
 
-  public init(ticket: StartTicket, descriptor: ConfigurationDescriptor) {
+  public init(
+    ticket: StartTicket,
+    descriptor: ConfigurationDescriptor,
+    ownerContext: AuthorityOwnerContext
+  ) {
     self.ticket = ticket
     self.descriptor = descriptor
+    self.ownerContext = ownerContext
   }
 }
 
@@ -212,11 +218,25 @@ protocol ManagedTunnelOperating: Sendable {
   /// manager, creating it when absent. No configuration or credential bytes are
   /// ever written.
   func saveDescriptorOnly(_ descriptor: ConfigurationDescriptor) async throws
+  func saveDescriptorOnly(
+    _ descriptor: ConfigurationDescriptor,
+    ownerContext: AuthorityOwnerContext
+  ) async throws
   /// Reloads the managed manager from preferences and returns the descriptor read
   /// back so the caller verifies the exact round trip before starting.
   func reloadDescriptor() async throws -> ConfigurationDescriptor
   /// Starts the managed tunnel connection with ONLY the one-use start ticket.
   func startWithTicket(_ ticketBytes: Data) async throws
+}
+
+extension ManagedTunnelOperating {
+  func saveDescriptorOnly(
+    _ descriptor: ConfigurationDescriptor,
+    ownerContext: AuthorityOwnerContext
+  ) async throws {
+    try ownerContext.validate(descriptor: descriptor)
+    try await saveDescriptorOnly(descriptor)
+  }
 }
 
 /// Ordered ticket-only Tunnel start: prepare with the Authority before any
@@ -251,10 +271,17 @@ enum TicketOnlyTunnelStartFlow {
     guard preparedDescriptor.slot == .tunnel else {
       throw AppleNetworkError.invalidConfigurationSlot
     }
+    try GlobalAuthorityReleaseGate.recordAuthenticatedProof(
+      for: prepared.ownerContext.operation.operationID)
+    try GlobalAuthorityReleaseGate.requireStartAuthorization(
+      for: prepared.ownerContext.operation.operationID)
     try checkCancellation()
 
     // (2) Save only the descriptor-only provider configuration.
-    try await manager.saveDescriptorOnly(preparedDescriptor)
+    try await manager.saveDescriptorOnly(
+      preparedDescriptor,
+      ownerContext: prepared.ownerContext
+    )
     // Saving preferences is a committed external mutation and cannot be canceled
     // through NetworkExtension. Honor cancellation before reloading and, critically,
     // before starting the data plane.
@@ -463,11 +490,6 @@ public actor NetworkExtensionHostBridge: TunnelHostBridging, ManagedTunnelOperat
     descriptor: ConfigurationDescriptor,
     credentialPayload: Data?
   ) async throws {
-    do {
-      try GlobalAuthorityReleaseGate.requireStartAuthorization()
-    } catch {
-      throw AppleNetworkError.globalAuthorityUnavailable
-    }
     // Prepare with the Global Authority before any preference mutation, persist only
     // the descriptor-only manager, verify the exact reloaded descriptor, and start
     // with only the single-use ticket. There is no direct configuration/credential
@@ -483,19 +505,30 @@ public actor NetworkExtensionHostBridge: TunnelHostBridging, ManagedTunnelOperat
 
   // MARK: - ManagedTunnelOperating (NetworkExtension-backed)
 
-  func saveDescriptorOnly(_ descriptor: ConfigurationDescriptor) async throws {
+  func saveDescriptorOnly(
+    _ descriptor: ConfigurationDescriptor,
+    ownerContext: AuthorityOwnerContext
+  ) async throws {
+    try ownerContext.validate(descriptor: descriptor)
     let manager = try await loadOrCreateManager()
     let tunnelProtocol = NETunnelProviderProtocol()
     tunnelProtocol.providerBundleIdentifier = providerBundleIdentifier
     tunnelProtocol.serverAddress = "Clash for Mac"
     // Only the bounded non-secret descriptor identity and network options are
     // written; no configuration bytes and no credentials ever reach preferences.
-    tunnelProtocol.providerConfiguration = try descriptor.providerConfiguration()
+    tunnelProtocol.providerConfiguration = try descriptor.providerConfiguration(
+      ownerContext: ownerContext
+    )
     manager.protocolConfiguration = tunnelProtocol
     manager.localizedDescription = "Clash for Mac Tunnel"
     manager.isEnabled = true
     try await save(manager)
     inFlightManager = manager
+  }
+
+  func saveDescriptorOnly(_ descriptor: ConfigurationDescriptor) async throws {
+    _ = descriptor
+    throw AppleNetworkError.globalAuthorityUnavailable
   }
 
   func reloadDescriptor() async throws -> ConfigurationDescriptor {
@@ -701,7 +734,8 @@ public actor NetworkExtensionHostBridge: TunnelHostBridging, ManagedTunnelOperat
 }
 
 extension ConfigurationDescriptor {
-  func providerConfiguration() throws -> [String: Any] {
+  func providerConfiguration(ownerContext: AuthorityOwnerContext) throws -> [String: Any] {
+    try ownerContext.validate(descriptor: self)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     let credentialSlotsData = try encoder.encode(credentialSlots)
@@ -715,6 +749,7 @@ extension ConfigurationDescriptor {
       "sha256": sha256.hex,
       "identitySha256": identitySHA256.hex,
       "credentialSlots": credentialSlotsData,
+      "authorityOwnerContext": try AuthorityOwnerContextCodec.encode(ownerContext),
     ].merging(tunnelProviderConfiguration) { _, new in new }
   }
 

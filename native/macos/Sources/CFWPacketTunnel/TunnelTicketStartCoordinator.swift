@@ -118,10 +118,12 @@ final class TunnelTicketStartCoordinator: @unchecked Sendable {
     let context = stateLock.withLock { activeContext }
     sessionLifecycle.stop { [self] in
       Task { [self] in
-        await attestStoppedIfNeeded(context)
+        let attested = await attestStoppedIfNeeded(context)
         stateLock.withLock {
-          activeContext = nil
-          phase = .idle
+          if attested {
+            activeContext = nil
+            phase = .idle
+          }
         }
         completion()
       }
@@ -140,6 +142,17 @@ final class TunnelTicketStartCoordinator: @unchecked Sendable {
       finishFailure(Self.mapRedeemError(error), completion: completion)
       return
     }
+    do {
+      try GlobalAuthorityReleaseGate.recordAuthenticatedProof(
+        for: redeemed.operation.operationID)
+      try GlobalAuthorityReleaseGate.requireStartAuthorization(
+        for: redeemed.operation.operationID)
+    } catch {
+      redeemed.configuration.erase()
+      redeemed.secrets.erase()
+      finishFailure(.globalAuthorityUnavailable, completion: completion)
+      return
+    }
     // The redeemed configuration and secrets are the Authority transport buffers.
     // They are erased on every path once copied into the libbox injection inputs.
     // `eraseRedeemedTransport` is idempotent, so it runs before every completion
@@ -153,13 +166,14 @@ final class TunnelTicketStartCoordinator: @unchecked Sendable {
 
     let operation = redeemed.operation
     let leaseID = redeemed.lease.leaseID
+    stateLock.withLock { activeContext = (operation, leaseID) }
     guard operation.mode == .tunnel,
       operation.configSHA256 == descriptor.sha256,
       operation.identitySHA256 == descriptor.identitySHA256,
       descriptor.slot == .tunnel
     else {
       eraseRedeemedTransport()
-      finishFailure(.invalidConfigurationSlot, completion: completion)
+      await finishOwnedFailure(.invalidConfigurationSlot, completion: completion)
       return
     }
 
@@ -171,14 +185,15 @@ final class TunnelTicketStartCoordinator: @unchecked Sendable {
     } catch {
       configurationTemplate = Data()
       eraseRedeemedTransport()
-      finishFailure(.configuration(String(describing: error)), completion: completion)
+      await finishOwnedFailure(
+        .configuration(String(describing: error)),
+        completion: completion
+      )
       return
     }
     // Nothing below reads the Authority transport buffers again, so wipe them before
     // the session lifecycle can call back and complete the start.
     eraseRedeemedTransport()
-
-    stateLock.withLock { activeContext = (operation, leaseID) }
 
     sessionLifecycle.start(
       descriptor: descriptor,
@@ -186,7 +201,12 @@ final class TunnelTicketStartCoordinator: @unchecked Sendable {
       credentialMaterial: credentialMaterial
     ) { [self] error in
       if let error {
-        finishFailure(mappedStartError(error), completion: completion)
+        Task { [self] in
+          await finishOwnedFailure(
+            mappedStartError(error),
+            completion: completion
+          )
+        }
         return
       }
       Task { [self] in
@@ -231,19 +251,25 @@ final class TunnelTicketStartCoordinator: @unchecked Sendable {
       // owned, and no retry can be admitted before the coordinator is idle again.
       let failure = Self.mapAttestationError(error)
       sessionLifecycle.stop { [self] in
-        stateLock.withLock {
-          activeContext = nil
-          phase = .idle
+        Task { [self] in
+          let context = stateLock.withLock { activeContext }
+          let attested = await attestStoppedIfNeeded(context)
+          stateLock.withLock {
+            if attested {
+              activeContext = nil
+              phase = .idle
+            }
+          }
+          completion(failure)
         }
-        completion(failure)
       }
     }
   }
 
   private func attestStoppedIfNeeded(
     _ context: (operation: OperationContext, leaseID: AuthorityIdentifier)?
-  ) async {
-    guard let context else { return }
+  ) async -> Bool {
+    guard let context else { return true }
     guard
       let attestation = try? StoppedAttestation(
         operation: context.operation,
@@ -252,10 +278,30 @@ final class TunnelTicketStartCoordinator: @unchecked Sendable {
         transportClosed: true,
         osRestored: true,
         monotonicTimestamp: monotonicTimestamp())
-    else { return }
+    else { return false }
     // The local stop already closed libbox and the transport; a failed attestation
     // does not reopen them. The Host/Authority prove the global Off barrier.
-    try? await authority.attestStopped(attestation)
+    do {
+      try await authority.attestStopped(attestation)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private func finishOwnedFailure(
+    _ error: PacketTunnelProviderError,
+    completion: @escaping @Sendable (Error?) -> Void
+  ) async {
+    let context = stateLock.withLock { activeContext }
+    let attested = await attestStoppedIfNeeded(context)
+    stateLock.withLock {
+      if attested {
+        activeContext = nil
+        phase = .idle
+      }
+    }
+    completion(error)
   }
 
   private func finishFailure(
@@ -267,6 +313,10 @@ final class TunnelTicketStartCoordinator: @unchecked Sendable {
       phase = .idle
     }
     completion(error)
+  }
+
+  var canDiscardAfterFailure: Bool {
+    stateLock.withLock { activeContext == nil }
   }
 
   private func monotonicTimestamp() -> UInt64 {

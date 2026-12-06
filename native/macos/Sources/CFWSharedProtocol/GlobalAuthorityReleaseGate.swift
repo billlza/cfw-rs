@@ -22,6 +22,40 @@ extension GlobalAuthorityGateError: LocalizedError {
 }
 
 public enum GlobalAuthorityReleaseGate {
+  private static let lock = NSLock()
+  private nonisolated(unsafe) static var authenticatedOperations = Set<UUID>()
+  private static let maximumPendingProofs = 64
+
+  /// Records one operation only after the caller completed its authenticated
+  /// Authority XPC mutation. Proof is process-local, bounded and one-use.
+  public static func recordAuthenticatedProof(
+    for operationID: AuthorityIdentifier
+  ) throws {
+    try lock.withLock {
+      guard authenticatedOperations.contains(operationID.rawValue)
+        || authenticatedOperations.count < maximumPendingProofs
+      else {
+        throw GlobalAuthorityGateError.proofMissing(.availabilityUnproven)
+      }
+      authenticatedOperations.insert(operationID.rawValue)
+    }
+  }
+
+  public static func requireStartAuthorization(
+    for operationID: AuthorityIdentifier
+  ) throws {
+    #if CFW_GLOBAL_AUTHORITY_REQUIRED
+      let proven = lock.withLock {
+        authenticatedOperations.remove(operationID.rawValue) != nil
+      }
+      try validate(proven ? .proven : .availabilityUnproven)
+    #else
+      lock.withLock { authenticatedOperations.remove(operationID.rawValue) }
+    #endif
+  }
+
+  /// Unscoped calls can never authorize a Release start. Kept as the negative
+  /// gate probe used by release verification.
   public static func requireStartAuthorization() throws {
     #if CFW_GLOBAL_AUTHORITY_REQUIRED
       try validate(.availabilityUnproven)

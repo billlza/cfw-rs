@@ -227,9 +227,10 @@ private func boundsCursor() throws -> ReplayCursor {
 
 // MARK: - Startup recovery and quarantine gating through the service
 
-@Test func snapshotOnUnenrolledStoreReportsRecoveringWithoutInventingReplayState() throws {
+@Test func snapshotOnUnenrolledStoreRequestsEnrollmentWithoutInventingReplayState() throws {
   // An un-enrolled store has no durable replay cursor; the service must report
-  // Recovering rather than fabricate a cursor or disclose an empty snapshot.
+  // the distinct enrollment-required state rather than fabricate a cursor or
+  // conflate a pristine install with recovery of durable state.
   let objects = makeCore(reducer: try .unEnrolledOff())
   let host = try service(for: objects.core)
   let envelope = try AuthorityV1Codec.encode(
@@ -238,7 +239,7 @@ private func boundsCursor() throws -> ReplayCursor {
 
   var observed: AuthorityErrorCode?
   host.snapshot(envelope) { _, error in observed = authorityError(error) }
-  #expect(observed == .globalAuthorityRecovering)
+  #expect(observed == .globalAuthorityRegistrationRequired)
 }
 
 @Test func recoveringAuthorityRejectsNewStartsThroughService() throws {

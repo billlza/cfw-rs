@@ -38,11 +38,63 @@ public final class DescriptorRelativeAuthorityJournalStore: @unchecked Sendable 
   private let faultInjector: ((AuthorityJournalFaultPoint) throws -> Void)?
 
   public convenience init() throws {
+    try Self.prepareProductionDirectory()
     try self.init(
       rootPath: Self.productionRootPath,
       expectedOwnerUID: 0,
       faultInjector: nil
     )
+  }
+
+  private static func prepareProductionDirectory() throws {
+    let basePath = "/Library/Application Support"
+    var current = Darwin.open(
+      basePath,
+      O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+    )
+    guard current >= 0 else { throw systemError("open Application Support") }
+    do {
+      var baseStatus = stat()
+      guard fstat(current, &baseStatus) == 0 else {
+        throw systemError("fstat Application Support")
+      }
+      guard (baseStatus.st_mode & S_IFMT) == S_IFDIR,
+        baseStatus.st_uid == 0,
+        (baseStatus.st_mode & 0o022) == 0
+      else {
+        throw AuthorityJournalStorageError.insecureDirectory
+      }
+
+      for component in ["com.bill.clashformac", "GlobalAuthority"] {
+        if mkdirat(current, component, 0o700) != 0, errno != EEXIST {
+          throw systemError("mkdirat authority directory")
+        }
+        let next = openat(
+          current,
+          component,
+          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        )
+        guard next >= 0 else { throw systemError("open authority directory") }
+        var status = stat()
+        guard fstat(next, &status) == 0 else {
+          close(next)
+          throw systemError("fstat authority directory")
+        }
+        guard (status.st_mode & S_IFMT) == S_IFDIR,
+          status.st_uid == 0,
+          (status.st_mode & 0o777) == 0o700
+        else {
+          close(next)
+          throw AuthorityJournalStorageError.insecureDirectory
+        }
+        close(current)
+        current = next
+      }
+      close(current)
+    } catch {
+      close(current)
+      throw error
+    }
   }
 
   convenience init(

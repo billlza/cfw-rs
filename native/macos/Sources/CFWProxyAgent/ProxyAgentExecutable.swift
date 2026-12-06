@@ -79,15 +79,12 @@ public enum ProxyAgentExecutable {
         readinessTimeout: 10
       )
     )
-    // The Authority owner coordinator binds an Authority owner capability before any
-    // libbox or System Proxy mutation, attests exact ready/stopped state with the
-    // exact operation context and effective proxy observation, and forces a stop on
-    // revocation. It fails closed with a typed Authority error until the authenticated
-    // Host→ProxyAgent capability channel and Authority owner XPC client are wired.
+    // The Authority owner coordinator binds the Host-delivered one-use capability
+    // before libbox or System Proxy mutation and independently re-observes the
+    // effective SystemConfiguration projection before readiness attestation.
     let owner = ProxySystemProxyOwnerCoordinator(
-      authority: FailClosedProxyOwnerAuthorityClient(),
-      capabilitySource: FailClosedProxyOwnerCapabilitySource(),
-      observer: FailClosedEffectiveSystemProxyObserver(),
+      authorityFactory: XPCProxyOwnerAuthorityClientFactory(),
+      observer: SCDynamicStoreEffectiveSystemProxyObserver(),
       lifecycle: lifecycle,
       revocation: ProxyRevocationChannel()
     )

@@ -90,10 +90,21 @@ public struct AuthorityBackedTunnelStartPreparer: TunnelStartPreparing {
 
     // (2) Read the current durable Authority revision to compare-and-swap
     // against. This bounded read fails closed on timeout/interruption/recovery.
-    let snapshot = try await authority.snapshot()
-    guard snapshot.replayCursor.installationID.rawValue == descriptor.installationID else {
-      // The durable root store is enrolled to a different installation lineage.
-      throw AuthorityDomainError(code: .replayRejected)
+    let authorityRevision: UInt64
+    do {
+      let snapshot = try await authority.snapshot()
+      guard snapshot.replayCursor.installationID.rawValue == descriptor.installationID else {
+        // The durable root store is enrolled to a different installation lineage.
+        throw AuthorityDomainError(code: .replayRejected)
+      }
+      authorityRevision = snapshot.revision
+    } catch let error as AuthorityDomainError
+      where error.code == .globalAuthorityRegistrationRequired
+    {
+      // A pristine root store deliberately has no replay cursor yet. Revision
+      // one is the only valid enrollment CAS; a genuinely recovering or
+      // quarantined store still rejects the prepare in the reducer.
+      authorityRevision = 1
     }
 
     // (3) Build the typed, bounded prepare request from the non-secret descriptor.
@@ -108,7 +119,7 @@ public struct AuthorityBackedTunnelStartPreparer: TunnelStartPreparing {
       configSHA256: descriptor.sha256,
       identitySHA256: descriptor.identitySHA256,
       ownerUID: ownerUID,
-      authorityRevision: snapshot.revision)
+      authorityRevision: authorityRevision)
     let authorityDescriptor = try AuthorityConfigurationDescriptor(
       byteCount: UInt32(descriptor.byteCount),
       configSHA256: descriptor.sha256,
@@ -117,7 +128,7 @@ public struct AuthorityBackedTunnelStartPreparer: TunnelStartPreparing {
       tunnelOptions: tunnelOptions)
     let request = try PrepareStartRequest(
       operation: operation,
-      expectedRevision: snapshot.revision,
+      expectedRevision: authorityRevision,
       configuration: authorityDescriptor)
 
     // (4) Wrap sensitive material for the bounded transport. The client erases
@@ -140,7 +151,15 @@ public struct AuthorityBackedTunnelStartPreparer: TunnelStartPreparing {
     }
     // Copy the ticket bytes out before `prepared` erases its backing buffer.
     let ticket = try preparedTicket.withUnsafeBytes { try StartTicket(copying: Data($0)) }
-    return HostPreparedTunnelStart(ticket: ticket, descriptor: descriptor)
+    return HostPreparedTunnelStart(
+      ticket: ticket,
+      descriptor: descriptor,
+      ownerContext: try AuthorityOwnerContext(
+        operation: prepared.operation,
+        leaseID: prepared.leaseID,
+        descriptor: descriptor
+      )
+    )
   }
 
   /// Normalizes any failure into a stable typed error suitable for the Rust

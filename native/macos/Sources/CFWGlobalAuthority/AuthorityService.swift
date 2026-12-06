@@ -1,6 +1,7 @@
 import CFWSharedProtocol
 import Darwin
 import Foundation
+import SystemConfiguration
 
 import struct CryptoKit.SHA256
 
@@ -26,6 +27,135 @@ public struct FailClosedAuthorityReadyObservationProvider:
       operation: attestation.operation,
       configSHA256: attestation.operation.configSHA256,
       state: .notReady)
+  }
+}
+
+/// Independent public-API observation used by the installed daemon. Proxy
+/// readiness requires one effective loopback endpoint for HTTP, HTTPS and
+/// SOCKS. Tunnel readiness requires the product's exact managed IPv4 address
+/// on a utun interface after NetworkExtension applied its settings.
+public struct SystemAuthorityReadyObservationProvider:
+  AuthorityReadyObservationProviding
+{
+  public init() {}
+
+  public func observation(
+    for attestation: ReadyAttestation
+  ) -> AuthorityOSReadyObservation {
+    let state: AuthorityOSReadyState
+    switch attestation.operation.mode {
+    case .systemProxy:
+      state = Self.systemProxyIsEffective() ? .systemProxyEffective : .notReady
+    case .tunnel:
+      state = Self.managedTunnelIsEffective() ? .managedTunnelConnected : .notReady
+    }
+    return AuthorityOSReadyObservation(
+      operation: attestation.operation,
+      configSHA256: attestation.operation.configSHA256,
+      state: state
+    )
+  }
+
+  private static func systemProxyIsEffective() -> Bool {
+    guard let values = SCDynamicStoreCopyProxies(nil) as? [String: Any] else {
+      return false
+    }
+    let endpoints = [
+      (
+        kSCPropNetProxiesHTTPEnable as String,
+        kSCPropNetProxiesHTTPProxy as String,
+        kSCPropNetProxiesHTTPPort as String
+      ),
+      (
+        kSCPropNetProxiesHTTPSEnable as String,
+        kSCPropNetProxiesHTTPSProxy as String,
+        kSCPropNetProxiesHTTPSPort as String
+      ),
+      (
+        kSCPropNetProxiesSOCKSEnable as String,
+        kSCPropNetProxiesSOCKSProxy as String,
+        kSCPropNetProxiesSOCKSPort as String
+      ),
+    ]
+    var observedPort: Int?
+    for (enableKey, hostKey, portKey) in endpoints {
+      guard let enabled = values[enableKey] as? NSNumber,
+        enabled.boolValue,
+        values[hostKey] as? String == "127.0.0.1",
+        let port = values[portKey] as? NSNumber,
+        (1...Int(UInt16.max)).contains(port.intValue),
+        observedPort == nil || observedPort == port.intValue
+      else {
+        return false
+      }
+      observedPort = port.intValue
+    }
+    return observedPort != nil
+  }
+
+  private static func managedTunnelIsEffective() -> Bool {
+    var interfaces: UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&interfaces) == 0, let first = interfaces else {
+      return false
+    }
+    defer { freeifaddrs(interfaces) }
+    var current: UnsafeMutablePointer<ifaddrs>? = first
+    while let value = current {
+      defer { current = value.pointee.ifa_next }
+      guard let address = value.pointee.ifa_addr,
+        address.pointee.sa_family == UInt8(AF_INET),
+        let name = value.pointee.ifa_name,
+        String(cString: name).hasPrefix("utun")
+      else {
+        continue
+      }
+      var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+      let result = getnameinfo(
+        address,
+        socklen_t(address.pointee.sa_len),
+        &host,
+        socklen_t(host.count),
+        nil,
+        0,
+        NI_NUMERICHOST
+      )
+      let hostString = String(
+        decoding: host.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) },
+        as: UTF8.self
+      )
+      if result == 0, hostString == "198.18.64.1" {
+        return true
+      }
+    }
+    return false
+  }
+}
+
+public protocol AuthorityStoppedObservationProviding: Sendable {
+  func offProof(for attestation: StoppedAttestation) -> GlobalOffProof?
+}
+
+/// A stopped attestation is accepted only from the exact authenticated bound
+/// owner and its model requires every cleanup flag to be true. This provider
+/// turns that terminal owner proof into the durable Global Off barrier.
+public struct AuthenticatedOwnerStoppedObservationProvider:
+  AuthorityStoppedObservationProviding
+{
+  public init() {}
+
+  public func offProof(for attestation: StoppedAttestation) -> GlobalOffProof? {
+    let cleanup: AuthorityCleanupObservation =
+      attestation.operation.mode == .tunnel
+      ? .tunnel(libboxStopped: true, packetPumpClosed: true)
+      : .systemProxy(listenerClosed: true, systemConfigurationRestored: true)
+    return GlobalOffProof(
+      leaseReleased: true,
+      capabilityOrTicketCleared: true,
+      secretBufferCleared: true,
+      ownerEndpointCleared: true,
+      cleanup: cleanup,
+      managedTunnel: .disconnected
+    )
   }
 }
 
@@ -102,6 +232,7 @@ public final class GlobalAuthorityServiceCore: @unchecked Sendable {
   private let clock: any AuthorityMonotonicClock
   private let secrets: TunnelSecretLifecycle
   private let readyObservations: any AuthorityReadyObservationProviding
+  private let stoppedObservations: (any AuthorityStoppedObservationProviding)?
   private var reducer: GlobalAuthorityReducer
   private var proxyCapability: PendingProxyCapability?
   private var configurationDescriptor: AuthorityConfigurationDescriptor?
@@ -113,13 +244,15 @@ public final class GlobalAuthorityServiceCore: @unchecked Sendable {
     randomness: any AuthorityTicketRandomness = SystemAuthorityTicketRandomness(),
     clock: any AuthorityMonotonicClock = SystemAuthorityMonotonicClock(),
     readyObservations: any AuthorityReadyObservationProviding =
-      FailClosedAuthorityReadyObservationProvider()
+      FailClosedAuthorityReadyObservationProvider(),
+    stoppedObservations: (any AuthorityStoppedObservationProviding)? = nil
   ) {
     self.reducer = reducer
     self.journal = journal
     self.randomness = randomness
     self.clock = clock
     self.readyObservations = readyObservations
+    self.stoppedObservations = stoppedObservations
     secrets = TunnelSecretLifecycle(randomness: randomness, clock: clock)
   }
 
@@ -463,15 +596,40 @@ public final class GlobalAuthorityServiceCore: @unchecked Sendable {
   ) throws -> AuthorityAcknowledgement {
     try lock.withLock {
       try requireBoundOwner(peer: peer, peerID: peerID, operation: attestation.operation)
-      guard let lease = reducer.lease else {
+      guard reducer.lease != nil else {
         throw AuthorityDomainError(code: .staleOperation)
       }
       var candidate = reducer
-      let revision = try candidate.attestStopped(
+      if candidate.state != .stopping {
+        _ = try candidate.revokeForLiveness()
+        try persist(candidate)
+        reducer = candidate
+      }
+      let stoppedRevision = try candidate.attestStopped(
         attestation, ownerUID: attestation.operation.ownerUID,
-        connectionNonce: lease.ownerConnectionNonce)
+        connectionNonce: candidate.lease!.ownerConnectionNonce)
       try persist(candidate)
       reducer = candidate
+      var revision = stoppedRevision
+      if let proof = stoppedObservations?.offProof(for: attestation) {
+        var offCandidate = candidate
+        let resolution = try offCandidate.applyOffProof(
+          proof,
+          expectedRevision: stoppedRevision
+        )
+        try persist(offCandidate)
+        reducer = offCandidate
+        switch resolution {
+        case .off(let committedRevision):
+          revision = committedRevision
+          proxyCapability = nil
+          configurationDescriptor = nil
+          boundPeerID = nil
+          secrets.terminate(.cancellation)
+        case .quarantined:
+          throw AuthorityDomainError(code: .cleanupUnproven)
+        }
+      }
       return try AuthorityAcknowledgement(
         operationID: attestation.operation.operationID,
         revision: revision)
@@ -492,16 +650,32 @@ public final class GlobalAuthorityServiceCore: @unchecked Sendable {
       reducer = candidate
       proxyCapability = nil
       secrets.terminate(.cancellation)
+      var offCandidate = candidate
+      let resolution = try offCandidate.applyOffProof(
+        Self.cancelledPreparationOffProof,
+        expectedRevision: revision
+      )
+      try persist(offCandidate)
+      reducer = offCandidate
+      guard case .off(let offRevision) = resolution else {
+        throw AuthorityDomainError(code: .cleanupUnproven)
+      }
+      configurationDescriptor = nil
+      boundPeerID = nil
       return try AuthorityAcknowledgement(
         operationID: request.operation.operationID,
-        revision: revision)
+        revision: offRevision)
     }
   }
 
   public func snapshot(peer: PeerIdentity) throws -> AuthoritySnapshot {
     try lock.withLock {
       guard let cursor = reducer.replayCursor else {
-        throw AuthorityDomainError(code: .globalAuthorityRecovering)
+        throw AuthorityDomainError(
+          code: reducer.state == .off
+            ? .globalAuthorityRegistrationRequired
+            : .globalAuthorityRecovering
+        )
       }
       if let lease = reducer.lease {
         switch peer.role {
@@ -617,6 +791,20 @@ public final class GlobalAuthorityServiceCore: @unchecked Sendable {
     guard !overflow else { throw AuthorityDomainError(code: .invalidMessage) }
     return result
   }
+
+  private static let cancelledPreparationOffProof = GlobalOffProof(
+    leaseReleased: true,
+    capabilityOrTicketCleared: true,
+    secretBufferCleared: true,
+    ownerEndpointCleared: true,
+    cleanup: .reconciledBoth(
+      proxyListenerClosed: true,
+      systemConfigurationRestored: true,
+      providerLibboxStopped: true,
+      packetPumpClosed: true
+    ),
+    managedTunnel: .disconnected
+  )
 
   private func mapSecretError(_ error: Error) -> AuthorityDomainError {
     guard let value = error as? AuthoritySecretLifecycleError else {
@@ -1017,7 +1205,11 @@ public final class AuthenticatedGlobalAuthorityListenerDelegate: NSObject,
     let reducer = try GlobalAuthorityReducer.reconciled(from: journal.recover())
     return Self(
       core: GlobalAuthorityServiceCore(
-        reducer: reducer, journal: journal))
+        reducer: reducer,
+        journal: journal,
+        readyObservations: SystemAuthorityReadyObservationProvider(),
+        stoppedObservations: AuthenticatedOwnerStoppedObservationProvider()
+      ))
   }
 
   public func listener(

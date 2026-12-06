@@ -37,7 +37,10 @@ private final class RecordingPreparer: TunnelStartPreparing, @unchecked Sendable
       copying: Data(repeating: ticketByte, count: AuthorityV1Limits.ticketBytes))
     return HostPreparedTunnelStart(
       ticket: ticket,
-      descriptor: descriptorOverride ?? preparation.descriptor)
+      descriptor: descriptorOverride ?? preparation.descriptor,
+      ownerContext: try ownerContext(
+        for: descriptorOverride ?? preparation.descriptor
+      ))
   }
 }
 
@@ -103,6 +106,29 @@ private func tunnelDescriptor(
     identitySHA256: SHA256Digest(hex: identity))
 }
 
+private func ownerContext(
+  for descriptor: ConfigurationDescriptor
+) throws -> AuthorityOwnerContext {
+  let operation = try OperationContext(
+    operationID: AuthorityIdentifier(UUID()),
+    root: RootContext(
+      installationID: AuthorityIdentifier(descriptor.installationID),
+      epoch: descriptor.epoch,
+      generation: descriptor.generation
+    ),
+    mode: .tunnel,
+    configSHA256: descriptor.sha256,
+    identitySHA256: descriptor.identitySHA256,
+    ownerUID: 501,
+    authorityRevision: 1
+  )
+  return try AuthorityOwnerContext(
+    operation: operation,
+    leaseID: AuthorityIdentifier(UUID()),
+    descriptor: descriptor
+  )
+}
+
 private func hostBridgeSource() throws -> String {
   let sourceURL = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent()  // CFWAppleNetworkTests
@@ -156,13 +182,15 @@ struct TicketOnlyTunnelStartTests {
 
   @Test func descriptorOnlyProviderConfigurationContainsNoSecretOrConfigBytes() throws {
     let descriptor = try tunnelDescriptor()
-    let providerConfig = try descriptor.providerConfiguration()
+    let providerConfig = try descriptor.providerConfiguration(
+      ownerContext: ownerContext(for: descriptor)
+    )
 
     // Only bounded descriptor identity and network-option keys are persisted.
     let allowedKeys: Set<String> = [
       "schemaVersion", "slot", "installationID", "epoch", "generation",
       "byteCount", "sha256", "identitySha256", "credentialSlots",
-      "ipv6Enabled", "bypassPrivateNetworks", "mtu",
+      "authorityOwnerContext", "ipv6Enabled", "bypassPrivateNetworks", "mtu",
     ]
     #expect(Set(providerConfig.keys).isSubset(of: allowedKeys))
 

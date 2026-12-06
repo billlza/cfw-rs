@@ -94,12 +94,29 @@ public protocol ProxyAgentTransporting: Sendable {
   func registrationStatus() async -> ProxyAgentRegistrationStatus
   func ensureRegistered() async throws
   func start(configuration: ConfigurationDescriptor) async throws
+  func start(
+    configuration: ConfigurationDescriptor,
+    ownerContext: AuthorityOwnerContext,
+    capability: OwnerCapability
+  ) async throws
   func stop(configuration: ConfigurationDescriptor) async throws
   func snapshot() async throws -> EngineSnapshot
   func validateConfiguration(
     _ configuration: Data,
     descriptor: ConfigurationDescriptor
   ) async throws
+}
+
+public extension ProxyAgentTransporting {
+  func start(
+    configuration: ConfigurationDescriptor,
+    ownerContext: AuthorityOwnerContext,
+    capability: OwnerCapability
+  ) async throws {
+    defer { capability.erase() }
+    try ownerContext.validate(descriptor: configuration)
+    try await start(configuration: configuration)
+  }
 }
 
 private final class ProxyAgentReplyGate: @unchecked Sendable {
@@ -163,12 +180,79 @@ public actor AuthenticatedProxyAgentTransport: ProxyAgentTransporting {
     try serviceController.ensureRegistered()
   }
 
-  public func start(configuration: ConfigurationDescriptor) async throws {
+  public func start(
+    configuration: ConfigurationDescriptor,
+    ownerContext: AuthorityOwnerContext,
+    capability: OwnerCapability
+  ) async throws {
+    defer { capability.erase() }
+    try ownerContext.validate(descriptor: configuration)
     let command = try NativeCommand(kind: .startSystemProxy, configuration: configuration)
-    let result = try await execute(command)
+    let request = RequestEnvelope(command: command)
+    let requestData = try ProtocolCodec.encode(request)
+    let contextData = try AuthorityOwnerContextCodec.encode(ownerContext)
+    var capabilityData = try capability.withUnsafeBytes { Data($0) }
+    defer {
+      capabilityData.resetBytes(in: capabilityData.startIndex..<capabilityData.endIndex)
+      capabilityData.removeAll(keepingCapacity: false)
+    }
+    let connection = try connectedSession().connection
+    let responseData: Data = try await withCheckedThrowingContinuation { continuation in
+      let gate = ProxyAgentReplyGate(continuation)
+      guard
+        let proxy = connection.remoteObjectProxyWithErrorHandler({ _ in
+          gate.finish(.failure(ProxyAgentHostError.transportUnavailable("remote-error")))
+        }) as? CFWProxyAgentXPCProtocol
+      else {
+        gate.finish(
+          .failure(ProxyAgentHostError.transportUnavailable("remote interface is unavailable"))
+        )
+        return
+      }
+      proxy.startSystemProxy(
+        requestData,
+        ownerContext: contextData,
+        capability: capabilityData
+      ) { data, error in
+        if error != nil {
+          gate.finish(.failure(ProxyAgentHostError.transportUnavailable("remote-error")))
+        } else if let data {
+          gate.finish(.success(data))
+        } else {
+          gate.finish(.failure(ProxyAgentHostError.malformedResponse))
+        }
+      }
+      let timeout = replyTimeout
+      Task {
+        do {
+          try await Task.sleep(for: timeout)
+          gate.finish(.failure(ProxyAgentHostError.transportTimedOut))
+        } catch is CancellationError {
+          return
+        } catch {
+          gate.finish(.failure(ProxyAgentHostError.transportUnavailable("sleep-error")))
+        }
+      }
+    }
+    let response = try ProtocolCodec.decodeResponse(responseData)
+    guard response.requestID == request.requestID else {
+      throw ProxyAgentHostError.responseMismatch
+    }
+    if let failure = response.failure {
+      throw ProxyAgentHostError.agentFailure(failure)
+    }
+    guard let result = response.result else {
+      throw ProxyAgentHostError.malformedResponse
+    }
     guard result.kind == .accepted, result.snapshot == nil else {
       throw ProxyAgentHostError.malformedResponse
     }
+  }
+
+  public func start(configuration: ConfigurationDescriptor) async throws {
+    throw ProxyAgentHostError.transportUnavailable(
+      "System Proxy start requires Authority owner authorization"
+    )
   }
 
   public func stop(configuration: ConfigurationDescriptor) async throws {

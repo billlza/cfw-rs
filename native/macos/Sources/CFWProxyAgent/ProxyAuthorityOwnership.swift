@@ -1,5 +1,6 @@
 import CFWSharedProtocol
 import Foundation
+import SystemConfiguration
 
 /// The System Proxy owner surface the ProxyAgent XPC service drives. It is
 /// deliberately identical to `ProxySessionLifecycle`'s completion-based API so the
@@ -8,6 +9,8 @@ import Foundation
 protocol ProxySystemProxyOwning: Sendable {
   func start(
     configuration: ConfigurationDescriptor,
+    ownerContext: AuthorityOwnerContext,
+    capability: OwnerCapability,
     completionHandler: @escaping @Sendable (Result<Void, ProxySessionLifecycleError>) -> Void
   )
   func stop(
@@ -17,7 +20,21 @@ protocol ProxySystemProxyOwning: Sendable {
   func snapshot(completionHandler: @escaping @Sendable (EngineSnapshot) -> Void)
 }
 
-extension ProxySessionLifecycle: ProxySystemProxyOwning {}
+extension ProxySessionLifecycle: ProxySystemProxyOwning {
+  func start(
+    configuration: ConfigurationDescriptor,
+    ownerContext: AuthorityOwnerContext,
+    capability: OwnerCapability,
+    completionHandler: @escaping @Sendable (Result<Void, ProxySessionLifecycleError>) -> Void
+  ) {
+    _ = configuration
+    _ = ownerContext
+    capability.erase()
+    completionHandler(
+      .failure(.engineLease("System Proxy owner authorization is unavailable."))
+    )
+  }
+}
 
 /// Local engine ownership that grants no machine-wide authority. Under the
 /// Authority-owned model the single machine lease belongs to the Global Authority,
@@ -111,6 +128,73 @@ struct FailClosedEffectiveSystemProxyObserver: EffectiveSystemProxyObserving {
   }
 }
 
+/// Re-reads the effective SystemConfiguration projection after the lifecycle's
+/// compare-and-apply transaction. All three protocols must point at one bounded
+/// loopback listener; a partial or stale projection is never attested ready.
+struct SCDynamicStoreEffectiveSystemProxyObserver: EffectiveSystemProxyObserving {
+  func observe(
+    _ descriptor: ConfigurationDescriptor
+  ) async throws -> EffectiveSystemProxyObservation {
+    guard descriptor.slot == .systemProxy,
+      let values = SCDynamicStoreCopyProxies(nil) as? [String: Any]
+    else {
+      return EffectiveSystemProxyObservation(
+        httpApplied: false, httpsApplied: false, socksApplied: false)
+    }
+    let http = Self.matches(
+      values,
+      enabled: kSCPropNetProxiesHTTPEnable as String,
+      host: kSCPropNetProxiesHTTPProxy as String,
+      port: kSCPropNetProxiesHTTPPort as String
+    )
+    let https = Self.matches(
+      values,
+      enabled: kSCPropNetProxiesHTTPSEnable as String,
+      host: kSCPropNetProxiesHTTPSProxy as String,
+      port: kSCPropNetProxiesHTTPSPort as String
+    )
+    let socks = Self.matches(
+      values,
+      enabled: kSCPropNetProxiesSOCKSEnable as String,
+      host: kSCPropNetProxiesSOCKSProxy as String,
+      port: kSCPropNetProxiesSOCKSPort as String
+    )
+    return EffectiveSystemProxyObservation(
+      httpApplied: http, httpsApplied: https, socksApplied: socks)
+  }
+
+  private static func matches(
+    _ values: [String: Any],
+    enabled: String,
+    host: String,
+    port: String
+  ) -> Bool {
+    guard let enabledValue = values[enabled] as? NSNumber,
+      enabledValue.boolValue,
+      values[host] as? String == "127.0.0.1",
+      let portValue = values[port] as? NSNumber,
+      (1...Int(UInt16.max)).contains(portValue.intValue)
+    else {
+      return false
+    }
+    return true
+  }
+}
+
+protocol ProxyOwnerAuthorityClientFactory: Sendable {
+  func makeClient(context: AuthorityOwnerContext) -> any EngineOwnerAuthorityClient
+}
+
+struct XPCProxyOwnerAuthorityClientFactory: ProxyOwnerAuthorityClientFactory {
+  func makeClient(context: AuthorityOwnerContext) -> any EngineOwnerAuthorityClient {
+    BoundedAuthorityXPCClient(
+      remote: NSXPCGlobalAuthorityRemote(),
+      ownerOperation: context.operation,
+      ownerLeaseID: context.leaseID
+    )
+  }
+}
+
 /// Bounded heartbeat/revocation channel. The Authority delivers a revocation (owner
 /// liveness loss, console-user change, Fast User Switching, or a missed heartbeat)
 /// by invoking `revoke()`, which forces the owner to stop within its bounded window.
@@ -152,10 +236,12 @@ final class ProxySystemProxyOwnerCoordinator: ProxySystemProxyOwning, @unchecked
     let operation: OperationContext
     let leaseID: AuthorityIdentifier
     let descriptor: ConfigurationDescriptor
+    let authority: any EngineOwnerAuthorityClient
   }
 
   private let authority: any EngineOwnerAuthorityClient
   private let capabilitySource: any ProxyOwnerCapabilitySource
+  private let authorityFactory: (any ProxyOwnerAuthorityClientFactory)?
   private let observer: any EffectiveSystemProxyObserving
   private let lifecycle: ProxySessionLifecycle
   private let clock: any ProxyOwnerMonotonicClock
@@ -172,6 +258,25 @@ final class ProxySystemProxyOwnerCoordinator: ProxySystemProxyOwning, @unchecked
   ) {
     self.authority = authority
     self.capabilitySource = capabilitySource
+    authorityFactory = nil
+    self.observer = observer
+    self.lifecycle = lifecycle
+    self.clock = clock
+    revocation.onRevoke { [weak self] in
+      self?.handleRevocation()
+    }
+  }
+
+  init(
+    authorityFactory: any ProxyOwnerAuthorityClientFactory,
+    observer: any EffectiveSystemProxyObserving,
+    lifecycle: ProxySessionLifecycle,
+    revocation: ProxyRevocationChannel,
+    clock: any ProxyOwnerMonotonicClock = SystemProxyOwnerMonotonicClock()
+  ) {
+    authority = FailClosedProxyOwnerAuthorityClient()
+    capabilitySource = FailClosedProxyOwnerCapabilitySource()
+    self.authorityFactory = authorityFactory
     self.observer = observer
     self.lifecycle = lifecycle
     self.clock = clock
@@ -185,7 +290,50 @@ final class ProxySystemProxyOwnerCoordinator: ProxySystemProxyOwning, @unchecked
     completionHandler: @escaping @Sendable (Result<Void, ProxySessionLifecycleError>) -> Void
   ) {
     Task { [self] in
-      await performStart(configuration: configuration, completion: completionHandler)
+      let capability: OwnerCapability
+      do {
+        capability = try capabilitySource.capability(for: configuration)
+      } catch {
+        completionHandler(.failure(.engineLease(Self.authorityMessage(error))))
+        return
+      }
+      await performStart(
+        configuration: configuration,
+        authority: authority,
+        capability: capability,
+        completion: completionHandler
+      )
+    }
+  }
+
+  func start(
+    configuration: ConfigurationDescriptor,
+    ownerContext: AuthorityOwnerContext,
+    capability: OwnerCapability,
+    completionHandler: @escaping @Sendable (Result<Void, ProxySessionLifecycleError>) -> Void
+  ) {
+    do {
+      try ownerContext.validate(descriptor: configuration)
+    } catch {
+      capability.erase()
+      completionHandler(.failure(.engineLease(Self.authorityMessage(error))))
+      return
+    }
+    guard let authorityFactory else {
+      capability.erase()
+      completionHandler(
+        .failure(.engineLease("System Proxy owner authority factory is unavailable."))
+      )
+      return
+    }
+    let authority = authorityFactory.makeClient(context: ownerContext)
+    Task { [self] in
+      await performStart(
+        configuration: configuration,
+        authority: authority,
+        capability: capability,
+        completion: completionHandler
+      )
     }
   }
 
@@ -197,8 +345,9 @@ final class ProxySystemProxyOwnerCoordinator: ProxySystemProxyOwning, @unchecked
       if case .success = result {
         let context = stateLock.withLock { activeContext }
         Task { [self] in
-          await attestStoppedIfNeeded(context)
-          stateLock.withLock { activeContext = nil }
+          if await attestStoppedIfNeeded(context) {
+            stateLock.withLock { activeContext = nil }
+          }
           completionHandler(result)
         }
       } else {
@@ -213,21 +362,26 @@ final class ProxySystemProxyOwnerCoordinator: ProxySystemProxyOwning, @unchecked
 
   private func performStart(
     configuration descriptor: ConfigurationDescriptor,
+    authority: any EngineOwnerAuthorityClient,
+    capability: OwnerCapability,
     completion: @escaping @Sendable (Result<Void, ProxySessionLifecycleError>) -> Void
   ) async {
+    defer { capability.erase() }
     // (1) Obtain and bind the owner capability to the Authority BEFORE any libbox or
     // System Proxy mutation. A missing/unavailable capability or a rejected binding
     // fails closed here, before the data-plane lifecycle is ever started.
-    let capability: OwnerCapability
+    let lease: LeaseView
     do {
-      capability = try capabilitySource.capability(for: descriptor)
+      lease = try await authority.bind(capability)
     } catch {
       completion(.failure(.engineLease(Self.authorityMessage(error))))
       return
     }
-    let lease: LeaseView
     do {
-      lease = try await authority.bind(capability)
+      try GlobalAuthorityReleaseGate.recordAuthenticatedProof(
+        for: lease.operation.operationID)
+      try GlobalAuthorityReleaseGate.requireStartAuthorization(
+        for: lease.operation.operationID)
     } catch {
       completion(.failure(.engineLease(Self.authorityMessage(error))))
       return
@@ -243,7 +397,11 @@ final class ProxySystemProxyOwnerCoordinator: ProxySystemProxyOwning, @unchecked
     }
     stateLock.withLock {
       activeContext = ActiveContext(
-        operation: operation, leaseID: lease.leaseID, descriptor: descriptor)
+        operation: operation,
+        leaseID: lease.leaseID,
+        descriptor: descriptor,
+        authority: authority
+      )
     }
 
     // (2) Start the data-plane lifecycle only after the lease is confirmed.
@@ -253,12 +411,14 @@ final class ProxySystemProxyOwnerCoordinator: ProxySystemProxyOwning, @unchecked
         Task { [self] in
           await completeReadyAttestation(
             operation: operation, leaseID: lease.leaseID,
-            descriptor: descriptor, completion: completion)
+            descriptor: descriptor, authority: authority,
+            completion: completion)
         }
       case .failure(let error):
         Task { [self] in
-          await attestStoppedIfNeeded(stateLock.withLock { activeContext })
-          stateLock.withLock { activeContext = nil }
+          if await attestStoppedIfNeeded(stateLock.withLock({ activeContext })) {
+            stateLock.withLock { activeContext = nil }
+          }
           completion(.failure(error))
         }
       }
@@ -269,6 +429,7 @@ final class ProxySystemProxyOwnerCoordinator: ProxySystemProxyOwning, @unchecked
     operation: OperationContext,
     leaseID: AuthorityIdentifier,
     descriptor: ConfigurationDescriptor,
+    authority: any EngineOwnerAuthorityClient,
     completion: @escaping @Sendable (Result<Void, ProxySessionLifecycleError>) -> Void
   ) async {
     do {
@@ -292,8 +453,9 @@ final class ProxySystemProxyOwnerCoordinator: ProxySystemProxyOwning, @unchecked
       lifecycle.stop(expectedConfiguration: descriptor) { [self] _ in
         let context = stateLock.withLock { activeContext }
         Task { [self] in
-          await attestStoppedIfNeeded(context)
-          stateLock.withLock { activeContext = nil }
+          if await attestStoppedIfNeeded(context) {
+            stateLock.withLock { activeContext = nil }
+          }
           completion(.failure(.engineLease(message)))
         }
       }
@@ -306,23 +468,29 @@ final class ProxySystemProxyOwnerCoordinator: ProxySystemProxyOwning, @unchecked
     // A revocation forces the owner to stop within its bounded window.
     lifecycle.stop(expectedConfiguration: context.descriptor) { [self] _ in
       Task { [self] in
-        await attestStoppedIfNeeded(context)
-        stateLock.withLock { activeContext = nil }
+        if await attestStoppedIfNeeded(context) {
+          stateLock.withLock { activeContext = nil }
+        }
       }
     }
   }
 
-  private func attestStoppedIfNeeded(_ context: ActiveContext?) async {
-    guard let context else { return }
+  private func attestStoppedIfNeeded(_ context: ActiveContext?) async -> Bool {
+    guard let context else { return true }
     guard
       let attestation = try? StoppedAttestation(
         operation: context.operation, leaseID: context.leaseID,
         libboxStopped: true, transportClosed: true, osRestored: true,
         monotonicTimestamp: monotonicTimestamp())
-    else { return }
+    else { return false }
     // The local stop already closed libbox and restored owned System Proxy state; a
     // failed attestation does not reopen them. The Host/Authority prove global Off.
-    try? await authority.attestStopped(attestation)
+    do {
+      try await context.authority.attestStopped(attestation)
+      return true
+    } catch {
+      return false
+    }
   }
 
   private func monotonicTimestamp() -> UInt64 {

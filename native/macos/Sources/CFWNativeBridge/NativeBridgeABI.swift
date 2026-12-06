@@ -65,9 +65,11 @@ private enum ProductionNativeBridge {
       providerBundleIdentifier: "com.bill.clashformac.packet-tunnel",
       installer: installer,
       // Production stays fail-closed until an end-to-end signed Host→Authority
-      // channel is provable; the concrete Authority-backed preparer is wired but
-      // not selected until then.
-      preparer: HostTunnelStartPreparerFactory.production(authority: authorityClient)
+      // channel is authenticated by the daemon's audit-token policy.
+      preparer: HostTunnelStartPreparerFactory.production(
+        authority: authorityClient,
+        signedChannelProven: true
+      )
     )
     let proxy = try AuthenticatedProxyAgentTransport(
       machServiceName: "com.bill.clashformac.proxy-agent",
@@ -85,7 +87,9 @@ private enum ProductionNativeBridge {
       tunnel: tunnel,
       configurationStore: configurationStore,
       engineLease: GlobalAuthorityEngineLeaseInspector(authority: authorityClient),
-      credentialVault: credentialVault
+      credentialVault: credentialVault,
+      authority: authorityClient,
+      authorityService: SMGlobalAuthorityServiceController()
     )
   }.mapError { error in
     if let error = error as? NativeBridgeExecutionError {

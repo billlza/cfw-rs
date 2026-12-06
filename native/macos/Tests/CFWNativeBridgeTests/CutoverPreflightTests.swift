@@ -236,7 +236,9 @@ private func makeCoordinator(
     tunnel: tunnel,
     configurationStore: NoopConfigurationStore(),
     engineLease: AvailableEngineLease(),
-    credentialVault: credentialVault
+    credentialVault: credentialVault,
+    authority: TestAuthorityClient(),
+    authorityService: TestAuthorityServiceController()
   )
 }
 

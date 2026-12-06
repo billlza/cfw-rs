@@ -106,6 +106,25 @@ extension NativeBridgeCoordinator {
     if let error = error as? AuthorityDomainError {
       return .failure(error.code.nativeBridgeCode, error.code.stableMessage)
     }
+    if let error = error as? GlobalAuthorityRegistrationError {
+      switch error {
+      case .approvalRequired:
+        return .failure(
+          .globalAuthorityApprovalRequired,
+          AuthorityErrorCode.globalAuthorityApprovalRequired.stableMessage
+        )
+      case .serviceNotFound:
+        return .failure(
+          .globalAuthorityRegistrationRequired,
+          AuthorityErrorCode.globalAuthorityRegistrationRequired.stableMessage
+        )
+      case .registrationFailed:
+        return .failure(
+          .globalAuthorityUnavailable,
+          AuthorityErrorCode.globalAuthorityUnavailable.stableMessage
+        )
+      }
+    }
     if error is GlobalAuthorityGateError {
       return .failure(.globalAuthorityUnavailable, GlobalAuthorityGateError.stableMessage)
     }

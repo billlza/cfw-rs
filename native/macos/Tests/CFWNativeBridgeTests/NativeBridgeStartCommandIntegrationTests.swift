@@ -233,31 +233,10 @@ private func makeCoordinator(
     tunnel: tunnel,
     configurationStore: store,
     engineLease: FixedEngineLease(observation: observation),
-    credentialVault: EmptyCredentialVault())
+    credentialVault: EmptyCredentialVault(),
+    authority: TestAuthorityClient(),
+    authorityService: TestAuthorityServiceController())
 }
-
-/// Whether the Global Authority release gate is compiled in. In the production
-/// Release configuration (`CFW_GLOBAL_AUTHORITY_REQUIRED=1`, defined on the
-/// `CFWSharedProtocol` module) every start command fails closed at this gate before
-/// any preference, network, libbox, or Tunnel mutation. In Debug the gate is a no-op,
-/// so the richer start orchestration runs.
-///
-/// The test branches on the real production gate so it is correct under BOTH
-/// configurations, including the mandated `-c release` run, without weakening the P0
-/// contract. Note the compile-time `CFW_GLOBAL_AUTHORITY_REQUIRED` symbol is scoped to
-/// `CFWSharedProtocol` and is intentionally NOT propagated to this test target, so an
-/// in-file `#if CFW_GLOBAL_AUTHORITY_REQUIRED` would always be false here and would
-/// mis-assert Debug behavior under `-c release`. The gate is therefore observed at
-/// runtime through its public entry point, which reflects the exact configuration
-/// `CFWSharedProtocol` was compiled with.
-private let releaseAuthorityGateActive: Bool = {
-  do {
-    try GlobalAuthorityReleaseGate.requireStartAuthorization()
-    return false
-  } catch {
-    return true
-  }
-}()
 
 /// Executes a command that is expected to fail closed and returns the stable typed
 /// failure code, or records an issue if the command unexpectedly succeeded.
@@ -296,16 +275,10 @@ struct NativeBridgeStartCommandIntegrationTests {
 
     let code = await failureCode(coordinator, .startSystemProxy(request))
     let proxyCounts = await proxy.counters()
-    if releaseAuthorityGateActive {
-      // Release production boundary: the Authority gate fails closed BEFORE the
-      // owner registration is even consulted.
-      #expect(code == .globalAuthorityUnavailable)
-      #expect(proxyCounts.ensure == 0)
-    } else {
-      // Debug: registration denial fails closed after the registration check.
-      #expect(code == .permissionDenied)
-      #expect(proxyCounts.ensure == 1)
-    }
+    // The operation-scoped Release proof is obtained only after authenticated
+    // Authority preparation; owner registration denial still blocks all mutation.
+    #expect(code == .permissionDenied)
+    #expect(proxyCounts.ensure == 1)
     // In every configuration the denial fails closed before any preference persist
     // or owner start, and never falls back to the Tunnel owner.
     #expect(proxyCounts.start == 0)
@@ -326,17 +299,6 @@ struct NativeBridgeStartCommandIntegrationTests {
       observation: AuthorityOwnershipObservation(
         state: .active, lease: agreement(for: descriptor, mode: .systemProxy)),
       store: store)
-
-    if releaseAuthorityGateActive {
-      // Release production boundary: no owner start is authorized; the gate fails
-      // closed before any persist or owner start.
-      let code = await failureCode(coordinator, .startSystemProxy(request))
-      #expect(code == .globalAuthorityUnavailable)
-      let proxyCounts = await proxy.counters()
-      #expect(proxyCounts.start == 0)
-      #expect(store.persistCount == 0)
-      return
-    }
 
     guard case .runtime(let runtime) = try await coordinator.execute(.startSystemProxy(request))
     else {
@@ -376,15 +338,10 @@ struct NativeBridgeStartCommandIntegrationTests {
 
     let code = await failureCode(coordinator, .startSystemProxy(request))
     let proxyCounts = await proxy.counters()
-    if releaseAuthorityGateActive {
-      // Release production boundary: the gate fails closed before the owner starts.
-      #expect(code == .globalAuthorityUnavailable)
-      #expect(proxyCounts.start == 0)
-    } else {
-      // Debug: the owner started, but the lease disagreement never activates.
-      #expect(code == .identityRejected)
-      #expect(proxyCounts.start == 1)
-    }
+    // The owner started with an operation-scoped proof, but disagreement in the
+    // independent lease observation prevents activation in every build mode.
+    #expect(code == .identityRejected)
+    #expect(proxyCounts.start == 1)
     // The disagreement never falls back to the Tunnel owner.
     let tunnelCounts = await tunnel.counters()
     #expect(tunnelCounts.start == 0)
@@ -401,14 +358,6 @@ struct NativeBridgeStartCommandIntegrationTests {
       observation: AuthorityOwnershipObservation(
         state: .active, lease: agreement(for: descriptor, mode: .tunnel)),
       store: store)
-
-    if releaseAuthorityGateActive {
-      // Release production boundary: no Tunnel owner start is authorized.
-      #expect(await failureCode(coordinator, .startTunnel(request)) == .globalAuthorityUnavailable)
-      let tunnelCounts = await tunnel.counters()
-      #expect(tunnelCounts.start == 0)
-      return
-    }
 
     guard case .runtime(let runtime) = try await coordinator.execute(.startTunnel(request)) else {
       Issue.record("exact Authority agreement did not return a tunnel runtime")
@@ -432,17 +381,16 @@ struct NativeBridgeStartCommandIntegrationTests {
     let proxy = StartableProxyAgent(descriptor: descriptor)
     let tunnel = StartableTunnelHost(descriptor: descriptor)
     let store = RecordingConfigurationStore()
-    // The provider reports active, but the Authority proves global Off: an
-    // unresolved ownership ambiguity that must fail closed as Quarantined.
+    // The provider reports active, but the Authority proof seam has no matching
+    // compensatable lease, so cleanup cannot be proven.
     let coordinator = makeCoordinator(
       proxy: proxy, tunnel: tunnel,
       observation: AuthorityOwnershipObservation(state: .off, lease: nil), store: store)
 
     let code = await failureCode(coordinator, .startTunnel(request))
-    // Release: gate fails closed (globalAuthorityUnavailable). Debug: provider active
-    // while the Authority proves global Off is an ambiguity that fails closed as
-    // Quarantined. Neither activates and neither falls back.
-    #expect(code == (releaseAuthorityGateActive ? .globalAuthorityUnavailable : .quarantined))
+    // Compensation cannot bind the observed active provider to an Authority
+    // lease, so it reports cleanupUnproven in every build mode.
+    #expect(code == .cleanupUnproven)
     let proxyCounts = await proxy.counters()
     #expect(proxyCounts.start == 0)
   }

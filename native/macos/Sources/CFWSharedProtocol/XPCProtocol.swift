@@ -29,6 +29,16 @@ import Foundation
     withReply reply: @escaping (Data?, NSError?) -> Void
   )
 
+  /// Starts System Proxy with non-secret Authority operation metadata and a
+  /// separate memory-only owner capability. The capability is never Codable or
+  /// persisted and is erased by both peers after this call.
+  func startSystemProxy(
+    _ request: Data,
+    ownerContext: Data,
+    capability: Data,
+    withReply reply: @escaping (Data?, NSError?) -> Void
+  )
+
   /// Validates one bounded, fully injected configuration in the signed
   /// ProxyAgent's source-built libbox without starting a listener or runtime.
   /// The request is a versioned NativeCommand carrying the exact descriptor;

@@ -190,14 +190,6 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
       self?.cancelTunnelWithError(error)
     }
     sessionLifecycle = lifecycle
-    // Production ships without an authenticated Provider owner XPC channel yet, so
-    // the default owner client fails closed. Real redemption is wired by the Host
-    // and Authority integration tasks; the ticket-only start path here never falls
-    // back to a direct configuration/credential payload.
-    startCoordinator = TunnelTicketStartCoordinator(
-      authority: FailClosedEngineOwnerAuthorityClient(),
-      sessionLifecycle: lifecycle
-    )
   }
 
   /// Extracts the single bounded, opaque 32-byte start ticket from the tunnel start
@@ -222,29 +214,41 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
     options: [String: NSObject]?,
     completionHandler: @escaping @Sendable (Error?) -> Void
   ) {
-    do {
-      try GlobalAuthorityReleaseGate.requireStartAuthorization()
-    } catch {
-      completionHandler(PacketTunnelProviderError.globalAuthorityUnavailable)
-      return
-    }
-    guard let startCoordinator else {
-      completionHandler(PacketTunnelProviderError.providerUnavailable)
-      return
-    }
     let ticket: StartTicket
     let descriptor: ConfigurationDescriptor
+    let ownerContext: AuthorityOwnerContext
     do {
       ticket = try Self.startTicket(from: options)
       descriptor = try configurationDescriptor()
+      ownerContext = try authorityOwnerContext(descriptor: descriptor)
     } catch {
       completionHandler(error)
       return
     }
-    startCoordinator.start(
+    guard startCoordinator == nil, let sessionLifecycle else {
+      ticket.erase()
+      completionHandler(PacketTunnelProviderError.lifecycleConflict)
+      return
+    }
+    let authority = BoundedAuthorityXPCClient(
+      remote: NSXPCGlobalAuthorityRemote(),
+      ownerOperation: ownerContext.operation,
+      ownerLeaseID: ownerContext.leaseID
+    )
+    let coordinator = TunnelTicketStartCoordinator(
+      authority: authority,
+      sessionLifecycle: sessionLifecycle
+    )
+    startCoordinator = coordinator
+    coordinator.start(
       ticket: ticket,
       descriptor: descriptor,
-      completion: completionHandler
+      completion: { [weak self] error in
+        if error != nil, coordinator.canDiscardAfterFailure {
+          self?.startCoordinator = nil
+        }
+        completionHandler(error)
+      }
     )
   }
 
@@ -256,7 +260,10 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
       sessionLifecycle?.stop(completionHandler: completionHandler)
       return
     }
-    startCoordinator.stop(completion: completionHandler)
+    startCoordinator.stop { [weak self] in
+      self?.startCoordinator = nil
+      completionHandler()
+    }
   }
 
   public override func handleAppMessage(
@@ -403,6 +410,23 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
         identitySHA256: SHA256Digest(hex: identityDigestValue),
         credentialSlots: credentialSlots
       )
+    } catch {
+      throw PacketTunnelProviderError.malformedProviderConfiguration
+    }
+  }
+
+  private func authorityOwnerContext(
+    descriptor: ConfigurationDescriptor
+  ) throws -> AuthorityOwnerContext {
+    guard
+      let values = (protocolConfiguration as? NETunnelProviderProtocol)?
+        .providerConfiguration,
+      let data = values["authorityOwnerContext"] as? Data
+    else {
+      throw PacketTunnelProviderError.malformedProviderConfiguration
+    }
+    do {
+      return try AuthorityOwnerContextCodec.decode(data, descriptor: descriptor)
     } catch {
       throw PacketTunnelProviderError.malformedProviderConfiguration
     }

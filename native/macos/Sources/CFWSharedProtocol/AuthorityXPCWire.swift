@@ -55,6 +55,73 @@ public protocol EngineOwnerAuthorityClient: Sendable {
   func attestStopped(_ attestation: StoppedAttestation) async throws
 }
 
+/// Non-secret metadata that lets a separately signed engine owner bind a
+/// one-use capability or ticket to the exact Authority operation. The random
+/// capability remains a separate memory-only XPC argument.
+public struct AuthorityOwnerContext: Codable, Equatable, Sendable {
+  public let operation: OperationContext
+  public let leaseID: AuthorityIdentifier
+
+  public init(
+    operation: OperationContext,
+    leaseID: AuthorityIdentifier,
+    descriptor: ConfigurationDescriptor
+  ) throws {
+    self.operation = operation
+    self.leaseID = leaseID
+    try validate(descriptor: descriptor)
+  }
+
+  public func validate(descriptor: ConfigurationDescriptor) throws {
+    let expectedMode: AuthorityMode = descriptor.slot == .tunnel ? .tunnel : .systemProxy
+    guard operation.mode == expectedMode,
+      operation.root.installationID.rawValue == descriptor.installationID,
+      operation.root.epoch == descriptor.epoch,
+      operation.root.generation == descriptor.generation,
+      operation.configSHA256 == descriptor.sha256,
+      operation.identitySHA256 == descriptor.identitySHA256
+    else {
+      throw AuthorityV1ValidationError.invalidContext
+    }
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case operation
+    case leaseID = "lease_id"
+  }
+}
+
+/// Canonical bounded transport for non-secret owner metadata. Canonical
+/// round-trip comparison rejects unknown fields as well as alternate encodings.
+public enum AuthorityOwnerContextCodec {
+  public static let maximumBytes = 4_096
+
+  public static func encode(_ context: AuthorityOwnerContext) throws -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    let data = try encoder.encode(context)
+    guard !data.isEmpty, data.count <= maximumBytes else {
+      throw AuthorityV1ValidationError.boundViolation
+    }
+    return data
+  }
+
+  public static func decode(
+    _ data: Data,
+    descriptor: ConfigurationDescriptor
+  ) throws -> AuthorityOwnerContext {
+    guard !data.isEmpty, data.count <= maximumBytes else {
+      throw AuthorityV1ValidationError.boundViolation
+    }
+    let context = try JSONDecoder().decode(AuthorityOwnerContext.self, from: data)
+    try context.validate(descriptor: descriptor)
+    guard try encode(context) == data else {
+      throw AuthorityV1ValidationError.noncanonicalRepresentation
+    }
+    return context
+  }
+}
+
 public struct RedeemedTunnelMetadata: Codable, Equatable, Sendable {
   public let operation: OperationContext
   public let lease: LeaseView

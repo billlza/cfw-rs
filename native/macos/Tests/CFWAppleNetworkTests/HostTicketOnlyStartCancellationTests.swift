@@ -54,7 +54,11 @@ private final class RecordingPreparer: TunnelStartPreparing, @unchecked Sendable
     lock.withLock { preparationsValue.append(preparation) }
     let ticket = try StartTicket(
       copying: Data(repeating: ticketByte, count: AuthorityV1Limits.ticketBytes))
-    return HostPreparedTunnelStart(ticket: ticket, descriptor: preparation.descriptor)
+    return HostPreparedTunnelStart(
+      ticket: ticket,
+      descriptor: preparation.descriptor,
+      ownerContext: try ownerContext(for: preparation.descriptor)
+    )
   }
 }
 
@@ -106,6 +110,29 @@ private func tunnelDescriptor() throws -> ConfigurationDescriptor {
     byteCount: 2,
     sha256: SHA256Digest(hex: String(repeating: "ab", count: 32)),
     identitySHA256: SHA256Digest(hex: String(repeating: "cd", count: 32)))
+}
+
+private func ownerContext(
+  for descriptor: ConfigurationDescriptor
+) throws -> AuthorityOwnerContext {
+  let operation = try OperationContext(
+    operationID: AuthorityIdentifier(UUID()),
+    root: RootContext(
+      installationID: AuthorityIdentifier(descriptor.installationID),
+      epoch: descriptor.epoch,
+      generation: descriptor.generation
+    ),
+    mode: .tunnel,
+    configSHA256: descriptor.sha256,
+    identitySHA256: descriptor.identitySHA256,
+    ownerUID: 501,
+    authorityRevision: 1
+  )
+  return try AuthorityOwnerContext(
+    operation: operation,
+    leaseID: AuthorityIdentifier(UUID()),
+    descriptor: descriptor
+  )
 }
 
 @Suite(.serialized)

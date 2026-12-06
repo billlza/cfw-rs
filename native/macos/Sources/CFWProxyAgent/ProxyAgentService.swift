@@ -57,35 +57,15 @@ final class ProxyAgentService: NSObject, CFWProxyAgentXPCProtocol, @unchecked Se
         )
       }
     case .startSystemProxy:
-      do {
-        try GlobalAuthorityReleaseGate.requireStartAuthorization()
-      } catch {
-        respond(
-          requestID: request.requestID,
-          failure: EngineFailure(
-            code: GlobalAuthorityGateError.stableCode,
-            message: GlobalAuthorityGateError.stableMessage,
-            isRetryable: false
-          ),
-          reply: reply
-        )
-        return
-      }
-      guard let configuration = request.command.configuration else {
-        respond(
-          requestID: request.requestID,
-          failure: EngineFailure(
-            code: "missing-start-configuration",
-            message: "System proxy start requires an exact configuration descriptor.",
-            isRetryable: false
-          ),
-          reply: reply
-        )
-        return
-      }
-      lifecycle.start(configuration: configuration) { [self] result in
-        respondToOperation(requestID: request.requestID, result: result, reply: reply)
-      }
+      respond(
+        requestID: request.requestID,
+        failure: EngineFailure(
+          code: "missing-owner-authorization",
+          message: "System proxy start requires an Authority owner capability.",
+          isRetryable: false
+        ),
+        reply: reply
+      )
     case .stop:
       guard let configuration = request.command.configuration else {
         respond(
@@ -108,6 +88,76 @@ final class ProxyAgentService: NSObject, CFWProxyAgentXPCProtocol, @unchecked Se
         failure: EngineFailure(
           code: "wrong-process-boundary",
           message: "Tunnel commands are accepted only by the host bridge/provider boundary.",
+          isRetryable: false
+        ),
+        reply: reply
+      )
+    }
+  }
+
+  func startSystemProxy(
+    _ requestData: Data,
+    ownerContext contextData: Data,
+    capability capabilityData: Data,
+    withReply reply: @escaping (Data?, NSError?) -> Void
+  ) {
+    let reply = ProxyXPCReply(reply)
+    let request: RequestEnvelope
+    do {
+      request = try ProtocolCodec.decodeRequest(requestData)
+    } catch {
+      reply.finish(data: nil, error: protocolError())
+      return
+    }
+    guard request.command.kind == .startSystemProxy,
+      let descriptor = request.command.configuration
+    else {
+      respond(
+        requestID: request.requestID,
+        failure: EngineFailure(
+          code: "invalid-authorized-start",
+          message: "System proxy authorized start request is malformed.",
+          isRetryable: false
+        ),
+        reply: reply
+      )
+      return
+    }
+    do {
+      let ownerContext = try AuthorityOwnerContextCodec.decode(
+        contextData,
+        descriptor: descriptor
+      )
+      var capabilityBytes = capabilityData
+      defer {
+        capabilityBytes.resetBytes(
+          in: capabilityBytes.startIndex..<capabilityBytes.endIndex)
+        capabilityBytes.removeAll(keepingCapacity: false)
+      }
+      let capability = try OwnerCapability(copying: capabilityBytes)
+      lifecycle.start(
+        configuration: descriptor,
+        ownerContext: ownerContext,
+        capability: capability
+      ) { [self] result in
+        respondToOperation(requestID: request.requestID, result: result, reply: reply)
+      }
+    } catch let error as AuthorityDomainError {
+      respond(
+        requestID: request.requestID,
+        failure: EngineFailure(
+          code: error.code.rawValue.replacingOccurrences(of: "_", with: "-"),
+          message: error.code.stableMessage,
+          isRetryable: false
+        ),
+        reply: reply
+      )
+    } catch {
+      respond(
+        requestID: request.requestID,
+        failure: EngineFailure(
+          code: "invalid-owner-authorization",
+          message: "System proxy owner authorization is invalid.",
           isRetryable: false
         ),
         reply: reply

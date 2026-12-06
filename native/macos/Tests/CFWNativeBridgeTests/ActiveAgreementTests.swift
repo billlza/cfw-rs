@@ -136,7 +136,9 @@ private func coordinator(
     tunnel: StubTunnelHost(tunnel),
     configurationStore: StubConfigurationStore(),
     engineLease: StubLease(observation: observation),
-    credentialVault: StubCredentialVault()
+    credentialVault: StubCredentialVault(),
+    authority: TestAuthorityClient(),
+    authorityService: TestAuthorityServiceController()
   )
 }
 

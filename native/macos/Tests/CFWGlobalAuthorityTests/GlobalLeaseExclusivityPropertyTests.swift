@@ -10,7 +10,9 @@ import Testing
 // acquire/start/stop/crash/Fast-User-Switching events, at most one lease and one
 // running libbox owner exist globally, Proxy and Tunnel are never simultaneously
 // active, and a console UID change never transfers a lease or admits the new user
-// before proven Off.
+// before proven Off. Each user's app has its own installation, as each user's
+// Keychain lineage does, and the other user's installation starts once Off is
+// proven.
 //
 // This is a deterministic generative test that drives generated event traces
 // through the pure `GlobalAuthorityReducer` plus its pure liveness revocation
@@ -111,9 +113,15 @@ private struct GlobalLeaseExclusivityProperty {
     var reachedOff = false
     var consoleRevoked = false
     var challengerRejectedWhileLive = false
+    var otherInstallationAdmitted = false
   }
 
-  private let installation = AuthorityIdentifier(UUID())
+  private struct UnknownOwner: Error {}
+
+  /// Each user's installation.
+  private let installations = [
+    ownerA: AuthorityIdentifier(UUID()), ownerB: AuthorityIdentifier(UUID()),
+  ]
 
   /// Generates a trace of interleaved events. Length varies so short and long
   /// interleavings are both exercised.
@@ -128,7 +136,9 @@ private struct GlobalLeaseExclusivityProperty {
     ownerUID: UInt32, mode: AuthorityMode, epoch: UInt64, generation: UInt64,
     revision: UInt64
   ) throws -> OperationContext {
-    try OperationContext(
+    // A harness fault, which `run` reports as a violation, not as a rejection.
+    guard let installation = installations[ownerUID] else { throw UnknownOwner() }
+    return try OperationContext(
       operationID: AuthorityIdentifier(UUID()),
       root: RootContext(
         installationID: installation, epoch: epoch, generation: generation),
@@ -207,6 +217,8 @@ private struct GlobalLeaseExclusivityProperty {
     var currentOwner: UInt32?
     var lastActiveOpID: AuthorityIdentifier?
     var offSeenSinceActive = true
+    // Each start attempt reserves its user's next generation.
+    var generations: [UInt32: UInt64] = [:]
 
     for (index, event) in trace.enumerated() {
       let preState = reducer.state
@@ -217,11 +229,13 @@ private struct GlobalLeaseExclusivityProperty {
         switch event {
         case .prepareOwnerA, .prepareOwnerB:
           let owner: UInt32 = event == .prepareOwnerA ? ownerA : ownerB
-          let nextGeneration = (reducer.replayCursor?.acceptedGeneration ?? 0) + 1
+          let nextGeneration = (generations[owner] ?? 0) + 1
+          generations[owner] = nextGeneration
           let mode: AuthorityMode = nextGeneration % 2 == 0 ? .tunnel : .systemProxy
           let input = try makePrepareInput(
             ownerUID: owner, mode: mode, generation: nextGeneration,
             revision: reducer.revision)
+          let preCursorInstallation = reducer.replayCursor?.installationID
           let didPrepare = attempt {
             try reducer.prepare(input)
           }
@@ -231,6 +245,11 @@ private struct GlobalLeaseExclusivityProperty {
             if preState != .off {
               outcome.violation =
                 "prepare by uid \(owner) succeeded from non-Off state \(preState)"
+            }
+            if let preCursorInstallation,
+              preCursorInstallation != input.request.operation.root.installationID
+            {
+              outcome.otherInstallationAdmitted = true
             }
           } else if preState == .preparing || preState == .starting
             || preState == .active
@@ -470,6 +489,7 @@ private func baseSeed() -> UInt64 {
   var offCases = 0
   var consoleRevokedCases = 0
   var challengerRejectedCases = 0
+  var otherInstallationCases = 0
   var failure: (seed: UInt64, trace: [TraceEvent], reason: String)?
 
   for index in 0..<iterations {
@@ -489,6 +509,7 @@ private func baseSeed() -> UInt64 {
     if outcome.reachedOff { offCases += 1 }
     if outcome.consoleRevoked { consoleRevokedCases += 1 }
     if outcome.challengerRejectedWhileLive { challengerRejectedCases += 1 }
+    if outcome.otherInstallationAdmitted { otherInstallationCases += 1 }
     successfulCases += 1
   }
 
@@ -507,12 +528,16 @@ private func baseSeed() -> UInt64 {
     successfulCases >= 100,
     "expected at least 100 successful generated cases, ran \(successfulCases)")
   // The batch must actually exercise the transitions this property guards:
-  // owners becoming live, returning to Off, Fast-User-Switching revocation, and
-  // a challenger being excluded while a lease is live.
+  // owners becoming live, returning to Off, Fast-User-Switching revocation, a
+  // challenger being excluded while a lease is live, and the other user's
+  // installation starting from a proven Off.
   #expect(activeCases > 0, "generated batch never drove an owner to a live state")
   #expect(offCases > 0, "generated batch never returned the machine to Off")
   #expect(consoleRevokedCases > 0, "generated batch never exercised a console-user change")
   #expect(
     challengerRejectedCases > 0,
     "generated batch never exercised excluding a challenger while a lease was live")
+  #expect(
+    otherInstallationCases > 0,
+    "generated batch never started the other user's installation from a proven Off")
 }

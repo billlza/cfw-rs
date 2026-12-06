@@ -45,16 +45,21 @@ private func digest(_ byte: String) throws -> SHA256Digest {
   try SHA256Digest(hex: String(repeating: byte, count: 64))
 }
 
+private let firstInstallation = "11111111-1111-1111-1111-111111111111"
+private let otherInstallation = "44444444-4444-4444-4444-444444444444"
+
 private func committedState(
   revision: UInt64,
   generation: UInt64? = nil,
   state: AuthorityState = .off,
-  transition: AuthorityJournalTransition = .globalOff
+  transition: AuthorityJournalTransition = .globalOff,
+  installation: String = firstInstallation,
+  epoch: UInt64 = 4
 ) throws -> AuthorityCommittedState {
   let hasOwner = state != .off
   return try AuthorityCommittedState(
-    installationID: identifier("11111111-1111-1111-1111-111111111111"),
-    epoch: 4,
+    installationID: identifier(installation),
+    epoch: epoch,
     generation: generation ?? revision,
     revision: revision,
     transition: transition,
@@ -695,6 +700,249 @@ private func isQuarantined(
     #expect(recovery.posture == .recovering(.verifyOff))
     #expect(!recovery.permitsStart)
   }
+}
+
+/// The records of one generation's journal file, decoded.
+private func generationStates(
+  in root: URL, generation: UInt64
+) throws -> [AuthorityCommittedState] {
+  let name = String(format: "authority.v2.%020llu.journal", generation)
+  let data = try Data(contentsOf: root.appendingPathComponent(name))
+  return try AuthorityJournalCodec.decodeRecords(data).map(\.state)
+}
+
+/// The first installation's genesis, a start of it cancelled before its owner
+/// came, and the Off that proved it, at revisions 1 to 4.
+private func appendFirstInstallationsCancelledStart(
+  _ store: DescriptorRelativeAuthorityJournalStore
+) throws {
+  try store.appendCommitted(enrollmentState())
+  try store.appendCommitted(
+    committedState(revision: 2, state: .preparing, transition: .prepare))
+  try store.appendCommitted(
+    committedState(revision: 3, state: .stopping, transition: .abortPrepared))
+  try store.appendCommitted(committedState(revision: 4))
+}
+
+/// Another installation's start of epoch 1 and `generation`, as a second macOS
+/// user's lineage makes it.
+private func otherInstallationsPrepare(
+  revision: UInt64, generation: UInt64 = 1
+) throws -> AuthorityCommittedState {
+  try committedState(
+    revision: revision, generation: generation, state: .preparing, transition: .prepare,
+    installation: otherInstallation, epoch: 1)
+}
+
+/// One journal file names one installation, which is all an Authority of an
+/// earlier build reads. So another installation's start from Off begins the
+/// next generation with an Off checkpoint in its name, at the Off's revision,
+/// and its prepare follows the checkpoint there.
+@Test func anotherInstallationsStartBeginsTheNextGenerationFromAnOffCheckpoint() throws {
+  try withTemporaryJournalDirectory { root in
+    let anchor = InMemoryAuthorityJournalAnchorStore()
+    let store = try DescriptorRelativeAuthorityJournalStore(
+      testingRootPath: root.path, expectedOwnerUID: getuid(), anchorStore: anchor)
+    try appendFirstInstallationsCancelledStart(store)
+
+    let prepare = try otherInstallationsPrepare(revision: 5)
+    let head = try store.appendCommitted(prepare)
+
+    #expect(head.sequence == 2)
+    #expect(try anchor.load()?.committed?.generation == 2)
+    #expect(try journalGenerations(in: root) == [1, 2])
+    let checkpoint = try AuthorityCommittedState(
+      installationID: prepare.installationID, epoch: 1, generation: 1, revision: 4,
+      transition: .checkpoint, state: .off, operationID: nil, mode: nil,
+      configSHA256: nil, leaseID: nil, ownerUID: nil)
+    #expect(try generationStates(in: root, generation: 2) == [checkpoint, prepare])
+    let recovery = store.recover()
+    #expect(recovery.committedState == prepare)
+    #expect(recovery.posture == .recovering(.stopOwner))
+
+    let bound = try committedState(
+      revision: 6, generation: 1, state: .starting, transition: .bindOwner,
+      installation: otherInstallation, epoch: 1)
+    #expect(try store.appendCommitted(bound).sequence == 3)
+  }
+}
+
+/// The installation that started first starts again once the other one's
+/// lease ended with an Off, which begins another generation. A store opened
+/// afresh reads it back.
+@Test func aReturningInstallationBeginsAnotherGenerationThatReadsBack() throws {
+  try withTemporaryJournalDirectory { root in
+    let anchor = InMemoryAuthorityJournalAnchorStore()
+    do {
+      let store = try DescriptorRelativeAuthorityJournalStore(
+        testingRootPath: root.path, expectedOwnerUID: getuid(), anchorStore: anchor)
+      try appendFirstInstallationsCancelledStart(store)
+      try store.appendCommitted(otherInstallationsPrepare(revision: 5))
+      try store.appendCommitted(
+        committedState(
+          revision: 6, generation: 1, state: .stopping, transition: .abortPrepared,
+          installation: otherInstallation, epoch: 1))
+      try store.appendCommitted(
+        committedState(revision: 7, generation: 1, installation: otherInstallation, epoch: 1))
+      try store.appendCommitted(
+        committedState(revision: 8, generation: 3, state: .preparing, transition: .prepare))
+    }
+    let reopened = try DescriptorRelativeAuthorityJournalStore(
+      testingRootPath: root.path, expectedOwnerUID: getuid(), anchorStore: anchor)
+    #expect(try journalGenerations(in: root) == [2, 3])
+    let states = try generationStates(in: root, generation: 3)
+    #expect(states.map(\.transition) == [.checkpoint, .prepare])
+    #expect(states.map(\.revision) == [7, 8])
+    #expect(try states.allSatisfy { try $0.installationID == identifier(firstInstallation) })
+    #expect(reopened.recover().committedState?.revision == 8)
+  }
+}
+
+/// Only a prepare that follows an Off record changes the installation, with
+/// the next revision. Any other change of installation is refused before it
+/// is written.
+@Test func anInstallationChangesOnlyAtAPrepareThatFollowsAnOff() throws {
+  try withTemporaryJournalDirectory { root in
+    let store = try DescriptorRelativeAuthorityJournalStore(
+      testingRootPath: root.path, expectedOwnerUID: getuid())
+    try store.appendCommitted(enrollmentState())
+    let held: [(AuthorityState, AuthorityJournalTransition)] = [
+      (.preparing, .prepare), (.starting, .bindOwner), (.active, .ready),
+      (.stopping, .beginStop), (.quarantined, .reconcileOff),
+    ]
+    for (offset, (state, transition)) in held.enumerated() {
+      let revision = UInt64(offset + 2)
+      try store.appendCommitted(
+        committedState(revision: revision, generation: 2, state: state, transition: transition))
+      #expect(throws: AuthorityJournalStorageError.nonMonotonicCommit) {
+        try store.appendCommitted(otherInstallationsPrepare(revision: revision + 1))
+      }
+    }
+    try store.appendCommitted(committedState(revision: 7, generation: 2, transition: .reconcileOff))
+    let refused: [AuthorityCommittedState] = [
+      try committedState(
+        revision: 8, generation: 1, state: .starting, transition: .bindOwner,
+        installation: otherInstallation, epoch: 1),
+      try committedState(revision: 8, generation: 1, installation: otherInstallation, epoch: 1),
+      try committedState(
+        revision: 8, generation: 1, transition: .checkpoint, installation: otherInstallation,
+        epoch: 1),
+      try committedState(
+        revision: 8, generation: 1, state: .preparing, transition: .checkpoint,
+        installation: otherInstallation, epoch: 1),
+      try committedState(
+        revision: 8, generation: 1, state: .starting, transition: .prepare,
+        installation: otherInstallation, epoch: 1),
+      try AuthorityCommittedState(
+        installationID: identifier(otherInstallation), epoch: 0, generation: 0, revision: 8,
+        transition: .enrollOff, state: .off, operationID: nil, mode: nil, configSHA256: nil,
+        leaseID: nil, ownerUID: nil),
+      try otherInstallationsPrepare(revision: 9),
+      try otherInstallationsPrepare(revision: 7),
+    ]
+    for record in refused {
+      #expect(throws: AuthorityJournalStorageError.nonMonotonicCommit) {
+        try store.appendCommitted(record)
+      }
+    }
+    #expect(store.recover().committedState?.revision == 7)
+    #expect(try store.appendCommitted(otherInstallationsPrepare(revision: 8)).sequence == 2)
+  }
+}
+
+/// A store whose only record is the genesis Off of the installation that first
+/// asked to start admits another installation's start.
+@Test func aGenesisOnlyJournalAdmitsAnotherInstallationsStart() throws {
+  try withTemporaryJournalDirectory { root in
+    let store = try DescriptorRelativeAuthorityJournalStore(
+      testingRootPath: root.path, expectedOwnerUID: getuid())
+    try store.appendCommitted(enrollmentState())
+    let prepare = try otherInstallationsPrepare(revision: 2)
+    #expect(try store.appendCommitted(prepare).sequence == 2)
+    #expect(try generationStates(in: root, generation: 2).map(\.revision) == [1, 2])
+    let rebuilt = try GlobalAuthorityReducer.reconciled(from: store.recover())
+    #expect(rebuilt.state == .recovering)
+    #expect(rebuilt.replayCursor?.installationID == prepare.installationID)
+  }
+}
+
+/// The reader keeps one installation per journal file, as every earlier
+/// Authority does: a change inside one file is a rollback, whether the other
+/// installation's tuple is below the first one's or above it.
+@Test func theReaderStillQuarantinesAnInstallationChangeInsideOneFile() throws {
+  for otherGeneration: UInt64 in [1, 9] {
+    let image = try journalImage([
+      committedState(revision: 1, generation: 5, epoch: 1),
+      otherInstallationsPrepare(revision: 2, generation: otherGeneration),
+    ])
+    #expect(
+      isQuarantined(AuthorityJournalRecoveryReducer.recover(image), reason: .rollback),
+      "other generation \(otherGeneration)")
+  }
+}
+
+/// A crash at any durability point of either record a switch writes leaves the
+/// store at the first installation's Off, the Off checkpoint, or the prepare,
+/// and a retried start then lands in the next generation. The checkpoint
+/// carries the incoming start's epoch and generation, so after a crash between
+/// it and the prepare a restart rebuilds a cursor naming a start that never
+/// committed. The Host reserves a fresh generation for every start, so this
+/// only asks that installation's next start to be newer than one it never made.
+@Test func everyInstallationSwitchCrashBoundaryRecoversAndRetries() throws {
+  let firstOff = try committedState(revision: 4)
+  let prepare = try otherInstallationsPrepare(revision: 5)
+  let checkpoint = try AuthorityCommittedState(
+    installationID: prepare.installationID, epoch: 1, generation: 1, revision: 4,
+    transition: .checkpoint, state: .off, operationID: nil, mode: nil,
+    configSHA256: nil, leaseID: nil, ownerUID: nil)
+  var recoveredStates: Set<AuthorityJournalTransition> = []
+  let pointsPerRecord = 5
+  for failure in 1...(2 * pointsPerRecord) {
+    try withTemporaryJournalDirectory { root in
+      let anchor = InMemoryAuthorityJournalAnchorStore()
+      var remaining: Int?
+      let store = try DescriptorRelativeAuthorityJournalStore(
+        testingRootPath: root.path, expectedOwnerUID: getuid(), anchorStore: anchor,
+        faultInjector: { _ in
+          guard let count = remaining else { return }
+          remaining = count - 1
+          if count == 1 { throw JournalFixtureError.injected }
+        })
+      try appendFirstInstallationsCancelledStart(store)
+      remaining = failure
+      #expect(throws: JournalFixtureError.injected) { try store.appendCommitted(prepare) }
+      remaining = nil
+
+      let recovered = store.recover()
+      #expect(try anchor.load()?.pending == nil)
+      let state = try #require(recovered.committedState, "failure at point \(failure)")
+      let expectedPosture: AuthorityRecoveryPosture
+      switch state {
+      case firstOff, checkpoint: expectedPosture = .recovering(.verifyOff)
+      case prepare: expectedPosture = .recovering(.stopOwner)
+      default:
+        Issue.record("failure at point \(failure) recovered \(state)")
+        return
+      }
+      recoveredStates.insert(state.transition)
+      #expect(recovered.posture == expectedPosture, "failure at point \(failure)")
+      let restarted = try GlobalAuthorityReducer.reconciled(from: recovered)
+      #expect(restarted.state == .recovering)
+      let cursor = try #require(restarted.replayCursor)
+      #expect(cursor.installationID == state.installationID, "failure at point \(failure)")
+      #expect(cursor.acceptedEpoch == state.epoch)
+      #expect(cursor.acceptedGeneration == state.generation)
+      #expect(cursor.revision == state.revision)
+
+      if state != prepare {
+        try store.appendCommitted(prepare)
+      }
+      #expect(store.recover().committedState == prepare, "failure at point \(failure)")
+      #expect(
+        try generationStates(in: root, generation: 2).map(\.transition) == [.checkpoint, .prepare])
+    }
+  }
+  #expect(recoveredStates == [.globalOff, .checkpoint, .prepare])
 }
 
 @Test func appendRejectsRevisionAndGenerationRegression() throws {

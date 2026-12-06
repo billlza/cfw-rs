@@ -167,3 +167,33 @@ private func inventoryManager() throws -> NETunnelProviderManager {
   #expect(changed.providerBundleIdentifier == "example.external-provider")
   #expect(changed != expected)
 }
+
+/// Compensation stops a connection only while its manager is configured for
+/// the failed start's descriptor. Another installation's descriptor is not
+/// that one, and a descriptor that cannot be decoded is a conflict, as it is
+/// to compensation's own reads.
+@Test func compensationStopsOnlyAManagerConfiguredForItsDescriptor() throws {
+  let own = try inventoryDescriptor()
+  #expect(try NetworkExtensionHostBridge.isConfigured(inventoryManager(), for: own))
+
+  let anotherInstallation = try ConfigurationDescriptor(
+    slot: .tunnel,
+    tunnelOptions: own.tunnelOptions,
+    credentialAudience: own.credentialAudience,
+    installationID: UUID(uuidString: "22222222-2222-4222-8222-222222222222")!,
+    epoch: own.epoch,
+    generation: own.generation,
+    byteCount: own.byteCount,
+    sha256: own.sha256)
+  #expect(
+    try !NetworkExtensionHostBridge.isConfigured(inventoryManager(), for: anotherInstallation))
+
+  let undecodable = NETunnelProviderManager()
+  undecodable.protocolConfiguration = NETunnelProviderProtocol()
+  #expect(
+    throws: AppleNetworkError.compensationConflict(
+      "The calling application's managed tunnel descriptor cannot be decoded completely.")
+  ) {
+    _ = try NetworkExtensionHostBridge.isConfigured(undecodable, for: own)
+  }
+}

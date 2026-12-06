@@ -708,6 +708,9 @@ extension NativeBridgeCoordinator {
                 )
               }
             }
+          },
+          generationPassed: {
+            try await engineLease.stopResolution(commandContext) == .superseded
           }
         )
       } catch {
@@ -724,8 +727,10 @@ extension NativeBridgeCoordinator {
           )
         }
         // Compensation has independently stopped the exact written manager and
-        // proved NetworkExtension Off. Authority completion remains the final,
-        // independent durable owner-stopped check.
+        // proved NetworkExtension Off, or found that another installation's
+        // start superseded it after the Authority passed the generation.
+        // Authority completion, or the passed generation's own owner Off check,
+        // remains the final, independent durable owner-stopped check.
         stoppedTransaction.preferenceCompensated = true
         stoppedTransaction.ownerStopped = true
         pendingStop = stoppedTransaction

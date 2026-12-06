@@ -125,7 +125,10 @@ public enum AuthorityOffResolution: Equatable, Sendable {
 public struct GlobalAuthorityReducer: Equatable, Sendable {
   public private(set) var state: AuthorityState
   public private(set) var revision: UInt64
-  public private(set) var enrolledInstallationID: AuthorityIdentifier?
+  /// The installation the genesis Off record names: the first one that asked
+  /// to start. It is the journal's installation only until a prepare sets the
+  /// replay cursor, and it admits and refuses nothing.
+  public private(set) var genesisInstallationID: AuthorityIdentifier?
   public private(set) var replayCursor: ReplayCursor?
   public private(set) var lease: GlobalLease?
   public private(set) var ownerBinding: AuthorityOwnerBinding?
@@ -136,13 +139,14 @@ public struct GlobalAuthorityReducer: Equatable, Sendable {
   public private(set) var lastMutation: AuthorityDurableMutationKind?
   private var acceptedReadyAttestation: ReadyAttestation?
 
+  /// The installation the journal's next record names.
   public var installationID: AuthorityIdentifier? {
-    replayCursor?.installationID ?? enrolledInstallationID
+    replayCursor?.installationID ?? genesisInstallationID
   }
 
   public init(
     state: AuthorityState = .recovering, revision: UInt64,
-    enrolledInstallationID: AuthorityIdentifier? = nil,
+    genesisInstallationID: AuthorityIdentifier? = nil,
     replayCursor: ReplayCursor? = nil, lease: GlobalLease? = nil,
     ownerBinding: AuthorityOwnerBinding? = nil,
     retainsCapabilityOrTicket: Bool = false,
@@ -170,15 +174,9 @@ public struct GlobalAuthorityReducer: Equatable, Sendable {
           >= (lease.operation.root.epoch, lease.operation.root.generation)
       else { throw AuthorityDomainError(code: .journalCorrupt) }
     }
-    if let cursor = replayCursor, let enrolledInstallationID {
-      guard cursor.installationID == enrolledInstallationID else {
-        throw AuthorityDomainError(code: .journalCorrupt)
-      }
-    }
     self.state = state
     self.revision = revision
-    self.enrolledInstallationID =
-      enrolledInstallationID ?? replayCursor?.installationID
+    self.genesisInstallationID = genesisInstallationID
     self.replayCursor = replayCursor
     self.lease = lease
     self.ownerBinding = ownerBinding
@@ -194,17 +192,16 @@ public struct GlobalAuthorityReducer: Equatable, Sendable {
     try Self(state: .off, revision: revision)
   }
 
-  public static func enrolledOff(
+  public static func genesisOff(
     installationID: AuthorityIdentifier, revision: UInt64 = 1
   ) throws -> Self {
     try Self(
       state: .off, revision: revision,
-      enrolledInstallationID: installationID)
+      genesisInstallationID: installationID)
   }
 
   public static func recovering(
     revision: UInt64, replayCursor: ReplayCursor?,
-    enrolledInstallationID: AuthorityIdentifier? = nil,
     lease: GlobalLease? = nil,
     ownerBinding: AuthorityOwnerBinding? = nil,
     retainsCapabilityOrTicket: Bool = false, retainsSecretBuffer: Bool = false
@@ -214,32 +211,35 @@ public struct GlobalAuthorityReducer: Equatable, Sendable {
     try Self(
       state: .recovering,
       revision: revision,
-      enrolledInstallationID: enrolledInstallationID,
       replayCursor: replayCursor, lease: lease,
       ownerBinding: ownerBinding,
       retainsCapabilityOrTicket: retainsCapabilityOrTicket,
       retainsSecretBuffer: retainsSecretBuffer)
   }
 
-  /// Persists installation enrollment as an Off genesis record before any
-  /// prepare can retain a lease, capability, ticket, configuration, or secret.
+  /// Persists the genesis Off record of an empty store, naming the first
+  /// installation that asks to start, before any prepare can retain a lease,
+  /// capability, ticket, configuration, or secret. It binds no installation.
   /// The in-memory bootstrap revision is the first durable revision, so this
   /// transition deliberately does not increment it.
   public mutating func enrollOff(_ installationID: AuthorityIdentifier) throws {
-    guard state == .off, replayCursor == nil, enrolledInstallationID == nil,
+    guard state == .off, replayCursor == nil, genesisInstallationID == nil,
       lease == nil, ownerBinding == nil, !retainsCapabilityOrTicket,
       !retainsSecretBuffer, pendingMutation == nil
     else { throw AuthorityDomainError(code: .journalCorrupt) }
-    enrolledInstallationID = installationID
+    genesisInstallationID = installationID
     lastMutation = .enrollOff
   }
 
-  @discardableResult
-  public mutating func prepare(
-    _ input: AuthorityPrepareInput
-  ) throws -> AuthorityPrepareAuthorization {
-    let operation = input.request.operation
-    try requireExpectedRevision(input.request.expectedRevision, operation: operation)
+  /// Checks everything a prepare of `request` needs of this state: the
+  /// expected revision, a proven Off with nothing retained, and, while the
+  /// replay cursor names the request's installation, a newer epoch and
+  /// generation. Any installation may start from that Off, since each macOS
+  /// user's app has its own. A service runs this before it touches a ticket, a
+  /// secret or the genesis record.
+  public func requirePrepareAdmissible(_ request: PrepareStartRequest) throws {
+    let operation = request.operation
+    try requireExpectedRevision(request.expectedRevision, operation: operation)
     guard pendingMutation == nil else { throw failure(.busy, operation) }
     switch state {
     case .recovering: throw failure(.globalAuthorityRecovering, operation)
@@ -252,20 +252,21 @@ public struct GlobalAuthorityReducer: Equatable, Sendable {
     else { throw failure(.globalLeaseConflict, operation) }
 
     let root = operation.root
-    if let enrolledInstallationID,
-      enrolledInstallationID != root.installationID
-    {
-      throw failure(.replayRejected, operation)
-    }
-    if let cursor = replayCursor {
-      guard cursor.installationID == root.installationID else {
-        throw failure(.replayRejected, operation)
-      }
+    if let cursor = replayCursor, cursor.installationID == root.installationID {
       guard
         (root.epoch, root.generation)
           > (cursor.acceptedEpoch, cursor.acceptedGeneration)
       else { throw failure(.replayRejected, operation) }
     }
+  }
+
+  @discardableResult
+  public mutating func prepare(
+    _ input: AuthorityPrepareInput
+  ) throws -> AuthorityPrepareAuthorization {
+    let operation = input.request.operation
+    try requirePrepareAdmissible(input.request)
+    let root = operation.root
     guard input.issuedMonotonic > 0,
       input.expiryMonotonic > input.issuedMonotonic,
       input.expiryMonotonic - input.issuedMonotonic
@@ -276,7 +277,8 @@ public struct GlobalAuthorityReducer: Equatable, Sendable {
     let committedRevision = try incrementedRevision()
     // Only a prepare, which needs a proven Off, moves the cursor's
     // installation, epoch and generation. A Host takes a cursor past a stop's
-    // generation for proof that the stop's lease ended through that Off
+    // generation, or one of another installation, for proof that the stop's
+    // lease ended through such an Off
     // (`GlobalAuthorityEngineLeaseInspector.stopResolution`).
     let previousDigest: SHA256Digest
     if let existingDigest = replayCursor?.previousRecordSHA256 {
@@ -295,7 +297,6 @@ public struct GlobalAuthorityReducer: Equatable, Sendable {
       ownerConnectionNonce: input.ownerConnectionNonce)
 
     pendingMutation = .prepare(operation.operationID)
-    enrolledInstallationID = root.installationID
     replayCursor = newCursor
     lease = newLease
     ownerBinding = nil

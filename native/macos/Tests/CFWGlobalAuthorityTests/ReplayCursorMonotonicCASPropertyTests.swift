@@ -8,9 +8,11 @@ import Testing
 //
 // For all Authority revisions, installation IDs, epochs, generations, duplicate
 // requests, and commit reorderings, exactly one request can commit against an
-// expected revision; a commit requires the immutable installation ID and a
-// lexicographically newer (epoch, generation); the durable high-water cursor
-// never decreases or accepts a consumed tuple again.
+// expected revision; any installation commits from Off, and while the cursor
+// names an installation, that installation's commit requires a lexicographically
+// newer (epoch, generation), so the cursor never accepts its own consumed tuple
+// again. Another installation's commit moves the cursor to it, whatever its
+// tuple, and the cursor then holds no earlier installation's tuples.
 //
 // This is a deterministic generative test that drives generated prepare/CAS
 // attempts through the pure `GlobalAuthorityReducer` prepare path (with an
@@ -52,10 +54,10 @@ private let cursorConfigDigest = try! SHA256Digest(hex: String(repeating: "a", c
 private let cursorIdentityDigest = try! SHA256Digest(hex: String(repeating: "b", count: 64))
 private let cursorNonce = try! SHA256Digest(hex: String(repeating: "c", count: 64))
 
-/// The immutable installation the machine enrolls first, plus foreign lineages a
-/// second, non-enrolled installation might present. Identity equality (not the
-/// concrete UUID value) is what the CAS path arbitrates, so fixed deterministic
-/// UUIDs keep a printed seed fully replayable.
+/// The installation that starts first, plus the installations of other macOS
+/// users' apps. Identity equality (not the concrete UUID value) is what the CAS
+/// path arbitrates, so fixed deterministic UUIDs keep a printed seed fully
+/// replayable.
 private let canonicalInstallation = AuthorityIdentifier(
   UUID(uuidString: "0a000000-0000-0000-0000-0000000000a1")!)
 private let foreignInstallations = [
@@ -83,7 +85,7 @@ private func exactOffProof() -> GlobalOffProof {
 /// One generated prepare/CAS attempt. Kept as small value data so a counterexample
 /// can be shrunk by removing individual attempts and re-derived deterministically.
 private struct CASAttempt {
-  /// 0 selects the canonical installation; 1...n select a foreign installation.
+  /// 0 selects the canonical installation; 1...n select another installation.
   var installationIndex: Int
   var epoch: UInt64
   var generation: UInt64
@@ -99,12 +101,15 @@ private struct ReplayCursorMonotonicCASProperty {
   /// coverage counters proving the batch actually exercised each guarded path.
   struct Outcome {
     var violation: String?
-    var enrollments = 0
+    var firstCommits = 0
     var subsequentCommits = 0
     var staleRevisionRejected = 0
-    var foreignInstallationRejected = 0
     var staleTupleRejected = 0
     var duplicateRevisionRejected = 0
+    var installationSwitches = 0
+    var switchesToANonNewerTuple = 0
+    var returnsToAnEarlierInstallation = 0
+    var tuplesReusedAfterASwitch = 0
   }
 
   private func installationID(for attempt: CASAttempt) -> AuthorityIdentifier {
@@ -126,7 +131,7 @@ private struct ReplayCursorMonotonicCASProperty {
   func randomTrace(using rng: inout SplitMix64) -> [CASAttempt] {
     let count = rng.int(inRange: 12...36)
     return (0..<count).map { _ in
-      let foreign = rng.int(inRange: 0...9) >= 8
+      let foreign = rng.int(inRange: 0...9) >= 6
       let installationIndex =
         foreign ? rng.int(inRange: 1...foreignInstallations.count) : 0
       return CASAttempt(
@@ -215,12 +220,13 @@ private struct ReplayCursorMonotonicCASProperty {
     }
 
     // Independent oracle:
-    // - `enrolled`: the immutable installation admitted by the first commit; every
-    //   later commit must present this exact installation.
-    // - `highWater`: the highest committed (epoch, generation); a commit requires a
-    //   strictly greater tuple, so consumed tuples can never be accepted again.
-    var enrolled: AuthorityIdentifier?
-    var highWater: (UInt64, UInt64)?
+    // - `oracleCursor`: the installation and (epoch, generation) of the last
+    //   commit. Any installation commits from Off; while it names the
+    //   attempt's installation, the attempt needs a strictly greater tuple.
+    // - `highWaters`: each installation's highest committed tuple, which the
+    //   Authority no longer holds once another installation committed.
+    var oracleCursor: (installation: AuthorityIdentifier, tuple: (UInt64, UInt64))?
+    var highWaters: [AuthorityIdentifier: (UInt64, UInt64)] = [:]
 
     for (index, attempt) in attempts.enumerated() {
       guard reducer.state == .off else {
@@ -230,6 +236,7 @@ private struct ReplayCursorMonotonicCASProperty {
 
       let preRevision = reducer.revision
       let preCursorRevision = reducer.replayCursor?.revision
+      let preCursorInstallation = reducer.replayCursor?.installationID
       let preCursorTuple = reducer.replayCursor.map {
         ($0.acceptedEpoch, $0.acceptedGeneration)
       }
@@ -238,16 +245,16 @@ private struct ReplayCursorMonotonicCASProperty {
       let expectedRevision = attempt.staleRevision ? (preRevision &+ 1) : preRevision
 
       // Oracle prediction. Order mirrors the reducer: expected-revision CAS first,
-      // then immutable-installation equality, then strict tuple monotonicity.
+      // then strict tuple monotonicity of the cursor's own installation.
       let revisionOK = !attempt.staleRevision
-      let installationOK = enrolled == nil ? true : (installation == enrolled)
+      let tuple = (attempt.epoch, attempt.generation)
       let tupleOK: Bool
-      if let highWater {
-        tupleOK = (attempt.epoch, attempt.generation) > highWater
+      if let oracleCursor, oracleCursor.installation == installation {
+        tupleOK = tuple > oracleCursor.tuple
       } else {
         tupleOK = true
       }
-      let shouldCommit = revisionOK && installationOK && tupleOK
+      let shouldCommit = revisionOK && tupleOK
 
       let input: AuthorityPrepareInput
       do {
@@ -273,7 +280,7 @@ private struct ReplayCursorMonotonicCASProperty {
       if committed != shouldCommit {
         outcome.violation =
           "attempt \(index) commit=\(committed) but oracle predicted \(shouldCommit) "
-          + "(revisionOK=\(revisionOK), installationOK=\(installationOK), tupleOK=\(tupleOK))"
+          + "(revisionOK=\(revisionOK), tupleOK=\(tupleOK))"
         return outcome
       }
 
@@ -302,27 +309,45 @@ private struct ReplayCursorMonotonicCASProperty {
           outcome.violation = "attempt \(index) authority revision did not increase on commit"
           return outcome
         }
-        if let preCursorTuple, !((attempt.epoch, attempt.generation) > preCursorTuple) {
-          outcome.violation = "attempt \(index) committed a non-newer tuple over high-water"
+        if let preCursorTuple, preCursorInstallation == installation, !(tuple > preCursorTuple) {
+          outcome.violation =
+            "attempt \(index) committed a non-newer tuple of the cursor's installation"
           return outcome
         }
 
-        if enrolled == nil { outcome.enrollments += 1 } else { outcome.subsequentCommits += 1 }
+        if let previous = oracleCursor {
+          outcome.subsequentCommits += 1
+          if previous.installation != installation {
+            outcome.installationSwitches += 1
+            if !(tuple > previous.tuple) { outcome.switchesToANonNewerTuple += 1 }
+            if let own = highWaters[installation] {
+              outcome.returnsToAnEarlierInstallation += 1
+              if !(tuple > own) { outcome.tuplesReusedAfterASwitch += 1 }
+            }
+          }
+        } else {
+          outcome.firstCommits += 1
+        }
 
         // Single-winner CAS: a second request presenting the pre-commit revision
-        // (even with a strictly-newer tuple) must now be rejected, because exactly
-        // one request may commit against a given expected revision.
+        // (even another installation's, with a strictly-newer tuple) must now be
+        // rejected, because exactly one request may commit against a given
+        // expected revision.
         let duplicate = duplicateExpectedRevisionRejected(
-          &reducer, preRevision: preRevision, installation: installation,
-          over: (attempt.epoch, attempt.generation), index: index)
+          &reducer, preRevision: preRevision,
+          installation: installation == canonicalInstallation
+            ? foreignInstallations[0] : canonicalInstallation,
+          over: tuple, index: index)
         if let reason = duplicate.violation {
           outcome.violation = reason
           return outcome
         }
         if duplicate.rejected { outcome.duplicateRevisionRejected += 1 }
 
-        if enrolled == nil { enrolled = installation }
-        highWater = (attempt.epoch, attempt.generation)
+        oracleCursor = (installation, tuple)
+        if highWaters[installation].map({ tuple > $0 }) ?? true {
+          highWaters[installation] = tuple
+        }
 
         if let reason = resetToOff(&reducer, operation: input.request.operation) {
           outcome.violation = reason
@@ -338,8 +363,10 @@ private struct ReplayCursorMonotonicCASProperty {
         let nowTuple = reducer.replayCursor.map {
           ($0.acceptedEpoch, $0.acceptedGeneration)
         }
-        if !tuplesEqual(nowTuple, preCursorTuple) {
-          outcome.violation = "attempt \(index) was rejected but the durable cursor tuple changed"
+        if !tuplesEqual(nowTuple, preCursorTuple)
+          || reducer.replayCursor?.installationID != preCursorInstallation
+        {
+          outcome.violation = "attempt \(index) was rejected but the durable cursor changed"
           return outcome
         }
         if reducer.replayCursor?.revision != preCursorRevision {
@@ -354,8 +381,6 @@ private struct ReplayCursorMonotonicCASProperty {
 
         if !revisionOK {
           outcome.staleRevisionRejected += 1
-        } else if !installationOK {
-          outcome.foreignInstallationRejected += 1
         } else if !tupleOK {
           outcome.staleTupleRejected += 1
         }
@@ -441,12 +466,15 @@ private func baseSeed() -> UInt64 {
   let iterations = 160
 
   var successfulCases = 0
-  var enrollmentCases = 0
+  var firstCommitCases = 0
   var subsequentCommitCases = 0
   var staleRevisionCases = 0
-  var foreignInstallationCases = 0
   var staleTupleCases = 0
   var duplicateRevisionCases = 0
+  var switchCases = 0
+  var nonNewerSwitchCases = 0
+  var returnCases = 0
+  var reusedTupleCases = 0
   var failure: (seed: UInt64, attempts: [CASAttempt], reason: String)?
 
   for index in 0..<iterations {
@@ -462,12 +490,15 @@ private func baseSeed() -> UInt64 {
       break
     }
 
-    if outcome.enrollments > 0 { enrollmentCases += 1 }
+    if outcome.firstCommits > 0 { firstCommitCases += 1 }
     if outcome.subsequentCommits > 0 { subsequentCommitCases += 1 }
     if outcome.staleRevisionRejected > 0 { staleRevisionCases += 1 }
-    if outcome.foreignInstallationRejected > 0 { foreignInstallationCases += 1 }
     if outcome.staleTupleRejected > 0 { staleTupleCases += 1 }
     if outcome.duplicateRevisionRejected > 0 { duplicateRevisionCases += 1 }
+    if outcome.installationSwitches > 0 { switchCases += 1 }
+    if outcome.switchesToANonNewerTuple > 0 { nonNewerSwitchCases += 1 }
+    if outcome.returnsToAnEarlierInstallation > 0 { returnCases += 1 }
+    if outcome.tuplesReusedAfterASwitch > 0 { reusedTupleCases += 1 }
     successfulCases += 1
   }
 
@@ -485,18 +516,24 @@ private func baseSeed() -> UInt64 {
   #expect(
     successfulCases >= 100,
     "expected at least 100 successful generated cases, ran \(successfulCases)")
-  // The batch must actually exercise the transitions this property guards:
-  // enrollment, subsequent monotonic commits, and every rejection reason
-  // (stale expected revision, foreign installation, non-newer tuple), plus the
-  // single-winner expected-revision CAS.
-  #expect(enrollmentCases > 0, "generated batch never enrolled an installation")
-  #expect(subsequentCommitCases > 0, "generated batch never committed a newer generation")
+  // The batch must actually exercise the transitions this property guards: a
+  // first commit, later commits, both rejection reasons (stale expected revision,
+  // non-newer tuple of the cursor's installation), the single-winner
+  // expected-revision CAS, and switches of installation, including to a tuple
+  // not above the cursor's, back to an earlier installation, and with a tuple
+  // that installation used before the switch, which the Authority no longer
+  // holds.
+  #expect(firstCommitCases > 0, "generated batch never committed a first start")
+  #expect(subsequentCommitCases > 0, "generated batch never committed a later start")
   #expect(staleRevisionCases > 0, "generated batch never rejected a stale expected revision")
-  #expect(
-    foreignInstallationCases > 0,
-    "generated batch never rejected a foreign installation ID")
   #expect(staleTupleCases > 0, "generated batch never rejected a non-newer (epoch, generation)")
   #expect(
     duplicateRevisionCases > 0,
     "generated batch never exercised single-winner expected-revision CAS")
+  #expect(switchCases > 0, "generated batch never switched installations")
+  #expect(nonNewerSwitchCases > 0, "generated batch never switched to a non-newer tuple")
+  #expect(returnCases > 0, "generated batch never returned to an earlier installation")
+  #expect(
+    reusedTupleCases > 0,
+    "generated batch never re-admitted a tuple used before another installation started")
 }

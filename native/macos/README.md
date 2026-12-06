@@ -127,12 +127,48 @@ attested stopped, or, once the Authority recovered, to the Off reconciliation
 at that stop's generation. After an Authority restart a Host of whichever user
 is at the console can reconcile Off, while settings the former owner's
 ProxyAgent left can still select its closed listener until that user approves
-the restoration prompt, or an administrator clears them. Only the installation
-the Authority enrolled can start again: the enrollment and the replay cursor
-are durable, the Host's preparers reject a replay cursor of another
-installation, and the reducer rejects a prepare of any installation it did not
-enroll, both as `replayRejected`. So another user's Host can reconcile Off but
-cannot start.
+the restoration prompt, or an administrator clears them. Another user's System
+Proxy start takes such settings over and gives them back when it stops. The
+restart keeps no lease, so that reconciliation proves only its own user's
+ProxyAgent and the tunnel Off: after a restart of the Authority alone, a former
+owner's ProxyAgent that could not close its engine can still hold its listener
+while another user's start runs, until that agent restored its settings and
+ended.
+
+Each macOS user's app has its own installation, its Keychain lineage. Any
+installation starts from a proven Off: the replay cursor follows the last
+start the Authority admitted, and a start of the cursor's own installation
+needs a newer epoch and generation (`requirePrepareAdmissible`). The genesis
+Off record names the first installation that asked to start and binds
+nothing. Once another installation started, the Authority keeps no earlier
+installation's generations; that installation's Keychain counter keeps its
+own increasing. A journal file names one installation, which is all an
+Authority of an earlier build reads, so the store begins the next generation
+for another installation's start with an Off checkpoint in its name, at the
+Off's revision, followed by its prepare; the reader itself still quarantines
+an installation change inside one file. An Authority of an earlier build
+reads such a journal and admits only the installation its last record names,
+as it admitted only the first one before. The checkpoint carries the start's
+epoch and generation, so a crash before the prepare commits leaves a cursor
+naming a start that never committed; the Host reserves a fresh generation for
+every start, so that installation's next start is newer anyway. The Authority
+checks a prepare's revision, state and cursor before it touches a ticket, a
+secret or the genesis record, so a start that lost the race for the revision
+is stale, not a secret lifecycle violation. While another user's lease is
+held, a Host's System Proxy or Local Proxy start fails before it sends its
+prepare, yet the Host keeps a failed-start Off proof for it, which reports
+cleanup unproven until the network is Off; a later stop of that mode proves
+it. A Tunnel start fails earlier, at its VPN authorization, with the lease
+conflict, and keeps nothing. Service maintenance counts only this user's
+ProxyAgent: another logged-in user's agent neither keeps this user's agent
+from registering nor leaves the inventory unproven. A failed Tunnel start's
+preference compensation leaves the VPN configuration, which every user's app
+shares, to another installation's later start: once the Authority passed the
+generation, which a Host observes only while no other user's lease is held,
+and the configuration holds another installation's descriptor, its receipt is
+cleared without restoring anything. Its stop reaches the connection
+only while the configuration still holds its own descriptor, so a session of
+another installation's later start keeps running.
 
 A ProxyAgent whose stopped attestation the Authority refused asks, read-only,
 about its own lease (`ownerLeaseStatus`), once and within
@@ -149,9 +185,11 @@ journal. Only an absent lease ends the stop locally as
 Off; a quarantined one makes the agent end after its reply, which lets the
 Authority release it. A Host stop whose generation the Authority's replay
 cursor passed ends once that stop's own owner is stable Off, without
-reconciliation: the cursor advances only through a start prepared from a
-proven Off, while a cursor of another installation, an earlier one, or a lease
-of the stop's generation still in view proves nothing. Another user's lease
+reconciliation: the cursor advances only through a start begun from a proven
+Off, its prepare or, after a crash before that, its Off checkpoint. A cursor
+of another installation counts as passed too, since it moved only through
+such a start as well, while an earlier cursor, or a lease
+of the stop's generation still in view, proves nothing. Another user's lease
 answers the Host's snapshot with a lease conflict, which status reports as
 busy.
 

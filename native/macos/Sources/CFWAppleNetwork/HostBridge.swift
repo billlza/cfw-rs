@@ -877,10 +877,14 @@ public protocol TunnelHostBridging: Sendable {
   func pendingPreferenceMutationConfiguration() async throws -> ConfigurationDescriptor?
   /// Revokes or stop-orders the exact Authority generation and compare-and-
   /// restores/removes its durable manager. This step deliberately retains the
-  /// write-ahead receipt.
+  /// write-ahead receipt, unless another installation's start replaced the
+  /// manager's values after the Authority passed the generation
+  /// (`generationPassed`): that start accounts for them itself, so the
+  /// receipt is cleared and nothing is restored.
   func compensatePendingPreferenceMutation(
     expectedConfiguration: ConfigurationDescriptor,
-    revokePreparation: @escaping @Sendable () async throws -> Void
+    revokePreparation: @escaping @Sendable () async throws -> Void,
+    generationPassed: @escaping @Sendable () async throws -> Bool
   ) async throws -> Bool
   /// Clears an idempotently compensated receipt only after a final fresh reload
   /// proves the exact prior/nil state and OS Off.
@@ -1235,7 +1239,8 @@ public actor NetworkExtensionHostBridge: TunnelHostBridging, ManagedTunnelOperat
 
   public func compensatePendingPreferenceMutation(
     expectedConfiguration: ConfigurationDescriptor,
-    revokePreparation: @escaping @Sendable () async throws -> Void
+    revokePreparation: @escaping @Sendable () async throws -> Void,
+    generationPassed: @escaping @Sendable () async throws -> Bool
   ) async throws -> Bool {
     guard
       let receipt = try preferenceMutationJournal.pendingReceipt(
@@ -1246,11 +1251,15 @@ public actor NetworkExtensionHostBridge: TunnelHostBridging, ManagedTunnelOperat
       return false
     }
 
-    try await TunnelPreferenceCompensation.run(
+    let outcome = try await TunnelPreferenceCompensation.run(
       receipt: receipt,
       authority: ClosureAuthorityPreparationRevoker(body: revokePreparation),
-      preferences: self
+      preferences: self,
+      generationPassed: generationPassed
     )
+    if outcome == .superseded {
+      try preferenceMutationJournal.clear(operationID: receipt.operationID)
+    }
     inFlightManager = nil
     pendingStartedConfiguration = nil
     return true
@@ -1316,9 +1325,20 @@ public actor NetworkExtensionHostBridge: TunnelHostBridging, ManagedTunnelOperat
     return try managedConnectionStatus(manager)
   }
 
-  public func stop() async throws {
-    guard let manager = try await soleManager() else { return }
+  public func stop(whileConfiguredFor descriptor: ConfigurationDescriptor) async throws -> Bool {
+    guard let manager = try await soleManager(),
+      try Self.isConfigured(manager, for: descriptor)
+    else { return false }
     manager.connection.stopVPNTunnel()
+    return true
+  }
+
+  /// Whether `manager` is configured for `descriptor`. A descriptor that cannot
+  /// be decoded is a compensation conflict, as it is to `managedPreferenceValues`.
+  static func isConfigured(
+    _ manager: NETunnelProviderManager, for descriptor: ConfigurationDescriptor
+  ) throws -> Bool {
+    try compensationDescriptor(manager) == descriptor
   }
 
   public func apply(_ values: ManagedTunnelPreferenceValues) async throws {
@@ -1579,6 +1599,20 @@ public actor NetworkExtensionHostBridge: TunnelHostBridging, ManagedTunnelOperat
     }
   }
 
+  /// The manager's descriptor, as compensation reads it: one it cannot decode
+  /// is a conflict, never this operation's.
+  private static func compensationDescriptor(
+    _ manager: NETunnelProviderManager
+  ) throws -> ConfigurationDescriptor {
+    do {
+      return try manager.configurationDescriptor()
+    } catch {
+      throw AppleNetworkError.compensationConflict(
+        "The calling application's managed tunnel descriptor cannot be decoded completely."
+      )
+    }
+  }
+
   static func managedPreferenceValues(
     _ manager: NETunnelProviderManager
   ) throws -> ManagedTunnelPreferenceValues {
@@ -1602,16 +1636,8 @@ public actor NetworkExtensionHostBridge: TunnelHostBridging, ManagedTunnelOperat
         "The calling application's managed tunnel contains unauthorized protocol fields."
       )
     }
-    let descriptor: ConfigurationDescriptor
-    do {
-      descriptor = try manager.configurationDescriptor()
-    } catch {
-      throw AppleNetworkError.compensationConflict(
-        "The calling application's managed tunnel descriptor cannot be decoded completely."
-      )
-    }
     return ManagedTunnelPreferenceValues(
-      descriptor: descriptor,
+      descriptor: try compensationDescriptor(manager),
       providerBundleIdentifier: providerBundleIdentifier,
       serverAddress: tunnelProtocol.serverAddress,
       isEnabled: manager.isEnabled,

@@ -248,7 +248,8 @@ private actor StubTunnelHost: TunnelHostBridging {
   }
   func compensatePendingPreferenceMutation(
     expectedConfiguration: ConfigurationDescriptor,
-    revokePreparation: @escaping @Sendable () async throws -> Void
+    revokePreparation: @escaping @Sendable () async throws -> Void,
+    generationPassed: @escaping @Sendable () async throws -> Bool
   ) async throws -> Bool { false }
   func finishPreferenceCompensation(
     expectedConfiguration: ConfigurationDescriptor

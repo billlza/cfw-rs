@@ -180,15 +180,16 @@ public final class DescriptorRelativeAuthorityJournalStore: @unchecked Sendable 
       }
       throw AuthorityJournalStorageError.recoveryRequired(.invalidState)
     }
-    try validateCommit(state, after: recovery.committedState)
+    let succession = try validateCommit(state, after: recovery.committedState)
 
     var anchor = try ensureAnchorForAppend(recovery: recovery)
     try ensureStoreMarker(anchor.storeID)
     if let committedState = recovery.committedState,
-      try shouldCompact(beforeAppending: state, recovery: recovery)
+      let checkpoint = try checkpoint(
+        before: state, after: committedState, succession: succession,
+        recovery: recovery)
     {
-      anchor = try compact(
-        committedState: committedState, anchor: anchor)
+      anchor = try compact(into: checkpoint, anchor: anchor)
       recovery = try recoveryForCommittedAnchor(anchor)
     }
     return try append(
@@ -196,20 +197,91 @@ public final class DescriptorRelativeAuthorityJournalStore: @unchecked Sendable 
       generation: anchor.committed?.generation ?? 1)
   }
 
+  /// How a record follows the last committed one.
+  private enum Succession {
+    /// The same installation's next record.
+    case continues
+    /// Another installation's prepare after an Off.
+    case startsAnotherInstallation
+  }
+
   private func validateCommit(
     _ next: AuthorityCommittedState,
     after prior: AuthorityCommittedState?
-  ) throws {
+  ) throws -> Succession {
     guard let prior else {
       guard next.transition == .enrollOff, next.revision > 0 else {
         throw AuthorityJournalStorageError.nonMonotonicCommit
       }
-      return
+      return .continues
     }
-    guard next.installationID == prior.installationID,
-      next.revision == prior.revision + 1,
-      (next.epoch, next.generation) >= (prior.epoch, prior.generation)
-    else { throw AuthorityJournalStorageError.nonMonotonicCommit }
+    guard next.revision == prior.revision + 1 else {
+      throw AuthorityJournalStorageError.nonMonotonicCommit
+    }
+    if next.installationID == prior.installationID {
+      guard (next.epoch, next.generation) >= (prior.epoch, prior.generation) else {
+        throw AuthorityJournalStorageError.nonMonotonicCommit
+      }
+      return .continues
+    }
+    // Each macOS user's app has its own installation. Another one starts only
+    // from a proven Off, with its prepare.
+    guard prior.state == .off, next.transition == .prepare, next.state == .preparing else {
+      throw AuthorityJournalStorageError.nonMonotonicCommit
+    }
+    return .startsAnotherInstallation
+  }
+
+  /// The record that begins the next generation before `next` is appended, or
+  /// nil when `next` stays in the current one. A journal file names one
+  /// installation, which is all an Authority of an earlier build reads, so
+  /// another installation's start begins the next generation with the same Off
+  /// in that installation's name, at the Off's revision. That checkpoint
+  /// carries the start's epoch and generation, so a crash before its prepare
+  /// commits leaves a cursor naming a start that never committed; the Host
+  /// reserves a fresh generation for every start, so that installation's next
+  /// start is newer anyway. Otherwise a journal near its capacity begins it
+  /// with a checkpoint of its last record.
+  private func checkpoint(
+    before next: AuthorityCommittedState,
+    after prior: AuthorityCommittedState,
+    succession: Succession,
+    recovery: AuthorityJournalRecovery
+  ) throws -> AuthorityCommittedState? {
+    switch succession {
+    case .startsAnotherInstallation:
+      return try AuthorityCommittedState(
+        installationID: next.installationID,
+        epoch: next.epoch,
+        generation: next.generation,
+        revision: prior.revision,
+        transition: .checkpoint,
+        state: .off,
+        operationID: nil,
+        mode: nil,
+        configSHA256: nil,
+        leaseID: nil,
+        ownerUID: nil)
+    case .continues:
+      guard try shouldCompact(beforeAppending: next, recovery: recovery) else {
+        return nil
+      }
+      guard prior.transition != .enrollOff else {
+        throw AuthorityJournalStorageError.capacityExhausted
+      }
+      return try AuthorityCommittedState(
+        installationID: prior.installationID,
+        epoch: prior.epoch,
+        generation: prior.generation,
+        revision: prior.revision,
+        transition: .checkpoint,
+        state: prior.state,
+        operationID: prior.operationID,
+        mode: prior.mode,
+        configSHA256: prior.configSHA256,
+        leaseID: prior.leaseID,
+        ownerUID: prior.ownerUID)
+    }
   }
 
   private func replaceHead(with data: Data, generation: UInt64) throws {
@@ -670,24 +742,11 @@ public final class DescriptorRelativeAuthorityJournalStore: @unchecked Sendable 
   }
 
   private func compact(
-    committedState: AuthorityCommittedState,
+    into checkpoint: AuthorityCommittedState,
     anchor: AuthorityJournalAnchor
   ) throws -> AuthorityJournalAnchor {
-    guard let committed = anchor.committed, committed.generation < UInt64.max,
-      committedState.transition != .enrollOff
+    guard let committed = anchor.committed, committed.generation < UInt64.max
     else { throw AuthorityJournalStorageError.capacityExhausted }
-    let checkpoint = try AuthorityCommittedState(
-      installationID: committedState.installationID,
-      epoch: committedState.epoch,
-      generation: committedState.generation,
-      revision: committedState.revision,
-      transition: .checkpoint,
-      state: committedState.state,
-      operationID: committedState.operationID,
-      mode: committedState.mode,
-      configSHA256: committedState.configSHA256,
-      leaseID: committedState.leaseID,
-      ownerUID: committedState.ownerUID)
     _ = try append(
       checkpoint,
       recovery: AuthorityJournalRecovery(

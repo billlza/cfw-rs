@@ -4,10 +4,10 @@ import Foundation
 
 extension GlobalAuthorityReducer {
   /// Reconstructs the reducer from a validated journal recovery to the exact durable
-  /// high-water state. A committed record restores the immutable installation ID,
-  /// epoch, generation, and revision cursor; the machine enters Recovering (starts
-  /// rejected until owner and OS Off are reconciled) or Quarantined. Tickets and
-  /// secrets are intentionally never reconstructed.
+  /// high-water state. A committed record restores the replay cursor of the
+  /// installation it names, with its epoch, generation and revision; the machine
+  /// enters Recovering (starts rejected until owner and OS Off are reconciled) or
+  /// Quarantined. Tickets and secrets are intentionally never reconstructed.
   public static func reconciled(
     from recovery: AuthorityJournalRecovery
   ) throws -> GlobalAuthorityReducer {
@@ -24,14 +24,14 @@ extension GlobalAuthorityReducer {
     if state.transition == .enrollOff {
       switch recovery.posture {
       case .recovering:
-        return try .enrolledOff(
+        return try .genesisOff(
           installationID: state.installationID,
           revision: state.revision)
       case .quarantined:
         return try GlobalAuthorityReducer(
           state: .quarantined,
           revision: state.revision,
-          enrolledInstallationID: state.installationID)
+          genesisInstallationID: state.installationID)
       }
     }
     let cursor = try ReplayCursor(

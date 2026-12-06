@@ -384,11 +384,15 @@ public struct AuthoritySnapshot: Codable, Equatable, Sendable {
   public let protocolVersion: AuthorityProtocolVersion
   public let state: AuthorityState
   public let revision: UInt64
-  /// The durable installation lineage. A freshly installed Authority has no
+  /// The durable cursor of the last start the Authority admitted: its
+  /// installation, epoch and generation. A freshly installed Authority has no
   /// cursor yet and reports a strict global Off snapshot at its current
-  /// revision; the first successful prepare atomically enrolls the lineage.
-  /// Recovery failures can also lack a trusted cursor. Their non-Off state
-  /// remains observable and does not authorize a start or reconciliation.
+  /// revision; each successful prepare moves the cursor, to another
+  /// installation too. A restart after a crash inside another installation's
+  /// start, between its Off checkpoint and its prepare, rebuilds the cursor of
+  /// that start although it never committed. Recovery failures can also lack a
+  /// trusted cursor. Their non-Off state remains observable and does not
+  /// authorize a start or reconciliation.
   public let replayCursor: ReplayCursor?
   public let leaseView: LeaseView?
   public let lastFailure: AuthorityFailureSummary?

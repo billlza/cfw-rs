@@ -1,14 +1,14 @@
 import CFWSharedProtocol
 import Foundation
 
-/// Explicit, immutable installation-enrollment state held by the Host.
+/// The installation one Host process starts for.
 ///
-/// The immutable installation ID is enrolled exactly once into the empty root
-/// store by an authenticated console Host (Requirement 2.6). This actor is the
-/// Host-side guard mirroring the Authority's durable replay-cursor immutability:
-/// the first installation ID it observes is bound for the object's lifetime, a
-/// second *different* installation ID is rejected, and re-enrolling the same ID
-/// is idempotent. It never stores configuration or secret bytes.
+/// A Host process starts the network only for its own user's installation,
+/// the one its Keychain lineage names. The first installation ID this actor
+/// observes is bound for the object's lifetime, a second *different*
+/// installation ID is rejected, and re-enrolling the same ID is idempotent.
+/// Other users' apps have installations of their own, which the Authority
+/// admits from a proven Off. It never stores configuration or secret bytes.
 public actor AuthorityInstallationEnrollment {
   public enum EnrollmentError: Error, Equatable, Sendable {
     /// A different installation ID is already enrolled; enrollment is immutable.
@@ -45,8 +45,8 @@ public actor AuthorityInstallationEnrollment {
 /// the single-use opaque Start Ticket and never returns configuration or secret
 /// bytes to the Host.
 ///
-/// Every step fails closed. Enrollment immutability, a bounded per-request
-/// timeout, an interrupted connection, a recovering/quarantined Authority, or an
+/// Every step fails closed. A Host process's own installation, a bounded
+/// per-request timeout, an interrupted connection, a recovering/quarantined Authority, or an
 /// out-of-bounds request all surface as a stable typed Authority error to Rust;
 /// none of them mutate preferences or the network. Configuration and credential
 /// bytes are wrapped in `SensitiveBytes`, which the client erases on every path.
@@ -83,20 +83,17 @@ public struct AuthorityBackedTunnelStartPreparer: TunnelStartPreparing {
       throw AppleNetworkError.invalidConfigurationSlot
     }
 
-    // (1) Enroll one immutable installation ID before any Authority mutation. A
-    // second, different installation is rejected fail-closed and never reaches
-    // the Authority.
+    // (1) Bind this Host process to its own installation before any Authority
+    // mutation. A different installation in the same process is rejected
+    // fail-closed and never reaches the Authority.
     _ = try await enrollment.enroll(descriptor.installationID)
 
     // (2) Read the current durable Authority revision to compare-and-swap
     // against. This bounded read fails closed on timeout/interruption/recovery.
+    // The replay cursor may name another user's installation: any installation
+    // starts from a proven Off, and the Authority checks this one's own tuple.
     let snapshot = try await authority.snapshot()
-    if let cursor = snapshot.replayCursor {
-      guard cursor.installationID.rawValue == descriptor.installationID else {
-        // The durable root store is enrolled to a different installation lineage.
-        throw AuthorityDomainError(code: .replayRejected)
-      }
-    } else {
+    if snapshot.replayCursor == nil {
       guard snapshot.state == .off, snapshot.leaseView == nil else {
         throw AuthorityDomainError(code: .globalAuthorityRecovering)
       }
@@ -165,7 +162,7 @@ public struct AuthorityBackedTunnelStartPreparer: TunnelStartPreparing {
     if let error = error as? AuthorityInstallationEnrollment.EnrollmentError {
       switch error {
       case .installationImmutable:
-        // A different installation ID cannot consume the enrolled lineage.
+        // One Host process starts only its own installation's lineage.
         return AuthorityDomainError(code: .replayRejected)
       }
     }

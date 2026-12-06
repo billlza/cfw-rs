@@ -24,9 +24,10 @@ before destructive retirement; renderer state alone cannot authorize cleanup.
 Legacy System Proxy and DNS cleanup may require explicit review. The migration
 does not assume that a historical snapshot still owns the current macOS
 setting, and it does not overwrite a later user or administrator change. An
-existing enabled system proxy is a separate activation conflict, with its own
-error; it is not a malformed profile and is not evidence that every other
-startup failure was caused by the old app.
+existing enabled system proxy does not block System Proxy: turning it on takes
+those settings over, records them, and gives back the fields it still owns
+when it is turned off. Such a proxy is not a malformed profile and is not
+evidence that every other startup failure was caused by the old app.
 
 Network-path changes mark observations stale and trigger coordinator recovery.
 They are not treated as UI-only refresh events. Loading, approval, failure,
@@ -51,17 +52,28 @@ the extension has ended, turning the mode off proves it, without restarting the
 Mac. Until the network Authority restarts, as it does when the Mac restarts,
 only the app of the user who turned System Proxy on, signed in at the console,
 can prove its settings restored. After such a restart another user's app can
-prove the network Off, but it still cannot turn the network on, as the next
-paragraph explains, and settings the first user's System Proxy left can still
-point at its closed port until that user approves the prompt again, or an
-administrator clears them.
+prove the network Off and turn it on, while settings the first user's System
+Proxy left can still point at its closed port until that user approves the
+prompt again, or an administrator clears them. The other user's System Proxy
+takes such settings over and gives them back when it is turned off, so they
+then point at that closed port again. When only the network Authority
+restarted, the first user's ProxyAgent can also still be running an engine it
+could not close, until it has restored its settings and ended; the other
+user's app can turn the network on meanwhile.
 
-The network Authority stays enrolled to the first installation of the app
-that asked it to start the network on this Mac, and rejects a start from any
-other installation. The app of another macOS user, or of the same user once
-the app's engine lineage is gone from that user's Keychain, therefore cannot
-turn System Proxy, Local Proxy or Tunnel on, also after the Mac restarts. This
-is a known limitation of 0.5.0.
+Each macOS user's app has its own installation. Once the network is proven
+Off, the app of whichever user is signed in at the console can turn it on, as
+can the same user's app after its engine lineage is gone from the Keychain.
+If the first user leaves the network on when another user takes the console,
+the other user's app reports it busy. Turning Tunnel on there reports a
+conflicting Global Authority lease, and works once the network is Off.
+Turning System Proxy or Local Proxy on there reports that global cleanup could
+not be proven; once the first user has come back and turned the network off,
+turning that mode off proves the network Off, and the mode can be turned on.
+After the first user logs out instead, a Local Proxy left on is released once
+its ProxyAgent has ended, System Proxy waits until that user signs in again or
+the Mac restarts, and Tunnel until the Mac restarts. These are known
+limitations.
 
 Turning System Proxy off gives macOS its proxy settings back before the engine
 stops. If macOS does not take them, System Proxy keeps running and the switch

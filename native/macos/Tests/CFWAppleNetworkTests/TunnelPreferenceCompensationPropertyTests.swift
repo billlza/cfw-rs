@@ -117,10 +117,12 @@ private final class StoreFake: ManagedTunnelPreferences, @unchecked Sendable {
     lock.withLock { status }
   }
 
-  func stop() async throws {
+  func stop(whileConfiguredFor descriptor: ConfigurationDescriptor) async throws -> Bool {
     lock.withLock {
+      guard values?.descriptor == descriptor else { return false }
       stopCount += 1
       if stopReachesDisconnected { status = .disconnected }
+      return true
     }
   }
 

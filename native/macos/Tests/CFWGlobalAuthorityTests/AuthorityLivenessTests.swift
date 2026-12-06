@@ -198,10 +198,11 @@ private func prepareForRecovering(
   // The lease is revoked in place and never handed to the new console user.
   #expect(fixture.core.leaseOwnerUID == fixture.ownerUID)
 
-  // The new user cannot acquire a start until proven Off (no transfer).
+  // The new user's app, with its own installation, cannot acquire a start until
+  // proven Off (no transfer).
   let (request, configuration) = try systemProxyPrepare(
-    ownerUID: 502, installation: fixture.installation, epoch: 1,
-    generation: 2, revision: fixture.core.currentRevision)
+    ownerUID: 502, installation: AuthorityIdentifier(UUID()), epoch: 1,
+    generation: 1, revision: fixture.core.currentRevision)
   #expect(
     authorityCode {
       _ = try fixture.core.prepare(

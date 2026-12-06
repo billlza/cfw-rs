@@ -484,6 +484,10 @@ private actor StartableTunnelHost: TunnelHostBridging {
   private var remainingCompensationFailures: Int
   private(set) var compensationCalls = 0
   private(set) var finishCompensationCalls = 0
+  private var asksWhetherGenerationPassed = false
+  /// What compensation learned each time it asked whether the Authority passed
+  /// the generation, once a test has it ask.
+  private(set) var generationPassedAnswers: [Bool] = []
 
   init(
     descriptor: ConfigurationDescriptor,
@@ -620,10 +624,14 @@ private actor StartableTunnelHost: TunnelHostBridging {
   }
   func compensatePendingPreferenceMutation(
     expectedConfiguration: ConfigurationDescriptor,
-    revokePreparation: @escaping @Sendable () async throws -> Void
+    revokePreparation: @escaping @Sendable () async throws -> Void,
+    generationPassed: @escaping @Sendable () async throws -> Bool
   ) async throws -> Bool {
     guard pendingPreferenceDescriptor == expectedConfiguration else { return false }
     try await revokePreparation()
+    if asksWhetherGenerationPassed {
+      generationPassedAnswers.append(try await generationPassed())
+    }
     if remainingCompensationFailures > 0 {
       remainingCompensationFailures -= 1
       throw AppleNetworkError.tunnelStopTimedOut
@@ -658,6 +666,9 @@ private actor StartableTunnelHost: TunnelHostBridging {
   func injectPendingPreferenceMutation(_ descriptor: ConfigurationDescriptor) {
     pendingPreferenceDescriptor = descriptor
   }
+  /// Has compensation ask whether the Authority passed the generation, as the
+  /// real one does once it finds another installation's preferences.
+  func askWhetherGenerationPassed() { asksWhetherGenerationPassed = true }
 }
 
 /// Holds the first installation callback open until the test releases it as a
@@ -698,7 +709,8 @@ private actor BlockingRetryableInstallationTunnelHost: TunnelHostBridging {
   func pendingPreferenceMutationConfiguration() -> ConfigurationDescriptor? { nil }
   func compensatePendingPreferenceMutation(
     expectedConfiguration: ConfigurationDescriptor,
-    revokePreparation: @escaping @Sendable () async throws -> Void
+    revokePreparation: @escaping @Sendable () async throws -> Void,
+    generationPassed: @escaping @Sendable () async throws -> Bool
   ) async throws -> Bool { false }
   func finishPreferenceCompensation(
     expectedConfiguration: ConfigurationDescriptor
@@ -938,11 +950,14 @@ private actor RecordingEngineLease: NativeEngineLeaseInspecting {
     leaseEnded = true
   }
 
+  /// As the production inspector reads a cursor: past the generation, or of
+  /// another installation.
   private func cursorPasses(
     installationID: UUID, epoch: UInt64, generation: UInt64
   ) -> Bool {
-    guard let cursor, cursor.installationID == installationID else { return false }
-    return (cursor.epoch, cursor.generation) > (epoch, generation)
+    guard let cursor else { return false }
+    return cursor.installationID != installationID
+      || (cursor.epoch, cursor.generation) > (epoch, generation)
   }
 
   func recoverStoppingLease() -> NativeRecoveredStop? {
@@ -3677,6 +3692,44 @@ struct NativeBridgeStartCommandIntegrationTests {
     #expect(await preparer.prepareCalls == 2)
   }
 
+  /// The stop could not be ordered, and another user's app, with its own
+  /// installation, started from a proven Off before the retry. The stop's owner
+  /// is Off, so the stop ends without reconciling or completing anything at the
+  /// Authority, and the next start is admitted.
+  @Test(arguments: [NativeStartMode.localProxy, .systemProxy])
+  func anUnorderedStopEndsOnceAnotherInstallationStarted(mode: NativeStartMode) async throws {
+    let request = try startRequest(tunnelOptions: nil, mode: mode)
+    let descriptor = try request.descriptor(slot: mode.slot)
+    let proxy = StartableProxyAgent(descriptor: descriptor)
+    let preparer = RecordingSystemProxyStartPreparer()
+    let ownership = AuthorityOwnershipObservation(
+      state: .active, lease: agreement(for: descriptor, mode: mode.slot.authorityMode))
+    let lease = RecordingEngineLease(observation: ownership, beginFailures: 1)
+    let coordinator = makeCoordinator(
+      proxy: proxy, tunnel: StartableTunnelHost(descriptor: descriptor), observation: ownership,
+      systemProxyPreparer: preparer, engineLease: lease)
+    _ = try await coordinator.execute(
+      mode == .localProxy ? .startLocalProxy(request) : .startSystemProxy(request))
+    let stop: NativeBridgeCommand =
+      mode == .localProxy ? .stopLocalProxy(request.context) : .stopSystemProxy(request.context)
+    #expect(await failureCode(coordinator, stop) == .unavailable)
+
+    await lease.passGeneration(
+      to: try EngineCommandContext(installationID: UUID(), configEpoch: 1, generation: 1),
+      state: .off)
+    guard case .acknowledged = try await coordinator.execute(stop) else {
+      Issue.record("a stop whose lease another installation's start ended did not end")
+      return
+    }
+    #expect((await proxy.counters()).stop == 1)
+    #expect(await lease.counters() == (begin: 2, complete: 0))
+    #expect(await lease.reconcileCount() == 0)
+    let next = try startRequest(tunnelOptions: nil, mode: mode, generation: 9)
+    _ = await failureCode(
+      coordinator, mode == .localProxy ? .startLocalProxy(next) : .startSystemProxy(next))
+    #expect(await preparer.prepareCalls == 2)
+  }
+
   /// The stop was ordered, and the owner stopped, but a later start passed the
   /// generation before the Authority completed the stop. The stop ends with
   /// its own owner Off, whatever later lease the Authority holds, and the
@@ -4175,6 +4228,43 @@ struct NativeBridgeStartCommandIntegrationTests {
       Issue.record("the cleanup did not leave proven Off")
       return
     }
+  }
+
+  /// Another user's app, with its own installation, started from a proven Off
+  /// before a failed Tunnel start's cleanup restored its preferences. The
+  /// cleanup's compensation learns that the Authority passed the generation,
+  /// which lets it leave the preferences that later start wrote.
+  @Test func aTunnelCleanupLearnsAnotherInstallationPassedItsGeneration() async throws {
+    let request = try startRequest(
+      tunnelOptions: try TunnelNetworkOptions(ipv6Enabled: true))
+    let descriptor = try request.descriptor(slot: .tunnel)
+    let tunnel = StartableTunnelHost(
+      descriptor: descriptor,
+      startPendingPreferenceDescriptor: descriptor,
+      failedStartSnapshot: TunnelStartupFailure.engineUnclosable,
+      reportsAsynchronousStartFailure: true)
+    let lease = RecordingEngineLease(
+      observation: AuthorityOwnershipObservation(
+        state: .stopping,
+        lease: agreement(for: descriptor, mode: .tunnel, leaseState: .stopping)),
+      beginFailures: 1)
+    let coordinator = makeCoordinator(
+      proxy: StartableProxyAgent(descriptor: descriptor), tunnel: tunnel,
+      observation: AuthorityOwnershipObservation(state: .off, lease: nil),
+      engineLease: lease)
+    #expect(await failureCode(coordinator, .startTunnel(request)) == .cleanupUnproven)
+
+    await tunnel.askWhetherGenerationPassed()
+    await lease.passGeneration(
+      to: try EngineCommandContext(installationID: UUID(), configEpoch: 1, generation: 1),
+      state: .off)
+    guard case .acknowledged = try await coordinator.execute(.stopTunnel(request.context)) else {
+      Issue.record("the failed start's cleanup did not finish once another installation started")
+      return
+    }
+    #expect(await tunnel.generationPassedAnswers == [true])
+    #expect(await tunnel.compensationCounts() == (compensate: 1, finish: 1))
+    #expect(await lease.reconcileCount() == 0)
   }
 
   /// A System Proxy stop has the ProxyAgent give the OS back its settings

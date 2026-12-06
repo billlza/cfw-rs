@@ -195,8 +195,11 @@ public protocol ManagedTunnelPreferences: Sendable {
   /// The current managed connection status, used for the bounded stop decision
   /// and the final OS Off proof.
   func connectionStatus() async throws -> ManagedTunnelConnectionStatus
-  /// Requests the OS to stop the managed tunnel connection.
-  func stop() async throws
+  /// Requests the OS to stop the managed tunnel connection while the manager is
+  /// configured for `descriptor`. Returns false, touching nothing, once it is
+  /// configured for another descriptor or no manager exists; a descriptor that
+  /// cannot be decoded is a `compensationConflict`.
+  func stop(whileConfiguredFor descriptor: ConfigurationDescriptor) async throws -> Bool
   /// Restores the prior bounded values to the managed manager and saves them.
   func apply(_ values: ManagedTunnelPreferenceValues) async throws
   /// Removes the product-owned managed manager entirely.
@@ -220,8 +223,9 @@ public protocol AuthorityPreparationRevoking: Sendable {
 ///
 ///  1. Authority atomically cancels an unredeemed preparation or orders the exact
 ///     owner-controlled lease to stop, and zeroizes retained secret buffers.
-///  2. Stop the connection if it may be connecting/connected and wait boundedly
-///     for `disconnected`/`invalid`.
+///  2. Stop the connection if it may be connecting/connected while the manager is
+///     still configured for this operation's descriptor, and wait boundedly for
+///     `disconnected`/`invalid`.
 ///  3. Reload preferences and compare-and-restore: only when the current values
 ///     still equal this operation's written values does it restore the prior
 ///     manager, or remove a manager this operation created. An external or
@@ -231,9 +235,24 @@ public protocol AuthorityPreparationRevoking: Sendable {
 ///
 /// A comparison conflict returns `compensationConflict`; a cleanup timeout or an
 /// unverifiable result returns `cleanupUnproven`; either leaves the machine
-/// Quarantined. The secret eraser runs on every path (success, conflict, timeout,
-/// thrown error). The previous mode is never restarted.
+/// Quarantined. The one exception is another installation's start: each macOS
+/// user's app writes this app's one VPN configuration with its own
+/// installation's descriptor, so once the Authority passed this operation's
+/// generation, values of another installation belong to that later start,
+/// which accounts for them itself: through its own receipt until it is ready,
+/// as its running configuration after. Compensation then restores nothing,
+/// leaves that start's session running, and reports the operation superseded.
+/// The secret eraser runs on every path (success, conflict, timeout, thrown
+/// error). The previous mode is never restarted.
 public enum TunnelPreferenceCompensation {
+  public enum Outcome: Equatable, Sendable {
+    /// The prior values, or no manager, are restored and the OS is Off.
+    case restored
+    /// Another installation's start replaced this operation's values after
+    /// the Authority passed its generation; nothing was restored.
+    case superseded
+  }
+
   /// Bounded-wait policy for the stop step. Defaults to five seconds of 100 ms
   /// polls, matching the Host's other bounded NE waits; tests inject a no-op sleep
   /// and a small budget for determinism.
@@ -252,13 +271,18 @@ public enum TunnelPreferenceCompensation {
     }
   }
 
+  /// `generationPassed` tells whether the Authority passed this operation's
+  /// generation; it is asked only once values of another installation are
+  /// found where this operation's should be.
+  @discardableResult
   public static func run(
     receipt: TunnelPreferenceMutationReceipt,
     authority: any AuthorityPreparationRevoking,
     preferences: any ManagedTunnelPreferences,
+    generationPassed: @escaping @Sendable () async throws -> Bool = { false },
     secretEraser: @escaping @Sendable () -> Void = {},
     stopWait: StopWaitPolicy = StopWaitPolicy()
-  ) async throws {
+  ) async throws -> Outcome {
     let eraser = OneShotEraser(secretEraser)
     // Terminal secret erasure on EVERY path: success, conflict, timeout, or a
     // thrown error all run the eraser exactly once.
@@ -281,6 +305,11 @@ public enum TunnelPreferenceCompensation {
     let initial = try await preferences.loadCurrentValues()
     let alreadyRestored = initial == receipt.expectedRestoredValues
     guard initial == receipt.writtenValues || alreadyRestored else {
+      if try await anotherInstallationStarted(
+        initial, receipt: receipt, generationPassed: generationPassed)
+      {
+        return .superseded
+      }
       throw AppleNetworkError.compensationConflict(
         "Managed tunnel preferences changed externally; compensation refuses to overwrite them."
       )
@@ -296,8 +325,12 @@ public enum TunnelPreferenceCompensation {
     } else {
       // (3) Stop a possibly connecting/connected Tunnel and wait boundedly for
       // disconnected/invalid before restoring. A cleanup timeout is unproven.
-      if status.mayBeActive {
-        try await preferences.stop()
+      // This operation's session may end on its own after the status read, and
+      // another installation may then save and start its own: the stop leaves
+      // that session alone, and the re-read below finds its values.
+      if status.mayBeActive,
+        try await preferences.stop(whileConfiguredFor: receipt.writtenValues.descriptor)
+      {
         var polls = 0
         while true {
           if try await preferences.connectionStatus().isStopped { break }
@@ -312,8 +345,15 @@ public enum TunnelPreferenceCompensation {
       }
 
       // Re-read after the stop boundary. An administrator edit during the stop
-      // window is never overwritten.
-      guard try await preferences.loadCurrentValues() == receipt.writtenValues else {
+      // window is never overwritten, and neither is another installation's
+      // start, which the revoked preparation lets begin.
+      let afterStop = try await preferences.loadCurrentValues()
+      guard afterStop == receipt.writtenValues else {
+        if try await anotherInstallationStarted(
+          afterStop, receipt: receipt, generationPassed: generationPassed)
+        {
+          return .superseded
+        }
         throw AppleNetworkError.compensationConflict(
           "Managed tunnel preferences changed during compensation."
         )
@@ -345,6 +385,20 @@ public enum TunnelPreferenceCompensation {
         "Managed tunnel connection is not proven Off after compensation."
       )
     }
+    return .restored
+  }
+
+  /// Whether `current` holds another installation's values, written by a start
+  /// the Authority admitted after it passed this operation's generation.
+  private static func anotherInstallationStarted(
+    _ current: ManagedTunnelPreferenceValues?,
+    receipt: TunnelPreferenceMutationReceipt,
+    generationPassed: @Sendable () async throws -> Bool
+  ) async throws -> Bool {
+    guard let current,
+      current.descriptor.installationID != receipt.writtenValues.descriptor.installationID
+    else { return false }
+    return try await generationPassed()
   }
 }
 

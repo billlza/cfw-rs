@@ -56,7 +56,10 @@ engine lease for the full libbox lifetime. A user App Group file cannot provide
 that arbitration for a system extension: the system extension runs as root and
 resolves the same App Group identifier into a different container. Signed,
 identity-checked XPC state transport and the Global Authority lease service own
-that cross-context boundary.
+that cross-context boundary. Each macOS user's app has its own installation.
+The Authority admits a start of any installation from a proven Off; its replay
+cursor follows the last admitted start, and a start of the cursor's own
+installation needs a newer epoch and generation.
 Intent and observed-state journals remain single-writer, versioned, and
 protected by installation ID, configuration epoch, generation, length, and
 SHA-256 digest.

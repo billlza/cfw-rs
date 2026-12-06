@@ -114,8 +114,10 @@ to Off. A transition between System Proxy and Tunnel is:
 The journal records only canonical non-secret transition and replay state. It
 uses descriptor-relative no-follow file access in a root-owned directory,
 bounded records, ordered durability, and hash chaining. Recovery reconstructs
-the high-water lineage, never tickets or secrets. Any ambiguity prevents a new
-lease.
+the replay cursor of the last admitted start, never tickets or secrets; after a
+crash between another installation's Off checkpoint and its prepare, the
+cursor names that start although it never committed. Any ambiguity prevents a
+new lease.
 
 ## Tunnel start flow
 

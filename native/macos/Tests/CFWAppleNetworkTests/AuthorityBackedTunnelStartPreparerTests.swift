@@ -263,6 +263,45 @@ struct AuthorityBackedTunnelStartPreparerTests {
     #expect(await enrollment.installationID == installationA)
   }
 
+  /// Another user's Host has its own installation. Once the Authority is Off
+  /// it leaves the start to the Authority, whatever installation the
+  /// Authority's replay cursor names.
+  @Test(arguments: [ConfigurationSlot.tunnel, .systemProxy, .localProxy])
+  func anotherInstallationsHostLeavesItsStartToTheAuthority(slot: ConfigurationSlot)
+    async throws
+  {
+    let client = FakeAuthorityClient(snapshot: try offSnapshot(installationID: installationA))
+    if slot == .tunnel {
+      client.prepareResultFactory = { try preparedTicket(for: $0) }
+      let prepared = try await AuthorityBackedTunnelStartPreparer(authority: client, ownerUID: 502)
+        .prepareTunnelStart(
+          HostTunnelStartPreparation(
+            descriptor: try tunnelDescriptor(installationID: installationB),
+            configuration: Data("{}".utf8), credentialPayload: nil))
+      prepared.ticket.erase()
+    } else {
+      client.prepareResultFactory = { request in
+        try PreparedStart(
+          operation: request.operation, leaseID: AuthorityIdentifier(UUID()), ticket: nil,
+          ownerCapability: OwnerCapability(
+            copying: Data(repeating: 0x5A, count: AuthorityV1Limits.capabilityBytes)),
+          expiresMonotonic: 10_000, preferenceDescriptorSHA256: request.operation.identitySHA256)
+      }
+      let descriptor = try ConfigurationDescriptor(
+        slot: slot, tunnelOptions: nil, credentialAudience: try appleCredentialAudience(),
+        installationID: installationB, epoch: 1, generation: 1, byteCount: 2,
+        sha256: SHA256Digest(hex: String(repeating: "ab", count: 32)),
+        identitySHA256: SHA256Digest(hex: String(repeating: "cd", count: 32)),
+        credentialSlots: [])
+      let prepared = try await AuthorityBackedSystemProxyStartPreparer(
+        authority: client, ownerUID: 502
+      ).prepareSystemProxyStart(configuration: Data("{}".utf8), descriptor: descriptor)
+      prepared.erase()
+    }
+    #expect(client.prepareCount == 1)
+    #expect(client.requests.first?.operation.root.installationID.rawValue == installationB)
+  }
+
   @Test func reenrollingTheSameInstallationIsIdempotent() async throws {
     let enrollment = AuthorityInstallationEnrollment()
     #expect(try await enrollment.enroll(installationA) == installationA)

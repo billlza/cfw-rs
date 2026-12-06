@@ -122,7 +122,8 @@ enum NativeStopAuthorityPhase: Equatable, Sendable {
   case completed(NativeAuthorityStopContext)
   /// The Authority holds no lease to stop: it is Recovering, after a restart or
   /// once the stop's quarantined owner ended, it already reached Off at this
-  /// stop's generation, or it passed that generation. The stop ends with the
+  /// stop's generation, or it passed that generation, which another
+  /// installation's start also does. The stop ends with the
   /// Host's own Off proof: the reconciliation a restart needs, at this stop's
   /// generation, or, once the Authority passed it, the stop's own owner Off.
   case released
@@ -217,10 +218,11 @@ enum NativeStopResolution: Equatable, Sendable {
   /// Off, with the replay cursor at the stop's generation: the stop's lease
   /// ended with this Off.
   case completed
-  /// The replay cursor of the same installation passed the stop's generation.
-  /// The cursor advances only through a start prepared from a proven Off, so
-  /// the stop's lease ended through a proven Off, and no lease of that
-  /// generation can exist again.
+  /// The replay cursor passed the stop's generation, or names another
+  /// installation. The cursor moves only through a start begun from a proven
+  /// Off, so the stop's lease ended through a proven Off. A lease of
+  /// that generation comes back only from a prepare of it still in flight,
+  /// which expires unbound, or from a Host that reuses a generation.
   case superseded
   /// Neither: the Authority's state says nothing final of the stop's lease.
   case unresolved

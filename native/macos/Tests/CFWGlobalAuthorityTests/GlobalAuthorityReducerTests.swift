@@ -96,7 +96,7 @@ private func stoppedAttestation(_ fixture: PrepareFixture) throws -> StoppedAtte
     monotonicTimestamp: 3_000)
 }
 
-@Test func prepareCASConsumesTupleAndKeepsInstallationImmutable() throws {
+@Test func prepareCASConsumesTheTupleOfTheCursorsInstallation() throws {
   let installation = AuthorityIdentifier(UUID())
   var reducer = try GlobalAuthorityReducer.unEnrolledOff()
   let first = try prepareFixture(
@@ -129,13 +129,6 @@ private func stoppedAttestation(_ fixture: PrepareFixture) throws -> StoppedAtte
   #expect(
     authorityErrorCode { try reducer.prepare(consumed.input) }
       == .replayRejected)
-
-  let replacement = try prepareFixture(
-    installationID: AuthorityIdentifier(UUID()), epoch: 2, generation: 1,
-    revision: reducer.revision)
-  #expect(
-    authorityErrorCode { try reducer.prepare(replacement.input) }
-      == .replayRejected)
   #expect(reducer.revision == 4)
 
   let newer = try prepareFixture(
@@ -145,6 +138,238 @@ private func stoppedAttestation(_ fixture: PrepareFixture) throws -> StoppedAtte
   #expect(reducer.replayCursor?.acceptedGeneration == 2)
   #expect(reducer.lastMutation == .prepare)
 }
+/// Another macOS user's app has its own installation. Once the first
+/// installation's lease ended with a proven Off, that app starts.
+@Test func anotherInstallationStartsOnceTheNetworkIsProvenOff() throws {
+  var reducer = try GlobalAuthorityReducer.unEnrolledOff()
+  let first = try prepareFixture(
+    installationID: AuthorityIdentifier(UUID()), epoch: 1, generation: 7,
+    revision: reducer.revision)
+  try reducer.prepare(first.input)
+  try reducer.abortPrepared(operation: first.operation, expectedRevision: reducer.revision)
+  #expect(
+    try reducer.applyOffProof(exactOffProof(), expectedRevision: reducer.revision)
+      == .off(revision: 4))
+
+  let secondUser = try prepareFixture(
+    installationID: AuthorityIdentifier(UUID()), epoch: 1, generation: 1,
+    revision: reducer.revision, ownerUID: 502)
+  try reducer.prepare(secondUser.input)
+  #expect(reducer.state == .preparing)
+  #expect(reducer.revision == 5)
+  #expect(reducer.lastMutation == .prepare)
+  #expect(reducer.lease?.operation == secondUser.operation)
+  #expect(reducer.installationID == secondUser.operation.root.installationID)
+  #expect(reducer.replayCursor?.installationID == secondUser.operation.root.installationID)
+  #expect(reducer.replayCursor?.acceptedEpoch == 1)
+  #expect(reducer.replayCursor?.acceptedGeneration == 1)
+  #expect(reducer.replayCursor?.revision == 5)
+}
+
+/// Prepares `generation` of `installation` from Off and cancels it back to Off,
+/// as a start whose owner never came does.
+private func startAndCancel(
+  _ reducer: inout GlobalAuthorityReducer, installation: AuthorityIdentifier,
+  generation: UInt64
+) throws {
+  let fixture = try prepareFixture(
+    installationID: installation, epoch: 1, generation: generation,
+    revision: reducer.revision)
+  try reducer.prepare(fixture.input)
+  try reducer.abortPrepared(operation: fixture.operation, expectedRevision: reducer.revision)
+  guard case .off = try reducer.applyOffProof(exactOffProof(), expectedRevision: reducer.revision)
+  else { throw AuthorityDomainError(code: .cleanupUnproven) }
+}
+
+/// Another installation's tuple is not compared with the cursor's, whatever it
+/// is, but its prepare still needs the current revision.
+@Test func aSwitchIgnoresThePreviousInstallationsTupleButNotTheRevision() throws {
+  var reducer = try GlobalAuthorityReducer.unEnrolledOff()
+  try startAndCancel(&reducer, installation: AuthorityIdentifier(UUID()), generation: 7)
+  #expect(reducer.revision == 4)
+  let unchanged = reducer
+
+  let other = AuthorityIdentifier(UUID())
+  let stale = try prepareFixture(installationID: other, epoch: 1, generation: 7, revision: 3)
+  #expect(authorityErrorCode { try reducer.prepare(stale.input) } == .staleOperation)
+  #expect(reducer == unchanged)
+
+  let sameTuple = try prepareFixture(installationID: other, epoch: 1, generation: 7, revision: 4)
+  try reducer.prepare(sameTuple.input)
+  #expect(reducer.replayCursor?.installationID == other)
+  #expect(reducer.replayCursor?.acceptedGeneration == 7)
+  #expect(reducer.revision == 5)
+}
+
+/// The installation the cursor names still needs a newer tuple after a switch.
+@Test func theCursorsInstallationStillNeedsANewerTuple() throws {
+  var reducer = try GlobalAuthorityReducer.unEnrolledOff()
+  try startAndCancel(&reducer, installation: AuthorityIdentifier(UUID()), generation: 7)
+  let other = AuthorityIdentifier(UUID())
+  try startAndCancel(&reducer, installation: other, generation: 1)
+  #expect(reducer.revision == 7)
+  let unchanged = reducer
+
+  let consumed = try prepareFixture(
+    installationID: other, epoch: 1, generation: 1, revision: reducer.revision)
+  #expect(authorityErrorCode { try reducer.prepare(consumed.input) } == .replayRejected)
+  #expect(reducer == unchanged)
+
+  let newer = try prepareFixture(
+    installationID: other, epoch: 1, generation: 2, revision: reducer.revision)
+  try reducer.prepare(newer.input)
+  #expect(reducer.revision == 8)
+  #expect(reducer.replayCursor?.acceptedGeneration == 2)
+}
+
+/// An installation that returns after another one started is checked only
+/// against the cursor it finds: the Authority keeps no earlier installation's
+/// generations, so a tuple it used before that other start is admitted again.
+@Test func aReturningInstallationIsCheckedOnlyAgainstTheCursorItFinds() throws {
+  let first = AuthorityIdentifier(UUID())
+  var reducer = try GlobalAuthorityReducer.unEnrolledOff()
+  try startAndCancel(&reducer, installation: first, generation: 7)
+  try startAndCancel(&reducer, installation: AuthorityIdentifier(UUID()), generation: 1)
+  let afterTheOtherStart = reducer
+
+  let reused = try prepareFixture(
+    installationID: first, epoch: 1, generation: 7, revision: reducer.revision)
+  try reducer.prepare(reused.input)
+  #expect(reducer.replayCursor?.installationID == first)
+  #expect(reducer.replayCursor?.acceptedGeneration == 7)
+
+  reducer = afterTheOtherStart
+  try startAndCancel(&reducer, installation: first, generation: 8)
+  for generation: UInt64 in [8, 7] {
+    let behind = try prepareFixture(
+      installationID: first, epoch: 1, generation: generation, revision: reducer.revision)
+    #expect(authorityErrorCode { try reducer.prepare(behind.input) } == .replayRejected)
+  }
+  let next = try prepareFixture(
+    installationID: first, epoch: 1, generation: 9, revision: reducer.revision)
+  try reducer.prepare(next.input)
+  #expect(reducer.replayCursor?.acceptedGeneration == 9)
+}
+
+/// Another installation waits like any start for a proven Off, and starts once
+/// a Recovering or quarantined Authority proved it.
+@Test func anotherInstallationWaitsWhileTheMachineIsNotOff() throws {
+  func blocked(_ reducer: GlobalAuthorityReducer, _ expected: AuthorityErrorCode) throws {
+    var attempt = reducer
+    let other = try prepareFixture(
+      installationID: AuthorityIdentifier(UUID()), epoch: 1, generation: 1,
+      revision: reducer.revision, ownerUID: 502)
+    #expect(authorityErrorCode { try attempt.prepare(other.input) } == expected)
+    #expect(attempt == reducer)
+  }
+  func admitted(_ reducer: GlobalAuthorityReducer) throws {
+    var attempt = reducer
+    let other = try prepareFixture(
+      installationID: AuthorityIdentifier(UUID()), epoch: 1, generation: 1,
+      revision: reducer.revision, ownerUID: 502)
+    try attempt.prepare(other.input)
+    #expect(attempt.replayCursor?.installationID == other.operation.root.installationID)
+  }
+
+  var reducer = try GlobalAuthorityReducer.unEnrolledOff()
+  let first = try prepareFixture(
+    installationID: AuthorityIdentifier(UUID()), epoch: 1, generation: 7, revision: 1)
+  try reducer.prepare(first.input)
+  try blocked(reducer, .globalLeaseConflict)
+  try reducer.bindOwner(binding(first))
+  try blocked(reducer, .globalLeaseConflict)
+  try reducer.attestReady(readyAttestation(first), ownerUID: 501, connectionNonce: reducerNonce)
+  try blocked(reducer, .globalLeaseConflict)
+  try reducer.beginStop(
+    BeginStopRequest(
+      operation: first.operation, leaseID: first.leaseID, expectedRevision: reducer.revision))
+  try blocked(reducer, .globalLeaseConflict)
+
+  let ambiguous = GlobalOffProof(
+    leaseReleased: true, capabilityOrTicketCleared: true, secretBufferCleared: true,
+    ownerEndpointCleared: true, cleanup: .unknown, managedTunnel: .unknown)
+  var quarantined = reducer
+  #expect(
+    try quarantined.applyOffProof(ambiguous, expectedRevision: quarantined.revision)
+      == .quarantined(revision: reducer.revision + 1))
+  try blocked(quarantined, .quarantined)
+  #expect(
+    try quarantined.applyOffProof(exactOffProof(), expectedRevision: quarantined.revision)
+      == .off(revision: reducer.revision + 2))
+  try admitted(quarantined)
+
+  var recovering = try GlobalAuthorityReducer.recovering(
+    revision: reducer.revision, replayCursor: reducer.replayCursor)
+  try blocked(recovering, .globalAuthorityRecovering)
+  #expect(
+    try recovering.applyOffProof(exactOffProof(), expectedRevision: recovering.revision)
+      == .off(revision: reducer.revision + 1))
+  try admitted(recovering)
+}
+
+/// The genesis record names the installation that first asked to start, which
+/// binds nothing: another installation starts from it.
+@Test func aGenesisRecordAdmitsAnotherInstallation() throws {
+  let first = AuthorityIdentifier(UUID())
+  var reducer = try GlobalAuthorityReducer.genesisOff(installationID: first)
+  #expect(reducer.installationID == first)
+  let other = try prepareFixture(
+    installationID: AuthorityIdentifier(UUID()), epoch: 1, generation: 1, revision: 1,
+    ownerUID: 502)
+  try reducer.prepare(other.input)
+  #expect(reducer.revision == 2)
+  #expect(reducer.installationID == other.operation.root.installationID)
+  #expect(reducer.replayCursor?.installationID == other.operation.root.installationID)
+}
+
+/// Two installations that read the same Off race for one revision: the first
+/// prepare moves it, and the other's is stale, not a replay.
+@Test func twoInstallationsRaceForOneRevision() throws {
+  let first = AuthorityIdentifier(UUID())
+  var reducer = try GlobalAuthorityReducer.unEnrolledOff()
+  try startAndCancel(&reducer, installation: first, generation: 7)
+  let revision = reducer.revision
+  let other = try prepareFixture(
+    installationID: AuthorityIdentifier(UUID()), epoch: 1, generation: 1, revision: revision,
+    ownerUID: 502)
+  let firstAgain = try prepareFixture(
+    installationID: first, epoch: 1, generation: 8, revision: revision)
+  try reducer.prepare(other.input)
+  let afterTheWinner = reducer
+  #expect(authorityErrorCode { try reducer.prepare(firstAgain.input) } == .staleOperation)
+  #expect(reducer == afterTheWinner)
+  #expect(reducer.replayCursor?.installationID == other.operation.root.installationID)
+}
+
+/// The admission check a service runs before it touches a ticket, a secret or
+/// the genesis record refuses what the prepare would.
+@Test func theAdmissionCheckRefusesWhatThePrepareWould() throws {
+  var reducer = try GlobalAuthorityReducer.unEnrolledOff()
+  let installation = AuthorityIdentifier(UUID())
+  let first = try prepareFixture(
+    installationID: installation, epoch: 1, generation: 7, revision: 1)
+  try reducer.requirePrepareAdmissible(first.input.request)
+  try reducer.prepare(first.input)
+  let stale = try prepareFixture(
+    installationID: AuthorityIdentifier(UUID()), epoch: 1, generation: 1, revision: 1)
+  #expect(
+    authorityErrorCode { try reducer.requirePrepareAdmissible(stale.input.request) }
+      == .staleOperation)
+  let conflicting = try prepareFixture(
+    installationID: AuthorityIdentifier(UUID()), epoch: 1, generation: 1,
+    revision: reducer.revision)
+  #expect(
+    authorityErrorCode { try reducer.requirePrepareAdmissible(conflicting.input.request) }
+      == .globalLeaseConflict)
+  try reducer.abortPrepared(operation: first.operation, expectedRevision: reducer.revision)
+  _ = try reducer.applyOffProof(exactOffProof(), expectedRevision: reducer.revision)
+  let replayed = try prepareFixture(
+    installationID: installation, epoch: 1, generation: 7, revision: reducer.revision)
+  #expect(
+    authorityErrorCode { try reducer.requirePrepareAdmissible(replayed.input.request) }
+      == .replayRejected)
+}
+
 @Test func lexicographicReplayOrderingAndExpectedRevisionAreExact() throws {
   let installation = AuthorityIdentifier(UUID())
   let cursor = try ReplayCursor(
@@ -375,8 +600,7 @@ private struct CursorGeneration: Equatable {
   #expect(CursorGeneration(reducer) == CursorGeneration(revoked))
 
   var recovered = try GlobalAuthorityReducer.recovering(
-    revision: reducer.revision, replayCursor: reducer.replayCursor,
-    enrolledInstallationID: installation)
+    revision: reducer.revision, replayCursor: reducer.replayCursor)
   #expect(CursorGeneration(recovered) == CursorGeneration(revoked))
   let recoveredRevision = recovered.revision
   #expect(

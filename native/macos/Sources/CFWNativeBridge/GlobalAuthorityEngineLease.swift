@@ -209,16 +209,20 @@ struct GlobalAuthorityEngineLeaseInspector: NativeEngineLeaseInspecting {
     return .completed
   }
 
-  /// Whether the replay cursor of the same installation passed the generation.
-  /// It advances only through a start prepared from a proven Off, so every
-  /// lease of a passed generation ended; a lease of it still in view would
-  /// contradict the cursor, and proves nothing.
+  /// Whether the replay cursor passed the generation: it names a later
+  /// generation of the same installation, or another installation, such as
+  /// another macOS user's app. It moves only through a start begun from a
+  /// proven Off, and a lease always belongs to the cursor, so no lease of the
+  /// passed generation exists now. One can come back only from a prepare of it
+  /// still in flight, which nothing can bind once its reply is lost and which
+  /// expires unbound, or from a Host that reuses a generation. A lease of the
+  /// generation still in view would contradict the cursor, and proves nothing.
   private static func hasPassed(
     _ snapshot: AuthoritySnapshot, installationID: UUID, epoch: UInt64, generation: UInt64
   ) -> Bool {
     guard let cursor = snapshot.replayCursor,
-      cursor.installationID.rawValue == installationID,
-      (cursor.acceptedEpoch, cursor.acceptedGeneration) > (epoch, generation)
+      cursor.installationID.rawValue != installationID
+        || (cursor.acceptedEpoch, cursor.acceptedGeneration) > (epoch, generation)
     else { return false }
     guard let root = snapshot.leaseView?.operation.root else { return true }
     return root.installationID.rawValue != installationID
@@ -260,7 +264,8 @@ struct GlobalAuthorityEngineLeaseInspector: NativeEngineLeaseInspecting {
     /// Recovering: the Authority released every lease and admits no start
     /// until the Host proves Off.
     case released
-    /// The Authority passed the start's generation.
+    /// The Authority passed the start's generation, or another installation
+    /// started since.
     case superseded
     case cancel(LeaseView)
     case ownerControlled
@@ -282,11 +287,6 @@ struct GlobalAuthorityEngineLeaseInspector: NativeEngineLeaseInspecting {
     case .off, .recovering:
       guard snapshot.leaseView == nil else {
         throw AuthorityDomainError(code: .cleanupUnproven)
-      }
-      if let cursor = snapshot.replayCursor,
-        cursor.installationID.rawValue != descriptor.installationID
-      {
-        throw AuthorityDomainError(code: .replayRejected)
       }
       return snapshot.state == .off ? .alreadyOff : .released
     case .preparing:

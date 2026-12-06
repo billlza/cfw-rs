@@ -48,6 +48,7 @@ private final class FakePreferences: ManagedTunnelPreferences, @unchecked Sendab
   private let applyMutatesStore: Bool
   private let removeMutatesStore: Bool
   private let valuesAfterStop: ManagedTunnelPreferenceValues?
+  private var valuesAfterStatus: ManagedTunnelPreferenceValues?
   private var log: [Event] = []
 
   init(
@@ -56,7 +57,8 @@ private final class FakePreferences: ManagedTunnelPreferences, @unchecked Sendab
     stopReachesDisconnected: Bool = true,
     applyMutatesStore: Bool = true,
     removeMutatesStore: Bool = true,
-    valuesAfterStop: ManagedTunnelPreferenceValues? = nil
+    valuesAfterStop: ManagedTunnelPreferenceValues? = nil,
+    valuesAfterStatus: ManagedTunnelPreferenceValues? = nil
   ) {
     self.status = status
     self.values = values
@@ -64,6 +66,7 @@ private final class FakePreferences: ManagedTunnelPreferences, @unchecked Sendab
     self.applyMutatesStore = applyMutatesStore
     self.removeMutatesStore = removeMutatesStore
     self.valuesAfterStop = valuesAfterStop
+    self.valuesAfterStatus = valuesAfterStatus
   }
 
   var events: [Event] { lock.withLock { log } }
@@ -77,18 +80,29 @@ private final class FakePreferences: ManagedTunnelPreferences, @unchecked Sendab
     }
   }
 
+  /// With `valuesAfterStatus`, the first read finds this operation's session,
+  /// which then ends on its own: another installation saves its values and
+  /// starts a session in the same status.
   func connectionStatus() async throws -> ManagedTunnelConnectionStatus {
     lock.withLock {
       log.append(.status)
+      if let replacement = valuesAfterStatus {
+        values = replacement
+        valuesAfterStatus = nil
+      }
       return status
     }
   }
 
-  func stop() async throws {
+  /// Mirrors the Host: a stop reaches the connection only while the manager is
+  /// configured for `descriptor`.
+  func stop(whileConfiguredFor descriptor: ConfigurationDescriptor) async throws -> Bool {
     lock.withLock {
+      guard values?.descriptor == descriptor else { return false }
       log.append(.stop)
       if stopReachesDisconnected { status = .disconnected }
       if let valuesAfterStop { values = valuesAfterStop }
+      return true
     }
   }
 
@@ -115,17 +129,20 @@ private final class FakePreferences: ManagedTunnelPreferences, @unchecked Sendab
 
 // MARK: - Builders
 
+private let otherUsersInstallation = UUID(uuidString: "22222222-2222-4222-8222-222222222222")!
+
 private func descriptor(
   epoch: UInt64 = 1,
   generation: UInt64 = 1,
   sha: String = String(repeating: "ab", count: 32),
-  identity: String = String(repeating: "cd", count: 32)
+  identity: String = String(repeating: "cd", count: 32),
+  installationID: UUID = UUID(uuidString: "11111111-1111-4111-8111-111111111111")!
 ) throws -> ConfigurationDescriptor {
   try ConfigurationDescriptor(
     slot: .tunnel,
     tunnelOptions: TunnelNetworkOptions(ipv6Enabled: true, mtu: 1_500),
     credentialAudience: try appleCredentialAudience(),
-    installationID: UUID(uuidString: "11111111-1111-4111-8111-111111111111")!,
+    installationID: installationID,
     epoch: epoch,
     generation: generation,
     byteCount: 2,
@@ -435,6 +452,104 @@ struct TunnelPreferenceCompensationTests {
     #expect(preferences.currentValues == external)
     #expect(preferences.count(of: .stop) == 1)
     #expect(preferences.count(of: .apply) == 0)
+  }
+
+  /// Each macOS user's app writes this app's one VPN configuration with its own
+  /// installation. Once another installation's start replaced this operation's
+  /// values, and the Authority passed this operation's generation, that start
+  /// accounts for them itself: compensation touches nothing.
+  @Test func anotherInstallationsStartSupersedesTheCompensation() async throws {
+    let written = values(try descriptor(generation: 2), description: "written")
+    let prior = values(try descriptor(generation: 1), description: "prior")
+    let receipt = TunnelPreferenceMutationReceipt(
+      operationID: UUID(), createdManager: false, priorValues: prior, writtenValues: written)
+    let otherUsers = values(try descriptor(installationID: otherUsersInstallation))
+    let preferences = FakePreferences(status: .disconnected, values: otherUsers)
+    let secrets = SecretEraseCounter()
+
+    let outcome = try await TunnelPreferenceCompensation.run(
+      receipt: receipt, authority: FakeAuthorityRevoker(), preferences: preferences,
+      generationPassed: { true }, secretEraser: secrets.eraser, stopWait: fastStopWait())
+
+    #expect(outcome == .superseded)
+    #expect(preferences.currentValues == otherUsers)
+    #expect(preferences.count(of: .stop) == 0)
+    #expect(preferences.count(of: .apply) == 0)
+    #expect(preferences.count(of: .remove) == 0)
+    #expect(secrets.eraseCount == 1)
+  }
+
+  /// Another installation's values are an external change while the Authority
+  /// has not passed this operation's generation, and a change of this
+  /// installation's own values stays one once it has.
+  @Test(arguments: [false, true])
+  func aChangeTheAuthorityDoesNotAccountForStillConflicts(otherInstallation: Bool)
+    async throws
+  {
+    let written = values(try descriptor(generation: 2), description: "written")
+    let prior = values(try descriptor(generation: 1), description: "prior")
+    let receipt = TunnelPreferenceMutationReceipt(
+      operationID: UUID(), createdManager: false, priorValues: prior, writtenValues: written)
+    let external =
+      otherInstallation
+      ? values(try descriptor(installationID: otherUsersInstallation))
+      : values(try descriptor(generation: 2), description: "administrator-edited")
+    let preferences = FakePreferences(status: .disconnected, values: external)
+
+    await expectThrows(.compensationConflict("")) {
+      try await TunnelPreferenceCompensation.run(
+        receipt: receipt, authority: FakeAuthorityRevoker(), preferences: preferences,
+        generationPassed: { !otherInstallation }, stopWait: fastStopWait())
+    }
+    #expect(preferences.currentValues == external)
+    #expect(preferences.count(of: .apply) == 0)
+    #expect(preferences.count(of: .remove) == 0)
+  }
+
+  /// Another installation can start while this compensation waits for its stop,
+  /// once the Authority revoked this operation's preparation: it then
+  /// supersedes the restore.
+  @Test func anotherInstallationsStartDuringTheStopSupersedesTheRestore() async throws {
+    let written = values(try descriptor(generation: 2), description: "written")
+    let prior = values(try descriptor(generation: 1), description: "prior")
+    let receipt = TunnelPreferenceMutationReceipt(
+      operationID: UUID(), createdManager: false, priorValues: prior, writtenValues: written)
+    let otherUsers = values(try descriptor(installationID: otherUsersInstallation))
+    let preferences = FakePreferences(
+      status: .connected, values: written, valuesAfterStop: otherUsers)
+
+    let outcome = try await TunnelPreferenceCompensation.run(
+      receipt: receipt, authority: FakeAuthorityRevoker(), preferences: preferences,
+      generationPassed: { true }, stopWait: fastStopWait())
+
+    #expect(outcome == .superseded)
+    #expect(preferences.currentValues == otherUsers)
+    #expect(preferences.count(of: .stop) == 1)
+    #expect(preferences.count(of: .apply) == 0)
+  }
+
+  /// This operation's session can end on its own after compensation read it as
+  /// connecting, and another installation can then save and start its own.
+  /// The stop leaves that session alone.
+  @Test func theStopLeavesTheSessionOfAnotherInstallationsLaterStart() async throws {
+    let written = values(try descriptor(generation: 2), description: "written")
+    let prior = values(try descriptor(generation: 1), description: "prior")
+    let receipt = TunnelPreferenceMutationReceipt(
+      operationID: UUID(), createdManager: false, priorValues: prior, writtenValues: written)
+    let otherUsers = values(try descriptor(installationID: otherUsersInstallation))
+    let preferences = FakePreferences(
+      status: .connecting, values: written, valuesAfterStatus: otherUsers)
+
+    let outcome = try await TunnelPreferenceCompensation.run(
+      receipt: receipt, authority: FakeAuthorityRevoker(), preferences: preferences,
+      generationPassed: { true }, stopWait: fastStopWait())
+
+    #expect(outcome == .superseded)
+    #expect(preferences.count(of: .stop) == 0)
+    #expect(try await preferences.connectionStatus() == .connecting)
+    #expect(preferences.currentValues == otherUsers)
+    #expect(preferences.count(of: .apply) == 0)
+    #expect(preferences.count(of: .remove) == 0)
   }
 
   // An externally removed manager (current values now nil) is also a conflict, not

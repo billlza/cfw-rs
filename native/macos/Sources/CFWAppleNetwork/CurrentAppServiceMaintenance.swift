@@ -1,3 +1,4 @@
+import CFWSharedProtocol
 import Darwin
 import Foundation
 import OSLog
@@ -115,7 +116,9 @@ public protocol CurrentAppServiceRuntimeObserving: Sendable {
 /// have completed while its old process is still exiting. Two identical
 /// libproc snapshots are therefore required before absence or presence is
 /// projected. Enumeration failure, truncation, a racing matching process, or
-/// an inaccessible matching process remains explicitly unobservable.
+/// an inaccessible matching process remains explicitly unobservable. Each
+/// logged-in user runs a ProxyAgent of its own, so another user's agent is no
+/// process of this user's services.
 public struct CurrentAppServiceRuntimeObserver: CurrentAppServiceRuntimeObserving {
   private static let maximumProcessInventoryBytes = 1 << 20
   private static let inventorySlackBytes = 4096
@@ -214,6 +217,7 @@ public struct CurrentAppServiceRuntimeObserver: CurrentAppServiceRuntimeObservin
           UInt32(buffer.count)
         )
       }
+      let path: String?
       if pathLength <= 0 || Int(pathLength) >= pathBuffer.count {
         var nameBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         let nameLength = nameBuffer.withUnsafeMutableBytes { buffer in
@@ -224,28 +228,74 @@ public struct CurrentAppServiceRuntimeObserver: CurrentAppServiceRuntimeObservin
           )
         }
         errno = 0
-        if nameLength > 0,
+        guard nameLength > 0,
           Int(nameLength) < nameBuffer.count,
           decode(nameBuffer, length: nameLength) == identity.name,
           kill(processIdentifier, 0) == 0 || errno == EPERM
-        {
-          return nil
-        }
-        continue
+        else { continue }
+        path = nil
+      } else {
+        guard let readable = decode(pathBuffer, length: pathLength),
+          identity.paths.contains(readable)
+            || isUnexpectedServiceExecutable(
+              path: readable, name: identity.name, allowedPaths: identity.paths)
+        else { continue }
+        path = readable
       }
-      if let path = decode(pathBuffer, length: pathLength) {
-        if identity.paths.contains(path) {
-          matches.insert(processIdentifier)
-        } else if isUnexpectedServiceExecutable(
-          path: path,
-          name: identity.name,
-          allowedPaths: identity.paths
-        ) {
-          return nil
-        }
+      switch listedServiceProcess(
+        path: path, name: identity.name, allowedPaths: identity.paths,
+        kernel: kernelIdentity(processIdentifier), invokingUID: geteuid())
+      {
+      case .running: matches.insert(processIdentifier)
+      case .unrelated: continue
+      case .unproven: return nil
       }
     }
     return matches
+  }
+
+  /// What a listed process that bears a service's name means for this user's
+  /// inventory of that service.
+  enum ListedServiceProcess: Equatable {
+    /// This user's service process, at a path of the current app.
+    case running
+    /// Outside this user's services: another user's ProxyAgent, wherever its
+    /// app lies, or a process of the Authority's name not running as root.
+    case unrelated
+    /// The kernel cannot tell the process's users, or this user's service
+    /// runs from a path that cannot be read or is not the current app's.
+    case unproven
+  }
+
+  /// Classifies a listed process that bears the service's `name`, by the
+  /// scope the build observer uses (`belongsToServiceScope`). A nil `path`
+  /// could not be read; a nil `kernel` entry could not be read.
+  static func listedServiceProcess(
+    path: String?, name: String, allowedPaths: Set<String>,
+    kernel: KernelProcessIdentity?, invokingUID: uid_t
+  ) -> ListedServiceProcess {
+    guard let kernel else { return .unproven }
+    let inScope: Bool
+    do {
+      inScope = try CurrentAppServiceBuildObserver.belongsToServiceScope(
+        name: name, kernel: kernel, invokingUID: invokingUID)
+    } catch {
+      // A process whose real and effective users differ across the scope.
+      return .unproven
+    }
+    guard inScope else { return .unrelated }
+    guard let path, allowedPaths.contains(path) else { return .unproven }
+    return .running
+  }
+
+  /// The kernel's entry for a listed process, or nil when it cannot be read or
+  /// the process ended after the listing; either leaves the inventory unproven.
+  private static func kernelIdentity(_ processIdentifier: pid_t) -> KernelProcessIdentity? {
+    do {
+      return try KernelProcessTable.lookup(processIdentifier)
+    } catch {
+      return nil
+    }
   }
 
   static func isCompleteProcessInventory(

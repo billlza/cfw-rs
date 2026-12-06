@@ -74,14 +74,11 @@ public struct AuthorityBackedSystemProxyStartPreparer: SystemProxyStartPreparing
       throw AppleNetworkError.invalidConfigurationSlot
     }
     _ = try await enrollment.enroll(descriptor.installationID)
+    // Any installation starts from Off: the replay cursor may name another
+    // user's app, and the Authority checks this installation's own tuple.
     let snapshot = try await authority.snapshot()
     guard snapshot.state == .off, snapshot.leaseView == nil else {
       throw AuthorityDomainError(code: .globalAuthorityRecovering)
-    }
-    if let cursor = snapshot.replayCursor {
-      guard cursor.installationID.rawValue == descriptor.installationID else {
-        throw AuthorityDomainError(code: .replayRejected)
-      }
     }
 
     let root = try RootContext(

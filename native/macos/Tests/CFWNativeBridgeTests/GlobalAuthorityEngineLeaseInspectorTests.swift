@@ -160,8 +160,8 @@ private struct AuthorityLeaseFixture {
 @Suite(.serialized)
 struct GlobalAuthorityEngineLeaseInspectorTests {
   /// A stop's generation is completed by Off at that generation, and passed
-  /// once the replay cursor of the same installation moved beyond it, which it
-  /// does only through a start prepared from a proven Off. One snapshot
+  /// once the replay cursor moved beyond it or to another installation, which
+  /// it does only through a start prepared from a proven Off. One snapshot
   /// decides, and nothing is mutated.
   @Test func stopResolutionReadsOneSnapshotOfTheStopsGeneration() async throws {
     let fixture = try AuthorityLeaseFixture()
@@ -179,6 +179,17 @@ struct GlobalAuthorityEngineLeaseInspectorTests {
     let epoch = fixture.operation.root.epoch
     let generation = fixture.operation.root.generation
     let later = try cursor(epoch: epoch, generation: generation + 1)
+    let otherInstallation = AuthorityIdentifier(UUID())
+    let otherUsersFirst = try cursor(epoch: 1, generation: 1, installation: otherInstallation)
+    let otherUsersLease = try LeaseView(
+      leaseID: AuthorityIdentifier(UUID()),
+      operation: OperationContext(
+        operationID: AuthorityIdentifier(UUID()),
+        root: RootContext(installationID: otherInstallation, epoch: 1, generation: 1),
+        mode: fixture.operation.mode, configSHA256: fixture.operation.configSHA256,
+        identitySHA256: fixture.operation.identitySHA256, ownerUID: 501,
+        authorityRevision: 19),
+      state: .active, expiryMonotonic: 20_000)
     let table: [(String, AuthoritySnapshot, NativeStopResolution)] = [
       (
         "Off at the stop's generation",
@@ -212,15 +223,42 @@ struct GlobalAuthorityEngineLeaseInspectorTests {
         try fixture.snapshot(
           state: .off, revision: 20,
           cursor: cursor(
-            epoch: epoch, generation: generation + 1, installation: AuthorityIdentifier(UUID()))),
-        .unresolved
+            epoch: epoch, generation: generation + 1, installation: otherInstallation)),
+        .superseded
       ),
       (
         "Off at the stop's epoch and generation of another installation",
         try fixture.snapshot(
           state: .off, revision: 20,
-          cursor: cursor(
-            epoch: epoch, generation: generation, installation: AuthorityIdentifier(UUID()))),
+          cursor: cursor(epoch: epoch, generation: generation, installation: otherInstallation)),
+        .superseded
+      ),
+      (
+        "another user's first start, below the stop's tuple",
+        try fixture.snapshot(state: .off, revision: 20, cursor: otherUsersFirst), .superseded
+      ),
+      (
+        "Recovering at another installation's cursor",
+        try fixture.snapshot(state: .recovering, revision: 20, cursor: otherUsersFirst),
+        .superseded
+      ),
+      (
+        "quarantined at another installation's cursor",
+        try fixture.snapshot(state: .quarantined, revision: 20, cursor: otherUsersFirst),
+        .superseded
+      ),
+      (
+        "another installation's lease",
+        try AuthoritySnapshot(
+          protocolVersion: AuthorityProtocolVersion(), state: .active, revision: 20,
+          replayCursor: otherUsersFirst, leaseView: otherUsersLease, lastFailure: nil,
+          consoleUID: 501),
+        .superseded
+      ),
+      (
+        "a lease of the stop's generation behind another installation's cursor",
+        try fixture.snapshot(
+          state: .stopping, revision: 20, leaseState: .stopping, cursor: otherUsersFirst),
         .unresolved
       ),
       (
@@ -403,22 +441,66 @@ struct GlobalAuthorityEngineLeaseInspectorTests {
     #expect(await authority.counts().cancel == 1)
   }
 
-  /// A cursor of another installation proves nothing about this start.
-  @Test func cancellationRejectsACursorOfAnotherInstallation() async throws {
+  /// A cursor of another installation shows that its start came from a proven
+  /// Off after this start's preparation, if there was one, so nothing of this
+  /// start can start and nothing is cancelled, whatever that installation's
+  /// tuple.
+  @Test(arguments: [AuthorityState.off, .recovering, .quarantined])
+  func cancellationOfAStartAnotherInstallationFollowedIsDone(state: AuthorityState)
+    async throws
+  {
     let fixture = try AuthorityLeaseFixture()
-    let foreign = try ReplayCursor(
-      installationID: AuthorityIdentifier(UUID()),
-      acceptedEpoch: fixture.descriptor.epoch,
-      acceptedGeneration: fixture.descriptor.generation + 1,
+    let otherUsers = try ReplayCursor(
+      installationID: AuthorityIdentifier(UUID()), acceptedEpoch: 1, acceptedGeneration: 1,
       revision: fixture.cursor.revision + 1,
       previousRecordSHA256: fixture.cursor.previousRecordSHA256)
     let authority = SequencedAuthorityClient(
-      snapshots: [try fixture.snapshot(state: .off, revision: foreign.revision, cursor: foreign)])
+      snapshots: [
+        try fixture.snapshot(state: state, revision: otherUsers.revision, cursor: otherUsers)
+      ])
     let inspector = GlobalAuthorityEngineLeaseInspector(authority: authority)
-    await #expect(throws: AuthorityDomainError(code: .replayRejected)) {
-      try await inspector.cancelPreparedStart(for: fixture.descriptor)
-    }
+    #expect(try await inspector.cancelPreparedStart(for: fixture.descriptor))
     #expect(await authority.counts().cancel == 0)
+  }
+
+  /// Another installation can start between the cancellation and its
+  /// confirming read, which still shows that nothing of the cancelled start can
+  /// start.
+  @Test func aCancelledStartAnotherInstallationFollowedIsDone() async throws {
+    let fixture = try AuthorityLeaseFixture()
+    let otherUsers = try ReplayCursor(
+      installationID: AuthorityIdentifier(UUID()), acceptedEpoch: 1, acceptedGeneration: 1,
+      revision: fixture.cursor.revision + 2,
+      previousRecordSHA256: fixture.cursor.previousRecordSHA256)
+    let authority = SequencedAuthorityClient(snapshots: [
+      try fixture.snapshot(
+        state: .preparing, revision: 14, leaseState: .prepared, cursor: fixture.cursor),
+      try fixture.snapshot(state: .off, revision: otherUsers.revision, cursor: otherUsers),
+    ])
+    let inspector = GlobalAuthorityEngineLeaseInspector(authority: authority)
+
+    #expect(try await inspector.cancelPreparedStart(for: fixture.descriptor))
+    #expect(await authority.counts().cancel == 1)
+  }
+
+  /// A lost completion reply is success only at the stop's own cursor: Off at
+  /// another installation's cursor completes nothing.
+  @Test func completingAStopAnotherInstallationFollowedCompletesNothing() async throws {
+    let fixture = try AuthorityLeaseFixture()
+    let otherUsers = try ReplayCursor(
+      installationID: AuthorityIdentifier(UUID()), acceptedEpoch: fixture.operation.root.epoch,
+      acceptedGeneration: fixture.operation.root.generation,
+      revision: fixture.cursor.revision + 2,
+      previousRecordSHA256: fixture.cursor.previousRecordSHA256)
+    let authority = SequencedAuthorityClient(snapshots: [
+      try fixture.snapshot(state: .off, revision: otherUsers.revision, cursor: otherUsers)
+    ])
+    let inspector = GlobalAuthorityEngineLeaseInspector(authority: authority)
+    await #expect(throws: AuthorityDomainError(code: .cleanupUnproven)) {
+      try await inspector.completeStop(
+        NativeAuthorityStopContext(operation: fixture.operation, leaseID: fixture.leaseID))
+    }
+    #expect(await authority.counts() == (cancel: 0, begin: 0, complete: 0, reconcile: 0))
   }
 
   @Test func recoversExactStoppingLeaseContextWithoutProjectingOwnerProof()

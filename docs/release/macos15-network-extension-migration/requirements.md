@@ -75,7 +75,11 @@ profile mismatch is a release failure.
    operation generation as applicable to the role.
 5. A wrong Team, wrong bundle, Apple Development identity, same-Team unknown
    bundle, wrong entitlement, wrong user/session, stale connection, or replayed
-   generation shall be rejected before state disclosure or mutation.
+   generation shall be rejected before state disclosure or mutation. The
+   Authority keeps one replay cursor; a generation at or below it is a replay
+   while the cursor names that generation's installation. Another
+   installation, such as another macOS user's app, starts only from a proven
+   Off, and its start moves the cursor to that installation.
 
 ## 4. State, recovery, and failure semantics
 
@@ -108,6 +112,11 @@ profile mismatch is a release failure.
 4. A post-save failure, cancellation, ticket expiry, start rejection, readiness
    timeout, or revocation shall stop a possibly connecting tunnel and perform
    ownership-sensitive compare-and-restore. Ambiguous cleanup is Quarantined.
+   Once the Authority has passed the failed start's generation and the shared
+   configuration holds another installation's descriptor, that installation's
+   later start owns the configuration: the cleanup neither stops its session
+   nor restores anything, and ends once the Host can observe the passed
+   generation, which it cannot while another user's lease is held.
    If macOS starts the Provider after its ticket expires, the Provider shall
    return a typed error bound to the installation, epoch, generation and
    configuration identity through the public disconnect-error channel. After

@@ -520,6 +520,10 @@ public final class GlobalAuthorityServiceCore: @unchecked Sendable {
     _ request: PrepareStartRequest, configuration: Data,
     secretPayload: Data?
   ) throws -> PreparedStart {
+    // A start the reducer refuses touches no ticket, secret or genesis record:
+    // a start that lost the race for the revision is stale, not a secret
+    // lifecycle violation.
+    try reducer.requirePrepareAdmissible(request)
     let leaseID = AuthorityIdentifier(UUID())
     let nonce = try randomDigest()
     var candidate = reducer
@@ -542,7 +546,7 @@ public final class GlobalAuthorityServiceCore: @unchecked Sendable {
         sensitiveConfiguration.erase()
         throw AuthorityDomainError(code: .secretBoundsExceeded)
       }
-      try ensureEnrollmentLocked(request.operation.root.installationID)
+      try ensureGenesisLocked(request.operation.root.installationID)
       let issuedTicket: AuthorityIssuedTicketTransport
       do {
         issuedTicket = try secrets.prepare(
@@ -584,7 +588,7 @@ public final class GlobalAuthorityServiceCore: @unchecked Sendable {
       guard secretPayload == nil else {
         throw AuthorityDomainError(code: .invalidMessage)
       }
-      try ensureEnrollmentLocked(request.operation.root.installationID)
+      try ensureGenesisLocked(request.operation.root.installationID)
       var rawCapability = try randomness.randomBytes(
         count: AuthorityV1Limits.capabilityBytes)
       defer { rawCapability.resetBytes(in: rawCapability.startIndex..<rawCapability.endIndex) }
@@ -619,19 +623,16 @@ public final class GlobalAuthorityServiceCore: @unchecked Sendable {
     }
   }
 
-  private func ensureEnrollmentLocked(
+  /// Writes the genesis Off record into a store that has none, naming the
+  /// installation of the first start the reducer admitted. It binds nothing.
+  private func ensureGenesisLocked(
     _ installationID: AuthorityIdentifier
   ) throws {
     guard reducer.installationID == nil else { return }
-    switch reducer.state {
-    case .recovering: throw AuthorityDomainError(code: .globalAuthorityRecovering)
-    case .quarantined: throw AuthorityDomainError(code: .quarantined)
-    default: break
-    }
-    var enrollment = reducer
-    try enrollment.enrollOff(installationID)
-    try persist(&enrollment)
-    reducer = enrollment
+    var genesis = reducer
+    try genesis.enrollOff(installationID)
+    try persist(&genesis)
+    reducer = genesis
   }
   public func bindProxyOwner(
     _ request: BindProxyOwnerRequest, peer: PeerIdentity, peerID: UUID

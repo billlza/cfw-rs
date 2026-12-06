@@ -2022,7 +2022,10 @@ services could not be unregistered later is refused here, while nothing has
 changed. With the core still running, the dashboard then downloads the release
 archive within the packaging size bound and keeps it only if the complete
 stream verifies under both embedded update keys, minisign and ML-DSA-65, and
-the minisign trusted comment names exactly that archive. It extracts the archive into a private staging
+the minisign trusted comment names exactly that archive. A signature file
+that names another archive, lacks the ML-DSA-65 signature or was made with
+another minisign key refuses the release before the archive is requested.
+It extracts the archive into a private staging
 directory on the application volume and requires the staged bundle to be this
 product, the announced version, a strictly greater `CFBundleVersion`,
 compatible with the running macOS, and valid under the release Developer ID

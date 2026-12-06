@@ -88,7 +88,7 @@ async fn receive(
     parts: &[&[u8]],
     destination: &Path,
 ) -> Result<[u8; 32]> {
-    receive_verified_archive(
+    receive_checked(
         keys,
         authorization,
         bounds,
@@ -100,12 +100,41 @@ async fn receive(
     .await
 }
 
+/// Receives `chunks` as the download does, once the signature file has
+/// passed the checks the download makes before it requests the archive.
+async fn receive_checked<S, B, F>(
+    keys: &UpdateKeys,
+    authorization: &UpdateAuthorization,
+    bounds: ArchiveBounds,
+    chunks: S,
+    destination: &Path,
+    cancellation: &DownloadCancellation,
+    on_progress: F,
+) -> Result<[u8; 32]>
+where
+    S: Stream<Item = Result<B>>,
+    B: AsRef<[u8]>,
+    F: FnMut(u64, Option<u64>) -> Result<()>,
+{
+    let signature = decode_signature(&authorization.signature)?;
+    let verifier = ArchiveVerifier::new(keys, &signature, authorization)?;
+    receive_verified_archive(
+        verifier,
+        bounds,
+        chunks,
+        destination,
+        cancellation,
+        on_progress,
+    )
+    .await
+}
+
 #[tokio::test]
 async fn an_archive_matching_its_signature_is_kept_privately() {
     let (_guard, scratch) = scratch();
     let destination = scratch.join("archive.tar.gz");
     let mut progress = Vec::new();
-    let received = receive_verified_archive(
+    let received = receive_checked(
         &keys(),
         &authorization("test"),
         bounds(Some(4)),
@@ -174,7 +203,7 @@ async fn altered_truncated_or_extended_bytes_fail_verification_and_leave_no_file
 async fn a_signature_for_another_archive_name_is_refused_before_any_byte_is_stored() {
     let (_guard, scratch) = scratch();
     let destination = scratch.join("archive");
-    let outcome = receive_verified_archive(
+    let outcome = receive_checked(
         &keys(),
         &authorization("Clash.for.Mac_9.9.9_aarch64.app.tar.gz"),
         bounds(None),
@@ -287,7 +316,7 @@ async fn cancellation_and_transfer_errors_remove_the_partial_file() {
     let destination = scratch.join("archive");
     let cancellation = DownloadCancellation::new();
     cancellation.cancel();
-    let cancelled = receive_verified_archive(
+    let cancelled = receive_checked(
         &keys(),
         &authorization("test"),
         bounds(None),
@@ -304,7 +333,7 @@ async fn cancellation_and_transfer_errors_remove_the_partial_file() {
         Ok(b"te".to_vec()),
         Err(UpdateError::HttpStatus(reqwest::StatusCode::BAD_GATEWAY)),
     ]);
-    let failed = receive_verified_archive(
+    let failed = receive_checked(
         &keys(),
         &authorization("test"),
         bounds(None),
@@ -317,7 +346,7 @@ async fn cancellation_and_transfer_errors_remove_the_partial_file() {
     assert!(matches!(failed, Err(UpdateError::HttpStatus(_))));
     assert!(!destination.exists());
 
-    let progress_failure = receive_verified_archive(
+    let progress_failure = receive_checked(
         &keys(),
         &authorization("test"),
         bounds(None),
@@ -337,7 +366,7 @@ async fn a_transfer_that_stops_delivering_bytes_is_a_timeout_and_leaves_nothing(
     let destination = scratch.join("archive");
     let stalled = stream::iter(vec![Ok(b"te".to_vec())]).chain(stream::pending());
     let started = std::time::Instant::now();
-    let outcome = receive_verified_archive(
+    let outcome = receive_checked(
         &keys(),
         &authorization("test"),
         ArchiveBounds {
@@ -504,4 +533,5 @@ fn signature_failures_do_not_echo_untrusted_content() {
 
 mod both_signatures;
 mod ml_dsa_part;
+mod signature_first;
 mod vectors;

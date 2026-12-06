@@ -122,15 +122,31 @@ pub(crate) async fn subscription_updates(
     profiles: State<'_, ManagedProfiles>,
 ) -> Result<UiSubscriptionUpdates, String> {
     follow_stored_interval(&updates).await?;
-    let records = read_repository(profiles.repository(), |repository| {
+    let listed = read_repository(profiles.repository(), |repository| {
         repository
             .snapshot()
             .map(|snapshot| snapshot.profiles)
             .map_err(|error| error.to_string())
     })
-    .await?;
-    updates.prune(&records)?;
-    updates.view()
+    .await;
+    listed_view(&updates, listed)
+}
+
+/// What the dashboard reads once the stored interval is followed: the
+/// interval and what the attempts left for `listed`, the stored profiles.
+/// Profiles that cannot be listed leave the interval, which is in force and
+/// can be changed, and the reason in place of the notes.
+fn listed_view(
+    updates: &SubscriptionUpdates,
+    listed: Result<Vec<ProfileRecord>, String>,
+) -> Result<UiSubscriptionUpdates, String> {
+    match listed {
+        Ok(records) => {
+            updates.prune(&records)?;
+            updates.view()
+        }
+        Err(reason) => Ok(updates.view_unlisted(reason)),
+    }
 }
 
 /// Stores the interval and hands it to the scheduler, which looks for due

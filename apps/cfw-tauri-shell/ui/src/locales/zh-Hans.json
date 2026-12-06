@@ -1039,6 +1039,7 @@
   "New subscription content is available. Applying it restarts the core.": "订阅有新内容。应用后内核会重启。",
   "New subscription content is available.": "订阅有新内容。",
   "Automatic update failed: {error}": "自动更新失败：{error}",
+  "The Profiles page cannot show what automatic updates found: {error}": "“配置文件”页面无法显示自动更新的结果：{error}",
   "Apply update": "应用更新",
   "{name} updated automatically": "{name} 已自动更新",
   "Automatic subscription updates are unavailable: {error}": "订阅自动更新不可用：{error}",

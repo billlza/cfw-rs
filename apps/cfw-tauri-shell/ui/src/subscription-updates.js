@@ -18,10 +18,19 @@ export const UPDATE_INTERVAL_OPTIONS = Object.freeze([
 
 const isText = (value) => typeof value === "string" && value !== "";
 
-/// The interval and, by profile id, what the last attempt left. A report of
-/// any other shape is refused whole.
+/// The interval and, by profile id, what the last attempt left; or, when the
+/// host could not list the stored profiles, no notes and the reason
+/// (`unlisted`), which only the log shows. A report of any other shape is
+/// refused whole.
 export function subscriptionUpdatesFrom(report) {
-  if (!UPDATE_INTERVAL_OPTIONS.some(({ value }) => value === report?.interval) || !Array.isArray(report.profiles)) {
+  if (!UPDATE_INTERVAL_OPTIONS.some(({ value }) => value === report?.interval)) {
+    throw new TypeError("subscription update report is malformed");
+  }
+  if (!("profiles" in report)) {
+    if (!isText(report.profiles_unavailable)) throw new TypeError("subscription update report is malformed");
+    return { interval: report.interval, notes: new Map(), unlisted: report.profiles_unavailable };
+  }
+  if (!Array.isArray(report.profiles) || "profiles_unavailable" in report) {
     throw new TypeError("subscription update report is malformed");
   }
   const notes = new Map();
@@ -35,7 +44,7 @@ export function subscriptionUpdatesFrom(report) {
       throw new TypeError("subscription update report is malformed");
     }
   }
-  return { interval: report.interval, notes };
+  return { interval: report.interval, notes, unlisted: null };
 }
 
 /// The profiles a look saved again.
@@ -70,12 +79,17 @@ export function renderSubscriptionUpdateNote(profile) {
 
 export function createSubscriptionUpdates({ renderPage, loadProfilesSnapshot, loadRuntimeProjection, runProfileMenuAction }) {
   function accept(report) {
-    const { interval, notes } = subscriptionUpdatesFrom(report);
+    const { interval, notes, unlisted } = subscriptionUpdatesFrom(report);
     state.subscriptionUpdates = { ...state.subscriptionUpdates, interval, notes, error: null };
+    if (unlisted !== null) {
+      appendLog("error", "profile", t("The Profiles page cannot show what automatic updates found: {error}", { error: unlisted }));
+    }
   }
 
   /// Reads the interval and the notes from the host. A failed read is shown
-  /// beside the setting, which stays disabled until a read succeeds.
+  /// beside the setting, which stays disabled until a read succeeds. Profiles
+  /// the host cannot list leave the setting usable: the Profiles page shows no
+  /// notes, and the log says why.
   async function load() {
     // The migration handoff instance runs no background updates and refuses
     // the read.

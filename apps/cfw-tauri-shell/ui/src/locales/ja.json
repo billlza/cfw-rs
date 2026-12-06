@@ -1039,6 +1039,7 @@
   "New subscription content is available. Applying it restarts the core.": "サブスクリプションに新しい内容があります。適用するとコアが再起動します。",
   "New subscription content is available.": "サブスクリプションに新しい内容があります。",
   "Automatic update failed: {error}": "自動更新に失敗しました：{error}",
+  "The Profiles page cannot show what automatic updates found: {error}": "「プロファイル」ページに自動更新の結果を表示できません：{error}",
   "Apply update": "更新を適用",
   "{name} updated automatically": "{name} を自動更新しました",
   "Automatic subscription updates are unavailable: {error}": "サブスクリプションの自動更新を利用できません：{error}",

@@ -498,6 +498,11 @@ turns updates off, as Off does, and disables the setting, which then shows the
 reason, until a read finds a value it knows: the file replaced, or put right
 by hand (see Settings files that cannot be read).
 
+Stored profiles that cannot be listed do not disable the setting: it shows the
+interval, which stays in force and can be changed. Nothing is downloaded until
+the profiles can be listed again; meanwhile the log says why the Profiles page
+cannot show what automatic updates found.
+
 While the app runs, a subscription is due one interval after its profile was
 last saved: imported, updated, or saved in the editor. Choosing a node and a
 refresh of the profile's providers, which download their nodes and rules at

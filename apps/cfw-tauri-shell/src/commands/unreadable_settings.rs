@@ -14,7 +14,6 @@ use super::settings::{UiLoginItemLiveStatus, live_login_item_status};
 use super::subscriptions::{
     SubscriptionUpdates, UpdateInterval, replace_unreadable_update_settings,
 };
-use crate::automation::AutomationPreferences;
 use crate::engine::ManagedEngine;
 use crate::settings_store;
 use crate::window_state::WindowBoundsManager;
@@ -41,12 +40,8 @@ impl SettingsFile {
     fn read(self, store: &SettingsStore) -> Result<(), SettingsStoreError> {
         match self {
             Self::Preferences => store.snapshot().map(drop),
-            Self::Network => store
-                .runtime_settings::<cfw_singbox_config::RuntimePreferences>()
-                .map(drop),
-            Self::Automation => store
-                .automation_settings::<AutomationPreferences>()
-                .map(drop),
+            Self::Network => crate::engine::read_runtime_preferences(store).map(drop),
+            Self::Automation => crate::automation::read_saved_settings(store).map(drop),
             Self::SubscriptionUpdates => UpdateInterval::stored(store).map(drop),
         }
     }

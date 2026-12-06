@@ -3,6 +3,9 @@
 mod hotkeys;
 mod network;
 mod policy;
+#[cfg(test)]
+mod tests;
+use crate::checked_settings::Checked;
 use cfw_core::{RuntimeSettingsSnapshot, SettingsStore, SettingsStoreError};
 pub(crate) use policy::AutomationPreferences;
 use policy::ShortcutAction;
@@ -55,6 +58,27 @@ const REGISTRATION_UNAVAILABLE: &str = "macOS global shortcut registration is un
 #[cfg(windows)]
 const REGISTRATION_UNAVAILABLE: &str = "Windows global shortcut registration is unavailable";
 
+/// The saved automation settings, as each read of the file takes them: a
+/// file whose settings [`AutomationPreferences::validate`] refuses cannot be
+/// read.
+pub(crate) fn read_saved_settings(
+    store: &SettingsStore,
+) -> Result<RuntimeSettingsSnapshot<AutomationPreferences>, SettingsStoreError> {
+    store
+        .automation_settings::<Checked<AutomationPreferences>>()
+        .map(Checked::settings_of)
+}
+
+/// Replaces saved automation settings that cannot be read, as
+/// [`read_saved_settings`] reads them, with their defaults, and returns the
+/// name that the file is kept under beside it.
+fn replace_unreadable_file(
+    store: &SettingsStore,
+    at: std::time::SystemTime,
+) -> Result<String, SettingsStoreError> {
+    store.replace_unreadable_automation_settings::<Checked<AutomationPreferences>>(at)
+}
+
 fn report(app: &AppHandle, message: String) {
     if let Ok(mut stored) = app.state::<ManagedAutomation>().last_error.write() {
         if stored.as_ref() == Some(&message) {
@@ -72,9 +96,7 @@ fn report(app: &AppHandle, message: String) {
 
 pub(crate) async fn initialize(app: AppHandle) -> Result<(), String> {
     let saved = crate::startup_state::prepare_off_main(|| {
-        crate::settings_store()?
-            .automation_settings::<AutomationPreferences>()
-            .map_err(|error| error.to_string())
+        read_saved_settings(&crate::settings_store()?).map_err(|error| error.to_string())
     })
     .await?;
     app.state::<crate::startup_state::NativeStartup>()
@@ -172,12 +194,10 @@ fn dispatch_shortcut(app: &AppHandle, action: ShortcutAction) {
 #[tauri::command]
 pub(crate) async fn read_automation_settings(app: AppHandle) -> Result<AutomationView, String> {
     let store = crate::settings_store()?;
-    let saved: RuntimeSettingsSnapshot<AutomationPreferences> =
-        tauri::async_runtime::spawn_blocking(move || store.automation_settings())
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())?;
-    saved.settings.validate()?;
+    let saved = tauri::async_runtime::spawn_blocking(move || read_saved_settings(&store))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
     let observation = tauri::async_runtime::spawn_blocking(cfw_platform::current_network_context)
         .await
         .map_err(|error| error.to_string())?;
@@ -247,9 +267,7 @@ pub(crate) async fn replace_unreadable_settings(app: AppHandle) -> Result<String
         let _operation = state.operation.lock().await;
         let store = crate::settings_store()?;
         tauri::async_runtime::spawn_blocking(move || {
-            store.replace_unreadable_automation_settings::<AutomationPreferences>(
-                std::time::SystemTime::now(),
-            )
+            replace_unreadable_file(&store, std::time::SystemTime::now())
         })
         .await
         .map_err(|error| error.to_string())?
@@ -274,11 +292,10 @@ pub(crate) async fn replace_unreadable_settings(app: AppHandle) -> Result<String
 /// Has the controls run what is saved, as a change to it would.
 async fn apply_saved_settings(app: AppHandle) -> Result<(), String> {
     let store = crate::settings_store()?;
-    let saved: RuntimeSettingsSnapshot<AutomationPreferences> =
-        tauri::async_runtime::spawn_blocking(move || store.automation_settings())
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())?;
+    let saved = tauri::async_runtime::spawn_blocking(move || read_saved_settings(&store))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
     apply_settings(app, saved.settings, saved.revision)
         .await
         .map(drop)
@@ -312,7 +329,7 @@ async fn apply_settings(
         SettingsStore,
         RuntimeSettingsSnapshot<AutomationPreferences>,
     ) = tauri::async_runtime::spawn_blocking(move || {
-        let previous = store.automation_settings()?;
+        let previous = read_saved_settings(&store)?;
         Ok::<_, SettingsStoreError>((store, previous))
     })
     .await
@@ -374,12 +391,11 @@ fn commit_settings(
             SettingsStoreError::RuntimeSettingsChanged.to_string(),
         )),
         Err(error) => {
-            let observed: RuntimeSettingsSnapshot<AutomationPreferences> =
-                store.automation_settings().map_err(|read| {
-                    hotkeys::KeyChangeError::uncertain(format!(
-                        "{error}; preference storage is uncertain: {read}"
-                    ))
-                })?;
+            let observed = read_saved_settings(store).map_err(|read| {
+                hotkeys::KeyChangeError::uncertain(format!(
+                    "{error}; preference storage is uncertain: {read}"
+                ))
+            })?;
             if observed.settings == *next && observed.revision != previous.revision {
                 store
                     .compare_and_swap_automation_settings(

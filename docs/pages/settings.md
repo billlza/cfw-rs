@@ -579,8 +579,13 @@ the shortcuts and network rules (`cfw-automation-settings.json`) and the
 interval of automatic subscription updates (`cfw-subscription-settings.json`).
 Each is read strictly. A file that is not JSON, that is not written as the app
 writes it, that is too large, or that has a field or a schema version this
-build does not know, as a later build may save, is refused whole. Its settings
-are never taken for their defaults without the user's word.
+build does not know, as a later build may save, is refused whole. So is a file
+whose settings the app refuses where it uses them: network settings that the
+app could not start the core with, such as a TUN MTU outside 1280–9000 or a
+proxy port that LAN sharing listens on too, and shortcuts and network rules
+that it would not save, such as two shortcuts with the same keys or network
+rules turned on with none listed. The settings of such a file are never taken
+for their defaults without the user's word.
 
 Such a file does not stop the startup. While the preferences cannot be read,
 the app starts in the language of the system and shows its window; the

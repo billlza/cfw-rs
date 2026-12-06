@@ -94,9 +94,7 @@ pub(super) fn configured_engine_settings(
             .map_err(|error| format!("persisted engine endpoints are unusable: {error}"))?;
         return Ok((settings, cursor, None));
     }
-    let (preferences, unreadable) = match store
-        .runtime_settings::<cfw_singbox_config::RuntimePreferences>()
-    {
+    let (preferences, unreadable) = match read_runtime_preferences(store) {
         Ok(saved) => (saved.settings, None),
         Err(error) if error.is_unreadable() => (
             cfw_singbox_config::RuntimePreferences::default(),

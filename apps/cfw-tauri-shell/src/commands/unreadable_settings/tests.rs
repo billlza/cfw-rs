@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use cfw_core::{AppPaths, SettingsStore, UiPreferences};
 
 use super::*;
+use crate::automation::AutomationPreferences;
 
 fn store() -> (tempfile::TempDir, SettingsStore) {
     let root = tempfile::tempdir().expect("temporary directory");
@@ -92,6 +93,58 @@ fn each_file_is_read_as_where_it_is_used() {
     assert_eq!(
         listed[3].reason,
         "settings file is not a private, user-owned regular single-link file"
+    );
+}
+
+/// A file whose settings decode but are refused where they are used cannot
+/// be read: network settings that the startup could not apply, and
+/// shortcuts and network rules that the controls could not start with.
+#[test]
+fn settings_refused_where_they_are_used_cannot_be_read() {
+    let (_root, store) = store();
+    store
+        .compare_and_swap_runtime_settings(
+            None,
+            &cfw_singbox_config::RuntimePreferences {
+                tunnel_mtu: 0,
+                ..Default::default()
+            },
+        )
+        .expect("network settings the startup refuses");
+    store
+        .compare_and_swap_automation_settings(
+            None,
+            &AutomationPreferences {
+                network_enabled: true,
+                ..Default::default()
+            },
+        )
+        .expect("automation settings the controls refuse");
+
+    let listed = unreadable_settings(&store);
+
+    let summary: Vec<_> = listed
+        .iter()
+        .map(|entry| (entry.file, entry.replaceable))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (SettingsFile::Network, true),
+            (SettingsFile::Automation, true)
+        ]
+    );
+    assert!(
+        listed[0].reason.contains("TUN MTU must be 1280..=9000"),
+        "{}",
+        listed[0].reason
+    );
+    assert!(
+        listed[1]
+            .reason
+            .contains("add a network rule before enabling automation"),
+        "{}",
+        listed[1].reason
     );
 }
 

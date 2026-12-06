@@ -401,10 +401,12 @@
   in the language of the system while its preferences cannot be read, without
   restoring or keeping the size and place of its window; General and Settings
   name each file that cannot be read and why, and its settings stay held; no
-  mode of the core starts while the network settings cannot be read. Replace…,
-  once confirmed, renames such a file in its folder to
-  `<name>.unreadable-<UTC time>` and saves the defaults in its place. A
-  replacement of the preferences keeps the Start at Login registration that
+  mode of the core starts while the network settings cannot be read, nor
+  after a repair by hand until the network settings form applies them.
+  Replace…, once confirmed, renames such a file in its folder to
+  `<name>.unreadable-<UTC time>` and saves the defaults in its place; network
+  settings the core already uses stay in use until the defaults are applied.
+  A replacement of the preferences keeps the Start at Login registration that
   the system reports. A file that is refused for what it is rather than for
   what it holds, such as one with a second link, is not replaced.
 

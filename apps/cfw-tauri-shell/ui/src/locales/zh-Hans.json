@@ -1046,7 +1046,7 @@
   "Automatic subscription updates were not changed: {error}": "订阅自动更新未更改：{error}",
   "Rejected an invalid subscription update report: {error}": "已拒绝无效的订阅更新报告：{error}",
   "Appearance, language, silent start, window bounds and update checks return to their defaults. Start at Login keeps the registration that the system reports.": "外观、语言、静默启动、记住窗口位置和大小以及启动时检查更新将恢复默认值。“登录时启动”保持系统报告的注册状态。",
-  "The network settings return to their defaults, and the core can start again.": "网络设置将恢复默认值，内核可以再次启动。",
+  "The saved network settings return to their defaults, and the core can start again. Settings already in use stay in use until the defaults are applied.": "已保存的网络设置将恢复默认值，内核可以再次启动。正在使用的设置会继续使用，直到应用默认值。",
   "Global shortcuts and network rules are cleared.": "全局快捷键与网络规则将被清空。",
   "Automatic subscription updates are turned off.": "订阅自动更新将关闭。",
   "Saved settings could not be checked": "无法检查已保存的设置",

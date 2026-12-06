@@ -71,8 +71,9 @@ impl SavedRuntimePreferencesReader {
     /// is counted as a change counts its own, so that no read returns the
     /// file beside settings it does not belong to. Settings that the startup
     /// made of the defaults in place of the file are then those it saved, and
-    /// a start is made on them again; an engine that runs keeps what it runs,
-    /// beside saved preferences that are not in force.
+    /// a start is made on them again. Settings made of the file before it
+    /// could no longer be read stay, run or to be started with, beside saved
+    /// preferences that are not in force, until a change puts those in force.
     pub(crate) fn replace_unreadable(
         &self,
         store: &SettingsStore,

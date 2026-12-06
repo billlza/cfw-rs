@@ -592,9 +592,11 @@ the app starts in the language of the system and shows its window, but
 neither restores the window's size and place nor keeps them; the preference
 controls are held with the reason, their switches off and the rest on their
 defaults. While the network settings cannot be read, no mode of the core
-starts, and the core's controls say why. Shortcuts and network rules that
-cannot be read do not start, and an interval that cannot be read leaves
-background updates off.
+starts, and the core's controls say why. Network settings that the startup
+could not read stay out of use once they are repaired by hand: Reload From
+Disk shows them in the network settings form, and its Apply puts them in use
+and lets the core start. Shortcuts and network rules that cannot be read do
+not start, and an interval that cannot be read leaves background updates off.
 
 General and Settings list each file that cannot be read, and why. Replace…
 asks to confirm, saying what the defaults change. Once confirmed, the app
@@ -604,7 +606,10 @@ its place, and brings them into force as a change of that file would:
 
 - the preferences keep the Start at Login registration that the system
   reports, and are not replaced while that registration cannot be read;
-- the network settings let the core start again;
+- the network settings let the core start again; as after a change of the
+  file outside the app, settings that the core was set up with before the file
+  could no longer be read stay in use until the form that Reload From Disk
+  opens applies the defaults;
 - the shortcuts and network rules are cleared;
 - automatic subscription updates are turned off.
 

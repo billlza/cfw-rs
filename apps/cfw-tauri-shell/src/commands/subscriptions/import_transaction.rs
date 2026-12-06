@@ -73,6 +73,41 @@ pub(super) async fn prepare_profile_import(
     })
 }
 
+pub(super) fn prepare_profile_copy(
+    repository: &ProfileRepository,
+    source_id: &str,
+    copy_id: Uuid,
+    name: String,
+    settings: &EngineSettings,
+) -> Result<cfw_application::ProfileChange<ProfileImportResult>, String> {
+    let id = copy_id.hyphenated().to_string();
+    if source_id == id {
+        return Err("a copy must have its own profile ID".into());
+    }
+    let mutation = repository
+        .begin_credential_profile_mutation()
+        .map_err(|error| error.to_string())?;
+    let source = mutation
+        .profile(source_id)
+        .map_err(|error| error.to_string())?;
+    // Copy the same canonical document as the editor's textual copy, without
+    // inheriting a subscription URL, a vault audience or the active selection.
+    let profile = validated_profile(source.profile.as_json(), settings)?;
+    let copy = profile.clone();
+    Ok(cfw_application::ProfileChange {
+        profile_id: id.clone(),
+        profile,
+        activate: false,
+        previous_profile: None,
+        commit: Box::new(move || {
+            mutation
+                .commit_exact_import_and_select(&id, Some(&name), &copy, None, false)
+                .map(|outcome| outcome.profile)
+                .map_err(|error| error.to_string())
+        }),
+    })
+}
+
 #[cfg(test)]
 pub(super) async fn commit_profile_import(
     repository: &ProfileRepository,

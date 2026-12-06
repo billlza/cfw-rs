@@ -37,4 +37,7 @@ if ($deleted.before.saved.id -cne $receipt.imported_profile_id -or $deleted.kept
     -not $remaining[0].active -or $deleted.release_accepted) {
     throw 'The node choice profile was not deleted through the GUI once the LocalProxy profile was selected again'
 }
+if ($deleted.copy.matches -ne 1 -or -not $deleted.copy.id -or $deleted.copy.id -cne $deleted.copy.replay_id) {
+    throw 'The installed desktop did not retain one profile identity for a repeated copy'
+}
 $receipt.profile_deleted = $true

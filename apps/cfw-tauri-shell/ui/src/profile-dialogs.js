@@ -87,10 +87,10 @@ export function createProfileDialogs({
         <div class="glass-dialog-backdrop" data-glass-dismiss></div>
         <div class="glass-dialog" role="dialog" aria-label="${escapeHtml(t("Copy profile"))}">
           <h3>${escapeHtml(t("Copy profile"))}</h3>
-          <label>${escapeHtml(t("Name"))}<input data-glass-copy-name value="${escapeHtml(dialog.name ?? t("{name} copy", { name: profile.name }))}" /></label>
+          <label>${escapeHtml(t("Name"))}<input data-glass-copy-name ${dialog.copying ? "disabled " : ""}value="${escapeHtml(dialog.name ?? t("{name} copy", { name: profile.name }))}" /></label>
           <div class="glass-dialog-actions">
             <button type="button" class="glass-btn ghost" data-glass-dismiss>${escapeHtml(t("Cancel"))}</button>
-            <button type="button" class="glass-btn" data-glass-copy-confirm="${escapeHtml(profile.id)}">${escapeHtml(t("Copy"))}</button>
+            <button type="button" class="glass-btn" data-glass-copy-confirm="${escapeHtml(profile.id)}"${dialog.copying ? " disabled" : ""}>${escapeHtml(t("Copy"))}</button>
           </div>
         </div>
       `);
@@ -171,16 +171,20 @@ export function createProfileDialogs({
     document.querySelectorAll("[data-glass-copy-confirm]").forEach((button) => {
       button.addEventListener("click", async (event) => {
         const id = event.currentTarget.dataset.glassCopyConfirm;
+        const dialog = typedIn;
+        if (dialog?.kind !== "copy" || dialog.id !== id || state.glassDialog !== dialog || dialog.copying) return;
         const name = document.querySelector("[data-glass-copy-name]")?.value?.trim();
         if (!name) return;
-        const dialog = state.glassDialog;
+        dialog.copyId ??= crypto.randomUUID();
+        dialog.name = name;
+        dialog.copying = true;
+        renderGlassOverlays();
         try {
-          const text = await invoke("read_profile_text", { id });
-          const result = await invokeProfileChange("import_profile_text", { name, body: text.body });
-          await loadProfilesSnapshot();
+          const result = await invokeProfileChange("copy_profile", { id, copyId: dialog.copyId, name });
           closeGlassDialog(dialog);
           appendLog("info", "profile", t("Copied profile to {name}; select it to make it active", { name: result.name }));
         } catch (error) {
+          dialog.copying = false;
           appendLog("error", "profile", t("Copy failed: {error}", { error: errorText(error) }));
         }
         renderPage();

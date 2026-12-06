@@ -65,7 +65,7 @@ use commands::connection_diagnostics::{
 use commands::{
     LiveStreams, apply_active_profile, apply_restore_dns_servers, cancel_credential_gc,
     close_all_connections, close_connection, commit_credential_gc,
-    commit_legacy_cfw_profile_migration, controller_snapshot, controller_version,
+    commit_legacy_cfw_profile_migration, controller_snapshot, controller_version, copy_profile,
     current_platform_design, delete_profile, dns_query, flush_fake_ip_cache, force_quit_app,
     geoip_database_status, health_check_all_proxy_providers, health_check_proxy_provider,
     import_profile_file, import_profile_text, import_profile_url,
@@ -329,6 +329,7 @@ fn main() {
         read_runtime_config_text,
         apply_active_profile,
         import_profile_url,
+        copy_profile,
         import_profile_file,
         update_profile,
         update_profile_info,

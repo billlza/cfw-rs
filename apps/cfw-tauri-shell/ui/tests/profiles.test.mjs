@@ -447,8 +447,8 @@ function dialogDeps(overrides = {}) {
   };
 }
 
-test("copying a profile needs a name and imports the original's text under it", async () => {
-  const d = dialogDeps();
+test("a copy needs a name and retries its native request with the same identity", async () => {
+  const d = dialogDeps({ invokeProfileChange: spy(async () => { throw new Error("lost reply"); }) });
   const dialog = { kind: "copy", id: "work" };
   state.glassDialog = dialog;
   const dialogs = createProfileDialogs(d);
@@ -457,17 +457,39 @@ test("copying a profile needs a name and imports the original's text under it", 
   dialogs.dialogs.bind();
   dom.set("[data-glass-copy-name]", element("input", { value: "   " }));
   await confirm.fire("click");
-  assert.equal(host.calls.length, 0, "an empty name copies nothing");
+  assert.equal(d.invokeProfileChange.count(), 0);
   dom.set("[data-glass-copy-name]", element("input", { value: " Work copy " }));
-  host.respond("read_profile_text", { id: "work", body: "{\"x\":1}" });
   await confirm.fire("click");
-  assert.deepEqual(d.invokeProfileChange.calls, [["import_profile_text", { name: "Work copy", body: "{\"x\":1}" }]]);
-  assert.deepEqual(d.closeGlassDialog.calls.map(([closed]) => closed === dialog), [true], "the copy closes its dialog");
-  assert.equal(lastLog().message, "Copied profile to Work copy; select it to make it active");
-  host.respond("read_profile_text", new Error("locked"));
+  assert.match(lastLog().message, /lost reply/u);
+  assert.equal(dialog.copying, false);
   await confirm.fire("click");
-  assert.equal(lastLog().message, "Copy failed: locked");
-  assert.equal(d.renderPage.count(), 2);
+  assert.match(dialog.copyId, /^[0-9a-f-]{36}$/u);
+  assert.deepEqual(d.invokeProfileChange.calls, Array(2).fill(["copy_profile", { id: "work", copyId: dialog.copyId, name: "Work copy" }]));
+  assert.equal(d.closeGlassDialog.count(), 0);
+});
+
+test("two confirmations including a redrawn copy dialog commit only one copy", async () => {
+  const pending = Promise.withResolvers();
+  const d = dialogDeps({ invokeProfileChange: spy(() => pending.promise) });
+  const dialogs = createProfileDialogs(d).dialogs;
+  const dialog = { kind: "copy", id: "work" };
+  state.glassDialog = dialog;
+  dom.set("[data-glass-copy-name]", element("input", { value: "Work copy" }));
+  host.respond("read_profile_text", { body: "{}" });
+  function draw() {
+    const button = element("button", { dataset: { glassCopyConfirm: "work" } });
+    dom.setAll("[data-glass-copy-confirm]", [button]);
+    dialogs.bind();
+    return button;
+  }
+  const first = draw().fire("click");
+  const second = draw().fire("click");
+  await settle();
+  const submitted = d.invokeProfileChange.count();
+  pending.resolve({ name: "Work copy" });
+  await Promise.all([first, second]);
+  assert.equal(submitted, 1);
+  assert.equal(d.closeGlassDialog.count(), 1);
 });
 
 test("editing a profile's name and URL saves both and reports a refusal", async () => {

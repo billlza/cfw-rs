@@ -30,6 +30,7 @@ export const UI_COMMANDS = Object.freeze([
   "commit_update_install",
   "controller_snapshot",
   "controller_version",
+  "copy_profile",
   "current_platform_design",
   "delete_profile",
   "disable_service_mode",

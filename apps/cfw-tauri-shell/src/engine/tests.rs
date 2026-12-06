@@ -32,7 +32,8 @@ struct EndpointRetryBackend {
     tunnel_failures_before_success: usize,
     tunnel_failure: BackendErrorKind,
     tunnel_cleanup_error: Option<BackendErrorKind>,
-    tunnel_off_proof_error: bool,
+    /// Fails every status read after a stop, so no stop is proven Off.
+    off_proof_error: bool,
     /// Fails a System Proxy start whose configuration downloads rule sets,
     /// as libbox does when they cannot be fetched before readiness.
     rule_set_start_failure: Option<BackendErrorKind>,
@@ -49,7 +50,7 @@ impl EndpointRetryBackend {
             tunnel_failures_before_success: 0,
             tunnel_failure: BackendErrorKind::TicketExpired,
             tunnel_cleanup_error: None,
-            tunnel_off_proof_error: false,
+            off_proof_error: false,
             rule_set_start_failure: None,
             starts: Mutex::new(Vec::new()),
             stops: AtomicUsize::new(0),
@@ -97,7 +98,7 @@ impl EngineBackend for EndpointRetryBackend {
 
     fn query_status(&self) -> BackendFuture<'_, NativeEngineStatus> {
         Box::pin(async move {
-            if self.tunnel_off_proof_error && self.stops.load(Ordering::Acquire) > 0 {
+            if self.off_proof_error && self.stops.load(Ordering::Acquire) > 0 {
                 return Err(BackendError::new(
                     BackendErrorKind::Unavailable,
                     "Off cannot be observed",
@@ -287,6 +288,6 @@ mod profile_change;
 mod restoration;
 /// For tests of the commands that run in the engine queue.
 pub(crate) use restoration::{
-    RestorationRightsBridge, bind_controller, engine_with_rights_bridge,
-    engine_with_rights_bridge_and_settings,
+    RestorationRightsBridge, bind_controller, engine_whose_off_cannot_be_proven,
+    engine_with_rights_bridge, engine_with_rights_bridge_and_settings,
 };

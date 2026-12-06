@@ -314,9 +314,11 @@
   default: every 6 or 12 hours, every day or every week. While the app runs,
   a subscription that is due is downloaded and validated like an update by
   hand. A profile the core is not running is replaced directly. A change to
-  the running profile is never applied by itself: the profile, the Keychain
-  and the core stay as they are, the profile's card on the Profiles page says
-  that new content is available, and Apply update restarts the core onto it.
+  the running profile is never applied by itself, nor one to the selected
+  profile while a stop of the core has not proven the network Off: the
+  profile, the Keychain and the core stay as they are, the profile's card on
+  the Profiles page says that new content is available, and Apply update
+  restarts the core onto it.
   A background update never starts, stops or restarts the core and never asks
   macOS for authorization. A failed attempt shows its reason on the card and
   is repeated after half an hour. After the computer wakes from sleep, the
@@ -334,6 +336,15 @@
   only to globally reachable ones. The DNS query tool, and lookups through
   the proxy listeners, now get real answers in a fake-IP profile too. A DNS
   lookup that fails or is refused now says so instead of naming TLS.
+- Keep the selected profile and the network settings while a stop of the
+  core has not proven the network Off. Such a stop left the app asking for
+  Off while the ProxyAgent or the tunnel extension might still run the
+  profile, and the app then saved changes as though nothing ran: selecting
+  another profile, updating, editing or refreshing the providers of the
+  selected one, importing a profile to use it, and saving network settings.
+  The saved profile and settings then differed from what the engine still
+  ran. These changes are now refused with the reason until turning the mode
+  off proves the network Off.
 - Report a profile change that leaves the core as it is as saved while the
   core's last start has failed. Importing or updating a profile the core
   does not run then ended with `profile committed, but controller identity

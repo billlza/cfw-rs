@@ -141,12 +141,37 @@ pub(crate) enum KeptEngineChangeError {
     Failed(String),
 }
 
+/// Whether the engine may run a profile, as a kept-engine change finds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EngineAtTurn {
+    /// Off as asked for and as observed: no profile runs.
+    ProvenOff,
+    /// On, starting or stopping, or asked to stop without proof that it has
+    /// stopped: the selected profile may be what it runs.
+    MayRun,
+}
+
+impl ManagedEngine {
+    /// Whether the engine runs no profile now: Off as asked for and as
+    /// observed. A stop that failed leaves Off asked for, and the engine may
+    /// still run the selected profile. Without a turn the answer can change
+    /// right after it.
+    pub(crate) fn at_turn(&self) -> EngineAtTurn {
+        if engine_snapshot_is_off(&self.coordinator.snapshot()) {
+            EngineAtTurn::ProvenOff
+        } else {
+            EngineAtTurn::MayRun
+        }
+    }
+}
+
 /// A profile transaction for background work. It takes its turn like
 /// [`apply_profile_change`], but it is no new mode intent, asks the system for
 /// no authorization and never replaces a running engine: a candidate the
 /// engine would have to be restarted for is declined before anything is
-/// committed. `prepare` learns the desired mode of its turn and may itself
-/// decline with [`EngineCoordinatorError::RunningEngineKept`].
+/// committed. `prepare` learns whether the engine may run a profile at its
+/// turn and may itself decline with
+/// [`EngineCoordinatorError::RunningEngineKept`].
 pub(crate) async fn apply_profile_change_keeping_engine<T, F, P>(
     engine: &ManagedEngine,
     prepare: P,
@@ -157,9 +182,9 @@ where
             Output = Result<cfw_application::ProfileChange<T>, EngineCoordinatorError>,
         > + Send
         + 'static,
-    P: FnOnce(EngineSettings, EngineMode) -> F + Send + 'static,
+    P: FnOnce(EngineSettings, EngineAtTurn) -> F + Send + 'static,
 {
-    let (mode, lease) = engine
+    let (at_turn, lease) = engine
         .begin_runtime_preserving_change()
         .await
         .map_err(KeptEngineChangeError::NotAdmitted)?;
@@ -167,7 +192,7 @@ where
         .engine_settings()
         .map_err(KeptEngineChangeError::Failed)?;
     let preparation_settings = settings.clone();
-    let preparation = async move { prepare(preparation_settings, mode).await };
+    let preparation = async move { prepare(preparation_settings, at_turn).await };
     change_profile_under(engine, lease, settings, RunningEngine::Keep, preparation)
         .await
         .map_err(|failure| match failure {

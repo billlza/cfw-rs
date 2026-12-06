@@ -52,7 +52,12 @@ Recover background services show; after the Mac restarts, quitting the app
 shows that prompt to restore them. The tunnel extension ends once macOS has
 stopped the tunnel, or 2 seconds after its report when macOS does not.
 Neither System Proxy nor Tunnel
-can be turned on again until the network is proven Off. Once the ProxyAgent or
+can be turned on again until the network is proven Off. After a stop that
+could not prove it, the selected profile and the network settings stay as they
+are until then, as the engine may still run them: selecting another profile,
+updating, editing or refreshing the providers of the selected one, importing a
+profile to use it, and saving network settings are refused with the reason.
+Once the ProxyAgent or
 the extension has ended, turning the mode off proves it, without restarting the
 Mac. Until the network Authority restarts, as it does when the Mac restarts,
 only the app of the user who turned System Proxy on, signed in at the console,

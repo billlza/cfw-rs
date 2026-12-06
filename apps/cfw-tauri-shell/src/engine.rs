@@ -9,7 +9,7 @@ mod runtime_settings;
 #[cfg(test)]
 pub(crate) use mode_switch::apply_profile_change_admitted_by;
 pub(crate) use mode_switch::{
-    KeptEngineChangeError, apply_admitted_engine_mode, apply_profile_change,
+    EngineAtTurn, KeptEngineChangeError, apply_admitted_engine_mode, apply_profile_change,
     apply_profile_change_keeping_engine,
 };
 pub(crate) use preparation::{
@@ -267,17 +267,17 @@ impl ManagedEngine {
         Ok((self.coordinator.snapshot().desired_mode, lease))
     }
 
-    /// Queues storage work that leaves the runtime as it is, and reads the
-    /// desired mode once its turn has come. Unlike
+    /// Queues storage work that leaves the runtime as it is, and reads once
+    /// its turn has come whether the engine is proven Off. Unlike
     /// [`Self::begin_current_mode_change`] this is no new mode intent.
     pub(crate) async fn begin_runtime_preserving_change(
         &self,
-    ) -> Result<(EngineMode, EngineModeChangeLease), EngineMaintenanceError> {
+    ) -> Result<(EngineAtTurn, EngineModeChangeLease), EngineMaintenanceError> {
         let lease = self
             .maintenance
             .begin_mode_change(EngineModeChangeIntent::KeepRuntime)
             .await?;
-        Ok((self.coordinator.snapshot().desired_mode, lease))
+        Ok((self.at_turn(), lease))
     }
 
     /// Whether [`Self::begin_runtime_preserving_change`] would be admitted now,

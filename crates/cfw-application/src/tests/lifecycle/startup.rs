@@ -212,3 +212,73 @@ async fn explicit_command_retries_startup_after_a_busy_authority_settles() {
     assert_eq!(coordinator.startup_failure(), None);
     coordinator.shutdown().await.expect("shutdown barrier");
 }
+
+/// A profile change that keeps the engine is background work, not a request
+/// of the user's: it leaves a failed startup to the next explicit command,
+/// which may stop a recovered runtime.
+#[tokio::test]
+async fn a_kept_profile_change_does_not_retry_a_failed_startup() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use crate::{ProfileChange, RunningEngine};
+
+    let backend = Arc::new(FakeBackend::default());
+    *backend.query_error.lock().expect("query error lock") = Some(BackendErrorKind::Busy);
+    let coordinator = EngineModeCoordinator::spawn_persisted(
+        backend.clone(),
+        Arc::new(MemoryGenerationStore::new(0)),
+        Duration::from_millis(100),
+    )
+    .expect("persisted coordinator");
+    let failure = coordinator
+        .wait_for_reconciliation()
+        .await
+        .expect_err("the startup read failed");
+    *backend.query_error.lock().expect("query error lock") = None;
+
+    let preparation = |prepared: &Arc<AtomicBool>| {
+        let prepared = prepared.clone();
+        async move {
+            prepared.store(true, Ordering::Release);
+            Ok(ProfileChange {
+                profile_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into(),
+                profile: ValidatedSingBoxProfile::direct(),
+                activate: true,
+                previous_profile: None,
+                commit: Box::new(|| Ok(())),
+            })
+        }
+    };
+    let in_the_background = Arc::new(AtomicBool::new(false));
+    let error = coordinator
+        .change_profile_with(
+            EngineSettings::default(),
+            RunningEngine::Keep,
+            preparation(&in_the_background),
+        )
+        .await
+        .expect_err("the startup failure stands");
+    assert_eq!(error, failure);
+    assert!(
+        !in_the_background.load(Ordering::Acquire),
+        "nothing is prepared"
+    );
+    assert_eq!(backend.query_count(), 1, "the services are not asked again");
+    assert!(backend.operations().is_empty());
+    assert_eq!(coordinator.startup_failure(), Some(failure));
+
+    // The same change asked for by the user observes the services again.
+    let by_hand = Arc::new(AtomicBool::new(false));
+    coordinator
+        .change_profile_with(
+            EngineSettings::default(),
+            RunningEngine::Replace,
+            preparation(&by_hand),
+        )
+        .await
+        .expect("an explicit request retries the startup");
+    assert!(by_hand.load(Ordering::Acquire));
+    assert_eq!(backend.query_count(), 2);
+    assert_eq!(coordinator.startup_failure(), None);
+    coordinator.shutdown().await.expect("shutdown barrier");
+}

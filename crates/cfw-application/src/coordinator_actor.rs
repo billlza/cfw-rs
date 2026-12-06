@@ -85,6 +85,31 @@ pub(crate) enum Command {
     },
 }
 
+impl Command {
+    /// Whether this command observes the services again after a startup
+    /// failure that allows it, which may stop a recovered runtime. A restart
+    /// spec is read by the snapshot forwarder, so retrying for it would
+    /// publish another failure snapshot and feed an unbounded
+    /// read/retry/event loop. Shutdown must reach its existing
+    /// ownership-aware exit boundary without opening a new status observation
+    /// against an unavailable service first. A profile change that keeps the
+    /// engine is background work, not a request of the user's, and never
+    /// stops a runtime. A startup reconciliation request is answered before,
+    /// on its own terms.
+    fn retries_failed_startup(&self) -> bool {
+        match self {
+            Self::ReconcileStartup { .. } | Self::RestartSpec { .. } | Self::Shutdown { .. } => {
+                false
+            }
+            Self::ChangeProfile(change) => change.running == crate::RunningEngine::Replace,
+            Self::SetMode(_)
+            | Self::PrepareCutover(_)
+            | Self::PendingTunnelApproval { .. }
+            | Self::QuarantineReleaseEvidenceRestore { .. } => true,
+        }
+    }
+}
+
 pub(crate) async fn run_coordinator(
     mut commands: mpsc::Receiver<Command>,
     snapshots: watch::Sender<EngineSnapshot>,
@@ -176,12 +201,7 @@ pub(crate) async fn run_coordinator(
                     }
                     command => command,
                 };
-                // RestartSpec is also read by the snapshot forwarder. Retrying
-                // startup here would publish another failure snapshot and feed
-                // an unbounded read/retry/event loop. Shutdown must reach its
-                // existing ownership-aware exit boundary without opening a new
-                // status observation against an unavailable service first.
-                if !matches!(&command, Command::RestartSpec { .. } | Command::Shutdown { .. })
+                if command.retries_failed_startup()
                     && startup_failure
                     .as_ref()
                     .is_some_and(|failure| failure.allows_explicit_retry())

@@ -3,6 +3,24 @@ import test from "node:test";
 
 import { engineStateLabel, normalizeEngineStatus, summarizeEngineEvent, systemProxyValueLabel, tunnelValueLabel } from "../src/format.js";
 
+test("service approval is a closed typed startup condition, not an error-text guess", () => {
+  const pending = {
+    snapshot: { desired_mode: "off", generation: 0, config_digest: null, state: { state: "failed", error: "permission pending" } },
+    service_approval: "proxy_agent",
+  };
+  assert.equal(normalizeEngineStatus(pending).serviceApproval, "proxy_agent");
+  assert.equal(normalizeEngineStatus({ ...pending, service_approval: "global_authority" }).serviceApproval, "global_authority");
+  assert.equal(normalizeEngineStatus({ ...pending, service_approval: null }).serviceApproval, null);
+  for (const invalid of [true, {}, "Unavailable", "approved", "proxy-agent"]) {
+    assert.throws(() => normalizeEngineStatus({ ...pending, service_approval: invalid }), /service approval/u);
+  }
+  assert.throws(() => normalizeEngineStatus({ ...pending, snapshot: { ...pending.snapshot, desired_mode: "tunnel" } }), /service approval/u);
+  assert.throws(() => normalizeEngineStatus({ ...pending, snapshot: { ...pending.snapshot, state: { state: "off" } } }), /service approval/u);
+  const unavailable = { ...pending, service_approval: null, snapshot: { ...pending.snapshot, state: { state: "failed", error: "native operation query_status failed: Unavailable" } } };
+  assert.equal(normalizeEngineStatus(unavailable).serviceApproval, null);
+  assert.match(normalizeEngineStatus(unavailable).availabilityReason, /Unavailable/u);
+});
+
 function proxyEnvelope(overrides = {}) {
   return {
     snapshot: {

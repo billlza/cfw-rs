@@ -16,7 +16,9 @@ use cfw_apple_network::{
     AppleNetworkBackend, KeychainEngineGenerationStore, NATIVE_BRIDGE_OUTER_WATCHDOG,
     NativeFrameworkBridge,
 };
-use cfw_application::{EngineControllerAccess, EngineCoordinatorError, EngineModeCoordinator};
+use cfw_application::{
+    EngineControllerAccess, EngineCoordinatorError, EngineModeCoordinator, EngineOperation,
+};
 use cfw_engine_api::{
     BackendErrorKind, CutoverPreflightBackend, EngineBackend, EngineEvent, EngineMode, EngineOwner,
     EngineSnapshot, EngineState,
@@ -136,6 +138,46 @@ pub(crate) struct EngineStatusPayload {
     cutover_ready: bool,
     cutover_unavailable_reason: Option<String>,
     unavailable_reason: Option<String>,
+    service_approval: Option<RequiredServiceApproval>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum RequiredServiceApproval {
+    ProxyAgent,
+    GlobalAuthority,
+}
+
+fn required_service_approval(
+    snapshot: &EngineSnapshot,
+    failure: Option<&EngineCoordinatorError>,
+) -> Option<RequiredServiceApproval> {
+    if snapshot.desired_mode != EngineMode::Off
+        || !matches!(
+            snapshot.state,
+            EngineState::Failed {
+                target: EngineMode::Off,
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    match failure {
+        Some(EngineCoordinatorError::Backend {
+            operation: EngineOperation::QueryStatus,
+            source,
+        }) => match source.kind {
+            BackendErrorKind::ProxyAgentApprovalRequired => {
+                Some(RequiredServiceApproval::ProxyAgent)
+            }
+            BackendErrorKind::GlobalAuthorityApprovalRequired => {
+                Some(RequiredServiceApproval::GlobalAuthority)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 pub(crate) struct EngineShutdownOutcome {
@@ -359,13 +401,17 @@ impl ManagedEngine {
         if self.unavailable_reason.is_some() {
             cutover_reason = self.unavailable_reason.clone();
         }
+        let snapshot = self.coordinator.snapshot();
+        let service_approval =
+            required_service_approval(&snapshot, self.coordinator.startup_failure().as_ref());
         Ok(EngineStatusPayload {
-            snapshot: self.coordinator.snapshot(),
+            snapshot,
             capabilities,
             cutover_ready: cutover_ready
                 && (self.capabilities.system_proxy || self.capabilities.tunnel),
             cutover_unavailable_reason: (!cutover_ready).then_some(cutover_reason).flatten(),
             unavailable_reason: retirement_reason.or_else(|| self.unavailable_reason.clone()),
+            service_approval,
         })
     }
 }

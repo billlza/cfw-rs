@@ -714,5 +714,15 @@
   "{state} · desired {desiredMode}": "{state} · desired {desiredMode}",
   "{title} - {mode} Mode": "{title} - {mode} Mode",
   "{value1} Keychain entr{value2} not referenced by any stored profile. Cleanup revalidates the repository snapshot and the vault revision before one atomic deletion.": "{value1} Keychain entr{value2} not referenced by any stored profile. Cleanup revalidates the repository snapshot and the vault revision before one atomic deletion.",
-  "{visibleCount}{total} log entries{value3}": "{visibleCount}{total} log entries{value3}"
+  "{visibleCount}{total} log entries{value3}": "{visibleCount}{total} log entries{value3}",
+  "Allow background network services": "Allow background network services",
+  "Clash for Mac needs your permission before its background network services can run. macOS may require you to approve them in System Settings instead of showing a pop-up.": "Clash for Mac needs your permission before its background network services can run. macOS may require you to approve them in System Settings instead of showing a pop-up.",
+  "Open System Settings, then General › Login Items & Extensions.": "Open System Settings, then General › Login Items & Extensions.",
+  "Allow the background items belonging to Clash for Mac, then return here.": "Allow the background items belonging to Clash for Mac, then return here.",
+  "This permission is separate from Start at Login. You can leave Start at Login off.": "This permission is separate from Start at Login. You can leave Start at Login off.",
+  "Open System Settings": "Open System Settings",
+  "I have allowed it — start core": "I have allowed it — start core",
+  "Starting the core checks permission again. System Proxy and TUN stay off until you choose to enable them.": "Starting the core checks permission again. System Proxy and TUN stay off until you choose to enable them.",
+  "Diagnostic details": "Diagnostic details",
+  "Unable to open System Settings: {error}": "Unable to open System Settings: {error}"
 }

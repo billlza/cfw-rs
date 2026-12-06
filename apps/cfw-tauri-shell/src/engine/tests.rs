@@ -25,6 +25,70 @@ use crate::engine::endpoints::{CANDIDATE_COUNT, EndpointCandidateCursor};
 use cfw_application::{EngineControllerAccess, EngineModeCoordinator};
 
 #[test]
+fn service_approval_guidance_uses_typed_startup_errors_only() {
+    use super::{RequiredServiceApproval, required_service_approval};
+    use cfw_application::{EngineCoordinatorError, EngineOperation};
+
+    let mut snapshot = EngineSnapshot {
+        state: EngineState::Failed {
+            generation: 0,
+            target: EngineMode::Off,
+            error: "ProxyAgentApprovalRequired".into(),
+        },
+        ..EngineSnapshot::default()
+    };
+    let failure = |kind| EngineCoordinatorError::Backend {
+        operation: EngineOperation::QueryStatus,
+        source: BackendError::new(kind, "native status failed"),
+    };
+    for (kind, expected, wire) in [
+        (
+            BackendErrorKind::ProxyAgentApprovalRequired,
+            RequiredServiceApproval::ProxyAgent,
+            "proxy_agent",
+        ),
+        (
+            BackendErrorKind::GlobalAuthorityApprovalRequired,
+            RequiredServiceApproval::GlobalAuthority,
+            "global_authority",
+        ),
+    ] {
+        let result = required_service_approval(&snapshot, Some(&failure(kind)));
+        assert_eq!(result, Some(expected));
+        assert_eq!(serde_json::to_value(result).expect("approval tag"), wire);
+    }
+    assert_eq!(required_service_approval(&snapshot, None), None);
+    for kind in [
+        BackendErrorKind::Unavailable,
+        BackendErrorKind::PermissionDenied,
+    ] {
+        assert_eq!(
+            required_service_approval(&snapshot, Some(&failure(kind))),
+            None
+        );
+    }
+    let wrong_operation = EngineCoordinatorError::Backend {
+        operation: EngineOperation::StartLocalProxy,
+        source: BackendError::new(
+            BackendErrorKind::ProxyAgentApprovalRequired,
+            "startup lookalike",
+        ),
+    };
+    assert_eq!(
+        required_service_approval(&snapshot, Some(&wrong_operation)),
+        None
+    );
+    snapshot.desired_mode = EngineMode::Tunnel;
+    assert_eq!(
+        required_service_approval(
+            &snapshot,
+            Some(&failure(BackendErrorKind::ProxyAgentApprovalRequired))
+        ),
+        None
+    );
+}
+
+#[test]
 fn a_delayed_integration_disable_cannot_restart_a_core_the_user_stopped() {
     let observed = EngineSnapshot {
         desired_mode: EngineMode::SystemProxy,

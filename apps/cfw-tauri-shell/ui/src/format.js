@@ -249,6 +249,13 @@ export function normalizeEngineStatus(value) {
   }
   const configDigest = typeof snapshot.config_digest === "string" ? snapshot.config_digest : null;
   const desiredMode = engineMode(snapshot.desired_mode);
+  const serviceApproval = value.service_approval ?? null;
+  if (serviceApproval !== null && (
+    !["proxy_agent", "global_authority"].includes(serviceApproval)
+    || stateTag !== "failed" || desiredMode !== "off"
+  )) {
+    throw new TypeError("service approval does not describe a typed startup failure");
+  }
   let mode = "off";
   let runtimeIdentity = null;
   let reason = typeof value.unavailable_reason === "string" && value.unavailable_reason.trim()
@@ -291,6 +298,7 @@ export function normalizeEngineStatus(value) {
     tunnelAvailable: capabilities.tunnel === true,
     providerManagementAvailable: capabilities.provider_management === true,
     availabilityReason: reason,
+    serviceApproval,
     cutoverReady: value.cutover_ready === true,
     cutoverReason,
     generation: snapshot.generation,

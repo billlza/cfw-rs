@@ -714,5 +714,15 @@
   "{state} · desired {desiredMode}": "{state} · 要求モード {desiredMode}",
   "{title} - {mode} Mode": "{title} - {mode}モード",
   "{value1} Keychain entr{value2} not referenced by any stored profile. Cleanup revalidates the repository snapshot and the vault revision before one atomic deletion.": "どのプロファイルからも参照されていないキーチェーン項目が {value1} 件あります。ストアのスナップショットと認証情報のリビジョンを再検証してから、一度のアトミックな削除を行います。{value2}",
-  "{visibleCount}{total} log entries{value3}": "ログ {visibleCount}{total} 件{value3}"
+  "{visibleCount}{total} log entries{value3}": "ログ {visibleCount}{total} 件{value3}",
+  "Allow background network services": "バックグラウンドのネットワークサービスを許可",
+  "Clash for Mac needs your permission before its background network services can run. macOS may require you to approve them in System Settings instead of showing a pop-up.": "Clash for Mac のバックグラウンドサービスには許可が必要です。macOS ではポップアップが表示されず、システム設定での承認が必要な場合があります。",
+  "Open System Settings, then General › Login Items & Extensions.": "システム設定で「一般 › ログイン項目と機能拡張」を開きます。",
+  "Allow the background items belonging to Clash for Mac, then return here.": "Clash for Mac のバックグラウンド項目を許可してから、この画面に戻ってください。",
+  "This permission is separate from Start at Login. You can leave Start at Login off.": "この許可は「ログイン時に起動」とは別です。自動起動はオフのままで構いません。",
+  "Open System Settings": "システム設定を開く",
+  "I have allowed it — start core": "許可しました — コアを起動",
+  "Starting the core checks permission again. System Proxy and TUN stay off until you choose to enable them.": "コアの起動時に許可を再確認します。システムプロキシと TUN は必要に応じて別途オンにしてください。",
+  "Diagnostic details": "診断の詳細",
+  "Unable to open System Settings: {error}": "システム設定を開けませんでした: {error}"
 }

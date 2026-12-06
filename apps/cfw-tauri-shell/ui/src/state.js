@@ -55,6 +55,7 @@ export const defaultEngineStatus = {
   tunnelAvailable: false,
   providerManagementAvailable: false,
   availabilityReason: null,
+  serviceApproval: null,
   cutoverReady: false,
   cutoverReason: null,
   generation: 0,

@@ -3199,6 +3199,22 @@ export async function handleAction(action) {
     await applyToggle("systemProxy", true, "explicit retry");
     renderPage();
   }
+  if (action === "open-service-approval-settings") {
+    if (!state.engine.serviceApproval) return;
+    try {
+      await invoke("open_login_items_settings");
+      appendLog("info", "shell", t("Opened System Settings › General › Login Items & Extensions"));
+    } catch (error) {
+      appendLog("error", "shell", t("Unable to open System Settings: {error}", { error: errorText(error) }));
+    }
+    return;
+  }
+  if (action === "retry-service-approval") {
+    if (!state.engine.serviceApproval || state.engine.active || state.engine.desiredMode !== "off") return;
+    await applyToggle("coreRunning", true, "service approval retry");
+    renderPage();
+    return;
+  }
   if (action === "toggle-core") {
     await applyToggle("coreRunning", state.engine.desiredMode === "off", "core");
     renderPage();

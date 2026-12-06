@@ -475,6 +475,48 @@ input::placeholder {
   overflow-y: auto;
 }
 
+.cfw-content.cfw-content-approval {
+  overflow-y: auto;
+}
+
+.cfw-service-approval {
+  flex: none;
+  margin: 0 0 12px;
+  padding: 14px;
+  border: 1px solid var(--bc);
+  border-radius: 10px;
+  background: var(--mbgc);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.cfw-service-approval strong {
+  font-size: 15px;
+}
+
+.cfw-service-approval p,
+.cfw-service-approval ol {
+  margin: 8px 0;
+  font-size: 12px;
+}
+
+.cfw-service-approval ol {
+  padding-left: 20px;
+}
+
+.cfw-service-approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.cfw-service-approval summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .cfw-content-migration .cfw-migration-banner {
   max-height: none;
   flex: none;

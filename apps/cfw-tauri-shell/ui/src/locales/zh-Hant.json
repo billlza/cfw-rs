@@ -714,5 +714,15 @@
   "{state} · desired {desiredMode}": "{state} · 要求模式 {desiredMode}",
   "{title} - {mode} Mode": "{title} - {mode}模式",
   "{value1} Keychain entr{value2} not referenced by any stored profile. Cleanup revalidates the repository snapshot and the vault revision before one atomic deletion.": "有 {value1} 項鑰匙圈記錄未被任何設定檔參照。清理會重新驗證設定檔庫快照與憑證庫版本後，執行一次不可分割的刪除。{value2}",
-  "{visibleCount}{total} log entries{value3}": "{visibleCount}{total} 行日誌{value3}"
+  "{visibleCount}{total} log entries{value3}": "{visibleCount}{total} 行日誌{value3}",
+  "Allow background network services": "允許背景網路服務",
+  "Clash for Mac needs your permission before its background network services can run. macOS may require you to approve them in System Settings instead of showing a pop-up.": "Clash for Mac 需要取得你的許可才能執行背景網路服務。macOS 可能不會顯示彈出視窗，需要你在系統設定中手動允許。",
+  "Open System Settings, then General › Login Items & Extensions.": "開啟系統設定，前往「一般 › 登入項目與延伸功能」。",
+  "Allow the background items belonging to Clash for Mac, then return here.": "允許 Clash for Mac 的背景活動，然後回到此處。",
+  "This permission is separate from Start at Login. You can leave Start at Login off.": "此許可與「隨 macOS 啟動」不同，登入時自動啟動可以保持關閉。",
+  "Open System Settings": "開啟系統設定",
+  "I have allowed it — start core": "已允許，啟動核心",
+  "Starting the core checks permission again. System Proxy and TUN stay off until you choose to enable them.": "啟動核心時會重新檢查許可。系統代理和 TUN 需要你另外開啟。",
+  "Diagnostic details": "診斷詳細資訊",
+  "Unable to open System Settings: {error}": "無法開啟系統設定：{error}"
 }

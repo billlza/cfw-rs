@@ -432,6 +432,153 @@ function savedToolbarPolicy() {
   ] };
 }
 
+test("service approval explains first-run setup and only retries after an explicit action", async () => {
+  const original = responses.engine_snapshot;
+  const originalOpen = responses.open_login_items_settings;
+  const originalCore = responses.set_core_enabled;
+  const originalRejection = rejected.set_core_enabled;
+  const pending = {
+    ...OFF_ENGINE,
+    snapshot: {
+      ...OFF_ENGINE.snapshot,
+      state: { state: "failed", error: "native operation query_status failed: ProxyAgentApprovalRequired" },
+    },
+    capabilities: { local_proxy: true, system_proxy: true, tunnel: true },
+    service_approval: "proxy_agent",
+  };
+  try {
+    responses.open_login_items_settings = null;
+    responses.set_core_enabled = pending;
+    rejected.set_core_enabled = "native operation query_status failed: ProxyAgentApprovalRequired";
+    await setEngine(pending);
+    invoked.length = 0;
+    const html = await renderPage("general");
+    assert.match(html, /class="cfw-service-approval" role="alert"/u);
+    assert.match(html, /Allow background network services/u);
+    assert.match(html, /This permission is separate from Start at Login/u);
+    assert.match(html, /data-action="open-service-approval-settings"/u);
+    assert.match(html, /data-action="retry-service-approval"/u);
+    assert.match(html, /Diagnostic details/u);
+    assert.equal(invoked.some((command) => command.startsWith("set_")), false);
+
+    invoked.length = 0;
+    await appModule.handleAction("open-service-approval-settings");
+    assert.deepEqual(invoked, ["open_login_items_settings"]);
+
+    invoked.length = 0;
+    invocationDetails.length = 0;
+    await assert.rejects(appModule.handleAction("retry-service-approval"), /ProxyAgentApprovalRequired/u);
+    assert.equal(invoked.filter((command) => command === "set_core_enabled").length, 1);
+    assert.equal(invocationDetails.find((call) => call.command === "set_core_enabled").args.enabled, true);
+    assert.equal(invoked.includes("set_launch_at_login_enabled"), false);
+    assert.equal(state.engine.active, false, "an unapproved retry must not look connected");
+    assert.match(await renderPage("general"), /cfw-service-approval/u);
+
+    delete rejected.set_core_enabled;
+    const local = structuredClone(RUNNING_ENGINE);
+    local.snapshot.desired_mode = "local_proxy";
+    local.snapshot.state.state = "local_proxy_active";
+    local.capabilities.local_proxy = true;
+    local.service_approval = null;
+    responses.set_core_enabled = local;
+    responses.engine_snapshot = local;
+    await appModule.handleAction("retry-service-approval");
+    assert.equal(state.engine.active, true);
+    assert.equal(state.engine.mode, "local-proxy");
+    assert.equal(state.engine.systemProxyActive, false);
+    assert.equal(state.engine.tunnelActive, false);
+    assert.doesNotMatch(await renderPage("general"), /cfw-service-approval/u);
+
+    await setEngine({ ...pending, service_approval: "global_authority" });
+    assert.match(await renderPage("general"), /Allow background network services/u);
+    await setEngine(OFF_ENGINE);
+    assert.doesNotMatch(await renderPage("general"), /cfw-service-approval/u);
+    invoked.length = 0;
+    await appModule.handleAction("retry-service-approval");
+    assert.deepEqual(invoked, [], "a stale approval action must not start networking");
+  } finally {
+    if (originalOpen === undefined) delete responses.open_login_items_settings;
+    else responses.open_login_items_settings = originalOpen;
+    if (originalCore === undefined) delete responses.set_core_enabled;
+    else responses.set_core_enabled = originalCore;
+    if (originalRejection === undefined) delete rejected.set_core_enabled;
+    else rejected.set_core_enabled = originalRejection;
+    await setEngine(original);
+  }
+});
+
+test("approval retry respects unavailable capabilities and an active mutation", async () => {
+  const original = responses.engine_snapshot;
+  try {
+    const pending = {
+      ...OFF_ENGINE,
+      snapshot: { ...OFF_ENGINE.snapshot, state: { state: "failed", error: "approval needed" } },
+      service_approval: "proxy_agent",
+      capabilities: { local_proxy: false, system_proxy: false, tunnel: false },
+    };
+    await setEngine(pending);
+    assert.match(await renderPage("general"), /data-action="retry-service-approval" disabled/u);
+    invoked.length = 0;
+    await appModule.handleAction("retry-service-approval");
+    assert.deepEqual(invoked, []);
+    await setEngine({ ...pending, capabilities: { ...pending.capabilities, local_proxy: true } });
+    state.engineMutationBusy = true;
+    assert.match(await renderPage("general"), /data-action="retry-service-approval" disabled/u);
+    invoked.length = 0;
+    await assert.rejects(appModule.handleAction("retry-service-approval"), /network mode change is already in progress/u);
+    assert.deepEqual(invoked, []);
+  } finally {
+    state.engineMutationBusy = false;
+    await setEngine(original);
+  }
+});
+
+test("service approval setup is localized in all four languages", async () => {
+  const originalEngine = responses.engine_snapshot;
+  const originalSettings = responses.read_settings_snapshot;
+  try {
+    responses.engine_snapshot = {
+      ...OFF_ENGINE,
+      snapshot: { ...OFF_ENGINE.snapshot, state: { state: "failed", error: "approval needed" } },
+      service_approval: "proxy_agent",
+    };
+    for (const [language, title] of [
+      ["en", "Allow background network services"],
+      ["zh-Hans", "允许后台网络服务"],
+      ["zh-Hant", "允許背景網路服務"],
+      ["ja", "バックグラウンドのネットワークサービスを許可"],
+    ]) {
+      responses.read_settings_snapshot = { ...originalSettings, settings: { ...originalSettings.settings, language }, resolved_locale: language };
+      await emit("cfw://settings-changed", responses.read_settings_snapshot);
+      assert.ok((await renderPage("general")).includes(title));
+    }
+  } finally {
+    responses.read_settings_snapshot = originalSettings;
+    await setEngine(originalEngine);
+  }
+});
+
+test("an error string cannot manufacture service approval guidance", async () => {
+  const original = responses.engine_snapshot;
+  try {
+    await setEngine({
+      ...OFF_ENGINE,
+      snapshot: {
+        ...OFF_ENGINE.snapshot,
+        state: { state: "failed", error: "ProxyAgentApprovalRequired" },
+      },
+    });
+    const html = await renderPage("general");
+    assert.match(html, /ProxyAgentApprovalRequired/u);
+    assert.doesNotMatch(html, /cfw-service-approval/u);
+    invoked.length = 0;
+    await appModule.handleAction("retry-service-approval");
+    assert.deepEqual(invoked, []);
+  } finally {
+    await setEngine(original);
+  }
+});
+
 test("General exposes IPv6 as a direct switch rather than a settings-dialog button", async () => {
   const html = await renderPage("general");
   const row = html.match(/<div class="cfw-row-left">IPv6 DNS<\/div>([\s\S]*?)<div class="cfw-row">/u)?.[1];

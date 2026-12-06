@@ -19,7 +19,9 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
   const lan = settingsView?.settings.allow_lan ? settingsView.settings.lan_proxy : null;
   const bind = lan ? `${lan.listen}:${lan.port}` : t("Off");
   const logLevel = settingsView?.effective.log_level ?? projection.logLevel ?? state.logLevel ?? "info";
-  const engineLabel = state.controllerVersion?.version
+  const engineLabel = engine.serviceApproval
+    ? `sing-box · ${t("Needs approval")}`
+    : state.controllerVersion?.version
     ? `sing-box · ${state.controllerVersion.version}`
     : `sing-box · ${engineStateLabel(engine)}`;
   const tunnelCapability = engineToggleCapability("tunMode");
@@ -46,6 +48,23 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
     : "";
   const migrationBanner = renderMigrationBanner();
   const engineReason = state.engineMutationError ?? engine.availabilityReason;
+  const approvalRetryDisabled = state.engineMutationBusy || !engineToggleCapability("coreRunning").available;
+  const serviceApproval = engine.serviceApproval ? `
+    <section class="cfw-service-approval" role="alert" aria-labelledby="service-approval-title">
+      <strong id="service-approval-title">${escapeHtml(t("Allow background network services"))}</strong>
+      <p>${escapeHtml(t("Clash for Mac needs your permission before its background network services can run. macOS may require you to approve them in System Settings instead of showing a pop-up."))}</p>
+      <ol>
+        <li>${escapeHtml(t("Open System Settings, then General › Login Items & Extensions."))}</li>
+        <li>${escapeHtml(t("Allow the background items belonging to Clash for Mac, then return here."))}</li>
+      </ol>
+      <p>${escapeHtml(t("This permission is separate from Start at Login. You can leave Start at Login off."))}</p>
+      <div class="cfw-service-approval-actions">
+        <button type="button" class="cfw-big-button" data-action="open-service-approval-settings">${escapeHtml(t("Open System Settings"))}</button>
+        <button type="button" class="cfw-big-button" data-action="retry-service-approval"${approvalRetryDisabled ? " disabled" : ""}>${escapeHtml(t("I have allowed it — start core"))}</button>
+      </div>
+      <p>${escapeHtml(t("Starting the core checks permission again. System Proxy and TUN stay off until you choose to enable them."))}</p>
+      ${engineReason ? `<details><summary>${escapeHtml(t("Diagnostic details"))}</summary><p>${escapeHtml(engineReason)}</p></details>` : ""}
+    </section>` : "";
   return `
     <div class="cfw-general-view">
       <section class="cfw-header">
@@ -56,9 +75,9 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
         </div>
       </section>
 
-      <section class="cfw-content${migrationBanner ? " cfw-content-migration" : ""}">
+      <section class="cfw-content${migrationBanner ? " cfw-content-migration" : ""}${serviceApproval ? " cfw-content-approval" : ""}">
         ${migrationBanner}
-        ${engineReason ? renderRowReason(engineReason) : ""}
+        ${serviceApproval || (engineReason ? renderRowReason(engineReason) : "")}
         <div class="cfw-row">
           <div class="cfw-row-left">
             <span>${escapeHtml(t("Port"))}</span>

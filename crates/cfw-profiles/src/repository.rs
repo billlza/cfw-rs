@@ -64,8 +64,26 @@ pub struct ProfileRecord {
     pub name: String,
     pub bytes: usize,
     pub digest: String,
+    /// When the profile was saved: set by an import and by a replacement that
+    /// renews it ([`SavedTime::Renewed`]), and kept by a rename, a change of
+    /// the source URL, a restore and a replacement that keeps it
+    /// ([`SavedTime::Kept`]).
     pub created_epoch_secs: u64,
     pub source_kind: ProfileSourceKind,
+}
+
+/// What a compare-and-swap replacement makes of the time its profile was
+/// saved ([`ProfileRecord::created_epoch_secs`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedTime {
+    /// The document is saved anew, as when its subscription is updated or it
+    /// is edited: it is saved at the time of the replacement.
+    Renewed,
+    /// The replacement only carries what was chosen or refreshed inside the
+    /// saved document, such as a chosen node or the nodes and rules one of its
+    /// providers downloaded: the profile keeps the time it was saved, from
+    /// which its subscription is due for its next update.
+    Kept,
 }
 
 /// Source information safe to include in a list without exposing a subscription URL.

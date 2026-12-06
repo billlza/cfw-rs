@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use cfw_engine_api::CredentialVaultProvisioner;
 use cfw_profiles::{
-    ExactProfileImportOutcome, ProfileImportResult, ProfileRepository, StoredProfile,
+    ExactProfileImportOutcome, ProfileImportResult, ProfileRepository, SavedTime, StoredProfile,
 };
 use cfw_singbox_config::{AppSelector, EngineSettings, ProjectionMode, ValidatedSingBoxProfile};
 use qrcode::QrCode;
@@ -437,6 +437,7 @@ pub(crate) async fn save_profile_text(
                         None,
                         &commit_profile,
                         stored.source_url.as_deref(),
+                        SavedTime::Renewed,
                     )
                     .map_err(|error| error.to_string())?;
                 Ok(UiProfileSaveResult {

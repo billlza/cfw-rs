@@ -314,7 +314,9 @@
 
 - Add Settings › Background controls › Automatic subscription updates, off by
   default: every 6 or 12 hours, every day or every week. While the app runs,
-  a subscription that is due is downloaded and validated like an update by
+  a subscription is due one interval after its profile was imported, updated
+  or saved in the editor, however often a node is chosen or its providers
+  refresh meanwhile, and is then downloaded and validated like an update by
   hand. A profile the core is not running is replaced directly. A change to
   the running profile is never applied by itself, nor one to the selected
   profile while a stop of the core has not proven the network Off: the
@@ -327,6 +329,12 @@
   next look waits a minute for the network, and nothing is downloaded while
   the core is held for maintenance. The interval lives in a settings file of
   its own, which earlier builds do not read.
+- Keep the time a profile's card shows when a node is chosen in the profile
+  or its providers refresh. The card gave the time of the last choice or
+  refresh as the time the document was saved; importing, updating and saving
+  the profile in the editor still renew it. After a restart the providers of
+  the selected profile count from that time too, so one whose interval has
+  passed since is downloaded once the core runs.
 - Download subscriptions and providers while a Tunnel mode runs a profile
   with fake-IP DNS. The tunnel answers the app's own lookups from its fake-IP
   pool, and the download refused such an answer as not a public address, so

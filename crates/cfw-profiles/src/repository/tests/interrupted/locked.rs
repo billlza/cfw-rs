@@ -3,6 +3,7 @@
 //! exactly, and a compensation that cannot run is reported with the failure.
 
 use super::*;
+use crate::SavedTime;
 
 /// Commits `id` as the selection of a new mutation while `steps` interrupt
 /// its storage operations; every step must be reached.
@@ -38,6 +39,7 @@ fn commit_replacement(
             Some("Candidate"),
             candidate,
             Some("https://subscription.example/candidate"),
+            SavedTime::Renewed,
         )
         .map(|_| ());
     assert_eq!(script.remaining(), 0, "a scripted step was never reached");

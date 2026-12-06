@@ -19,8 +19,10 @@ const NEW_SECRET_BODY: &str =
     "trojan://new-secret@proxy.example.com:443?sni=proxy.example.com#Work";
 const NEW_NODE_BODY: &str = "trojan://old-secret@proxy.example.com:443?sni=proxy.example.com#Work\ntrojan://old-secret@second.example.com:443?sni=second.example.com#Second";
 const STALE: &str = "subscription profile changed while downloading; the response was not applied";
+/// Long before any test runs, so that an update which renews the time shows.
+const SAVED_LONG_AGO: u64 = 1_000_000;
 
-/// A stored subscription with one credential.
+/// A stored subscription with one credential, saved long ago.
 fn seeded(repository: &ProfileRepository, selected: bool) -> StoredProfile {
     seeded_with(repository, selected, &EngineSettings::default())
 }
@@ -49,6 +51,11 @@ fn seeded_with(
             .select(TRANSACTION_PROFILE_ID)
             .expect("select the profile");
     }
+    let mut seeded = stored(repository);
+    seeded.record.created_epoch_secs = SAVED_LONG_AGO;
+    repository
+        .restore(&seeded)
+        .expect("save the profile long ago");
     stored(repository)
 }
 
@@ -166,7 +173,7 @@ async fn the_document_the_engine_already_runs_is_prepared_and_saved_again() {
     let after = stored(&repository);
     assert_eq!(after.profile, before.profile);
     assert_eq!(after.source_url, before.source_url);
-    assert!(after.record.created_epoch_secs >= before.record.created_epoch_secs);
+    assert!(after.record.created_epoch_secs > before.record.created_epoch_secs);
 }
 
 #[tokio::test]
@@ -191,6 +198,39 @@ async fn a_profile_the_engine_does_not_run_is_updated_while_the_engine_is_on() {
     assert_eq!(vault.requests().len(), 2);
     (candidate.commit)().expect("commit");
     assert_ne!(stored(&repository).record.digest, before.record.digest);
+}
+
+#[tokio::test]
+async fn an_update_from_the_subscription_renews_the_saved_time() {
+    for (mode, attempts) in [
+        (RotationVaultMode::Echo, 1),
+        (RotationVaultMode::ImmutableThenEcho, 2),
+    ] {
+        let temporary = tempfile::TempDir::new().expect("temporary directory");
+        let profiles_dir = temporary.path().join("profiles");
+        let repository = ProfileRepository::new(&profiles_dir);
+        let before = seeded(&repository, false);
+        let vault = RotationCredentialVault::new(profiles_dir, mode);
+
+        let candidate = prepare_update(
+            &repository,
+            &vault,
+            &download(&before, NEW_NODE_BODY),
+            &EngineSettings::default(),
+            RunningProfile::Kept,
+        )
+        .await
+        .expect("the update of a profile the engine does not run");
+        (candidate.commit)().expect("commit");
+
+        assert_eq!(vault.requests().len(), attempts, "{mode:?}");
+        let after = stored(&repository);
+        assert_ne!(after.record.digest, before.record.digest, "{mode:?}");
+        assert!(
+            after.record.created_epoch_secs > before.record.created_epoch_secs,
+            "{mode:?}"
+        );
+    }
 }
 
 #[tokio::test]

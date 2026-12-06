@@ -20,7 +20,7 @@ pub use repository::{
     LockedCredentialProfileMutation, LockedProfileCredentialSnapshot, LockedSelectedProfile,
     ProfileCredentialCatalogEntry, ProfileCredentialSnapshot, ProfileImportResult, ProfileRecord,
     ProfileRepository, ProfileRepositorySnapshot, ProfileSelectionState, ProfileSourceKind,
-    StoredProfile,
+    SavedTime, StoredProfile,
 };
 
 use cfw_singbox_config::{ConfigError, MAX_PROFILE_BYTES};

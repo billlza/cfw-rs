@@ -177,8 +177,11 @@ box. The link is kept out of the page's state and markup, as the secrets
 typed for a profile's credentials are. An import empties the box of the link
 it imported and keeps one typed while it ran. Edits stay in the editor until
 it is saved, updated from the subscription, closed or opened again. What is
-typed while a save runs stays after it; an update replaces what was typed,
-also while it ran. Edit outbounds section and Edit route section go to their
+typed while a save runs stays after it, on the profile as that save stored
+it: when the profile changed after the save, as an automatic update changes
+it, the next save is refused until the profile is opened again, rather than
+written over that change. An update replaces what was typed, also while it
+ran. Edit outbounds section and Edit route section go to their
 section as the editor opens, and only then: a later draw of the page leaves
 the caret where the user put it.
 

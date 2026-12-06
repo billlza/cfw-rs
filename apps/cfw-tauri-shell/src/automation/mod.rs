@@ -94,15 +94,34 @@ fn report(app: &AppHandle, message: String) {
     }
 }
 
+/// Starts the controls at launch with the saved settings, in turn with the
+/// changes and replacements of them.
 pub(crate) async fn initialize(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<ManagedAutomation>();
+    let _operation = state.operation.lock().await;
+    start_saved_controls(&app).await
+}
+
+/// Starts the controls with the saved settings, unless a replacement of them
+/// has started them already. The caller holds the turn of the changes, so
+/// that the controls are started once.
+async fn start_saved_controls(app: &AppHandle) -> Result<(), String> {
+    if controls_installed(app) {
+        return Ok(());
+    }
+    // Settings that cannot be read leave the controls installed and held.
     let saved = crate::startup_state::prepare_off_main(|| {
-        read_saved_settings(&crate::settings_store()?).map_err(|error| error.to_string())
+        read_saved_settings(&crate::settings_store()?).map_err(|error| {
+            format!(
+                "the saved shortcuts and network rules could not be read ({error}); none of them runs until they are saved or replaced"
+            )
+        })
     })
-    .await?;
+    .await;
     app.state::<crate::startup_state::NativeStartup>()
         .wait()
         .await?;
-    let result = crate::startup::on_main(&app, move |app| {
+    let result = crate::startup::on_main(app, move |app| {
         if !app
             .state::<crate::lifecycle::AppLifecycle>()
             .startup_work_allowed()
@@ -113,15 +132,45 @@ pub(crate) async fn initialize(app: AppHandle) -> Result<(), String> {
     })
     .await;
     if let Err(error) = &result {
-        report(&app, error.clone());
+        report(app, error.clone());
     }
     result
 }
 
+/// Whether the controls are installed: by the start at launch, or by a
+/// replacement of their settings made before it.
+fn controls_installed(app: &AppHandle) -> bool {
+    app.try_state::<tauri_plugin_global_shortcut::GlobalShortcut<tauri::Wry>>()
+        .is_some()
+}
+
 fn initialize_controls(
     app: &AppHandle,
-    saved: RuntimeSettingsSnapshot<AutomationPreferences>,
+    saved: Result<RuntimeSettingsSnapshot<AutomationPreferences>, String>,
 ) -> Result<(), String> {
+    start_controls(
+        || install_controls(app),
+        saved,
+        |saved| run_saved_settings(app, saved),
+    )
+}
+
+/// Starts the controls: installs them, then has them run what is saved. They
+/// are installed whether or not the saved settings can be read, and stay held
+/// while they cannot, so that a change or a replacement of the settings, which
+/// runs on the installed controls, brings them into force without a restart.
+fn start_controls<S>(
+    install: impl FnOnce() -> Result<(), String>,
+    saved: Result<S, String>,
+    run: impl FnOnce(S) -> Result<(), String>,
+) -> Result<(), String> {
+    install()?;
+    run(saved?)
+}
+
+/// Installs the shortcut plugin and the watcher of the network rules, both
+/// held until the controls run settings.
+fn install_controls(app: &AppHandle) -> Result<(), String> {
     app.plugin(
         tauri_plugin_global_shortcut::Builder::new()
             .with_handler(|app, key, event| {
@@ -151,6 +200,14 @@ fn initialize_controls(
     )
     .map_err(|error| error.to_string())?;
     network::start(app.clone());
+    Ok(())
+}
+
+/// Has the installed controls run `saved`.
+fn run_saved_settings(
+    app: &AppHandle,
+    saved: RuntimeSettingsSnapshot<AutomationPreferences>,
+) -> Result<(), String> {
     let keys = saved.settings.validate()?;
     hotkeys::replace_keys(app, &[], &keys, || Ok(())).map_err(|error| error.message)?;
     let state = app.state::<ManagedAutomation>();
@@ -259,27 +316,24 @@ pub(crate) async fn write_automation_settings(
 
 /// Replaces automation settings that cannot be read with their defaults,
 /// and returns the name that the file is kept under beside it. What is saved
-/// then comes into force: the controls start with it when they could not
-/// start at launch, and otherwise it replaces what they run, as a change.
+/// then comes into force: it replaces what the controls run, as a change, or
+/// they start with it where they are not installed, as when the start at
+/// launch has not had its turn yet or could not install them.
 pub(crate) async fn replace_unreadable_settings(app: AppHandle) -> Result<String, String> {
-    let kept_as = {
-        let state = app.state::<ManagedAutomation>();
-        let _operation = state.operation.lock().await;
-        let store = crate::settings_store()?;
-        tauri::async_runtime::spawn_blocking(move || {
-            replace_unreadable_file(&store, std::time::SystemTime::now())
-        })
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())?
-    };
-    let started = app
-        .try_state::<tauri_plugin_global_shortcut::GlobalShortcut<tauri::Wry>>()
-        .is_some();
-    let in_force = if started {
-        apply_saved_settings(app).await
+    let state = app.state::<ManagedAutomation>();
+    let operation = state.operation.lock().await;
+    let store = crate::settings_store()?;
+    let kept_as = tauri::async_runtime::spawn_blocking(move || {
+        replace_unreadable_file(&store, std::time::SystemTime::now())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
+    let in_force = if controls_installed(&app) {
+        drop(operation);
+        apply_saved_settings(app.clone()).await
     } else {
-        initialize(app).await
+        start_saved_controls(&app).await
     };
     in_force.map_err(|error| {
         format!(
@@ -307,10 +361,7 @@ async fn apply_settings(
     revision: Option<String>,
 ) -> Result<AutomationView, String> {
     let state = app.state::<ManagedAutomation>();
-    if app
-        .try_state::<tauri_plugin_global_shortcut::GlobalShortcut<tauri::Wry>>()
-        .is_none()
-    {
+    if !controls_installed(&app) {
         return Err(REGISTRATION_UNAVAILABLE.into());
     }
 

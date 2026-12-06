@@ -408,7 +408,8 @@
   settings the core already uses stay in use until the defaults are applied.
   A replacement of the preferences keeps the Start at Login registration that
   the system reports. A file that is refused for what it is rather than for
-  what it holds, such as one with a second link, is not replaced.
+  what it holds, such as one with a second link, is not replaced. Shortcuts
+  and network rules repaired by hand start once their dialog saves them.
 
 ### Security
 

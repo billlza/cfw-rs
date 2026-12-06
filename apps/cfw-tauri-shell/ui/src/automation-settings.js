@@ -41,10 +41,31 @@ export function createAutomationSettingsUI({ state, invoke, renderPage, appendLo
     const snapshot = await invoke("read_automation_settings");
     if (!latest()) return;
     dismissOtherDialogs();
-    state.automationDialog = { snapshot, draft: automationDraft(snapshot.settings), saving: false, error: null };
+    state.automationDialog = {
+      snapshot, draft: automationDraft(snapshot.settings), saving: false, error: null,
+      networkRead: 0, networkReadError: null,
+    };
     renderPage();
   }
   function close() { if (state.automationDialog?.saving) return; state.automationDialog = null; }
+  async function refreshNetwork(dialog) {
+    const read = ++dialog.networkRead;
+    const current = () => state.automationDialog === dialog && dialog.networkRead === read;
+    try {
+      const fresh = await invoke("read_automation_settings");
+      if (!current()) return;
+      // Keep the editable settings and the revision against which they will be saved.
+      dialog.snapshot.network = fresh.network;
+      dialog.snapshot.network_error = fresh.network_error;
+      dialog.snapshot.error = fresh.error;
+      dialog.networkReadError = null;
+      dialog.notice = null;
+    } catch (error) {
+      if (!current()) return;
+      dialog.networkReadError = errorText(error);
+    }
+    renderPage();
+  }
   async function save() {
     const dialog = state.automationDialog;
     if (!dialog || dialog.saving) return;
@@ -80,8 +101,10 @@ export function createAutomationSettingsUI({ state, invoke, renderPage, appendLo
         ${SHORTCUT_ACTIONS.map(([action, label]) => `<label class="glass-input-label">${escapeHtml(t(label))}<input class="glass-input" data-shortcut-action="${action}" value="${escapeHtml(draft.shortcuts[action] ?? "")}" placeholder="${escapeHtml(t(presentation.shortcutExample))}"${disabled}></label>`).join("")}
         <label class="glass-input-label"><input type="checkbox" data-network-enabled${draft.enabled ? " checked" : ""}${disabled}> ${escapeHtml(t("Apply network rules automatically"))}</label>
         <p class="glass-dialog-copy">${escapeHtml(t(presentation.networkRuleHint))}</p>
-        <p class="glass-dialog-copy">${escapeHtml(t("Current network: {network}", { network: networkLabel }))}</p>
-        ${showWifiHelp ? `<p class="glass-dialog-copy">${escapeHtml(t(presentation.wifiNameUnavailable))}</p><button type="button" class="glass-btn ghost" data-wifi-permission${disabled}>${escapeHtml(t(presentation.wifiAccessAction))}</button>` : ""}
+        ${dialog.networkReadError
+          ? `<p class="glass-dialog-copy warning" role="alert">${escapeHtml(t("Current network: {network}", { network: dialog.networkReadError }))}</p>`
+          : `<p class="glass-dialog-copy">${escapeHtml(t("Current network: {network}", { network: networkLabel }))}</p>`}
+        ${!dialog.networkReadError && showWifiHelp ? `<p class="glass-dialog-copy">${escapeHtml(t(presentation.wifiNameUnavailable))}</p><button type="button" class="glass-btn ghost" data-wifi-permission${disabled}>${escapeHtml(t(presentation.wifiAccessAction))}</button>` : ""}
         <button type="button" class="glass-btn ghost" data-network-refresh${disabled}>${escapeHtml(t("Refresh network status"))}</button>
         ${dialog.notice ? `<p class="glass-dialog-copy" role="status">${escapeHtml(dialog.notice)}</p>` : ""}
         <div class="automation-rule-list">${draft.rules.map((rule, index) => `<div class="automation-rule-row">
@@ -113,11 +136,7 @@ export function createAutomationSettingsUI({ state, invoke, renderPage, appendLo
       catch (error) { dialog.error = errorText(error); }
       renderPage();
     });
-    bind("[data-network-refresh]", "click", async () => {
-      try { const fresh = await invoke("read_automation_settings"); dialog.snapshot.network = fresh.network; dialog.snapshot.network_error = fresh.network_error; dialog.notice = null; }
-      catch (error) { dialog.error = errorText(error); }
-      renderPage();
-    });
+    bind("[data-network-refresh]", "click", () => refreshNetwork(dialog));
     bind("[data-automation-save]", "click", save);
     bind("[data-automation-dismiss]", "click", () => { close(); renderPage(); });
   }

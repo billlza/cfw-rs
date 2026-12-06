@@ -9,18 +9,20 @@ mod runtime_settings;
 #[cfg(test)]
 pub(crate) use mode_switch::apply_profile_change_admitted_by;
 pub(crate) use mode_switch::{
-    KeptEngineChangeError, apply_admitted_engine_mode, apply_profile_change,
+    EngineAtTurn, KeptEngineChangeError, apply_admitted_engine_mode, apply_profile_change,
     apply_profile_change_keeping_engine,
 };
 pub(crate) use preparation::{
     EngineCapabilities, EngineShutdownOutcome, EngineStatusPayload, StagedEndpointRebind,
     prepare_managed_engine,
 };
-pub(crate) use runtime_access::{ready_runtime, start_engine_event_forwarder};
+pub(crate) use runtime_access::{
+    RuntimeControllerAccess, RuntimeControllerError, ready_runtime, start_engine_event_forwarder,
+};
 pub(crate) use runtime_settings::{
     PreferencesBasis, RegisteredChange, RequestedChange, SAVED_PREFERENCES_NOT_IN_FORCE,
     SavedRuntimePreferences, admit_runtime_preferences_change, change_runtime_preferences,
-    ipv6_dns_enabled_of,
+    ipv6_dns_enabled_of, read_runtime_preferences,
 };
 #[cfg(feature = "physical-release-evidence")]
 pub mod packet_evidence;
@@ -190,6 +192,11 @@ impl ManagedEngine {
     pub(crate) fn mode_intent_revision(&self) -> Result<u64, EngineMaintenanceError> {
         self.maintenance.intent_revision()
     }
+    /// How many mode intents have been registered. A change of the runtime
+    /// preferences refused before its turn leaves it as it was.
+    pub(crate) fn registered_mode_intents(&self) -> Result<u64, EngineMaintenanceError> {
+        self.maintenance.registered_intents()
+    }
     pub(crate) async fn begin_automatic_mode_change(
         &self,
         mode: EngineMode,
@@ -267,17 +274,17 @@ impl ManagedEngine {
         Ok((self.coordinator.snapshot().desired_mode, lease))
     }
 
-    /// Queues storage work that leaves the runtime as it is, and reads the
-    /// desired mode once its turn has come. Unlike
+    /// Queues storage work that leaves the runtime as it is, and reads once
+    /// its turn has come whether the engine is proven Off. Unlike
     /// [`Self::begin_current_mode_change`] this is no new mode intent.
     pub(crate) async fn begin_runtime_preserving_change(
         &self,
-    ) -> Result<(EngineMode, EngineModeChangeLease), EngineMaintenanceError> {
+    ) -> Result<(EngineAtTurn, EngineModeChangeLease), EngineMaintenanceError> {
         let lease = self
             .maintenance
             .begin_mode_change(EngineModeChangeIntent::KeepRuntime)
             .await?;
-        Ok((self.coordinator.snapshot().desired_mode, lease))
+        Ok((self.at_turn(), lease))
     }
 
     /// Whether [`Self::begin_runtime_preserving_change`] would be admitted now,

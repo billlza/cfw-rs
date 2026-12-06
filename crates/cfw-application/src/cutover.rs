@@ -1,12 +1,15 @@
 use cfw_engine_api::{
     CutoverPreflightRequest, CutoverPreflightRequestError, EngineCommandContext, EngineMode,
-    EngineSessionIdentity, EngineStartRequest, EngineState, TunnelNetworkOptions,
+    EngineSessionIdentity, EngineStartRequest, TunnelNetworkOptions,
 };
 use cfw_singbox_config::{
     EngineSettings, ProjectedConfig, ProjectionMode, ValidatedSingBoxProfile,
 };
 
-use crate::{EngineCoordinatorError, runtime::CoordinatorState};
+use crate::{
+    EngineCoordinatorError,
+    runtime::{CoordinatorState, proven_off},
+};
 
 pub(crate) fn prepare_cutover_request(
     state: &CoordinatorState,
@@ -21,10 +24,7 @@ pub(crate) fn prepare_cutover_request(
             CutoverPreflightRequestError::ActiveTargetRequired,
         ));
     }
-    if state.snapshot.desired_mode != EngineMode::Off
-        || state.snapshot.state != EngineState::Off
-        || state.native_lease.is_some()
-    {
+    if !proven_off(state) {
         return Err(EngineCoordinatorError::CutoverRequiresOff);
     }
     if !profile.routes_through_remote() {

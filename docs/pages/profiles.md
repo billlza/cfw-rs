@@ -177,8 +177,11 @@ box. The link is kept out of the page's state and markup, as the secrets
 typed for a profile's credentials are. An import empties the box of the link
 it imported and keeps one typed while it ran. Edits stay in the editor until
 it is saved, updated from the subscription, closed or opened again. What is
-typed while a save runs stays after it; an update replaces what was typed,
-also while it ran. Edit outbounds section and Edit route section go to their
+typed while a save runs stays after it, on the profile as that save stored
+it: when the profile changed after the save, as an automatic update changes
+it, the next save is refused until the profile is opened again, rather than
+written over that change. An update replaces what was typed, also while it
+ran. Edit outbounds section and Edit route section go to their
 section as the editor opens, and only then: a later draw of the page leaves
 the caret where the user put it.
 
@@ -189,10 +192,13 @@ pressed in, while that one is open: an inspector closed since stays closed,
 and one opened since keeps its place and what is typed in it.
 
 Profile cards show the stored display name, source type (`local file` or
-`subscription`), and time since the document was saved in this application.
-The green marker identifies the selected profile. Source type is derived from
-the existing envelope during the repository snapshot; it does not require
-opening each profile, expose a subscription URL, or change the storage schema.
+`subscription`), and time since the document was saved in this application:
+imported, updated, or saved in the editor. Choosing a node and a refresh of
+the profile's providers keep that time, as renaming the profile or changing
+its address does. The green marker identifies the selected profile. Source
+type is derived from the existing envelope during the repository snapshot; it
+does not require opening each profile, expose a subscription URL, or change
+the storage schema.
 Document byte size is available in profile details and is not presented as
 traffic or subscription quota. CFW keeps its display names in a separate
 `profiles/list.yml` index: importing an individual YAML file supplies its file

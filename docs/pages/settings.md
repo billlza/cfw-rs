@@ -364,6 +364,11 @@ What it does not cover:
   DNS and the switch changes nothing;
 - release evidence projections, which never carry it.
 
+With Mainland China direct on, mainland names are still resolved by encrypted
+DNS in mainland China, dialled directly, as that switch describes: the two
+switches are independent. An earlier build refuses a settings file saved with
+the switch on and does not start the core; turn it off before installing one.
+
 ## Engine › WebRTC leak protection
 
 Off by default. It is a runtime setting, saved and applied like DNS leak
@@ -425,8 +430,10 @@ What it does not cover:
   socket keeps its route for whatever follows;
 - split routing itself: in Rule mode a site with servers on both routes
   still sees both exits, through WebRTC over TCP (a relay, or a TCP
-  candidate) or through any request that is routed directly. Only Global mode
-  sends everything one way;
+  candidate) or through any request that is routed directly. Global mode
+  sends everything to one outbound, which keeps to one exit only while it
+  uses one node at a time: a load-balancing group can send two connections
+  of a page through different members, a direct one included;
 - release evidence projections, which never carry it;
 - an earlier build refuses a settings file saved with the switch on and does
   not start the core; turn the switch off before installing one.
@@ -492,16 +499,28 @@ Notes:
 Off by default. The interval (every 6 or 12 hours, every day, every week) is
 stored in `cfw-subscription-settings.json`, apart from the preferences and
 from the runtime and automation settings, so an earlier build never reads it.
-A stored value this build does not know leaves updates off and disables the
-setting, which then shows the reason, until the file is replaced (see Settings
-files that cannot be read).
+The app reads the file at startup, whenever the dashboard loads and on Reload
+From Disk, and follows what it reads. A stored value this build does not know
+turns updates off, as Off does, and disables the setting, which then shows the
+reason, until a read finds a value it knows: the file replaced, or put right
+by hand (see Settings files that cannot be read).
+
+Stored profiles that cannot be listed do not disable the setting: it shows the
+interval, which stays in force and can be changed. Nothing is downloaded until
+the profiles can be listed again; meanwhile the log says why the Profiles page
+cannot show what automatic updates found.
 
 While the app runs, a subscription is due one interval after its profile was
-last saved. The app looks for due subscriptions one minute after launch, every
-five minutes after that, and at once when the interval changes. Each one is
-downloaded and validated exactly as Update on the Profiles page does it, one
-after another: through the running core's local proxy port when it has one,
-and otherwise directly.
+last saved: imported, updated, or saved in the editor. Choosing a node and a
+refresh of the profile's providers, which download their nodes and rules at
+intervals of their own, keep that time, so the subscription's own document is
+still downloaded once per interval. The app looks for due subscriptions one
+minute after launch, every five minutes after that, and at once when the
+interval changes. Each one is downloaded and validated exactly as Update on
+the Profiles page does it, one after another: through the running core's local
+proxy port when it has one; in TUN Mode alone, over an ordinary connection
+that the tunnel captures and routes as the profile does, with names looked up
+by the core; and directly only while the core is not running.
 
 After the computer has slept, the next look waits one minute, as the network
 may not be back yet; an interval chosen in that minute is looked at when it is
@@ -537,9 +556,11 @@ schedule starts again from each profile's saved time. Updating a profile by
 hand, or changing its name or address, clears its note at once; saving it in
 the editor clears it at the next look. Turning updates off clears every note
 and ends the look that is under way: a download that ends after that is
-neither saved nor noted, while a save that has already begun is completed.
-Choosing another interval ends that look in the same way, and the look that
-follows at once downloads again what is still due.
+neither saved nor noted, even when updates were turned on again meanwhile,
+while a save that has already begun is completed but leaves no note. Choosing
+another interval ends that look in the same way, also when the first interval
+is chosen again before the download ends, and the look that follows at once
+downloads again what is still due.
 
 A failure is noted only while the profile is still stored exactly as it was
 when its download began. Once the profile was updated by hand, edited,
@@ -560,10 +581,11 @@ Limits:
   download. A profile the core does not run is then saved anew every
   interval, and the card of the running profile says that new content is
   available just as often;
-- while a start of the core has failed or waits for approval, the selected
-  profile counts as the running one: a changed download waits on its card,
-  and one that equals it is reported as failed, as an update by hand is,
-  until the core is switched off or recovers;
+- while a start of the core has failed or waits for approval, or a stop of
+  it could not prove the network Off, the selected profile counts as the
+  running one: a changed download waits on its card, and one that equals it
+  is reported as failed, as an update by hand is, until the core is proven
+  off or recovers;
 - credentials an update no longer references stay in the Keychain until
   Settings › Credentials › Unused credentials removes them, as after an update
   by hand;
@@ -578,15 +600,24 @@ the shortcuts and network rules (`cfw-automation-settings.json`) and the
 interval of automatic subscription updates (`cfw-subscription-settings.json`).
 Each is read strictly. A file that is not JSON, that is not written as the app
 writes it, that is too large, or that has a field or a schema version this
-build does not know, as a later build may save, is refused whole. Its settings
-are never taken for their defaults without the user's word.
+build does not know, as a later build may save, is refused whole. So is a file
+whose settings the app refuses where it uses them: network settings that the
+app could not start the core with, such as a TUN MTU outside 1280–9000 or a
+proxy port that LAN sharing listens on too, and shortcuts and network rules
+that it would not save, such as two shortcuts with the same keys or network
+rules turned on with none listed. The settings of such a file are never taken
+for their defaults without the user's word.
 
 Such a file does not stop the startup. While the preferences cannot be read,
-the app starts in the language of the system and shows its window; the
-preference controls show the defaults and are held with the reason. While the
-network settings cannot be read, no mode of the core starts, and the core's
-controls say why. Shortcuts and network rules that cannot be read do not start,
-and an interval that cannot be read leaves background updates off.
+the app starts in the language of the system and shows its window, but
+neither restores the window's size and place nor keeps them; the preference
+controls are held with the reason, their switches off and the rest on their
+defaults. While the network settings cannot be read, no mode of the core
+starts, and the core's controls say why. Network settings that the startup
+could not read stay out of use once they are repaired by hand: Reload From
+Disk shows them in the network settings form, and its Apply puts them in use
+and lets the core start. Shortcuts and network rules that cannot be read do
+not start, and an interval that cannot be read leaves background updates off.
 
 General and Settings list each file that cannot be read, and why. Replace…
 asks to confirm, saying what the defaults change. Once confirmed, the app
@@ -596,18 +627,26 @@ its place, and brings them into force as a change of that file would:
 
 - the preferences keep the Start at Login registration that the system
   reports, and are not replaced while that registration cannot be read;
-- the network settings let the core start again;
+- the network settings let the core start again; as after a change of the
+  file outside the app, settings that the core was set up with before the file
+  could no longer be read stay in use until the form that Reload From Disk
+  opens applies the defaults;
 - the shortcuts and network rules are cleared;
 - automatic subscription updates are turned off.
 
 The file is renamed and the defaults are written while the app holds the lock
-of its settings. A write that fails renames the file back, and a kept name
-that is taken already changes nothing. A file refused for what it is rather
+of its settings. A write that fails renames the file back, and so does a flush
+of the folder that fails after the rename; a kept name that is taken already
+changes nothing. Other apps do not take that lock: a file that one of them,
+such as an editor or a backup restore, puts under the name meanwhile is kept,
+and so is the renamed file, and nothing is replaced. A file refused for what it is rather
 than for what it holds, such as a symbolic link, a file with a second link or
 one that other users can read, is listed without Replace…: the app leaves it
 where it is, to be put right by hand. So is a file whose read the lock of the
 settings or the disk refused. Reload From Disk on Settings and a reload of the
-dashboard check the files again.
+dashboard check the files again. Shortcuts and network rules that the startup
+could not read and that were repaired by hand since start once their dialog
+saves them.
 
 Limits:
 

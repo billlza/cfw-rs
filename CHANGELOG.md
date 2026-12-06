@@ -31,13 +31,19 @@
   it. The Profiles page kept the URL it had read before: the dialog showed
   that URL when it was opened again, so saving it once more, even only to
   rename the profile, wrote the old URL back; and Update in the context menu
-  stayed disabled for a profile that had just been given a URL.
+  stayed disabled for a profile that had just been given a URL. While the
+  change is being saved, the items of the context menu that need the URL
+  wait for it, and then for the URL to be read again.
 - Offer a profile's Settings only once its subscription URL has been read.
   Settings opened before the read had finished, or after it had failed,
   showed an empty URL field, and saving it, even only to rename the profile,
   removed the subscription URL and made the profile a local one. While the
   URL is being read, or when it could not be read, Settings is disabled with
   the reason, as Update is.
+- Keep a profile's subscription URL that was read while the list of profiles
+  was read again. Opening the context menu reads the URL, and a refresh of
+  the list during that read left the items that need it disabled with
+  "Reading this profile…" until the menu was opened again.
 - Open the Network settings, turn Allow LAN off and change the log level
   while the page refreshes the saved settings too. Each of the three read
   the settings first and gave up when a refresh began before that read was
@@ -57,9 +63,10 @@
   longer as they last were. The same now follows a switch whose own read of
   the settings fails when it is clicked, which used to leave the page showing
   the values it had. The TUN MTU button of the General page shows the reason
-  too. Reload From Disk now reads the network settings again as well as the
-  preferences, so controls that a failed read holds can be tried again
-  without reloading the dashboard.
+  too. Reload From Disk now reads the network settings and the interval of
+  automatic subscription updates again as well as the preferences, so
+  controls that a failed read holds can be tried again without reloading the
+  dashboard.
 - Show Allow LAN as it is saved while the core is off. The switch on the
   General and Settings pages went back to off whenever the page found the
   core stopped or could not read its controller, although LAN sharing stayed
@@ -126,7 +133,9 @@
   place of one asked for later, and a save or an update that ended after its
   inspector was closed, or another was opened, opened it again: in place of
   the one opened since, with what had been typed there. What is typed in the
-  editor while a save runs now stays in it.
+  editor while a save runs now stays in it, on the profile as that save
+  stored it: when an automatic update replaces the profile after the save,
+  the next save is refused as a conflict instead of written over the update.
 - Draw General and the About page again as the offer of an update is
   withdrawn by an opening of its download page, opened or not, or by an
   automatic check at startup that fails. Each withdrew the offer and drew
@@ -263,6 +272,10 @@
   before. Previous and Next on the Proxies and Rules pages at the first or
   last page, and nodes that cannot be chosen, were dimmed already and now
   show that cursor too.
+- Describe DNS leak protection in Settings › Engine as refusing the
+  connections to port 853 that reach the core in TUN Mode. It said every
+  connection, while a query that leaves outside the tunnel, such as one
+  scoped to a LAN interface, is not covered.
 
 ### Network
 
@@ -312,17 +325,27 @@
 
 - Add Settings › Background controls › Automatic subscription updates, off by
   default: every 6 or 12 hours, every day or every week. While the app runs,
-  a subscription that is due is downloaded and validated like an update by
+  a subscription is due one interval after its profile was imported, updated
+  or saved in the editor, however often a node is chosen or its providers
+  refresh meanwhile, and is then downloaded and validated like an update by
   hand. A profile the core is not running is replaced directly. A change to
-  the running profile is never applied by itself: the profile, the Keychain
-  and the core stay as they are, the profile's card on the Profiles page says
-  that new content is available, and Apply update restarts the core onto it.
+  the running profile is never applied by itself, nor one to the selected
+  profile while a stop of the core has not proven the network Off: the
+  profile, the Keychain and the core stay as they are, the profile's card on
+  the Profiles page says that new content is available, and Apply update
+  restarts the core onto it.
   A background update never starts, stops or restarts the core and never asks
   macOS for authorization. A failed attempt shows its reason on the card and
   is repeated after half an hour. After the computer wakes from sleep, the
   next look waits a minute for the network, and nothing is downloaded while
   the core is held for maintenance. The interval lives in a settings file of
   its own, which earlier builds do not read.
+- Keep the time a profile's card shows when a node is chosen in the profile
+  or its providers refresh. The card gave the time of the last choice or
+  refresh as the time the document was saved; importing, updating and saving
+  the profile in the editor still renew it. After a restart the providers of
+  the selected profile count from that time too, so one whose interval has
+  passed since is downloaded once the core runs.
 - Download subscriptions and providers while a Tunnel mode runs a profile
   with fake-IP DNS. The tunnel answers the app's own lookups from its fake-IP
   pool, and the download refused such an answer as not a public address, so
@@ -331,9 +354,24 @@
   1.2 or newer is required)`. Fake addresses now answer only lookups that
   arrive through the tunnel, and while a tunnel runs a download asks the
   core's own resolver for the real addresses and, as in every mode, connects
-  only to globally reachable ones. The DNS query tool, and lookups through
+  only to globally reachable ones. It asks the core it started with, and only
+  while that core runs: once the core stops or restarts, the download fails
+  with `DNS query was not sent: the engine stopped or restarted` rather than
+  send its lookups, which carry the controller's secret, to a port the core
+  no longer holds. Such a download's connection gets the time the core's
+  lookups may take, up to 12 seconds, on top of its own 10, so a slow answer
+  no longer ends it as a timeout. The DNS query tool, and lookups through
   the proxy listeners, now get real answers in a fake-IP profile too. A DNS
   lookup that fails or is refused now says so instead of naming TLS.
+- Keep the selected profile and the network settings while a stop of the
+  core has not proven the network Off. Such a stop left the app asking for
+  Off while the ProxyAgent or the tunnel extension might still run the
+  profile, and the app then saved changes as though nothing ran: selecting
+  another profile, updating, editing or refreshing the providers of the
+  selected one, importing a profile to use it, and saving network settings.
+  The saved profile and settings then differed from what the engine still
+  ran. These changes are now refused with the reason until turning the mode
+  off proves the network Off.
 - Report a profile change that leaves the core as it is as saved while the
   core's last start has failed. Importing or updating a profile the core
   does not run then ended with `profile committed, but controller identity
@@ -378,25 +416,33 @@
   settings, the shortcuts and network rules, and the interval of automatic
   subscription updates are read strictly, so a file that a later build saved,
   or that was edited by hand or restored from elsewhere, can be refused whole.
+  So can network settings that the app could not start the core with, such as
+  a TUN MTU outside 1280–9000, and shortcuts and network rules that it would
+  not save, such as network rules turned on with none listed.
   Preferences or network settings that could not be read kept the app from
   finishing its startup; shortcuts and network rules that could not be read
   did not start, and an interval that could not be read kept background
   updates off. Nothing in the app could repair any of them. Now the app starts
-  in the language of the system while its preferences cannot be read, General
-  and Settings name each file that cannot be read and why, and its settings
-  stay held; no mode of the core starts while the network settings cannot be
-  read. Replace…, once confirmed, renames such a file in its folder to
-  `<name>.unreadable-<UTC time>` and saves the defaults in its place. A
-  replacement of the preferences keeps the Start at Login registration that
+  in the language of the system while its preferences cannot be read, without
+  restoring or keeping the size and place of its window; General and Settings
+  name each file that cannot be read and why, and its settings stay held; no
+  mode of the core starts while the network settings cannot be read, nor
+  after a repair by hand until the network settings form applies them.
+  Replace…, once confirmed, renames such a file in its folder to
+  `<name>.unreadable-<UTC time>` and saves the defaults in its place; network
+  settings the core already uses stay in use until the defaults are applied.
+  A replacement of the preferences keeps the Start at Login registration that
   the system reports. A file that is refused for what it is rather than for
-  what it holds, such as one with a second link, is not replaced.
+  what it holds, such as one with a second link, is not replaced. Shortcuts
+  and network rules repaired by hand start once their dialog saves them.
 
 ### Security
 
 - Add Settings › Engine › WebRTC leak protection, off by default. In TUN Mode
-  the core refuses STUN outside Direct mode, so a page cannot ask a STUN
-  server which address this Mac's traffic comes from: neither the real
-  address, through a server that is routed directly, nor the proxy's exit,
+  the core refuses the STUN the tunnel captures outside Direct mode, so a
+  page cannot ask a STUN server through it which address this Mac's traffic
+  comes from: neither the real address, through a server that is routed
+  directly, nor the proxy's exit,
   through a proxied one. It also refuses UDP to the seven mail ports the core
   never inspects, where a STUN server would go unrecognised. Calls and other
   peer-to-peer connections that rely on STUN go through a relay over TCP or
@@ -418,7 +464,9 @@
   reserves. The core dials such an address as that IPv4 address, so a
   profile could still point a node at this Mac's loopback. A mapped public
   address is admitted as before. A stored profile with such an address is
-  now listed as invalid, and can only be deleted.
+  now listed as invalid: it can no longer be selected or updated, only
+  deleted. A subscription's card also offers Show subscription URL, so its
+  address can be kept to import it again once its provider has corrected it.
 - Require a second signature on every update. Besides its minisign
   (Ed25519) signature, an update archive now carries an ML-DSA-65
   signature (FIPS 204, a post-quantum scheme) over its name and SHA-512
@@ -426,11 +474,18 @@
   two public keys built into it. Neither signature admits an archive
   alone, so a forged update has to break both schemes. The second
   signature travels in the comment line of the signature file, which
-  versions up to 0.5.1 do not read: they update to this version as before.
+  versions up to 0.5.1 do not read, so build 51006 of 0.5.1 updates to this
+  version as before. Build 51005 follows an update feed that stays on 0.5.1,
+  so on that build install this version from the DMG once.
   An update refused for its second signature says so with a code of its
   own, `ml_dsa_signature_invalid` or `ml_dsa_signature_mismatch`, and like
   every update that fails authentication it is not offered again until the
   app restarts or the published signature changes.
+- Check the signature file of an update before its archive is requested. A
+  file that is not one, names another archive, lacks its ML-DSA-65 signature
+  or was made with another minisign key now refuses the update at once, for
+  its authentication. While the archive could not be reached, such an update
+  failed as a network failure instead, and was offered again.
 
 ### Supply chain
 
@@ -445,11 +500,12 @@
 - Read Clash subscriptions with saphyr-parser 0.3.4 instead of 0.1.2.
 - Build the interface with Node 26.13.1 and npm 12.2.2, run the release tools
   on Python 3.14.10, and audit the Rust graph with cargo-audit 0.23.0.
-- Audit only the Rust packages a build of the program can include. Cargo keeps
-  an optional dependency that only a weak feature names, such as chrono
-  through serde_with, in Cargo.lock without building it, and the target audit
-  failed on `RUSTSEC-2026-0543` (chrono is unmaintained) although neither
-  program includes chrono.
+- Audit only the Rust packages that a build can include. The audit of each
+  program covers every crate of the workspace, with all features, built for
+  that program's target. Cargo keeps an optional dependency that only a weak
+  feature names, such as chrono through serde_with, in Cargo.lock without
+  building it, and the target audit failed on `RUSTSEC-2026-0543` (chrono is
+  unmaintained) although neither program includes chrono.
 - Update `url` to 2.5.9, with `form_urlencoded` 1.2.3, which it requires,
   for RUSTSEC-2026-0592. In `url` 2.5.8 and earlier, `Url::origin()` called
   itself once for every `blob:` prefix of a URL, so a URL with thousands of

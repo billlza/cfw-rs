@@ -79,8 +79,8 @@ where
     let mut activity = gate.begin(id, lookup)?;
     let mut changes = engine.coordinator.subscribe();
     let snapshot = changes.borrow_and_update().clone();
-    let revision = engine
-        .mode_intent_revision()
+    let registered = engine
+        .registered_mode_intents()
         .map_err(|_| "runtime_changed")?;
     let route = route(engine, &snapshot)?;
     let work = async {
@@ -88,9 +88,9 @@ where
         let result = operation(route).await?;
         validate_final_selection(selections(engine, &snapshot), initial_selection, || {
             Ok(engine
-                .mode_intent_revision()
+                .registered_mode_intents()
                 .map_err(|_| "runtime_changed")?
-                == revision
+                == registered
                 && engine.coordinator.snapshot() == snapshot)
         })
         .await?;
@@ -104,8 +104,10 @@ where
 }
 
 // The final controller read can itself overlap a node change. Validate the
-// monotonic intent revision after that await, including an A -> B -> A change
-// whose final selector value alone would look unchanged.
+// monotonic count of registered mode intents after that await, including an
+// A -> B -> A change whose final selector value alone would look unchanged.
+// A node change registers a reapplication of the mode; a settings change
+// refused before its turn registers nothing.
 async fn validate_final_selection<F, C>(
     read: F,
     expected: Vec<(String, Option<String>)>,
@@ -136,6 +138,77 @@ async fn wait_for_snapshot_change(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::tests::{RestorationRightsBridge, engine_with_rights_bridge};
+    use std::sync::Arc;
+
+    /// A test engine that its startup reconciliation found off, so a check
+    /// takes the system route.
+    async fn engine_that_is_off() -> ManagedEngine {
+        let engine = engine_with_rights_bridge(Arc::new(RestorationRightsBridge::default()));
+        let reconciled = tokio::time::timeout(
+            Duration::from_secs(5),
+            engine.coordinator.wait_for_reconciliation(),
+        )
+        .await
+        .expect("the startup reconciliation ends")
+        .expect("the reconciliation of an engine that is off");
+        assert_eq!(reconciled.state, EngineState::Off);
+        engine
+    }
+
+    /// A change of the runtime preferences that is refused before its turn
+    /// leaves the runtime as it was, so a check that runs meanwhile stays
+    /// current.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_check_stays_current_when_a_settings_change_is_refused_meanwhile() {
+        use crate::engine::admit_runtime_preferences_change;
+        use cfw_core::{AppPaths, SettingsStore};
+        use cfw_profiles::ProfileRepository;
+
+        let root = tempfile::tempdir().expect("temporary directory");
+        let store = SettingsStore::new(AppPaths::from_app_home(root.path().join("app")));
+        let repository = ProfileRepository::new(root.path().join("profiles"));
+        let engine = &engine_that_is_off().await;
+        let gate = DiagnosticsGate::default();
+        let checked = observe(
+            engine,
+            &gate,
+            Uuid::new_v4(),
+            false,
+            move |route| async move {
+                assert!(matches!(route, Route::System), "an engine that is off");
+                let refused = admit_runtime_preferences_change(engine, store, repository, |_| {
+                    Err("the mixed port must not be 0".to_owned())
+                })
+                .await;
+                assert!(refused.is_err(), "the change is refused before its turn");
+                Ok(())
+            },
+        )
+        .await;
+        assert_eq!(checked, Ok(()));
+        engine.coordinator.shutdown().await.expect("shutdown");
+    }
+
+    /// A change asked of the runtime while a check runs, such as the choice of
+    /// a node, which reapplies the mode, makes the check report it, also when
+    /// the runtime looks as it did once the change is done.
+    #[tokio::test]
+    async fn a_check_reports_a_change_asked_of_the_runtime_meanwhile() {
+        let engine = &engine_that_is_off().await;
+        let gate = DiagnosticsGate::default();
+        let checked = observe(engine, &gate, Uuid::new_v4(), false, move |_| async move {
+            let (_, lease) = engine
+                .begin_current_mode_change()
+                .await
+                .map_err(|error| error.to_string())?;
+            drop(lease);
+            Ok(())
+        })
+        .await;
+        assert_eq!(checked, Err("runtime_changed".into()));
+        engine.coordinator.shutdown().await.expect("shutdown");
+    }
 
     #[tokio::test]
     async fn node_change_during_final_read_is_rejected_even_when_selection_returns_to_original() {

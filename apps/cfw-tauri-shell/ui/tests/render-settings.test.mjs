@@ -336,9 +336,9 @@ const RUNTIME_SWITCHES = [
   { key: "mainland_china_direct", toggle: "mainlandChinaDirect", label: "Mainland China direct",
     reason: "traffic that no profile rule matches goes direct when it is bound for mainland China" },
   { key: "dns_leak_protection", toggle: "dnsLeakProtection", label: "DNS leak protection",
-    reason: "every connection to port 853 is refused" },
+    reason: "every connection to port 853 that reaches the core is refused" },
   { key: "webrtc_leak_protection", toggle: "webrtcLeakProtection", label: "WebRTC leak protection",
-    reason: "STUN is refused, so a web page cannot ask a STUN server" },
+    reason: "the STUN that the tunnel captures is refused, so a web page cannot ask a STUN server through the tunnel" },
   // The one switch that is on until the user turns it off.
   { key: "tcp_concurrency", toggle: "tcpConcurrency", label: "TCP concurrency", resting: true,
     reason: "the core connects to them at once and keeps the first connection that opens" },

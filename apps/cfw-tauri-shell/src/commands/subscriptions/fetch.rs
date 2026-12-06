@@ -19,6 +19,18 @@ pub(in crate::commands) use route::{
 };
 
 pub(super) const SUBSCRIPTION_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a download's new connection may take.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ConnectBudget {
+    /// The connection: the system resolver's lookups, TCP and TLS.
+    pub(super) connect: Duration,
+    /// The engine resolver's lookups, which come on top of that.
+    pub(super) engine_lookup: Duration,
+}
+pub(super) const SUBSCRIPTION_CONNECT_BUDGET: ConnectBudget = ConnectBudget {
+    connect: SUBSCRIPTION_CONNECT_TIMEOUT,
+    engine_lookup: cfw_controller::DNS_LOOKUP_TIMEOUT,
+};
 pub(super) const SUBSCRIPTION_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Subscription panels negotiate the response format on this header. The
 /// `clash.meta` product token makes them serve Clash Meta YAML with the full
@@ -250,6 +262,10 @@ pub(super) fn ipv6_has_prefix(address: Ipv6Addr, network: [u8; 16], prefix: u8) 
 pub(super) enum SubscriptionResolutionError {
     LookupFailed,
     EngineQueryFailed,
+    /// The engine runtime that the download's route was chosen for has
+    /// stopped, or another one took its place, so its controller was not
+    /// asked.
+    EngineChanged,
     EmptyAnswer,
     TooManyAnswers,
     NonPublicAnswer,
@@ -260,6 +276,7 @@ impl fmt::Display for SubscriptionResolutionError {
         formatter.write_str(match self {
             Self::LookupFailed => "DNS lookup failed",
             Self::EngineQueryFailed => "DNS query to the engine failed",
+            Self::EngineChanged => "DNS query was not sent: the engine stopped or restarted",
             Self::EmptyAnswer => "DNS answer was empty",
             Self::TooManyAnswers => "DNS answer was too large",
             Self::NonPublicAnswer => "DNS answer was not globally reachable",
@@ -430,13 +447,26 @@ pub(super) async fn fetch_subscription_bounded(
 }
 
 pub(super) fn subscription_client(route: &SubscriptionRoute) -> Result<Client, String> {
+    subscription_client_within(route, SUBSCRIPTION_CONNECT_BUDGET)
+}
+
+/// reqwest bounds a new connection's lookups, TCP connection and TLS
+/// handshake together, so a route whose lookups go to the engine gets the
+/// engine's lookup time on top of the connection's own.
+pub(super) fn subscription_client_within(
+    route: &SubscriptionRoute,
+    budget: ConnectBudget,
+) -> Result<Client, String> {
     match &route.resolver {
-        SubscriptionResolver::System => {
-            subscription_client_with_resolver(route.transport, SystemSubscriptionDnsResolver)
-        }
-        SubscriptionResolver::Engine(controller) => subscription_client_with_resolver(
+        SubscriptionResolver::System => subscription_client_with_resolver(
             route.transport,
-            EngineSubscriptionDnsResolver::new(controller.clone()),
+            SystemSubscriptionDnsResolver,
+            budget.connect,
+        ),
+        SubscriptionResolver::Engine(runtime) => subscription_client_with_resolver(
+            route.transport,
+            EngineSubscriptionDnsResolver::new(runtime.clone()),
+            budget.connect + budget.engine_lookup,
         ),
     }
 }
@@ -444,6 +474,7 @@ pub(super) fn subscription_client(route: &SubscriptionRoute) -> Result<Client, S
 pub(super) fn subscription_client_with_resolver<R: Resolve + 'static>(
     transport: SubscriptionTransport,
     resolver: R,
+    connect_timeout: Duration,
 ) -> Result<Client, String> {
     let mut headers = HeaderMap::new();
     headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
@@ -452,7 +483,7 @@ pub(super) fn subscription_client_with_resolver<R: Resolve + 'static>(
         .user_agent(SUBSCRIPTION_USER_AGENT)
         .default_headers(headers)
         .referer(FORWARD_SUBSCRIPTION_REFERER)
-        .connect_timeout(SUBSCRIPTION_CONNECT_TIMEOUT)
+        .connect_timeout(connect_timeout)
         .timeout(SUBSCRIPTION_REQUEST_TIMEOUT)
         // Ignore ambient proxies. The only optional proxy is the exact owned
         // loopback listener, using local DNS so public-address checks remain

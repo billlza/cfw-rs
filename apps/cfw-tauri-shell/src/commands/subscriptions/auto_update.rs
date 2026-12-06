@@ -10,17 +10,16 @@ use std::future::Future;
 use std::time::{Duration, SystemTime};
 
 use cfw_application::EngineCoordinatorError;
-use cfw_engine_api::EngineMode;
 use cfw_profiles::{ProfileRecord, StoredProfile};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::watch;
 
 use super::update_transaction::{RunningProfile, UpdatePreparationError, prepare_update};
 use super::*;
-use crate::engine::{KeptEngineChangeError, apply_profile_change_keeping_engine};
+use crate::engine::{EngineAtTurn, KeptEngineChangeError, apply_profile_change_keeping_engine};
 
 mod ledger;
-use ledger::Outcome;
+use ledger::{LookLedger, Outcome};
 pub(crate) use ledger::{SubscriptionUpdates, UiSubscriptionUpdates, UpdateInterval};
 
 /// How often the scheduler looks for subscriptions that are due.
@@ -85,13 +84,35 @@ struct Looked {
 /// Reads the stored interval and has the scheduler follow it, so that what
 /// the dashboard shows is what happens.
 async fn follow_stored_interval(updates: &SubscriptionUpdates) -> Result<(), String> {
+    follow_interval_in(updates, settings_store()).await
+}
+
+/// Has the scheduler follow the interval stored in `store`, the settings of
+/// the user or why they cannot be found. An interval that cannot be read
+/// leaves background updates off, as it does at startup, and the reason is
+/// returned for the dashboard to show.
+async fn follow_interval_in(
+    updates: &SubscriptionUpdates,
+    store: Result<cfw_core::SettingsStore, String>,
+) -> Result<(), String> {
     let _preference = updates.preference.lock().await;
-    let store = settings_store()?;
-    let interval = tauri::async_runtime::spawn_blocking(move || UpdateInterval::stored(&store))
+    match read_interval(store).await {
+        Ok(interval) => updates.follow(interval),
+        Err(error) => {
+            updates.follow(UpdateInterval::Off)?;
+            Err(error)
+        }
+    }
+}
+
+async fn read_interval(
+    store: Result<cfw_core::SettingsStore, String>,
+) -> Result<UpdateInterval, String> {
+    let store = store?;
+    tauri::async_runtime::spawn_blocking(move || UpdateInterval::stored(&store))
         .await
         .map_err(|error| format!("subscription update preference read did not complete: {error}"))?
-        .map_err(|error| error.to_string())?;
-    updates.follow(interval)
+        .map_err(|error| error.to_string())
 }
 
 /// The interval and what the last attempts left for the stored subscriptions.
@@ -101,15 +122,31 @@ pub(crate) async fn subscription_updates(
     profiles: State<'_, ManagedProfiles>,
 ) -> Result<UiSubscriptionUpdates, String> {
     follow_stored_interval(&updates).await?;
-    let records = read_repository(profiles.repository(), |repository| {
+    let listed = read_repository(profiles.repository(), |repository| {
         repository
             .snapshot()
             .map(|snapshot| snapshot.profiles)
             .map_err(|error| error.to_string())
     })
-    .await?;
-    updates.prune(&records)?;
-    updates.view()
+    .await;
+    listed_view(&updates, listed)
+}
+
+/// What the dashboard reads once the stored interval is followed: the
+/// interval and what the attempts left for `listed`, the stored profiles.
+/// Profiles that cannot be listed leave the interval, which is in force and
+/// can be changed, and the reason in place of the notes.
+fn listed_view(
+    updates: &SubscriptionUpdates,
+    listed: Result<Vec<ProfileRecord>, String>,
+) -> Result<UiSubscriptionUpdates, String> {
+    match listed {
+        Ok(records) => {
+            updates.prune(&records)?;
+            updates.view()
+        }
+        Err(reason) => Ok(updates.view_unlisted(reason)),
+    }
 }
 
 /// Stores the interval and hands it to the scheduler, which looks for due
@@ -268,6 +305,16 @@ fn slept_through(since: SystemTime, now: SystemTime, longest: Duration) -> bool 
         .is_ok_and(|waited| waited > longest.saturating_add(WAIT_TOLERANCE))
 }
 
+/// The profile the engine may run: the selected one, unless the engine is
+/// proven Off. One whose stop failed may still run it, so a change of it
+/// that waits is not fetched again at every look.
+fn running_profile(at_turn: EngineAtTurn, selected: Option<&str>) -> Option<&str> {
+    match at_turn {
+        EngineAtTurn::ProvenOff => None,
+        EngineAtTurn::MayRun => selected,
+    }
+}
+
 /// Fetches every subscription that is due and tells the dashboard what
 /// changed.
 async fn look(app: &AppHandle, interval: u64) -> Result<(), String> {
@@ -276,15 +323,16 @@ async fn look(app: &AppHandle, interval: u64) -> Result<(), String> {
         return Ok(());
     }
     let updates = app.state::<SubscriptionUpdates>();
+    // A change of the interval from here on ends this look, even if it is
+    // changed back before the look's next step.
+    let ledger = updates.begin_look();
     let engine = app.state::<ManagedEngine>();
     let profiles = app.state::<ManagedProfiles>();
     let snapshot = read_repository(profiles.repository(), |repository| {
         repository.snapshot().map_err(|error| error.to_string())
     })
     .await?;
-    let running = (engine.coordinator.snapshot().desired_mode != EngineMode::Off)
-        .then_some(snapshot.selected_profile_id.as_deref())
-        .flatten();
+    let running = running_profile(engine.at_turn(), snapshot.selected_profile_id.as_deref());
     let now = super::super::providers::now;
     let mut looked = Looked {
         changed: updates.prune(&snapshot.profiles)?,
@@ -292,7 +340,7 @@ async fn look(app: &AppHandle, interval: u64) -> Result<(), String> {
     };
     let due = updates.due(now()?, interval, &snapshot.profiles, running)?;
     let attempted = attempt_each(
-        &updates,
+        ledger,
         due,
         // An exit in progress or a changed preference ends this look.
         || lifecycle.startup_work_allowed() && updates.followed().seconds() == Some(interval),
@@ -311,13 +359,15 @@ async fn look(app: &AppHandle, interval: u64) -> Result<(), String> {
     attempted
 }
 
-/// Attempts each due subscription in turn for as long as `proceed` allows:
-/// downloads it, saves the download and keeps what the attempt left. A look
-/// that ended while a download ran drops that download unsaved. `looked`
-/// holds what was done, also when the ledger or the clock fails part of the
-/// way.
+/// Attempts each due subscription in turn for as long as `proceed` allows
+/// and the followed interval has not changed since the look began, even if
+/// it changed back: downloads it, saves the download and keeps what the
+/// attempt left in the `ledger`. A look that ended while a download ran drops
+/// that download unsaved; one that ended while a save ran completes the save
+/// and keeps no note of it. `looked` holds what was done, also when the
+/// ledger or the clock fails part of the way.
 async fn attempt_each<T, D, S>(
-    updates: &SubscriptionUpdates,
+    ledger: LookLedger<'_>,
     due: Vec<ProfileRecord>,
     proceed: impl Fn() -> bool,
     mut download: impl FnMut(ProfileRecord) -> D,
@@ -329,23 +379,29 @@ where
     D: Future<Output = T>,
     S: Future<Output = Refresh>,
 {
+    let goes_on = || proceed() && !ledger.interval_changed();
     for record in due {
-        if !proceed() {
+        if !goes_on() {
             break;
         }
         let downloaded = download(record.clone()).await;
         // A download takes its time: the look may have ended meanwhile.
-        if !proceed() {
+        if !goes_on() {
             break;
         }
         let different = match save(downloaded).await {
             Refresh::NotAdmitted => break,
             Refresh::Updated(profile) => {
                 looked.updated.push(profile);
-                updates.forget(&record.id)?
+                ledger.updates.forget(&record.id)?
             }
-            Refresh::Superseded => updates.forget(&record.id)?,
-            Refresh::Left(outcome) => updates.remember(&record, clock()?, outcome)?,
+            Refresh::Superseded => ledger.updates.forget(&record.id)?,
+            // The look ended while this save ran: the save is complete, but
+            // what it left is not noted. A change that comes after this check
+            // counts as one that came after the note; `remember` checks for
+            // Off again under the ledger's lock.
+            Refresh::Left(_) if ledger.interval_changed() => false,
+            Refresh::Left(outcome) => ledger.updates.remember(&record, clock()?, outcome)?,
         };
         looked.changed |= different;
     }
@@ -431,20 +487,21 @@ async fn save_download(
 
 /// Prepares a download as the replacement of its profile and commits it, in
 /// the engine queue and without touching what the engine runs. While the
-/// engine is on, its profile is saved again only when the download is the
-/// document it already runs; any other profile is replaced.
+/// engine runs, its profile is saved again only when the download is the
+/// document it already runs; asked to stop but not proven Off, not even
+/// then. Any other profile is replaced.
 pub(super) async fn save_keeping_engine(
     engine: &ManagedEngine,
     repository: ProfileRepository,
     vault: impl CredentialVaultProvisioner,
     fetched: FetchedUpdate,
 ) -> Result<(ProfileImportResult, Vec<String>), KeptEngineChangeError> {
-    apply_profile_change_keeping_engine(engine, move |settings, mode| async move {
-        // An engine that is off runs no profile.
-        let running_profile = if mode == EngineMode::Off {
-            RunningProfile::Replaceable
-        } else {
-            RunningProfile::Kept
+    apply_profile_change_keeping_engine(engine, move |settings, at_turn| async move {
+        // Only an engine proven Off runs no profile; one whose stop failed
+        // may still run the selected one.
+        let running_profile = match at_turn {
+            EngineAtTurn::ProvenOff => RunningProfile::Replaceable,
+            EngineAtTurn::MayRun => RunningProfile::Kept,
         };
         prepare_update(&repository, &vault, &fetched, &settings, running_profile)
             .await

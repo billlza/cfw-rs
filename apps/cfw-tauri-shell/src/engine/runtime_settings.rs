@@ -26,8 +26,9 @@ pub(crate) use admission::{
 pub(super) use admission::{PROFILE_IPV6_DNS_CHANGED, admit_change};
 use admission::{SettledChange, settle_change};
 pub(crate) use registered::{RegisteredChange, admit_runtime_preferences_change};
-pub(crate) use saved::SavedRuntimePreferences;
 pub(super) use saved::read_saved_runtime_preferences;
+use saved::replace_unreadable_runtime_preferences;
+pub(crate) use saved::{SavedRuntimePreferences, read_runtime_preferences};
 
 /// What a change found where it had its turn among the mode changes, and
 /// what it commits in place of that. The guard keeps the selected profile as
@@ -62,7 +63,7 @@ impl ManagedEngine {
 
 impl SavedRuntimePreferencesReader {
     pub(crate) fn read(&self, store: &SettingsStore) -> Result<SavedRuntimePreferences, String> {
-        read_saved_runtime_preferences(&self.endpoints, || store.runtime_settings())
+        read_saved_runtime_preferences(&self.endpoints, || read_runtime_preferences(store))
     }
 
     /// Replaces saved preferences that cannot be read with their defaults,
@@ -70,8 +71,9 @@ impl SavedRuntimePreferencesReader {
     /// is counted as a change counts its own, so that no read returns the
     /// file beside settings it does not belong to. Settings that the startup
     /// made of the defaults in place of the file are then those it saved, and
-    /// a start is made on them again; an engine that runs keeps what it runs,
-    /// beside saved preferences that are not in force.
+    /// a start is made on them again. Settings made of the file before it
+    /// could no longer be read stay, run or to be started with, beside saved
+    /// preferences that are not in force, until a change puts those in force.
     pub(crate) fn replace_unreadable(
         &self,
         store: &SettingsStore,
@@ -85,9 +87,8 @@ impl SavedRuntimePreferencesReader {
             .write()
             .map_err(|_| "engine endpoint lock is poisoned")?;
         binding.preference_writes = binding.preference_writes.wrapping_add(1);
-        let kept_as = store
-            .replace_unreadable_runtime_settings::<RuntimePreferences>(at)
-            .map_err(|error| error.to_string())?;
+        let kept_as =
+            replace_unreadable_runtime_preferences(store, at).map_err(|error| error.to_string())?;
         binding.saved_preferences_unreadable = None;
         Ok(kept_as)
     }
@@ -237,9 +238,7 @@ pub(super) fn prepare_runtime_settings(
     mode: EngineMode,
     change: RequestedChange,
 ) -> Result<PreparedRuntimeSettings, String> {
-    let previous: RuntimeSettingsSnapshot<RuntimePreferences> = store
-        .runtime_settings()
-        .map_err(|error| error.to_string())?;
+    let previous = read_runtime_preferences(&store).map_err(|error| error.to_string())?;
     let expected = endpoints
         .read()
         .map_err(|_| "engine endpoint lock is poisoned")?
@@ -345,8 +344,7 @@ fn commit_preferences(
         Err(error) => {
             // A directory fsync can fail after rename. If our new document is
             // visible, compensate once before the actor restores the old core.
-            let observed = store
-                .runtime_settings::<RuntimePreferences>()
+            let observed = read_runtime_preferences(store)
                 .map_err(|read| format!("{error}; settings persistence is uncertain: {read}"))?;
             if observed.settings == *next && observed.revision != previous.revision {
                 store

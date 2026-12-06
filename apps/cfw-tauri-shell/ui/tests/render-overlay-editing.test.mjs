@@ -4,9 +4,10 @@
 // composes in it waits for the composition to end. The render of the page
 // that follows a dialog opened or closed by itself knows that it is open or
 // closed, and keeps the field too. A WebView makes the fields again from the
-// markup at each draw, and the focus of one it replaces goes to the body of
-// the document; this file draws the fields of the page and of its overlays
-// so. support/render-harness.mjs keeps one stand-in for each selector.
+// markup at each draw: one it replaces leaves the document, and its focus goes
+// to the body of the document. This file draws the fields of the page and of
+// its overlays so. support/render-harness.mjs keeps one stand-in for each
+// selector.
 import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
 import {
@@ -21,6 +22,8 @@ const ANSWER = Object.freeze({ answers: ["192.0.2.1"] });
 const FIELD_KEYS = ["data-glass-dns-name", "data-glass-dns-type", "data-profile-url"];
 const BUTTON_KEYS = ["data-glass-dns-confirm"];
 const drawn = new Map([[page, []], [glassRoot, []]]);
+// How often the page and its overlays have each been drawn.
+const draws = new Map([[page, 0], [glassRoot, 0]]);
 
 /// Text as the HTML parser reads it, with the references the page escaped
 /// decoded.
@@ -39,6 +42,7 @@ function drawnField(root, tag, attributes, value) {
   const names = [...attributes.keys()];
   Object.assign(field, {
     type: "text",
+    isConnected: true,
     value,
     selectionStart: value.length,
     selectionEnd: value.length,
@@ -71,7 +75,9 @@ for (const root of [page, glassRoot]) {
     get: () => markup,
     set(html) {
       markup = html;
+      draws.set(root, draws.get(root) + 1);
       if (drawn.get(root).includes(documentStub.activeElement)) documentStub.activeElement = documentStub.body;
+      for (const replaced of drawn.get(root)) replaced.isConnected = false;
       drawn.set(root, parse(root, html));
       for (const key of FIELD_KEYS) {
         const found = [...drawn.values()].flat().filter((node) => node.getAttribute(key) !== null);
@@ -212,4 +218,41 @@ test("a dialog that opens while an input method composes on the page is drawn at
   } finally {
     await dispatchDocumentEvent("compositionend", { target: box });
   }
+});
+
+test("a render of the page put off while a dialog's field composes is done once the dialog is dismissed", async () => {
+  await renderPage("profiles");
+  await appModule.handleAction("dns-query");
+  const name = field("[data-glass-dns-name]");
+  await typeAt(name, "example.test", 12);
+  await dispatchDocumentEvent("compositionstart", { target: name });
+  try {
+    const before = draws.get(page);
+    await engineChanged();
+    assert.equal(draws.get(page), before, "the page waits while the field composes");
+    await dispatchDocumentEvent("keydown", { key: "Escape" });
+    assert.equal(state.glassDialog, null, "Escape closed the query");
+    assert.equal(draws.get(page), before + 1, "the page is drawn once the dialog is gone");
+  } finally {
+    await dispatchDocumentEvent("compositionend", { target: name });
+  }
+});
+
+test("a composition in a field of the page goes on while a dialog opens, and the page waits for it", async () => {
+  await renderPage("profiles");
+  const box = field("[data-profile-url]");
+  await typeAt(box, "https://subscription.example/sub", 8);
+  await dispatchDocumentEvent("compositionstart", { target: box });
+  const before = draws.get(page);
+  try {
+    await engineChanged();
+    await appModule.handleAction("dns-query");
+    assert.ok(field("[data-glass-dns-name]"), "the query is drawn");
+    await engineChanged();
+    assert.equal(draws.get(page), before, "the page waits while its field composes");
+    assert.equal(field("[data-profile-url]"), box, "the box being composed in is not replaced");
+  } finally {
+    await dispatchDocumentEvent("compositionend", { target: box });
+  }
+  assert.equal(draws.get(page), before + 1, "the page is drawn once the composition ends");
 });

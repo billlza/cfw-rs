@@ -9,7 +9,7 @@ use cfw_engine_api::TunnelMtuLimits;
 use cfw_profiles::{ProfileError, StoredProfile};
 use cfw_singbox_config::{EngineSettings, RuntimePreferences, ValidatedSingBoxProfile};
 
-use super::saved::{SavedRuntimePreferences, read_file_beside_binding};
+use super::saved::{SavedRuntimePreferences, read_file_beside_binding, read_runtime_preferences};
 use crate::engine::endpoints::{EndpointSelectionError, observe_reserved_ports};
 use crate::engine::{EndpointCandidateCursor, EngineEndpointBinding};
 
@@ -346,7 +346,7 @@ pub(in crate::engine) fn admit_requested_change(
     crate::platform_maintenance::require_runtime_preferences_changeable(&store.paths().app_home)?;
     let (binding, found) = read_file_beside_binding(
         endpoints,
-        || store.runtime_settings(),
+        || read_runtime_preferences(store),
         |binding, saved| (binding.clone(), binding.beside(saved)),
     )?;
     let change = request(&found)?;

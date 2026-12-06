@@ -442,7 +442,7 @@ function dialogDeps(overrides = {}) {
     closeGlassDialog: spy(),
     loadProfilesSnapshot: spy(async () => true),
     invokeProfileChange: spy(async () => ({ name: "Work copy" })),
-    forgetProfileSource: spy(),
+    saveProfileSource: spy(async (id, save) => save()),
     ...overrides,
   };
 }
@@ -489,12 +489,12 @@ test("editing a profile's name and URL saves both and reports a refusal", async 
   await confirm.fire("click");
   assert.equal(lastLog().message, "Settings failed: invalid URL");
   assert.deepEqual(d.closeGlassDialog.calls.map(([closed]) => closed === dialog), [true, true], "each saved change closes its dialog");
-  assert.deepEqual(d.forgetProfileSource.calls, [["work"], ["work"]], "only a saved change drops the URL read before");
+  assert.deepEqual(d.saveProfileSource.calls.map(([id]) => id), ["work", "work", "work"], "each change is saved as a change of the URL");
 });
 
 test("a URL saved in Settings is read again, so the dialog shows it and never saves the old one back", async () => {
   const data = createProfileData(dataDeps());
-  const d = dialogDeps({ loadProfilesSnapshot: data.loadProfilesSnapshot, forgetProfileSource: data.forgetProfileSource });
+  const d = dialogDeps({ loadProfilesSnapshot: data.loadProfilesSnapshot, saveProfileSource: data.saveProfileSource });
   const dialogs = createProfileDialogs(d);
   const confirm = element("button", { dataset: { glassSettingsConfirm: "work" } });
   dom.setAll("[data-glass-settings-confirm]", [confirm]);

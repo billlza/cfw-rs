@@ -2,10 +2,42 @@
 //! and how the two are read together.
 use std::sync::RwLock;
 
-use cfw_core::{RuntimeSettingsSnapshot, SettingsStoreError};
+use cfw_core::{RuntimeSettingsSnapshot, SettingsStore, SettingsStoreError};
 use cfw_singbox_config::{EngineSettings, RuntimePreferences};
 
+use crate::checked_settings::{Checked, SettingsCheck};
 use crate::engine::EngineEndpointBinding;
+
+/// The startup applies the saved preferences to the default engine settings
+/// before it selects the endpoints. Preferences that it could not apply
+/// there cannot be read.
+impl SettingsCheck for RuntimePreferences {
+    fn check(&self) -> Result<(), String> {
+        self.apply_before_endpoint_selection(EngineSettings::default())
+            .map(drop)
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// The saved preferences, as each read of the file takes them: a file whose
+/// preferences the startup could not apply cannot be read.
+pub(crate) fn read_runtime_preferences(
+    store: &SettingsStore,
+) -> Result<RuntimeSettingsSnapshot<RuntimePreferences>, SettingsStoreError> {
+    store
+        .runtime_settings::<Checked<RuntimePreferences>>()
+        .map(Checked::settings_of)
+}
+
+/// Replaces saved preferences that cannot be read, as
+/// [`read_runtime_preferences`] reads them, with their defaults, and returns
+/// the name that the file is kept under beside it.
+pub(super) fn replace_unreadable_runtime_preferences(
+    store: &SettingsStore,
+    at: std::time::SystemTime,
+) -> Result<String, SettingsStoreError> {
+    store.replace_unreadable_runtime_settings::<Checked<RuntimePreferences>>(at)
+}
 
 impl EngineEndpointBinding {
     /// Whether these preferences are the ones this process runs the engine
@@ -28,13 +60,17 @@ impl EngineEndpointBinding {
         })
     }
 
-    /// `saved` beside the engine settings of this binding.
+    /// `saved` beside the engine settings of this binding. While the startup
+    /// holds the starts, those settings were made of the defaults in place
+    /// of preferences it could not read, and no start was made on them: no
+    /// file read since is in force, not even one that equals them, until a
+    /// change puts it in force.
     pub(in crate::engine) fn beside(
         &self,
         saved: RuntimeSettingsSnapshot<RuntimePreferences>,
     ) -> SavedRuntimePreferences {
         SavedRuntimePreferences {
-            in_force: self.runs(&saved.settings),
+            in_force: self.saved_preferences_unreadable.is_none() && self.runs(&saved.settings),
             engine: self.controller.settings().clone(),
             saved,
         }
@@ -48,7 +84,8 @@ pub(crate) struct SavedRuntimePreferences {
     pub(crate) engine: EngineSettings,
     /// Whether the saved preferences are those settings. They are after every
     /// change made here, which commits the file and the settings together,
-    /// and no longer once anything else has changed the file.
+    /// and no longer once anything else has changed the file. Nor are they
+    /// while the startup holds the starts for preferences it could not read.
     pub(crate) in_force: bool,
 }
 

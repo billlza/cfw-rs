@@ -94,14 +94,12 @@ pub(super) fn configured_engine_settings(
             .map_err(|error| format!("persisted engine endpoints are unusable: {error}"))?;
         return Ok((settings, cursor, None));
     }
-    let (preferences, unreadable) = match store
-        .runtime_settings::<cfw_singbox_config::RuntimePreferences>()
-    {
+    let (preferences, unreadable) = match read_runtime_preferences(store) {
         Ok(saved) => (saved.settings, None),
         Err(error) if error.is_unreadable() => (
             cfw_singbox_config::RuntimePreferences::default(),
             Some(format!(
-                "the saved network settings cannot be read ({error}); no mode starts until they can be read or are replaced with their defaults"
+                "the saved network settings could not be read at startup ({error}); no mode starts until they are replaced with their defaults, or repaired and then applied from Reload From Disk in Settings"
             )),
         ),
         Err(error) => return Err(error.to_string()),

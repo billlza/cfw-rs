@@ -207,3 +207,109 @@ async fn a_preparation_may_itself_report_that_it_kept_the_engine() {
     assert_eq!(coordinator.snapshot(), before);
     assert_eq!(backend.operations(), ["start_proxy"]);
 }
+
+/// Off asked for and not reached: the stop failed, so the coordinator keeps
+/// the lease of a runtime that may still run the selected profile.
+async fn a_failed_stop() -> (Arc<FakeBackend>, EngineModeCoordinator, EngineSnapshot) {
+    let (backend, coordinator, _) = running_local_proxy().await;
+    *backend.fail_proxy_stop.lock().expect("fail stop lock") = true;
+    coordinator
+        .set_mode(
+            EngineMode::Off,
+            RUNNING.into(),
+            ValidatedSingBoxProfile::direct(),
+            EngineSettings::default(),
+        )
+        .await
+        .expect_err("the stop failed");
+    let failed = coordinator.snapshot();
+    assert_eq!(failed.desired_mode, EngineMode::Off);
+    assert!(
+        matches!(failed.state, EngineState::Failed { .. }),
+        "{failed:?}"
+    );
+    (backend, coordinator, failed)
+}
+
+#[tokio::test]
+async fn the_selected_profile_is_kept_until_a_failed_stop_is_proven_off() {
+    let (backend, coordinator, failed) = a_failed_stop().await;
+    let committed = Arc::new(AtomicBool::new(false));
+    // With no ready runtime to compare with, not even the document the
+    // runtime started with is saved again under it.
+    for document in [ValidatedSingBoxProfile::direct(), newer_document()] {
+        let candidate = change(RUNNING, document, true, &committed);
+        let error = coordinator
+            .change_profile_with(EngineSettings::default(), RunningEngine::Keep, async {
+                Ok(candidate)
+            })
+            .await
+            .expect_err("the runtime may still run the selected profile");
+        assert_eq!(error, EngineCoordinatorError::ProfileChangeRequiresOff);
+    }
+    assert!(!committed.load(Ordering::Acquire));
+    assert_eq!(coordinator.snapshot(), failed);
+    assert_eq!(backend.operations(), ["start_proxy", "stop_proxy"]);
+
+    // Once a stop succeeds, the same change is committed without a runtime.
+    *backend.fail_proxy_stop.lock().expect("fail stop lock") = false;
+    coordinator
+        .set_mode(
+            EngineMode::Off,
+            RUNNING.into(),
+            ValidatedSingBoxProfile::direct(),
+            EngineSettings::default(),
+        )
+        .await
+        .expect("the stop is retried");
+    let candidate = change(RUNNING, newer_document(), true, &committed);
+    assert_eq!(
+        coordinator
+            .change_profile_with(EngineSettings::default(), RunningEngine::Keep, async {
+                Ok(candidate)
+            })
+            .await,
+        Ok("committed")
+    );
+    assert!(committed.load(Ordering::Acquire));
+    assert_eq!(coordinator.snapshot().state, EngineState::Off);
+}
+
+#[tokio::test]
+async fn a_change_by_hand_is_refused_until_a_failed_stop_is_proven_off() {
+    let (backend, coordinator, failed) = a_failed_stop().await;
+    let committed = Arc::new(AtomicBool::new(false));
+    let candidate = change(OTHER, newer_document(), true, &committed);
+    let error = coordinator
+        .change_profile_with(EngineSettings::default(), RunningEngine::Replace, async {
+            Ok(candidate)
+        })
+        .await
+        .expect_err("the runtime may still run the selected profile");
+    assert_eq!(error, EngineCoordinatorError::ProfileChangeRequiresOff);
+    assert!(!committed.load(Ordering::Acquire));
+    assert_eq!(coordinator.snapshot(), failed);
+    assert_eq!(
+        backend.operations(),
+        ["start_proxy", "stop_proxy"],
+        "nothing is checked, stopped or started"
+    );
+}
+
+#[tokio::test]
+async fn a_profile_that_is_not_selected_is_committed_after_a_failed_stop() {
+    let (backend, coordinator, failed) = a_failed_stop().await;
+    let committed = Arc::new(AtomicBool::new(false));
+    let candidate = change(OTHER, newer_document(), false, &committed);
+    assert_eq!(
+        coordinator
+            .change_profile_with(EngineSettings::default(), RunningEngine::Keep, async {
+                Ok(candidate)
+            })
+            .await,
+        Ok("committed")
+    );
+    assert!(committed.load(Ordering::Acquire));
+    assert_eq!(coordinator.snapshot(), failed);
+    assert_eq!(backend.operations(), ["start_proxy", "stop_proxy"]);
+}

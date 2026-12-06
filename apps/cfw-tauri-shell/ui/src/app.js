@@ -162,7 +162,7 @@ const { renderProviders, loadProvidersSnapshot, bindProviderButtons, handleProvi
 });
 
 const {
-  loadProfilesSnapshot, loadSavedProfilePolicy, resolveProfileSource, forgetProfileSource, invokeProfileChange, selectProfileById,
+  loadProfilesSnapshot, loadSavedProfilePolicy, resolveProfileSource, saveProfileSource, invokeProfileChange, selectProfileById,
   applyActiveProfile,
 } = createProfileData({
   cancelDelayTest, loadProvidersSnapshot, providerSelectionChanged, loadEngineStatus, loadRuntimeProjection,
@@ -170,6 +170,7 @@ const {
 const settings = createSettingsController({
   windowGlass, renderPage, renderGlassOverlays, loadProfilesSnapshot, runtimeSettingsUI, closeGlassDialog,
   loadUnreadableSettings: () => unreadableSettings.loadAndRender(),
+  loadSubscriptionUpdates: () => subscriptionUpdates.loadAndRender(),
 });
 const {
   applyPersistedSettings, resetPersistedSettingsToSafeState, persistedSettingsFromUi, loadSettingsSnapshot,
@@ -206,7 +207,7 @@ const { dismissNativeProfileMenu, openProfileContextMenu, runProfileMenuAction }
 const updates = createUpdateController({ renderPage, renderGlassOverlays, overlayOpen, closeGlassDialog });
 const { takeAnnouncedUpdate, openProductAboutDialog, updateInstall } = updates;
 const profileDialogs = createProfileDialogs({
-  renderPage, renderGlassOverlays, closeGlassDialog, loadProfilesSnapshot, invokeProfileChange, forgetProfileSource,
+  renderPage, renderGlassOverlays, closeGlassDialog, loadProfilesSnapshot, invokeProfileChange, saveProfileSource,
 });
 const { showInvalidProfileSource } = profileDialogs;
 const diagnosticsDialogs = createDiagnosticsDialogs({ renderPage, renderGlassOverlays, runtimeProjectionActionAllowed });
@@ -503,6 +504,10 @@ async function bootstrap() {
   // with one current read after both engine listeners are installed. Future
   // transitions use the listeners; reads never retry native reconciliation.
   await loadEngineStatus();
+  // A background update can save a subscription again in the same interval,
+  // as when the dashboard is reloaded while updates run, so the profiles are
+  // read again too, before the projection that belongs to the active one.
+  await loadProfilesSnapshot();
   await loadRuntimeProjection();
   renderPage();
   // The dashboard is ready without this read; the listener above hears what

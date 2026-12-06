@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use cfw_profiles::{InvalidSelection, ProfileError, ValidatedSingBoxProfile};
+use cfw_profiles::{InvalidSelection, ProfileError, SavedTime, ValidatedSingBoxProfile};
 
 use crate::support::{
     application_entries, assert_private_directory, assert_private_file, listed, profile,
@@ -47,7 +47,7 @@ fn provider_sources_round_trip_privately_and_participate_in_update_conflict_dete
     repository
         .begin_credential_profile_mutation_if_unchanged(&stored)
         .unwrap()
-        .commit_replace_if_unchanged(&stored, None, &changed, None)
+        .commit_replace_if_unchanged(&stored, None, &changed, None, SavedTime::Kept)
         .unwrap();
     assert!(
         repository

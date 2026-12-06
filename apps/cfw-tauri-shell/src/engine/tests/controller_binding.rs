@@ -142,3 +142,54 @@ fn invalid_active_snapshot_cannot_bind_controller_access() {
     assert!(record_endpoint_runtime(&endpoints, EngineRuntimePlatform::MacOs, &invalid).is_err());
     assert!(read_active_controller_access(&endpoints, 1, "prior").is_ok());
 }
+
+/// The controller access of one runtime gives the controller bound to that
+/// runtime, and nothing while the controller is bound to another one, even
+/// though the runtime still runs.
+#[tokio::test]
+async fn a_runtime_controller_access_gives_only_the_controller_bound_to_it() {
+    use crate::engine::RuntimeControllerError;
+
+    let (engine, _bridge, snapshot) = super::kept_engine::running_system_proxy().await;
+    let runtime = crate::engine::ready_runtime(engine.coordinator.runtime_platform(), &snapshot)
+        .expect("ready runtime");
+    let access = engine.runtime_controller_access(runtime);
+    assert_eq!(
+        access.current(),
+        Ok(engine.controller_access().expect("controller access"))
+    );
+
+    let mut another = engine
+        .endpoints
+        .read()
+        .expect("endpoint lock")
+        .active
+        .clone()
+        .expect("bound runtime");
+    another.generation += 1;
+    engine.endpoints.write().expect("endpoint lock").active = Some(another);
+    assert_eq!(engine.coordinator.snapshot(), snapshot);
+    assert_eq!(access.current(), Err(RuntimeControllerError::NotBound));
+    record_endpoint_runtime(
+        &engine.endpoints,
+        engine.coordinator.runtime_platform(),
+        &snapshot,
+    )
+    .expect("bind the runtime again");
+    assert!(access.current().is_ok());
+
+    poison_endpoint_state(&engine);
+    assert_eq!(
+        access.current(),
+        Err(RuntimeControllerError::EndpointStateUnreadable)
+    );
+    assert_eq!(
+        read_active_controller_access(
+            &engine.endpoints,
+            runtime.context.generation,
+            &runtime.config_digest
+        )
+        .expect_err("poisoned endpoint lock"),
+        "engine endpoint state lock is poisoned"
+    );
+}

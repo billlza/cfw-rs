@@ -44,7 +44,7 @@ const DIALOGS = [
       state.glassDialog = { kind: "copy", id: PROFILE_ID };
       return { selector: "[data-glass-copy-confirm]", dataset: { glassCopyConfirm: PROFILE_ID } };
     },
-    command: "import_profile_text",
+    command: "copy_profile",
     answer: { id: "c3d0a0c4-6f0e-4a59-9a43-8d0b1b0f6a51", name: "Work copy", bytes: 2 },
     success: "Copied profile to Work copy; select it to make it active",
   },

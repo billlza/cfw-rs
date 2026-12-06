@@ -45,9 +45,11 @@ proxy settings. A mode is active only when the
 observed runtime identity, generation, configuration digest, and readiness all
 match the requested projection.
 
-The profile validator implements a closed typed subset: one to 128 uniquely
-tagged `direct`, `block`, SOCKS5, Shadowsocks, VMess, VLESS (including Reality),
-Trojan, Hysteria2, AnyTLS, TUIC v5 and selector outbounds. Ordered domain, IP,
+The profile validator accepts 1 to 1,154 uniquely tagged outbounds, including
+direct and block, with separate limits of 1,024 proxy nodes, 128 policy groups
+and 32,768 group memberships in total. Supported proxy types include
+SOCKS5, Shadowsocks, VMess, VLESS (including Reality), Trojan, Hysteria2,
+AnyTLS and TUIC v5. Ordered domain, IP,
 process, port, network, country and site-category (GEOSITE) rules can route to
 declared tags. Country and site-category rules use app-owned sing-box rule-set
 downloads, at most 256 distinct datasets per profile. Settings › Engine ›

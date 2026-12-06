@@ -78,6 +78,8 @@ export function renderSubscriptionUpdateNote(profile) {
 }
 
 export function createSubscriptionUpdates({ renderPage, loadProfilesSnapshot, loadRuntimeProjection, runProfileMenuAction }) {
+  let revision = 0;
+
   function accept(report) {
     const { interval, notes, unlisted } = subscriptionUpdatesFrom(report);
     state.subscriptionUpdates = { ...state.subscriptionUpdates, interval, notes, error: null };
@@ -94,9 +96,12 @@ export function createSubscriptionUpdates({ renderPage, loadProfilesSnapshot, lo
     // The migration handoff instance runs no background updates and refuses
     // the read.
     if (state.migrationHandoff) return;
+    const request = ++revision;
     try {
-      accept(await invoke("subscription_updates"));
+      const report = await invoke("subscription_updates");
+      if (request === revision) accept(report);
     } catch (error) {
+      if (request !== revision) return;
       state.subscriptionUpdates = { ...state.subscriptionUpdates, interval: "off", notes: new Map(), error: errorText(error) };
       appendLog("error", "settings", t("Automatic subscription updates are unavailable: {error}", { error: state.subscriptionUpdates.error }));
     }
@@ -110,13 +115,21 @@ export function createSubscriptionUpdates({ renderPage, loadProfilesSnapshot, lo
   }
 
   async function chooseInterval(interval) {
+    const request = ++revision;
     try {
-      accept(await invoke("set_subscription_update_interval", { interval }));
+      const report = await invoke("set_subscription_update_interval", { interval });
+      if (request !== revision) {
+        // A read or event overlapped the write. Ask for its committed outcome
+        // instead of publishing the response over that newer observation.
+        await loadAndRender();
+        return;
+      }
+      accept(report);
       const { label } = UPDATE_INTERVAL_OPTIONS.find(({ value }) => value === state.subscriptionUpdates.interval);
       appendLog("info", "settings", t("Automatic subscription updates: {interval}", { interval: t(label) }));
     } catch (error) {
       appendLog("error", "settings", t("Automatic subscription updates were not changed: {error}", { error: errorText(error) }));
-      await load();
+      if (request === revision) await load();
     }
     renderPage();
   }
@@ -128,6 +141,7 @@ export function createSubscriptionUpdates({ renderPage, loadProfilesSnapshot, lo
     try {
       savedAgain = savedAgainFrom(event.payload);
       accept(event.payload);
+      ++revision;
     } catch (error) {
       appendLog("error", "profile", t("Rejected an invalid subscription update report: {error}", { error: errorText(error) }));
       await load();

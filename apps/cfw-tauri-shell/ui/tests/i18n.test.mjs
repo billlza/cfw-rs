@@ -8,6 +8,18 @@ import pages from "../src/pages.json" with { type: "json" };
 
 const parameters = (value) => [...value.matchAll(/\{([A-Za-z][A-Za-z0-9_]*)\}/gu)].map((match) => match[1]).sort();
 
+const initialLocale = getLocale();
+
+test("the dashboard starts in the language selected by the browser", () => {
+  const browser = process.env.CFW_TEST_BROWSER_LOCALE;
+  if (browser) {
+    assert.deepEqual(navigator.languages, [browser]);
+    assert.equal(initialLocale, { "en-US": "en", "zh-CN": "zh-Hans", "zh-TW": "zh-Hant", "ja-JP": "ja" }[browser]);
+  } else {
+    assert.equal(initialLocale, resolveLocale("system", navigator.languages));
+  }
+});
+
 test("all four bundled languages have complete messages and identical named parameters", () => {
   const keys = Object.keys(catalogs.en).sort();
   assert.ok(keys.length > 600);

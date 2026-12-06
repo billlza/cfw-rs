@@ -1,3 +1,4 @@
+import { testInEnglish } from "./support/english-messages.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -90,7 +91,7 @@ test("native form retains inherited IPv6 unless explicitly touched and rejects e
   ]) assert.throws(() => acceptNativeRuntimeDraft(prior, invalid), /draft is invalid/u);
 });
 
-test("native settings submit uses the unchanged LAN validation, save revision and retained failure draft", async () => {
+testInEnglish("native settings submit uses the unchanged LAN validation, save revision and retained failure draft", async () => {
   globalThis.document = { documentElement: { dataset: { theme: "dark" } } };
   const state = { toggles: {}, engineMutationBusy: false, migrationHandoff: false };
   const writes = [], frames = [];
@@ -128,7 +129,7 @@ test("native settings submit uses the unchanged LAN validation, save revision an
   assert.match(dialog.error, /revision conflict/u);
 });
 
-test("runtime drafts require an explicit LAN scope and preserve automatic port selection", () => {
+testInEnglish("runtime drafts require an explicit LAN scope and preserve automatic port selection", () => {
   const draft = runtimeDraft(preferences);
   assert.deepEqual(preferencesFromRuntimeDraft(draft, mtuLimits), preferences);
   draft.allow = true;
@@ -342,7 +343,7 @@ test("an action on the network settings reports a read that failed and changes n
   assert.deepEqual(calls, ["read_runtime_settings_snapshot"]);
 });
 
-test("IPv6 refuses concurrent mutations and restores observed state after a rejected save", async () => {
+testInEnglish("IPv6 refuses concurrent mutations and restores observed state after a rejected save", async () => {
   const state = {toggles:{},engineMutationBusy:true,migrationHandoff:false};
   const calls = [];
   const snapshot = response(); snapshot.effective.ipv6_dns_enabled = snapshot.saved_ipv6_dns_enabled = false;
@@ -462,7 +463,7 @@ for (const sw of SWITCHES) {
     assert.equal(state.toggles[sw.toggle], sw.resting);
   });
 
-  test(`${sw.label} refuses concurrent mutations, non-boolean input and keeps the observed state after a rejected save`, async () => {
+  testInEnglish(`${sw.label} refuses concurrent mutations, non-boolean input and keeps the observed state after a rejected save`, async () => {
     const state = {toggles:{[sw.toggle]:sw.resting},engineMutationBusy:true,migrationHandoff:false};
     const calls = [];
     const messages = [];

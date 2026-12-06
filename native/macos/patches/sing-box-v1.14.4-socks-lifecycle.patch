@@ -1,9 +1,9 @@
 diff --git a/cmd/cfm-build-workspace/main.go b/cmd/cfm-build-workspace/main.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..80021acc6beba2b60e284f2bb0298d5fd41571d0
+index 0000000000000000000000000000000000000000..5672ee441fbdfd38439849e425b71a85a0cd0ae0
 --- /dev/null
 +++ b/cmd/cfm-build-workspace/main.go
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,282 @@
 +// Build an isolated workspace with the source-bound sing v0.9.7-0.20261023115459-5dc452e537bf packet-address
 +// correction. The original source and checksum-verified module cache stay intact.
 +package main
@@ -56,6 +56,98 @@ index 0000000000000000000000000000000000000000..80021acc6beba2b60e284f2bb0298d5f
 +	{
 +		path: "common/bufio/bind_wait.go", digest: "ee1581ff0a07d1858f5edafc5c767e9cc884a2462cf350e55ffacfa65dd59203",
 +		edits: []sourceEdit{{"w.remoteAddr = destination", "w.setRemoteAddr(destination)"}},
++	},
++	{
++		path: "common/udpnat2/service.go", digest: "c1e5b39eeb7458ad1f30d2338fc716bb57b5b88d451f749059d8d3cb9b65008f",
++		edits: []sourceEdit{
++			{"\t\"net/netip\"\n", ""},
++			{"cache   *freelru.Cache[netip.AddrPort, *natConn]", `associationAddr M.Socksaddr
++	byDestination bool
++	cache *freelru.Cache[M.Socksaddr, *natConn]`},
++			{"freelru.New[netip.AddrPort, *natConn](1024, maphash.NewHasher[netip.AddrPort]().Hash32, shared)", "freelru.New[M.Socksaddr, *natConn](1024, maphash.NewHasher[M.Socksaddr]().Hash32, shared)"},
++			{"func(port netip.AddrPort, conn *natConn) bool", "func(_ M.Socksaddr, conn *natConn) bool"},
++			{"func(_ netip.AddrPort, conn *natConn)", "func(_ M.Socksaddr, conn *natConn)"},
++			{"cache := common.Must1(", `return newService(handler, prepare, timeout, shared)
++}
++
++// NewForDestinations keeps one flow for each addressed destination on a single
++// SOCKS UDP association. Closing an individual flow leaves the relay open.
++func NewForDestinations(handler N.UDPConnectionHandlerEx, prepare PrepareFunc, timeout time.Duration, relay M.Socksaddr) *Service {
++    s := newService(handler, prepare, timeout, false)
++    s.byDestination = true
++    s.associationAddr = relay
++    return s
++}
++
++func newService(handler N.UDPConnectionHandlerEx, prepare PrepareFunc, timeout time.Duration, shared bool) *Service {
++    cache := common.Must1(`},
++			{"conn, _, ok := s.cache.GetAndRefreshOrAdd(source.AddrPort(),", `key := M.SocksaddrFromNetIP(source.AddrPort())
++    localAddr := source
++    if s.byDestination {
++        key = destination
++        localAddr = s.associationAddr
++    }
++    conn, _, ok := s.cache.GetAndRefreshOrAdd(key,`},
++			{"localAddr:    source,", `localAddr: localAddr,
++            cacheKey: key,`},
++		},
++	},
++	{
++		path: "common/udpnat2/conn.go", digest: "47834753d8eecf0a0e3e15a10693dc559ea326566b37a05aeca839f728e0f758",
++		edits: []sourceEdit{
++			{"\t\"net/netip\"\n", ""},
++			{"cache           *freelru.Cache[netip.AddrPort, *natConn]", `cacheKey M.Socksaddr
++    cache *freelru.Cache[M.Socksaddr, *natConn]`},
++			{"c.cache.PeekWithLifetime(c.localAddr.AddrPort())", "c.cache.PeekWithLifetime(c.cacheKey)"},
++			{"c.cache.UpdateLifetime(c.localAddr.AddrPort(), c, timeout)", "c.cache.UpdateLifetime(c.cacheKey, c, timeout)"},
++		},
++	},
++	{
++		path: "protocol/socks/handshake.go", digest: "519634a01cba3041477aac4c5a767424b9167708a96af90bdf746a970aad3be3",
++		edits: []sourceEdit{
++			{"\t\"github.com/sagernet/sing/common/varbin\"", `	udpnat "github.com/sagernet/sing/common/udpnat2"
++	"github.com/sagernet/sing/common/varbin"`},
++			{"func ClientHandshake4(", `// A SOCKS UDP association can carry multiple destinations on one control
++// connection. Give each destination its own routing decision and lifetime.
++func routeUDPAssociation(ctx context.Context, association N.PacketConn, packet *buf.Buffer,
++    source, destination M.Socksaddr, timeout time.Duration, handler HandlerEx, onClose N.CloseHandlerFunc,
++) {
++    ctx, cancel := context.WithCancel(ctx)
++    stop := context.AfterFunc(ctx, func() { association.Close() })
++    relay := M.SocksaddrFromNet(association.LocalAddr()).Unwrap()
++    flows := udpnat.NewForDestinations(handler, func(_, _ M.Socksaddr, _ any) (bool, context.Context, N.PacketWriter, N.CloseHandlerFunc) {
++        return true, ctx, association, nil
++    }, timeout, relay)
++    var readErr error
++    defer func() {
++        stop()
++        cancel()
++        association.Close()
++        flows.Purge()
++        packet.Release()
++        if onClose != nil {
++            onClose(readErr)
++        }
++    }()
++    for {
++        flows.NewPacket([][]byte{packet.Bytes()}, source, destination.Unwrap(), nil)
++        packet.Reset()
++        destination, readErr = association.ReadPacket(packet)
++        if readErr != nil {
++            return
++        }
++    }
++}
++
++func ClientHandshake4(`},
++			{"firstPacket := buf.NewPacket()", "firstPacket := buf.NewSize(65535)"},
++			{`destination, err = socksPacketConn.ReadPacket(firstPacket)
++			if err != nil {`, `destination, err = socksPacketConn.ReadPacket(firstPacket)
++			if err != nil {
++				firstPacket.Release()`},
++			{`socksPacketConn = bufio.NewCachedPacketConn(socksPacketConn, firstPacket, destination)
++			handler.NewPacketConnectionEx(ctx, socksPacketConn, M.SocksaddrFromNet(serverConn.RemoteAddr()).Unwrap(), destination, onClose)`, "routeUDPAssociation(ctx, socksPacketConn, firstPacket, M.SocksaddrFromNet(serverConn.RemoteAddr()).Unwrap(), destination, udpTimeout, handler, onClose)"},
++		},
 +	},
 +}
 +
@@ -127,7 +219,7 @@ index 0000000000000000000000000000000000000000..80021acc6beba2b60e284f2bb0298d5f
 +	if err != nil || !strings.Contains(string(goMod), "\tgithub.com/sagernet/sing v0.9.7-0.20261023115459-5dc452e537bf\n") || !hasTailscaleReplacement || strings.Contains(rest, "replace ") {
 +		return "", errors.New("unexpected sing-box module declaration")
 +	}
-+	// Validate and rewrite both files before creating the isolated workspace.
++	// Validate and rewrite all pinned files before creating the isolated workspace.
 +	contents := make(map[string][]byte, len(patches))
 +	for _, patch := range patches {
 +		path := filepath.Join(realRoot, patch.path)
@@ -417,6 +509,152 @@ index 0000000000000000000000000000000000000000..2d52c84a783d0235cb00d6ff489b0080
 +	body, err := io.ReadAll(io.LimitReader(response.Body, 1024))
 +	if err != nil || response.StatusCode != 200 || string(body) != "fallback-established" {
 +		t.Fatalf("established payload not retained: status=%d body=%q err=%v", response.StatusCode, body, err)
++	}
++}
+diff --git a/protocol/socks/association_test.go b/protocol/socks/association_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..0cd5624a45017bf83ceaa1298362b99a9dcee147
+--- /dev/null
++++ b/protocol/socks/association_test.go
+@@ -0,0 +1,140 @@
++package socks
++
++import (
++	"bufio"
++	"bytes"
++	"context"
++	"net"
++	"testing"
++	"time"
++
++	"github.com/sagernet/sing-box/adapter"
++	"github.com/sagernet/sing/common/buf"
++	M "github.com/sagernet/sing/common/metadata"
++	N "github.com/sagernet/sing/common/network"
++	"github.com/sagernet/sing/protocol/socks"
++	"github.com/sagernet/sing/protocol/socks/socks5"
++)
++
++func TestUDPAssociationRoutesDestinationsAndClosesFlows(t *testing.T) {
++	for _, tc := range []struct {
++		name    string
++		timeout time.Duration
++		cancel  bool
++	}{
++		{"control_close", 0, false},
++		{"context_cancellation", time.Minute, true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			ctx, cancel := context.WithCancel(context.Background())
++			defer cancel()
++			listener, err := net.Listen("tcp4", "127.0.0.1:0")
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer listener.Close()
++			client, err := net.Dial("tcp4", listener.Addr().String())
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer client.Close()
++			control, err := listener.Accept()
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer control.Close()
++			deadline := time.Now().Add(5 * time.Second)
++			if err := client.SetDeadline(deadline); err != nil {
++				t.Fatal(err)
++			}
++			timer, stop := context.WithDeadline(context.Background(), deadline)
++			defer stop()
++			sender, err := net.ListenPacket("udp4", "127.0.0.1:0")
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer sender.Close()
++			type received struct {
++				flow, dest, source, local M.Socksaddr
++				body                      string
++			}
++			packets := make(chan received, 3)
++			ended := make(chan M.Socksaddr, 3)
++			serverDone := make(chan error, 1)
++			onClose := make(chan error, 1)
++			handle := func(_ context.Context, c N.PacketConn, md adapter.InboundContext, _ N.CloseHandlerFunc) {
++				defer func() { ended <- md.Destination }()
++				p := buf.NewPacket()
++				defer p.Release()
++				for {
++					p.Reset()
++					dest, err := c.ReadPacket(p)
++					if err != nil {
++						return
++					}
++					packets <- received{md.Destination, dest, md.Source, M.SocksaddrFromNet(c.LocalAddr()).Unwrap(), string(p.Bytes())}
++				}
++			}
++			go func() {
++				serverDone <- socks.HandleConnectionEx(ctx, control, bufio.NewReader(control), nil,
++					adapter.NewUpstreamHandler(adapter.InboundContext{}, nil, handle), nil, tc.timeout,
++					M.SocksaddrFromNet(control.RemoteAddr()).Unwrap(), func(err error) { onClose <- err })
++			}()
++			response, err := socks.ClientHandshake5(client, socks5.CommandUDPAssociate, M.Socksaddr{}, "", "")
++			if err != nil {
++				t.Fatal(err)
++			}
++			first, second := M.ParseSocksaddr("127.0.0.1:10321"), M.ParseSocksaddr("[::1]:10321")
++			source := M.SocksaddrFromNet(sender.LocalAddr()).Unwrap()
++			for _, dest := range []M.Socksaddr{first, second, first} {
++				var wire bytes.Buffer
++				wire.Write([]byte{0, 0, 0})
++				if err := M.SocksaddrSerializer.WriteAddrPort(&wire, dest); err != nil {
++					t.Fatal(err)
++				}
++				wire.WriteString("udp")
++				if _, err := sender.WriteTo(wire.Bytes(), response.Bind.UDPAddr()); err != nil {
++					t.Fatal(err)
++				}
++				select {
++				case got := <-packets:
++					if got != (received{dest, dest, source, response.Bind, "udp"}) {
++						t.Fatalf("unexpected routed packet %+v for %v", got, dest)
++					}
++				case <-timer.Done():
++					t.Fatal("no routed datagram")
++				}
++			}
++			if tc.cancel {
++				cancel()
++			} else if err := client.Close(); err != nil {
++				t.Fatal(err)
++			}
++			select {
++			case err := <-serverDone:
++				if err != nil {
++					t.Fatal(err)
++				}
++			case <-timer.Done():
++				t.Fatal("control handler remained open")
++			}
++			select {
++			case <-onClose:
++			case <-timer.Done():
++				t.Fatal("association closure was not reported")
++			}
++			stopped := map[M.Socksaddr]bool{}
++			for range 2 {
++				select {
++				case dest := <-ended:
++					stopped[dest] = true
++				case <-timer.Done():
++					t.Fatal("destination handler remained open")
++				}
++			}
++			if !stopped[first] || !stopped[second] {
++				t.Fatal("expected one closed flow per destination")
++			}
++		})
 +	}
 +}
 diff --git a/protocol/socks/client.go b/protocol/socks/client.go

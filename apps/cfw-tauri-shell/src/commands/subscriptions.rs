@@ -179,6 +179,25 @@ pub(crate) async fn import_profile_text(
     import_online(&engine, &retirement, &profiles, body, name, None, false).await
 }
 
+/// A copy has its own stable identity for the lifetime of the confirmation.
+/// Retrying a lost reply can replay that copy, without provisioning secrets or
+/// selecting the new local profile.
+#[tauri::command]
+pub(crate) async fn copy_profile(
+    engine: State<'_, ManagedEngine>,
+    retirement: State<'_, PlatformMaintenanceGate>,
+    profiles: State<'_, ManagedProfiles>,
+    id: String,
+    copy_id: Uuid,
+    name: String,
+) -> Result<ProfileImportResult, String> {
+    let repository = profiles.repository().clone();
+    apply_profile_change(&engine, &retirement, move |settings| async move {
+        import_transaction::prepare_profile_copy(&repository, &id, copy_id, name, &settings)
+    })
+    .await
+}
+
 #[tauri::command]
 pub(crate) async fn import_profile_file(
     engine: State<'_, ManagedEngine>,

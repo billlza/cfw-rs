@@ -1,3 +1,4 @@
+import { testInEnglish } from "./support/english-messages.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createProxyView, indexProxyNodes, PROXY_PAGE_SIZE } from "../src/proxies.js";
@@ -57,7 +58,7 @@ test("latency updates share an index and invalidate it when the profile is repla
   console.log(`capacity UI: 1024 latency updates in ${(performance.now()-started).toFixed(2)} ms`);
 });
 
-test("latency run stops at its aggregate budget and preserves untested nodes", async () => {
+testInEnglish("latency run stops at its aggregate budget and preserves untested nodes", async () => {
   const { state, nodes } = fixture();
   const runtime = { savedProfilePolicyEpoch: 1 };
   const view = createProxyView({ state, runtime, escapeHtml, delayFailureLabel: (x) => x, engineStateLabel: () => "Off", engineIsOff: () => true });

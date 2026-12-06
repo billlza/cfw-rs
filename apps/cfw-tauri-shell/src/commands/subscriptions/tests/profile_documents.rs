@@ -116,3 +116,38 @@ fn qrcode_rendering_encodes_only_a_subscription_url() {
         "the URL is encoded, not written"
     );
 }
+
+#[test]
+fn replaying_a_copy_persists_one_local_profile_and_keeps_the_selection() {
+    let root = tempfile::tempdir().expect("temporary profile repository");
+    let repository = ProfileRepository::new(root.path().join("profiles"));
+    let original = selected_direct_profile(&repository);
+    let copy_id = Uuid::new_v4();
+    let copy = |id, name: &str| {
+        let candidate = import_transaction::prepare_profile_copy(
+            &repository,
+            &original.record.id,
+            id,
+            name.to_owned(),
+            &EngineSettings::default(),
+        )?;
+        assert!(!candidate.activate);
+        (candidate.commit)()
+    };
+    let results = std::thread::scope(|scope| {
+        let one = scope.spawn(|| copy(copy_id, "Office"));
+        let two = scope.spawn(|| copy(copy_id, "Office"));
+        (one.join().unwrap().unwrap(), two.join().unwrap().unwrap())
+    });
+    assert_eq!(results.0, results.1);
+    assert_eq!(repository.snapshot().unwrap().profiles.len(), 2);
+    let stored = repository.load(&results.0.id).unwrap().unwrap();
+    assert_eq!(stored.profile.as_json(), original.profile.as_json());
+    assert_eq!(stored.source_url, None);
+    assert_eq!(repository.load_selected().unwrap().unwrap(), original);
+    assert!(copy(copy_id, "A different request").is_err());
+    assert!(copy(Uuid::parse_str(&original.record.id).unwrap(), "Office").is_err());
+    let separate = copy(Uuid::new_v4(), "Office").unwrap();
+    assert_ne!(separate.id, results.0.id);
+    assert_eq!(repository.snapshot().unwrap().profiles.len(), 3);
+}

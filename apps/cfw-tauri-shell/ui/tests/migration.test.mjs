@@ -1,3 +1,4 @@
+import { testInEnglish } from "./support/english-messages.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -383,7 +384,7 @@ test("prepare accepts only exact ready or approval responses bound to the target
   }
 });
 
-test("receipt expiry and checkboxes are bound to the current preparation", () => {
+testInEnglish("receipt expiry and checkboxes are bound to the current preparation", () => {
   const cutover = {
     ...newCutoverState("system_proxy"),
     receiptId: RECEIPT,
@@ -410,7 +411,7 @@ test("receipt expiry and checkboxes are bound to the current preparation", () =>
   assert.equal(next.message, "retry approval");
 });
 
-test("confirmation never accepts a checkbox from another receipt", () => {
+testInEnglish("confirmation never accepts a checkbox from another receipt", () => {
   const cutover = {
     ...newCutoverState("tunnel"),
     receiptId: RECEIPT,

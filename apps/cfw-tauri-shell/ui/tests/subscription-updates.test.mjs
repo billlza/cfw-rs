@@ -343,3 +343,37 @@ test("a card shows nothing, a waiting change with what applying it does, or why 
   state.subscriptionUpdates.notes = new Map([[hostile.id, { state: "waiting" }]]);
   assert.ok(renderSubscriptionUpdateNote(hostile).includes('data-profile-update="a&quot;&gt;&lt;script&gt;" >'));
 });
+
+test("a pushed subscription report supersedes both success and failure of an earlier read", async () => {
+  const { updates } = controller();
+  for (const waiting of [true, false]) {
+    for (const failed of [false, true]) {
+      const first = Promise.withResolvers();
+      host.respond("subscription_updates", () => first.promise);
+      const read = updates.load();
+      const notes = waiting ? [{ id: "work", state: "waiting" }] : [];
+      await updates.onChanged({ payload: report({ profiles: notes, updated: [] }) });
+      if (failed) first.reject(new Error("stale read"));
+      else first.resolve(report({ interval: "off", profiles: waiting ? [] : [{ id: "work", state: "waiting" }] }));
+      await read;
+      assert.equal(state.subscriptionUpdates.notes.has("work"), waiting);
+      assert.equal(state.subscriptionUpdates.interval, "daily");
+      assert.equal(state.subscriptionUpdates.error, null);
+    }
+  }
+});
+
+test("a read during an interval write cannot leave the old interval in force on screen", async () => {
+  const { updates } = controller();
+  const pending = Promise.withResolvers();
+  let stored = report({ interval: "off" });
+  host.respond("set_subscription_update_interval", () => pending.promise);
+  host.respond("subscription_updates", () => stored);
+  const choosing = choose(updates, "weekly");
+  await updates.load();
+  stored = report({ interval: "weekly", profiles: [{ id: "work", state: "waiting" }] });
+  pending.resolve(stored);
+  await choosing;
+  assert.equal(state.subscriptionUpdates.interval, "weekly");
+  assert.equal(state.subscriptionUpdates.notes.has("work"), true);
+});

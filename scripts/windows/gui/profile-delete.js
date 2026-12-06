@@ -27,6 +27,43 @@
   await page.screenshot({ path: 'node-choice-saved.png' });
   await page.locator('#nav button[data-page="profiles"]').click();
   await page.locator(`[data-profile-card="${id}"]`).click({ button: 'right' });
+  await page.locator(`[data-profile-menu="copy"][data-profile-id="${id}"]:enabled`).click();
+  const name = `Copy check ${id}`;
+  await page.locator('[data-glass-copy-name]').fill(name);
+  // Deliver a second confirmation in the same turn, including to the newly
+  // drawn control. The repository is read again after the dialog has closed.
+  await page.locator(`[data-glass-copy-confirm="${id}"]`).evaluate(button => {
+    button.click();
+    const redrawn = document.querySelector('[data-glass-copy-confirm]');
+    if (!redrawn?.disabled) throw new Error('Copy confirmation stayed enabled during the write');
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    redrawn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+  await page.locator('[data-glass-copy-confirm]').waitFor({ state: 'detached', timeout: 15000 });
+  const copy = await page.evaluate(async ({ id, name, digest }) => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    let snapshot = await invoke('profiles_snapshot');
+    const matches = snapshot.profiles.filter(item => item.name === name);
+    if (matches.length !== 1 || snapshot.profiles.length !== 3 || matches[0].active || matches[0].id === id) {
+      throw new Error('A repeated confirmation did not create exactly one independent copy');
+    }
+    const copyId = matches[0].id;
+    const stored = await invoke('read_profile_text', { id: copyId });
+    if (stored.digest !== digest || stored.source_url !== null) throw new Error('Wrong copied document or source');
+    const replay = await invoke('copy_profile', { id, copyId, name });
+    snapshot = await invoke('profiles_snapshot');
+    if (replay.id !== copyId || replay.digest !== digest || snapshot.profiles.length !== 3 ||
+        snapshot.profiles.filter(item => item.active).map(item => item.id).join() !== id) {
+      throw new Error('Replaying a committed copy changed the repository or selection');
+    }
+    if (!await invoke('delete_profile', { id: copyId })) throw new Error('The fixture copy could not be removed');
+    const cleaned = await invoke('profiles_snapshot');
+    if (cleaned.profiles.length !== 2 || cleaned.profiles.some(item => item.id === copyId)) {
+      throw new Error('The fixture copy is still listed after deletion');
+    }
+    return { id: copyId, digest, matches: matches.length, replay_id: replay.id };
+  }, { id, name, digest: before.saved.digest });
+  await page.locator(`[data-profile-card="${id}"]`).click({ button: 'right' });
   const offered = page.locator(`[data-profile-menu="delete"][data-profile-id="${id}"]`);
   await offered.waitFor();
   const refused = { disabled: await offered.isDisabled(), title: await offered.getAttribute('title') };
@@ -65,6 +102,6 @@
   const snapshot = await page.locator('body').ariaSnapshot();
   await page.locator('#nav button[data-page="settings"]').click();
   await page.locator('[data-action="quit-app"]').waitFor();
-  return { before, kept, refused, reselected, deleted, snapshot,
-    mutations: ['select-profile', 'delete-profile'], release_accepted: false };
+  return { before, kept, copy, refused, reselected, deleted, snapshot,
+    mutations: ['copy-profile', 'delete-fixture-copy', 'select-profile', 'delete-profile'], release_accepted: false };
 })

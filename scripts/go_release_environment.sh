@@ -34,7 +34,7 @@ configure_offline_go_environment() {
 }
 
 # The source-bound generator copies the verified inputs into a private build
-# workspace and corrects two dependency files. Original source and caches remain
+# workspace and applies the reviewed packet-routing corrections. Source and caches remain
 # unchanged. A relative Go module replacement keeps build identities stable.
 prepare_libbox_build_workspace() {
   [[ $# -eq 3 && "${GOFLAGS:-}" == '-mod=readonly -trimpath' ]] || {

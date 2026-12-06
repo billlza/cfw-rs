@@ -1,3 +1,4 @@
+import { testInEnglish } from "./support/english-messages.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createProviderUI } from "../src/providers.js";
@@ -15,7 +16,7 @@ function fixture() {
   return { state, calls, logs, responses, ui };
 }
 
-test("Off profiles support health checks and one atomic bulk update", async () => {
+testInEnglish("Off profiles support health checks and one atomic bulk update", async () => {
   const { ui, calls, state } = fixture();
   await ui.loadProvidersSnapshot();
   const page = ui.renderProviders();

@@ -47,6 +47,11 @@ impl HolderRecord {
 }
 
 /// The process id that a holder recorded on its first line.
+///
+/// A holder is no child of the test: once the command has ended, its parent is
+/// launchd, which reaps it as it exits, so this id can name another process
+/// by then. The id therefore only serves to check whether the holder is still
+/// there. The test never signals it, and each holder ends at its own bound.
 fn recorded_pid(lines: &[String]) -> Option<libc::pid_t> {
     lines
         .first()
@@ -110,14 +115,6 @@ fn a_descendant_outside_the_group_cannot_hold_the_call_past_its_bound() {
     });
     // SAFETY: signal 0 only checks that the holder exists.
     let running = unsafe { libc::kill(holder, 0) } == 0;
-    if running {
-        // SAFETY: the holder is this test's own descendant, recorded by itself.
-        assert_eq!(
-            unsafe { libc::kill(holder, libc::SIGKILL) },
-            0,
-            "end the holder"
-        );
-    }
     assert!(
         running,
         "the call waited {elapsed:?} for the holder to exit: {error}"
@@ -186,14 +183,6 @@ impl JoiningRun {
         let elapsed = started.elapsed();
         let holder = recorded_pid(&record.lines(1));
         let survived = holder.filter(|holder| still_exists(*holder));
-        if let Some(holder) = survived {
-            // SAFETY: the holder is this test's own descendant, recorded by itself.
-            assert_eq!(
-                unsafe { libc::kill(holder, libc::SIGKILL) },
-                0,
-                "end the holder"
-            );
-        }
         // Read again: a refused join is recorded before the holder sleeps.
         let lines = record.lines(1);
         record.remove();

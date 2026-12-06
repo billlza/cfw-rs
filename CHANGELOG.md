@@ -435,9 +435,10 @@
 ### Security
 
 - Add Settings › Engine › WebRTC leak protection, off by default. In TUN Mode
-  the core refuses STUN outside Direct mode, so a page cannot ask a STUN
-  server which address this Mac's traffic comes from: neither the real
-  address, through a server that is routed directly, nor the proxy's exit,
+  the core refuses the STUN the tunnel captures outside Direct mode, so a
+  page cannot ask a STUN server through it which address this Mac's traffic
+  comes from: neither the real address, through a server that is routed
+  directly, nor the proxy's exit,
   through a proxied one. It also refuses UDP to the seven mail ports the core
   never inspects, where a STUN server would go unrecognised. Calls and other
   peer-to-peer connections that rely on STUN go through a relay over TCP or
@@ -459,7 +460,9 @@
   reserves. The core dials such an address as that IPv4 address, so a
   profile could still point a node at this Mac's loopback. A mapped public
   address is admitted as before. A stored profile with such an address is
-  now listed as invalid, and can only be deleted.
+  now listed as invalid: it can no longer be selected or updated, only
+  deleted. A subscription's card also offers Show subscription URL, so its
+  address can be kept to import it again once its provider has corrected it.
 - Require a second signature on every update. Besides its minisign
   (Ed25519) signature, an update archive now carries an ML-DSA-65
   signature (FIPS 204, a post-quantum scheme) over its name and SHA-512
@@ -467,7 +470,9 @@
   two public keys built into it. Neither signature admits an archive
   alone, so a forged update has to break both schemes. The second
   signature travels in the comment line of the signature file, which
-  versions up to 0.5.1 do not read: they update to this version as before.
+  versions up to 0.5.1 do not read, so build 51006 of 0.5.1 updates to this
+  version as before. Build 51005 follows an update feed that stays on 0.5.1,
+  so on that build install this version from the DMG once.
   An update refused for its second signature says so with a code of its
   own, `ml_dsa_signature_invalid` or `ml_dsa_signature_mismatch`, and like
   every update that fails authentication it is not offered again until the

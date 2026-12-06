@@ -1,3 +1,4 @@
+import { testInEnglish } from "./support/english-messages.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -28,7 +29,7 @@ test("keeps the 0.3.5 traffic and runtime formats", () => {
   assert.equal(formatRate(2), "2.0 MB/s");
 });
 
-test("reports a missing GeoIP database instead of inventing one", () => {
+testInEnglish("reports a missing GeoIP database instead of inventing one", () => {
   assert.equal(formatGeoipLabel(null), "Unavailable");
   assert.equal(formatGeoipLabel({ present: false }), "Not present");
   assert.equal(
@@ -63,7 +64,7 @@ test("summarizes provider batches without hiding failures", () => {
   assert.equal(providerBatchSucceeded({ succeeded: [], failed: [] }), false);
 });
 
-test("keeps delay probe failure types distinct", () => {
+testInEnglish("keeps delay probe failure types distinct", () => {
   assert.equal(delayFailureLabel("timeout"), "Timeout");
   assert.equal(delayFailureLabel("not_found"), "Not found");
   assert.equal(delayFailureLabel("transport"), "Network error");
@@ -71,7 +72,7 @@ test("keeps delay probe failure types distinct", () => {
   assert.equal(delayFailureLabel("unexpected"), "Probe failed");
 });
 
-test("relative profile timestamps never claim a time they do not have", () => {
+testInEnglish("relative profile timestamps never claim a time they do not have", () => {
   assert.equal(formatRelativeUpdated(0), "unknown");
   assert.equal(formatRelativeUpdated(Number.NaN), "unknown");
   assert.equal(formatRelativeUpdated(Math.floor(Date.now() / 1000) - 120), "2 minutes");
@@ -105,7 +106,7 @@ test("redacts GitHub, AWS, and Azure signed URL credentials", () => {
   assert.equal(diagnostic.match(/\[redacted\]/gu)?.length, secrets.length);
 });
 
-test("error text is redacted and never empty", () => {
+testInEnglish("error text is redacted and never empty", () => {
   assert.equal(errorText(new Error("failed: token=abc123")), "failed: token=[redacted]");
   assert.equal(errorText(""), "An unknown error occurred.");
   assert.equal(errorText(undefined), "An unknown error occurred.");

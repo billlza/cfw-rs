@@ -3,6 +3,7 @@
 // It says so with the settings. Where they are not in force either, the page
 // holds the controls with that reason, in place of the advice to apply them,
 // and Reload From Disk offers no form whose Apply would be refused.
+import { testInEnglish } from "./support/english-messages.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRuntimeSettingsUI, networkSettingsReason, savedSettingsHeldFor, savedSettingsNotInForce } from "../src/runtime-settings.js";
@@ -44,7 +45,7 @@ test("held controls give the reason no change can be made for, where there is on
   for (const free of [{ change_refused: null }, {}]) assert.equal(savedSettingsHeldFor(free), savedSettingsNotInForce());
 });
 
-test("the pages hold the controls for it only where the saved settings are not in force", () => {
+testInEnglish("the pages hold the controls for it only where the saved settings are not in force", () => {
   const dashboard = (inForce, refused) => ({ runtimeSettings: snapshot(SAVED, "kept", inForce, refused), runtimeSettingsError: null, migrationHandoff: false });
   assert.equal(networkSettingsReason(dashboard(false, LOCKED)), LOCKED);
   assert.equal(networkSettingsReason(dashboard(false, null)), savedSettingsNotInForce());
@@ -90,7 +91,7 @@ test("Reload From Disk offers no form whose Apply would be refused, and offers i
   assert.deepEqual(logs, []);
 });
 
-test("settings in force are held for nothing, and their form says why its Apply is refused", async () => {
+testInEnglish("settings in force are held for nothing, and their form says why its Apply is refused", async () => {
   const { state, host, logs, ui } = page(snapshot(SAVED, "kept", true, LOCKED));
   assert.equal(await ui.reload(), false, "settings in force are only read");
   await ui.open();

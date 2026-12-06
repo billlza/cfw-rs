@@ -2,6 +2,7 @@
 // made in the app commits both together. They differ once anything else has
 // changed the settings file: the engine keeps what it was given, and a write
 // of one more change would apply the rest of the file with it, unasked.
+import { testInEnglish } from "./support/english-messages.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRuntimeSettingsUI, networkSettingsReason, savedSettingsNotInForce } from "../src/runtime-settings.js";
@@ -117,7 +118,7 @@ async function apply(ui) {
   }
 }
 
-test("the words for settings that are not in force name the way out", () => {
+testInEnglish("the words for settings that are not in force name the way out", () => {
   assert.equal(savedSettingsNotInForce(), REASON);
 });
 
@@ -185,7 +186,7 @@ test("the page shows what the engine runs with, also while other settings are sa
   assert.equal(off.state.toggles.allowLan, false);
 });
 
-test("no switch is written while the saved settings are not in force", async () => {
+testInEnglish("no switch is written while the saved settings are not in force", async () => {
   const changes = {
     "Mainland China direct": (ui) => ui.toggleMainlandChinaDirect(true),
     "DNS leak protection": (ui) => ui.toggleDnsLeakProtection(false),
@@ -206,7 +207,7 @@ test("no switch is written while the saved settings are not in force", async () 
   }
 });
 
-test("the buttons of the form and the LAN switch do not open it on settings that are not in force", async () => {
+testInEnglish("the buttons of the form and the LAN switch do not open it on settings that are not in force", async () => {
   for (const enableLAN of [false, true]) {
     const { state, host, logs, ui } = page(snapshot(RESTORED, "restored", false));
     await (enableLAN ? ui.toggleLAN(true) : ui.open());
@@ -216,7 +217,7 @@ test("the buttons of the form and the LAN switch do not open it on settings that
   }
 });
 
-test("the log level is not written while the saved settings are not in force", async () => {
+testInEnglish("the log level is not written while the saved settings are not in force", async () => {
   const { host, logs, ui } = page(snapshot(RESTORED, "restored", false));
   assert.equal(await ui.load(), true);
   const original = globalThis.document;
@@ -234,7 +235,7 @@ test("the log level is not written while the saved settings are not in force", a
   assert.deepEqual(logs, [`error: ${REASON}`]);
 });
 
-test("Reload From Disk shows saved settings that are not in force, and changes nothing by itself", async () => {
+testInEnglish("Reload From Disk shows saved settings that are not in force, and changes nothing by itself", async () => {
   const { state, host, logs, ui } = page(snapshot(RESTORED, "restored", false));
   assert.equal(await ui.reload(), true);
   assert.deepEqual(host.writes, [], "what the engine runs with is changed by the Apply of the form");
@@ -256,7 +257,7 @@ test("Reload From Disk shows saved settings that are not in force, and changes n
   assert.deepEqual(host.writes, []);
 });
 
-test("the native form says the same of saved settings that are not in force", async () => {
+testInEnglish("the native form says the same of saved settings that are not in force", async () => {
   const original = globalThis.document;
   globalThis.document = { documentElement: { dataset: { theme: "dark" } } };
   try {
@@ -274,7 +275,7 @@ test("the native form says the same of saved settings that are not in force", as
   }
 });
 
-test("the Apply of that form puts in use what the form shows, and keeps the switches as the engine runs them", async () => {
+testInEnglish("the Apply of that form puts in use what the form shows, and keeps the switches as the engine runs them", async () => {
   const { state, host, logs, ui } = page(snapshot(RESTORED, "restored", false));
   await ui.reload();
   await apply(ui);
@@ -392,7 +393,7 @@ test("a write names what it was built on as the backend reads it", async () => {
   assert.deepEqual(Object.keys(host.writes[0].basis).map((name) => `${name}: bool,`), fields);
 });
 
-test("saved settings that cannot be applied are corrected in that form", async () => {
+testInEnglish("saved settings that cannot be applied are corrected in that form", async () => {
   // An MTU from another platform, beyond what this one takes.
   const { state, host, ui } = page(snapshot({ ...RESTORED, tunnel_mtu: 9000 }, "legacy", false));
   assert.equal(await ui.reload(), true);
@@ -410,7 +411,7 @@ test("saved settings that cannot be applied are corrected in that form", async (
   assert.equal(state.runtimeSettings.effective.tunnel_mtu, 1400);
 });
 
-test("what the host refuses of the saved settings is said in the form, which stays open for the correction", async () => {
+testInEnglish("what the host refuses of the saved settings is said in the form, which stays open for the correction", async () => {
   const lan = { listen: "0.0.0.0", port: 9090, allowed_source_cidrs: ["192.168.1.0/24"] };
   const { state, host, logs, ui } = page(snapshot({ ...RESTORED, allow_lan: true, lan_proxy: lan }, "restored", false));
   await ui.reload();
@@ -460,7 +461,7 @@ test("Reload From Disk writes nothing and opens nothing while the saved settings
   assert.equal(state.runtimeSettings.revision, "kept");
 });
 
-test("Reload From Disk opens nothing while another network operation runs", async () => {
+testInEnglish("Reload From Disk opens nothing while another network operation runs", async () => {
   for (const held of ["engineMutationBusy", "migrationHandoff"]) {
     const { state, host, ui } = page(snapshot(RESTORED, "restored", false));
     state[held] = true;
@@ -563,7 +564,7 @@ test("Reload From Disk opens no form over another dialog, which the form would c
   assert.equal(late.state.runtimeSettings.in_force, false);
 });
 
-test("a saved listener that is kept for later may have the number of the proxy port", async () => {
+testInEnglish("a saved listener that is kept for later may have the number of the proxy port", async () => {
   // Sharing is off in the file, and its listener has the port the file keeps
   // for the local proxy. The engine opens no listener there, and the backend
   // takes the file as it is.

@@ -526,6 +526,8 @@ jobs:
       - name: Build and test the shared UI on Windows
         working-directory: apps/cfw-tauri-shell
         run: node $env:CFW_NPM_CLI test
+      - name: Test the Windows dashboard under all four browser languages
+        run: node scripts/test_ui_locales.mjs
       - name: Record the scope of this validation
         run: |
           "Validated the shared Rust packages, Windows storage and native desktop observations, and the bundled UI contract tests on Windows x64." >> $env:GITHUB_STEP_SUMMARY

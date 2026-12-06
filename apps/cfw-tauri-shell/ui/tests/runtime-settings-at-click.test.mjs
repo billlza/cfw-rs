@@ -7,6 +7,7 @@
 // left both to the order of that read. While the page holds the controls of
 // these settings, the click is refused with the reason they are held for and
 // sends nothing.
+import { testInEnglish } from "./support/english-messages.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -142,7 +143,7 @@ test("the switches of the modes are held from the click until its change has end
   assert.equal(state.engineMutationBusy, false);
 });
 
-test("a click while the page holds the controls sends nothing and gives the reason they are held for", async () => {
+testInEnglish("a click while the page holds the controls sends nothing and gives the reason they are held for", async () => {
   const notInForce = page();
   notInForce.host.read = () => Promise.resolve(snapshot(RESTORED, "restored", false));
   assert.equal(await notInForce.ui.load(), true);
@@ -196,7 +197,7 @@ test("the host takes each change by the names the page sends it with", async () 
   assert.deepEqual(names, SWITCHES.map(([, setting]) => setting));
 });
 
-test("a change the host refuses is logged with the host's reason, and the settings are read again", async () => {
+testInEnglish("a change the host refuses is logged with the host's reason, and the settings are read again", async () => {
   const refusal = "the saved network settings are not the ones in use";
   const { state, calls, logs, host, ui } = await inForce();
   host.change = () => Promise.reject(new Error(refusal));

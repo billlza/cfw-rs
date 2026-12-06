@@ -1,8 +1,8 @@
-import test from "node:test";
+import { testInEnglish } from "./support/english-messages.mjs";
 import assert from "node:assert/strict";
 import { createAutomationSettingsUI, automationDraft, preferencesFromAutomationDraft } from "../src/automation-settings.js";
 
-test("automation defaults do not register shortcuts or enable network changes", () => {
+testInEnglish("automation defaults do not register shortcuts or enable network changes", () => {
   const preferences = { shortcuts: [], network_enabled: false, network_rules: [] };
   const draft = automationDraft(preferences);
   assert.deepEqual(preferencesFromAutomationDraft(draft), preferences);
@@ -14,7 +14,7 @@ test("automation defaults do not register shortcuts or enable network changes", 
   assert.equal(preferencesFromAutomationDraft(draft).shortcuts[0].action, "toggle_core");
 });
 
-test("registration conflicts keep the automation dialog and the exact user draft", async () => {
+testInEnglish("registration conflicts keep the automation dialog and the exact user draft", async () => {
   const state = { payload: { product: { operating_system: "macos" } } };
   const calls = [];
   const ui = createAutomationSettingsUI({ state, renderPage: () => {}, appendLog: () => {}, dismissOtherDialogs: () => {},
@@ -33,7 +33,7 @@ test("registration conflicts keep the automation dialog and the exact user draft
   assert.equal(state.automationDialog.saving, false);
 });
 
-test("a refused Windows SSID observation still exposes the native Location settings action", async () => {
+testInEnglish("a refused Windows SSID observation still exposes the native Location settings action", async () => {
   const state = { payload: { product: { operating_system: "windows" } } };
   const calls = [];
   const handlers = new Map();

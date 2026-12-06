@@ -1,3 +1,4 @@
+import { testInEnglish } from "./support/english-messages.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createConnectionDiagnostics } from "../src/connection-diagnostics.js";
@@ -17,7 +18,7 @@ const setup = (invoke, webRtc) => {
   return { state, runtime, view };
 };
 
-test("opening diagnostics is passive; IPs are absent from markup until explicitly revealed", async () => {
+testInEnglish("opening diagnostics is passive; IPs are absent from markup until explicitly revealed", async () => {
   const calls = [];
   const { view } = setup(async (command) => { calls.push(command); return report(); });
   view.render();
@@ -32,7 +33,7 @@ test("opening diagnostics is passive; IPs are absent from markup until explicitl
   assert.match(view.render(), /198\.51\.100\.1/u);
 });
 
-test("pending requests are deduplicated and engine or selection changes reject their results", async () => {
+testInEnglish("pending requests are deduplicated and engine or selection changes reject their results", async () => {
   let finish;
   let calls = 0;
   const { state, view } = setup(() => { calls++; return new Promise((resolve) => { finish = resolve; }); });
@@ -47,7 +48,7 @@ test("pending requests are deduplicated and engine or selection changes reject t
   assert.doesNotMatch(view.render(), /198\.51\.100\.1/u);
 });
 
-test("switching routing mode makes the old HTTPS result ineligible for UDP comparison", async () => {
+testInEnglish("switching routing mode makes the old HTTPS result ineligible for UDP comparison", async () => {
   const { state, view } = setup(
     async () => report(),
     async () => ({ status: "observed", addresses: ["192.0.2.1"] }),
@@ -61,7 +62,7 @@ test("switching routing mode makes the old HTTPS result ineligible for UDP compa
   assert.doesNotMatch(view.render(), /Different UDP and HTTPS exits observed/u);
 });
 
-test("a host routing change invalidates results without waiting for the dashboard snapshot", async () => {
+testInEnglish("a host routing change invalidates results without waiting for the dashboard snapshot", async () => {
   let finish;
   const { view } = setup(
     async () => report(),
@@ -77,7 +78,7 @@ test("a host routing change invalidates results without waiting for the dashboar
   assert.doesNotMatch(view.render(), /Observed UDP and HTTPS exits match/u);
 });
 
-test("a route change during ICE retains partial addresses and the timeout without attributing the exit", async () => {
+testInEnglish("a route change during ICE retains partial addresses and the timeout without attributing the exit", async () => {
   let finish;
   const { state, view } = protectedSetup(() => new Promise((resolve) => { finish = resolve; }));
   const pending = view.actions["diagnostic-udp"]();
@@ -94,7 +95,7 @@ test("a route change during ICE retains partial addresses and the timeout withou
   assert.ok(revealed.includes("198.51.100.1") && revealed.includes("2001:db8::1"));
 });
 
-test("refreshing HTTPS retains the earlier UDP observations and their timeout", async () => {
+testInEnglish("refreshing HTTPS retains the earlier UDP observations and their timeout", async () => {
   const { view } = protectedSetup(async () => ({
     status: "failed", reason: "timeout", addresses: ["203.0.113.77"],
   }));
@@ -108,7 +109,7 @@ test("refreshing HTTPS retains the earlier UDP observations and their timeout", 
   assert.match(text, /Different UDP and HTTPS exits observed/u);
 });
 
-test("matching addresses from incomplete ICE gathering are reported as a partial match", async () => {
+testInEnglish("matching addresses from incomplete ICE gathering are reported as a partial match", async () => {
   for (const reason of ["timeout", "response_too_large"]) {
     const { view } = protectedSetup(async () => ({
       status: "failed", reason, addresses: ["198.51.100.1"],
@@ -123,7 +124,7 @@ test("matching addresses from incomplete ICE gathering are reported as a partial
   }
 });
 
-test("a new HTTPS report cannot attribute UDP addresses collected on a previous route", async () => {
+testInEnglish("a new HTTPS report cannot attribute UDP addresses collected on a previous route", async () => {
   const { view } = protectedSetup(async () => ({
     status: "failed", reason: "timeout", addresses: ["203.0.113.77"],
   }));
@@ -138,7 +139,7 @@ test("a new HTTPS report cannot attribute UDP addresses collected on a previous 
   assert.doesNotMatch(text, /still observed a UDP exit|UDP and HTTPS exits/u);
 });
 
-test("macOS network changes during or between checks invalidate attribution even with the same engine", async () => {
+testInEnglish("macOS network changes during or between checks invalidate attribution even with the same engine", async () => {
   for (const changeDuringIce of [true, false]) {
     let revision = 1;
     const { state, view } = setup(
@@ -161,7 +162,7 @@ test("macOS network changes during or between checks invalidate attribution even
   }
 });
 
-test("a failed Mac route observation keeps ICE addresses but cannot establish an exit comparison", async () => {
+testInEnglish("a failed Mac route observation keeps ICE addresses but cannot establish an exit comparison", async () => {
   let reads = 0;
   const { state, view } = setup(
     async (command) => {
@@ -180,7 +181,7 @@ test("a failed Mac route observation keeps ICE addresses but cannot establish an
   assert.doesNotMatch(view.render(), /private native error|UDP and HTTPS exits/u);
 });
 
-test("cancellation reaches the owned request and a late result never appears", async () => {
+testInEnglish("cancellation reaches the owned request and a late result never appears", async () => {
   let finish;
   const calls = [];
   const { view } = setup((command, args) => {
@@ -195,7 +196,7 @@ test("cancellation reaches the owned request and a late result never appears", a
   assert.doesNotMatch(view.render(), /Service connectivity/u);
 });
 
-test("endpoint text is escaped and errors never echo untrusted content", async () => {
+testInEnglish("endpoint text is escaped and errors never echo untrusted content", async () => {
   const hostile = report(); hostile.services[0].name = '<img src=x onerror="attack">';
   const { view } = setup(async () => hostile);
   await view.actions["diagnostic-run"]();
@@ -212,7 +213,7 @@ test("HTTP challenges, authentication and throttling do not become availability 
   for (const code of [302, 401, 403, 429, 503]) assert.notEqual(httpVerdict(code).tone, "ok");
 });
 
-test("IP classifications stay attributed, preserve zero and clear the previous result on failure", async () => {
+testInEnglish("IP classifications stay attributed, preserve zero and clear the previous result on failure", async () => {
   let click;
   let fail = false;
   const originalDocument = globalThis.document;
@@ -329,7 +330,7 @@ const protectedSetup = (webRtc) => {
   return made;
 };
 
-test("an incomplete UDP check reports what failed with and without STUN protection", async () => {
+testInEnglish("an incomplete UDP check reports what failed with and without STUN protection", async () => {
   for (const [reason, message] of [
     ["timeout", /UDP check timed out\. Verification is incomplete\./u],
     ["no_udp_candidate", /No public UDP candidate was observed/u],
@@ -345,7 +346,7 @@ test("an incomplete UDP check reports what failed with and without STUN protecti
   }
 });
 
-test("a browser that reports addresses before timing out keeps the observations and the incomplete verdict", async () => {
+testInEnglish("a browser that reports addresses before timing out keeps the observations and the incomplete verdict", async () => {
   const addresses = ["192.0.2.7", "2001:db8::7"];
   class Peer {
     createDataChannel() { return { close() {} }; }
@@ -384,7 +385,7 @@ test("a candidate limit preserves the bounded observations and the reason gather
   assert.deepEqual(await check, { status: "failed", reason: "response_too_large", addresses: addresses.slice(0, 8) });
 });
 
-test("a UDP exit observed under WebRTC leak protection is reported as a packet outside the tunnel", async () => {
+testInEnglish("a UDP exit observed under WebRTC leak protection is reported as a packet outside the tunnel", async () => {
   const { state, view } = protectedSetup(async () => ({ status: "observed", addresses: ["198.51.100.1"] }));
   await view.actions["diagnostic-udp"]();
   const html = view.render();

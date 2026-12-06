@@ -1,4 +1,5 @@
 import test from "node:test";
+import { getLocale, setLocale } from "../src/i18n.js";
 import assert from "node:assert/strict";
 import { createNativePromptDialog, promptDialogFrame } from "../src/native-prompt-dialog.js";
 
@@ -242,10 +243,22 @@ test("frames carry only what the bounded native contract admits", () => {
   globalThis.document = { documentElement: { dataset: { theme: "dark" } } };
   const prompt = (changes = {}) => ({ title: "Delete profile", message: "Delete “Work”?",
     buttons: [BUTTONS[0], { ...BUTTONS[1], activate: () => assert.fail("a frame never runs an action") }], ...changes });
-  assert.deepEqual(promptDialogFrame(prompt()), {
-    locale: "en", appearance: "dark", title: "Delete profile", message: "Delete “Work”?", buttons: BUTTONS,
-    transportFailure: "The native dialog could not deliver this action. Close it and try again.",
-  });
+  const transportFailures = {
+    "en": "The native dialog could not deliver this action. Close it and try again.",
+    "zh-Hans": "原生弹窗未能提交此操作。请关闭后重试。",
+    "zh-Hant": "原生對話框未能提交此操作。請關閉後重試。",
+    "ja": "ネイティブダイアログから操作を送信できませんでした。閉じて再試行してください。"
+  };
+  const previous = getLocale();
+  try {
+    for (const [locale, transportFailure] of Object.entries(transportFailures)) {
+      setLocale(locale);
+      assert.deepEqual(promptDialogFrame(prompt()), {
+        locale, appearance: "dark", title: "Delete profile", message: "Delete “Work”?", buttons: BUTTONS,
+        transportFailure,
+      });
+    }
+  } finally { setLocale(previous); }
   assert.equal(promptDialogFrame(prompt({ message: "" })).message, "", "a notice may carry a title only");
   assert.equal(promptDialogFrame(prompt({ title: "字".repeat(160), message: "字".repeat(4096) })).message.length, 4096);
   // The unit is the Unicode scalar: 160 astral characters are 320 UTF-16

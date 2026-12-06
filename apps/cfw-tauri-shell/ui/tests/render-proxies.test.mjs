@@ -66,6 +66,7 @@ test("offline latency tests the displayed group and never enables network integr
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0].args.proxies, ["Node A", "Node B"]);
     assert.equal(calls[0].args.profileId, "toolbar-profile");
+    assert.equal(Object.hasOwn(calls[0].args, "timeoutMs"), false, "use the native per-node deadline");
     assert.equal(invocationDetails.some(({ command }) => /start_system_proxy|start_tunnel|set_engine_mode/u.test(command)), false);
     assert.match(page.innerHTML, /31 ms/u);
     assert.match(page.innerHTML, /1 passed, 1 failed/u);

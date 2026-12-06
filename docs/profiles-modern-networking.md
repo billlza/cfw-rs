@@ -58,8 +58,9 @@ the proxy modes and TUN run the engine as different users, so each keeps its
 own registration under its working directory (`tailscale/<profile id>`), and
 a single-use key logs in only the first of them. Deleting the profile leaves
 that directory and the node's entry in the admin console. The latency test
-measures a Tailscale node only while the core runs its profile; with the core
-off it reports the node as unsupported.
+measures a Tailscale node only while the core runs its profile. With the core
+off, the node and any selector or detour using it report unsupported. A
+selector with another saved choice can still measure that choice.
 
 ## TLS 1.3 and hybrid key exchange
 

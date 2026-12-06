@@ -57,8 +57,7 @@ export function createProxyDelayTest({ state, runtime, view, invoke, activeProfi
       let offset = 0;
       const startedAt = now();
       try {
-        // No delay-test URL preference exists in 0.4.0; the command supplies
-        // the pinned engine's fixed HTTPS connectivity target.
+        // The native command supplies the per-node timeout and HTTPS target.
         const delayByName = new Map();
         const failureByName = new Map();
         while (offset < names.length) {
@@ -72,7 +71,6 @@ export function createProxyDelayTest({ state, runtime, view, invoke, activeProfi
             results = await invoke("test_proxy_delays", {
               profileId,
               proxies: chunk,
-              timeoutMs: 5000,
               concurrency,
             });
           } finally {

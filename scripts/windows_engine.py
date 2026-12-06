@@ -23,6 +23,7 @@ import tempfile
 import urllib.request
 import zipfile
 
+import embedded_tailscale
 from publication.license_resolution import candidate_license_files
 
 
@@ -235,7 +236,17 @@ def bundle_notices(repository: Path, go: Path, source: Path, output: Path,
         require(isinstance(name, str) and isinstance(version, str) and isinstance(directory, str),
                 "linked module lacks a source identity for license collection")
         root = Path(directory).resolve(strict=True)
-        if "Replace" in module:
+        if name == embedded_tailscale.UPSTREAM:
+            replacement = module.get("Replace")
+            declared = (source / "go.sum").read_text(encoding="utf-8").splitlines()
+            require(version == embedded_tailscale.VERSION and isinstance(replacement, dict)
+                    and (replacement.get("Path"), replacement.get("Version"))
+                    == (embedded_tailscale.MODULE, embedded_tailscale.REVISION)
+                    and f"{embedded_tailscale.MODULE} {embedded_tailscale.REVISION} {replacement.get('Sum')}" in declared,
+                    "linked Tailscale module is not the source-bound CFM revision")
+            expected = Path(environment["GOMODCACHE"]) / f"{embedded_tailscale.MODULE}@{embedded_tailscale.REVISION}"
+            require(root == expected.resolve(strict=True), "linked Tailscale module escaped the verified cache")
+        elif "Replace" in module:
             # The workspace replaces one module with its corrected copy; its
             # license texts are that copy's, under the upstream version.
             replacement = module["Replace"]
@@ -519,7 +530,7 @@ def prepare_scanner(repository: Path, work: Path, go: Path, pins: dict[str, str]
     return scanner
 
 
-def scan_report(text: str, pins: dict[str, str]) -> dict[str, object]:
+def scan_report(text: str, pins: dict[str, str], *, upstream_tailscale: bool = False) -> dict[str, object]:
     """Bind the scanner's verbose text report to the pinned Go, scanner, database and program roots."""
     lines = text.splitlines()
     require(lines[:3] == [f"Go: go{pins['GO_VERSION']}", f"Scanner: govulncheck@{pins['GOVULNCHECK_VERSION']}",
@@ -530,15 +541,19 @@ def scan_report(text: str, pins: dict[str, str]) -> dict[str, object]:
     roots = re.search(r"^The package pattern matched the following (\d+) root packages:\n((?:  \S+\n)+)", text, re.MULTILINE)
     require(roots is not None, "vulnerability scan did not list its root packages")
     root_packages = roots[2].split()
-    require(len(root_packages) == int(roots[1])
-            and root_packages == [f"{ENGINE_MODULE}/{package[2:]}" for package in (ENGINE_PACKAGE, HOST_PACKAGE)],
+    expected_roots = (list(embedded_tailscale.UPSTREAM_PACKAGES) if upstream_tailscale else
+                      [f"{ENGINE_MODULE}/{package[2:]}" for package in (ENGINE_PACKAGE, HOST_PACKAGE)])
+    require(len(root_packages) == int(roots[1]) and root_packages == expected_roots,
+            "vulnerability scan did not cover the upstream Tailscale packages" if upstream_tailscale else
             "vulnerability scan did not cover exactly the engine and host programs")
     modules = re.search(r"^Govulncheck scanned the following (\d+) modules and the (go\S+) standard library:\n((?:  \S+\n)+)",
                         text, re.MULTILINE)
     require(modules is not None and modules[2] == f"go{pins['GO_VERSION']}",
             "vulnerability scan did not list the scanned modules of the pinned Go")
     scanned = modules[3].split()
-    require(len(scanned) == int(modules[1]) and scanned[0] == ENGINE_MODULE, "vulnerability scan module list is inconsistent")
+    expected_module = f"{embedded_tailscale.UPSTREAM}@{embedded_tailscale.VERSION}"
+    identity_found = (expected_module in scanned if upstream_tailscale else scanned[0] == ENGINE_MODULE)
+    require(len(scanned) == int(modules[1]) and identity_found, "vulnerability scan module list is inconsistent")
     affected = re.search(r"^Your code is affected by (\d+) vulnerabilit(?:y|ies)", text, re.MULTILINE)
     if affected is None:
         require("No vulnerabilities found." in lines, "vulnerability scan did not conclude")
@@ -566,14 +581,16 @@ def scan_vulnerabilities(scanner: Path, go: Path, source: Path, environment: dic
     # and for loading packages, so the pinned toolchain goes first.
     require(bool(environment.get("PATH")), "the scan environment has no PATH")
     scan_environment = {**environment, "PATH": os.pathsep.join([str(go.parent), environment["PATH"]])}
+    upstream = graph == "upstream-tailscale"
+    roots = embedded_tailscale.UPSTREAM_PACKAGES if upstream else (ENGINE_PACKAGE, HOST_PACKAGE)
     arguments = [str(scanner), "-C", str(source), "-db", VULNERABILITY_DATABASE, "-mode", "source",
-                 "-scan", "symbol", "-show", "version,verbose", "-tags", tags, ENGINE_PACKAGE, HOST_PACKAGE]
+                 "-scan", "symbol", "-show", "version,verbose", "-tags", tags, *roots]
     result = subprocess.run(arguments, env=scan_environment, capture_output=True, timeout=1200)
     report.write_bytes(result.stdout)
     errors.write_bytes(result.stderr)
     require(result.returncode != 3, f"the linked Windows engine calls known vulnerable code; inspect {report.name}")
     require(result.returncode == 0, f"vulnerability scan failed ({result.returncode}); inspect {errors.name}")
-    return scan_report(result.stdout.decode("utf-8"), pins)
+    return scan_report(result.stdout.decode("utf-8"), pins, upstream_tailscale=upstream)
 
 
 def prepare_go(work: Path, pins: dict[str, str]) -> Path:
@@ -644,6 +661,11 @@ def build(repository: Path, work: Path, pins: dict[str, str]) -> None:
     tags = pins["LIBBOX_BUILD_TAGS"]
     packages = test_packages(repository, pins)
     packages.extend((HOST_PACKAGE, WORKSPACE_TOOL))
+    print("Preparing the source-bound Tailscale module", flush=True)
+    embedded_tailscale.prepare(go, source, pinned_path(repository, pins["TAILSCALE_EMBEDDING_PATCH_PATH"]),
+                               pins["TAILSCALE_EMBEDDING_PATCH_SHA256"], tags, environment)
+    upstream_source = work / "upstream-tailscale"
+    embedded_tailscale.upstream_view(source, upstream_source)
     print("Resolving the locked Windows build and test package closure", flush=True)
     command([str(go), "list", "-deps", "-test", "-tags", tags, ENGINE_PACKAGE, *packages],
             cwd=source, env=environment, timeout=1200)
@@ -660,9 +682,11 @@ def build(repository: Path, work: Path, pins: dict[str, str]) -> None:
     command([str(go), "mod", "verify"], cwd=source, env=environment)
     print("Scanning the pinned Windows engine graph for known vulnerabilities", flush=True)
     pinned_scan = scan_vulnerabilities(scanner, go, source, environment, tags, pins, output, "pinned")
+    upstream_scan = scan_vulnerabilities(scanner, go, upstream_source, environment, tags, pins, output, "upstream-tailscale")
     print("Preparing the build workspace with the source-bound sing correction", flush=True)
     workspace, workspace_record, workspace_files = prepare_build_workspace(go, source, host_environment, work / "workspace")
     command([str(go), "mod", "verify"], cwd=workspace, env=environment)
+    linked_tailscale = embedded_tailscale.verify_linked(go, workspace, tags, (ENGINE_PACKAGE, HOST_PACKAGE), environment)
     corrected_modules = module_graph(command([str(go), "list", "-m", "-json", "all"], cwd=workspace, env=environment),
                                      local_replacement=(WORKSPACE_MODULE, WORKSPACE_REPLACEMENT))
     (output / "workspace-module-graph.json").write_text(json.dumps(corrected_modules, indent=2) + "\n", encoding="utf-8")
@@ -744,8 +768,9 @@ def build(repository: Path, work: Path, pins: dict[str, str]) -> None:
                                    "sha256": sha256(wintun), "version": pins["WINTUN_VERSION"]},
                "module_graph_sha256": sha256(output / "module-graph.json"),
                "build_workspace": workspace_record,
+               "embedded_tailscale": linked_tailscale,
                "workspace_module_graph_sha256": sha256(output / "workspace-module-graph.json"),
-               "vulnerability_scans": {"pinned": pinned_scan, "corrected": corrected_scan},
+               "vulnerability_scans": {"pinned": pinned_scan, "corrected": corrected_scan, "upstream_tailscale": upstream_scan},
                "rust_version": pins["RUST_VERSION"], "rust_dns_fixture_sha256": fixture_hashes,
                "race_instrumentation": False, "version_output": version,
                "artifact": {"filename": executable.name, "size": executable.stat().st_size, "sha256": sha256(executable)},

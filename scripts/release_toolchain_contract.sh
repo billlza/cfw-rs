@@ -100,6 +100,7 @@ cfw_verify_tauri_toolchain_tree() {
     "rustToolchain=$RUST_VERSION-aarch64-apple-darwin" \
     "spinCrateSha256=$TAURI_CLI_SPIN_CRATE_SHA256" \
     "spinVersion=$TAURI_CLI_SPIN_VERSION" \
+    "patchedCargoLockSha256=$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" \
     "upstreamCargoLockSha256=$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" \
     "version=$TAURI_CLI_VERSION" \
     "xcodeBuild=$XCODE_BUILD_VERSION" \

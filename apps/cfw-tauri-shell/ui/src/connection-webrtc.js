@@ -33,12 +33,15 @@ export function probeWebRtc({ PeerConnection = globalThis.RTCPeerConnection, sig
         // Host/mDNS candidates are local interfaces, not public egress proof.
         if (candidate.type === "srflx" && candidate.protocol === "udp" && typeof candidate.address === "string"
             && candidate.address.length <= 45 && /^[0-9a-f:.]+$/iu.test(candidate.address)) {
+          if (addresses.size === 8 && !addresses.has(candidate.address)) {
+            finish("failed", "response_too_large");
+            return;
+          }
           addresses.add(candidate.address);
-          if (addresses.size > 8) finish("failed", "response_too_large");
         }
       };
       // Individual IPv6/STUN candidate errors do not cancel an IPv4 candidate.
-      // The bounded final result still fails if no srflx address was obtained.
+      // A timeout ends gathering with the observations made so far.
       timer = setTimeout(() => finish("failed", "timeout"), timeoutMs);
       signal?.addEventListener("abort", abort, { once: true });
       channel = peer.createDataChannel("connection-diagnostic");

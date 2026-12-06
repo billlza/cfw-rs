@@ -36,7 +36,7 @@ const GO_TOOLCHAIN_TREE_SHA256_ENV: &str = "CFW_GO_TOOLCHAIN_TREE_SHA256";
 const GO_TOOLS_TREE_SHA256_ENV: &str = "CFW_GO_TOOLS_TREE_SHA256";
 const GO_MODULE_CACHE_TREE_SHA256_ENV: &str = "CFW_GO_MODULE_CACHE_TREE_SHA256";
 
-const LIBBOX_METADATA_KEYS: [&str; 28] = [
+const LIBBOX_METADATA_KEYS: [&str; 29] = [
     "sourceTag",
     "sourceCommit",
     "goVersion",
@@ -59,6 +59,7 @@ const LIBBOX_METADATA_KEYS: [&str; 28] = [
     "endpointConflictPatchSha256",
     "profileProbePatchSha256",
     "socksLifecyclePatchSha256",
+    "tailscaleEmbeddingPatchSha256",
     "patchedDiffSha256",
     "combinedDiffSha256",
     "patchedGoModSha256",
@@ -117,7 +118,7 @@ impl ArtifactEntry {
 
 /// The sing-box patches libbox is built from, as `(description, path pin,
 /// digest pin)` keys in `scripts/dependency_pins.env`.
-const SING_BOX_PATCH_PINS: [(&str, &str, &str); 6] = [
+const SING_BOX_PATCH_PINS: [(&str, &str, &str); 7] = [
     (
         "security",
         "SING_BOX_SECURITY_PATCH_PATH",
@@ -147,6 +148,11 @@ const SING_BOX_PATCH_PINS: [(&str, &str, &str); 6] = [
         "SOCKS lifecycle",
         "SING_BOX_SOCKS_LIFECYCLE_PATCH_PATH",
         "SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256",
+    ),
+    (
+        "Tailscale embedding",
+        "TAILSCALE_EMBEDDING_PATCH_PATH",
+        "TAILSCALE_EMBEDDING_PATCH_SHA256",
     ),
 ];
 
@@ -417,6 +423,10 @@ fn verify_release_native_artifacts(repository_root: &Path) -> Result<(), String>
         (
             "socksLifecyclePatchSha256",
             "SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256",
+        ),
+        (
+            "tailscaleEmbeddingPatchSha256",
+            "TAILSCALE_EMBEDDING_PATCH_SHA256",
         ),
         ("patchedDiffSha256", "SING_BOX_PATCHED_DIFF_SHA256"),
         ("combinedDiffSha256", "SING_BOX_COMBINED_DIFF_SHA256"),

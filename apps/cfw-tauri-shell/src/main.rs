@@ -55,6 +55,8 @@ use bootstrap::{LaunchContext, boot_payload, reload_dashboard};
 use bootstrap::{acknowledge_migration_handoff_renderer_ready, reopen_main_window};
 use cfw_core::SettingsStore;
 use cfw_engine_api::EngineEvent;
+#[cfg(target_os = "macos")]
+use commands::connection_diagnostics::connection_network_revision;
 use commands::connection_diagnostics::{
     cancel_connection_diagnostics, connection_diagnostics, connection_dns_check,
     connection_ip_information,
@@ -314,6 +316,8 @@ fn main() {
         close_connection,
         close_all_connections,
         connection_diagnostics,
+        #[cfg(target_os = "macos")]
+        connection_network_revision,
         connection_dns_check,
         connection_ip_information,
         cancel_connection_diagnostics,

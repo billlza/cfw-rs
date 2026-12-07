@@ -152,6 +152,7 @@ test("Windows omits Mac maintenance without showing a completed cleanup or dispa
     state.profilesUnavailableReason = null;
     const profiles = await renderPage("profiles");
     assert.doesNotMatch(profiles, /migrate-legacy-profiles|Migrate selected legacy subscription/u);
+    assert.match(profiles, /data-action="migrate-copied-legacy-profiles"/u);
     assert.match(profiles, /data-action="import-profile-file"/u);
     assert.match(profiles, /data-action="import-profile"/u);
     for (const action of [

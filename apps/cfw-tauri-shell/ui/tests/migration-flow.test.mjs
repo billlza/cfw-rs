@@ -311,6 +311,34 @@ test("migrating the legacy subscription previews it with the engine Off and a re
   assert.equal(lastLog().message, "Legacy profile preview failed: legacy settings unreadable");
 });
 
+test("Windows previews a chosen legacy folder and keeps the path after a refused preview", async () => {
+  state.payload.product.operating_system = "windows";
+  const dialog = legacyDialog();
+  dialog.actions["migrate-copied-legacy-profiles"]();
+  assert.match(dialog.dialogs.render(state.glassDialog), /cfw-settings\.yaml/u);
+  const path = "C:\\Users\\Tester\\Documents\\Legacy";
+  const field = element("input", { value: path });
+  const form = element("form", { querySelector: () => field });
+  dom.set("[data-glass-legacy-source]", form);
+  dialog.dialogs.bind();
+  const submit = () => form.fire("submit", { preventDefault() {} });
+
+  host.respond("preview_legacy_cfw_profile_migration", new Error("copied folder is unreadable"));
+  await submit();
+  assert.equal(state.glassDialog.kind, "legacy-profile-source");
+  assert.equal(state.glassDialog.directory, path);
+  assert.equal(state.glassDialog.busy, false);
+  assert.match(dialog.dialogs.render(state.glassDialog), /role="alert">copied folder is unreadable/u);
+
+  host.respond("preview_legacy_cfw_profile_migration", preview);
+  await submit();
+  assert.deepEqual(host.argsOf("preview_legacy_cfw_profile_migration"), [
+    { sourceDirectory: path }, { sourceDirectory: path },
+  ]);
+  assert.equal(state.glassDialog.kind, "legacy-profile-migration");
+  assert.match(dialog.dialogs.render(state.glassDialog), /Windows protected storage/u);
+});
+
 test("the migration dialog shows its size, host and progress, and refuses a repeated confirmation", async () => {
   const dialog = legacyDialog();
   const html = dialog.dialogs.render({ kind: "legacy-profile-migration", payload: preview, busy: true, error: "earlier failure" });

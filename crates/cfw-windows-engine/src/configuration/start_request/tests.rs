@@ -3,6 +3,7 @@ use cfw_engine_api::TunnelNetworkOptions;
 use cfw_singbox_config::{EngineSettings, ValidatedSingBoxProfile};
 
 mod combined;
+mod tailscale;
 
 const PROFILE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 fn input(mode: ProjectionMode, lan: bool, credentials: bool) -> EngineStartRequest {

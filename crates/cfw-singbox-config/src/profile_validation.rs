@@ -7,7 +7,10 @@ mod tls;
 mod transport;
 mod wireguard;
 
-pub(crate) use endpoints::{remote_endpoint_ip_is_unusable, validate_server_name};
+pub use endpoints::is_projected_tailscale_endpoint;
+pub(crate) use endpoints::{
+    remote_endpoint_ip_is_unusable, tailscale_state_directory, validate_server_name,
+};
 use endpoints::{
     validate_remote_endpoint, validate_tailscale_control_server, validate_tailscale_hostname,
 };

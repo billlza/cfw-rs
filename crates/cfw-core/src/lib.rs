@@ -26,7 +26,10 @@ pub use runtime_settings::RuntimeSettingsSnapshot;
 pub use control_session::{
     LegacyControlSession, LegacyControlSessionError, LegacyControlSessionObservation,
 };
-pub use legacy_settings::{LegacyNetworkState, LegacySettingsMigration};
+pub use legacy_settings::{
+    LegacyNetworkState, LegacySettingsMigration, MAX_LEGACY_SETTINGS_BYTES,
+    read_legacy_profile_selection,
+};
 pub use settings::{
     APP_HOME_DIR_NAME, AppPaths, AppPreferences, AppearanceTheme, FontFamily,
     LEGACY_CONFIG_FILE_NAME, LEGACY_CORES_DIR_NAME, LEGACY_HELPERS_DIR_NAME,

@@ -99,7 +99,9 @@ impl ProfileOutbound {
                 // their own registration and no other profile can reuse it.
                 object.insert(
                     "state_directory".into(),
-                    json!(format!("tailscale/{profile_id}")),
+                    json!(crate::profile_validation::tailscale_state_directory(
+                        profile_id
+                    )),
                 );
                 object.insert("auth_key".into(), json!(""));
                 if let Some(server) = control_server {

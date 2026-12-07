@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$DesktopDirectory,
     [Parameter(Mandatory)][string]$EngineDirectory,
     [Parameter(Mandatory)][string]$Source,
-    [Parameter(Mandatory)][string]$Output
+    [Parameter(Mandatory)][string]$Output,
+    [string]$WixBinDirectory
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -58,7 +59,7 @@ $manifest | ConvertTo-Json | Set-Content -LiteralPath $manifestPath -Encoding ut
 Import-Module (Join-Path $PSScriptRoot 'runtime_msi.psm1') -Force
 $package = New-WindowsRuntimeMsi -Runtime $Runtime -Desktop $desktop -Engine $engine -Wintun $wintun -Manifest $manifestPath `
     -ProductCode $manifest.msi_product_code -Source $Source -Evidence $Output `
-    -EngineNotices $noticeArchive -EngineNoticesSha256 $notices.sha256
+    -EngineNotices $noticeArchive -EngineNoticesSha256 $notices.sha256 -WixBinDirectory $WixBinDirectory
 [ordered]@{
     source=$Source; profile='debug'; desktop_sha256=$manifest.desktop_sha256
     runtime_sha256=$manifest.runtime_sha256; engine_sha256=$manifest.engine_sha256

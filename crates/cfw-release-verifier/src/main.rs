@@ -1,7 +1,10 @@
 use std::env;
 use std::ffi::OsString;
-use std::fs::{self, File};
+#[cfg(any(unix, test))]
+use std::fs;
+use std::fs::File;
 use std::io::Read;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -272,6 +275,7 @@ fn decode_base64_utf8(value: &str, label: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|error| format!("{label} envelope is not UTF-8: {error}"))
 }
 
+#[cfg(unix)]
 fn open_regular_file(path: &Path) -> Result<File, String> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| format!("inspect {}: {error}", path.display()))?;
@@ -290,6 +294,61 @@ fn open_regular_file(path: &Path) -> Result<File, String> {
         .map_err(|error| format!("inspect opened {}: {error}", path.display()))?;
     if metadata.dev() != opened.dev() || metadata.ino() != opened.ino() {
         return Err(format!("{} changed while it was opened", path.display()));
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn open_regular_file(path: &Path) -> Result<File, String> {
+    use std::fs::OpenOptions;
+    use std::os::windows::{fs::OpenOptionsExt as _, io::AsRawHandle as _};
+    use std::path::{Component, Prefix};
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_TYPE_DISK, GetFileInformationByHandle,
+        GetFileType,
+    };
+
+    let absolute = std::path::absolute(path)
+        .map_err(|error| format!("resolve {}: {error}", path.display()))?;
+    let ordinary_volume = matches!(
+        absolute.components().next(),
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)
+                | Prefix::UNC(_, _) | Prefix::VerbatimUNC(_, _))
+    );
+    if !ordinary_volume
+        || absolute.components().any(
+            |part| matches!(part, Component::Normal(name) if name.to_string_lossy().contains(':')),
+        )
+    {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+
+    // Hold the file without sharing writes or deletion for the whole
+    // verification, and examine the opened handle instead of following links.
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(&absolute)
+        .map_err(|error| format!("open {}: {error}", path.display()))?;
+    let handle = file.as_raw_handle();
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the File retains the live handle and info is a valid out buffer.
+    let ordinary_disk_file = unsafe {
+        GetFileType(handle) == FILE_TYPE_DISK && GetFileInformationByHandle(handle, &mut info) != 0
+    };
+    if !ordinary_disk_file
+        || info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) != 0
+    {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    if info.nNumberOfLinks != 1 {
+        return Err(format!(
+            "{} must have exactly one hard link",
+            path.display()
+        ));
     }
     Ok(file)
 }

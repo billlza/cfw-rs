@@ -50,7 +50,8 @@ export function renderProfiles() {
           <div class="empty-profile-state">
             <p>${escapeHtml(t("No profiles found in the managed profiles directory."))}</p>
             ${state.payload.product.operating_system === "macos"
-              ? `<button data-action="migrate-legacy-profiles">${escapeHtml(t("Migrate selected legacy subscription"))}</button>` : ""}
+              ? `<button data-action="migrate-legacy-profiles">${escapeHtml(t("Migrate selected legacy subscription"))}</button>`
+              : `<button data-action="migrate-copied-legacy-profiles">${escapeHtml(t("Import from a copied legacy folder"))}</button>`}
           </div>
         `}
       </section>

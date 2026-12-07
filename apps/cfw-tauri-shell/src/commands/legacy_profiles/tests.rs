@@ -320,6 +320,50 @@ fn deterministic_profile_namespace_and_identity_are_uuid_v5() {
     assert_ne!(profile, deterministic_profile_uuid("other-profile"));
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_reads_a_copied_legacy_subscription_without_mutating_its_source() {
+    let directory = legacy_directory();
+    let source = directory.path();
+    let profiles = source.join("profiles");
+    cfw_windows_storage::PrivateDirectory::open_or_create(&profiles).unwrap();
+    let settings = b"retain_window_bounds: true\nlaunch_at_login: false\nsilent_start: false\nsystem_proxy: false\nactive_profile: active-profile\n";
+    write_legacy_file(source, cfw_core::LEGACY_SETTINGS_FILE_NAME, settings);
+    write_candidate(&profiles, Some("https://subscription.example/profile"));
+    let valid_yaml = b"proxies:\n  - name: Sample\n    type: socks5\n    server: node.example.com\n    port: 1080\n";
+    write_legacy_file(&profiles, "active-profile.yaml", valid_yaml);
+
+    assert!(legacy_source_directory(None).is_err());
+    assert!(legacy_source_directory(Some("relative".into())).is_err());
+    let selected = legacy_source_directory(Some(source.to_str().unwrap().to_owned())).unwrap();
+    let LegacyCandidateState::Ready(candidate) =
+        read_selected_legacy_candidate(selected.as_deref()).unwrap()
+    else {
+        panic!("copied subscription must be migratable");
+    };
+    assert_eq!(candidate.source_host, "subscription.example");
+    let identity = migration_source_identity(selected.as_deref(), &candidate.active_profile);
+    let imported = validated_subscription_import_with_namespace(
+        &candidate.document,
+        &cfw_singbox_config::EngineSettings::default(),
+        migration_namespace(&identity),
+    )
+    .expect("convert the copied Windows legacy profile");
+    assert!(imported.profile.routes_through_remote());
+    assert_ne!(
+        deterministic_profile_uuid(&identity),
+        deterministic_profile_uuid("active-profile")
+    );
+    assert_eq!(
+        fs::read(source.join(cfw_core::LEGACY_SETTINGS_FILE_NAME)).unwrap(),
+        settings
+    );
+    assert_eq!(
+        fs::read(profiles.join("active-profile.yaml")).unwrap(),
+        valid_yaml
+    );
+}
+
 #[test]
 fn migration_preview_authority_is_expiring_one_shot_and_wrong_ids_do_not_consume_it() {
     let now = Instant::now();
@@ -329,6 +373,7 @@ fn migration_preview_authority_is_expiring_one_shot_and_wrong_ids_do_not_consume
         created_at: now,
         active_profile: "active-profile".into(),
         metadata_digest: [7; 32],
+        source_directory: None,
     };
 
     let mut stored = Some(authority());

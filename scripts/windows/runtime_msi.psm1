@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 function New-WindowsRuntimeMsi {
     param([string]$Runtime, [string]$Desktop, [string]$Engine, [string]$Wintun, [string]$Manifest,
           [string]$ProductCode, [string]$Source, [string]$Evidence,
-          [string]$EngineNotices, [string]$EngineNoticesSha256,
+          [string]$EngineNotices, [string]$EngineNoticesSha256, [string]$WixBinDirectory,
           [switch]$QualificationFixture)
     if (-not $IsWindows) { throw 'Windows MSI authoring requires Windows' }
     if ($Source -cnotmatch '^[0-9a-f]{40}$' -or (git rev-parse HEAD) -cne $Source -or $LASTEXITCODE -ne 0) {
@@ -58,7 +58,11 @@ function New-WindowsRuntimeMsi {
             throw 'MSI manifest does not describe the input image bytes'
         }
     }
-    $tools = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'WiX Toolset v3.14/bin'
+    $tools = if ($WixBinDirectory) {
+        (Resolve-Path -LiteralPath $WixBinDirectory -ErrorAction Stop).Path
+    } else {
+        Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'WiX Toolset v3.14/bin'
+    }
     $candle = Join-Path $tools 'candle.exe'
     $light = Join-Path $tools 'light.exe'
     $csc = Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'

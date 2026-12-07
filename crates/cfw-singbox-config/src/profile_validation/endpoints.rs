@@ -104,6 +104,47 @@ pub(super) fn validate_tailscale_control_server(
     Ok(())
 }
 
+pub(crate) fn tailscale_state_directory(profile_id: &str) -> String {
+    format!("tailscale/{profile_id}")
+}
+
+/// Recognizes the secret-free userspace endpoint emitted by the profile
+/// projection. The native caller separately verifies the matching vault slot.
+pub fn is_projected_tailscale_endpoint(
+    endpoint: &serde_json::Value,
+    audience: &crate::CredentialAudience,
+) -> bool {
+    let Some(fields) = endpoint.as_object() else {
+        return false;
+    };
+    let valid_tag = endpoint["tag"]
+        .as_str()
+        .is_some_and(|tag| super::validate_tag(tag, "tag").is_ok());
+    let valid_exit = endpoint["exit_node"]
+        .as_str()
+        .is_some_and(|name| validate_server_name(name, "exit_node").is_ok());
+
+    endpoint["type"] == "tailscale"
+        && valid_tag
+        && valid_exit
+        && endpoint["state_directory"] == tailscale_state_directory(audience.profile_id())
+        && endpoint["auth_key"] == ""
+        && endpoint["domain_resolver"].is_object()
+        && fields.iter().all(|(name, value)| match name.as_str() {
+            "type" | "tag" | "exit_node" | "state_directory" | "auth_key" | "domain_resolver" => {
+                true
+            }
+            "accept_routes" | "exit_node_allow_lan_access" => value == true,
+            "control_url" => value
+                .as_str()
+                .is_some_and(|url| validate_tailscale_control_server(url, "control_url").is_ok()),
+            "hostname" => value
+                .as_str()
+                .is_some_and(|name| validate_tailscale_hostname(name, "hostname").is_ok()),
+            _ => false,
+        })
+}
+
 /// Judged by the address that is dialled: an IPv4-mapped IPv6 literal such
 /// as `::ffff:127.0.0.1` reaches its IPv4 address.
 pub(crate) fn remote_endpoint_ip_is_unusable(address: IpAddr) -> bool {

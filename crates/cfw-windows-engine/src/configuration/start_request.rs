@@ -3,10 +3,11 @@
 use super::{Error, PreparedConfig, ResolvedProjection, SecretDocument, serialize_bounded};
 use cfw_engine_api::{EngineCommandContext, EngineStartRequest, TunnelNetworkOptions};
 use cfw_singbox_config::{
-    CredentialAudience, CredentialRef, CredentialSlot, LAN_INBOUND_TAG, LanProxySettings,
-    MAX_ENGINE_CONFIG_BYTES, ProjectionMode, ROUTING_CACHE_PATH, SYSTEM_PROXY_INBOUND_TAG,
-    TUNNEL_ADDRESS_PLAN, TUNNEL_INBOUND_TAG, canonicalize_configuration_value,
-    configuration_identity_digest, lan_access_rule, sha256_hex, validate_credential_slots,
+    CredentialAudience, CredentialRef, CredentialSlot, CredentialTarget, LAN_INBOUND_TAG,
+    LanProxySettings, MAX_ENGINE_CONFIG_BYTES, ProjectionMode, ROUTING_CACHE_PATH,
+    SYSTEM_PROXY_INBOUND_TAG, TUNNEL_ADDRESS_PLAN, TUNNEL_INBOUND_TAG,
+    canonicalize_configuration_value, configuration_identity_digest,
+    is_projected_tailscale_endpoint, lan_access_rule, sha256_hex, validate_credential_slots,
 };
 use serde_json::Value;
 use std::{
@@ -128,6 +129,7 @@ impl CheckedStartConfiguration {
         }
         validate_credential_slots(&document.0, &request.credential_slots)
             .map_err(|_| Error::Configuration("invalid native credential slot binding"))?;
+        validate_endpoint_resources(&document.0, request)?;
         if !request.mode.has_tunnel() {
             proxy_controller(&document.0, &request.credential_audience)?;
         }
@@ -217,6 +219,38 @@ fn exact_keys(value: &Value, keys: &[&str]) -> Result<(), Error> {
     Ok(())
 }
 
+fn validate_endpoint_resources(root: &Value, request: &EngineStartRequest) -> Result<(), Error> {
+    let mut tailscale_slots: BTreeSet<_> = request
+        .credential_slots
+        .iter()
+        .filter(|slot| slot.target() == CredentialTarget::TailscaleAuthKey)
+        .map(|slot| usize::from(slot.outbound_index()))
+        .collect();
+    if let Some(endpoints) = root.get("endpoints") {
+        for (index, endpoint) in endpoints.as_array().ok_or_else(invalid)?.iter().enumerate() {
+            match endpoint["type"].as_str() {
+                // Shared WireGuard projections explicitly disable the system interface.
+                Some("wireguard") if endpoint["system"] == false => {}
+                Some("tailscale")
+                    if is_projected_tailscale_endpoint(endpoint, &request.credential_audience)
+                        && tailscale_slots.remove(&index) => {}
+                _ => return Err(invalid()),
+            }
+        }
+    }
+    // These protocols are endpoints in the shared projection. The legacy
+    // WireGuard outbound could otherwise request a system interface.
+    let outbounds = root["outbounds"].as_array().ok_or_else(invalid)?;
+    if !tailscale_slots.is_empty()
+        || outbounds
+            .iter()
+            .any(|outbound| matches!(outbound["type"].as_str(), Some("wireguard" | "tailscale")))
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 /// Sections every application-owned data plane shares. The routing cache is
 /// the projection's private file in the engine working directory; fake-IP
 /// storage exists only in Tunnel projections. Returns the private controller.
@@ -246,22 +280,6 @@ fn owned_controller(
     }
     if let Some(cache) = experimental.get("cache_file") {
         routing_cache(cache, audience, tunnel)?;
-    }
-    if let Some(endpoints) = object.get("endpoints") {
-        for endpoint in endpoints.as_array().ok_or_else(invalid)? {
-            // Shared WireGuard projection always requests the userspace stack.
-            // Do not infer this from a missing flag or a recomputed digest.
-            if endpoint["type"] != "wireguard" || endpoint["system"] != false {
-                return Err(invalid());
-            }
-        }
-    }
-    for outbound in root["outbounds"].as_array().ok_or_else(invalid)? {
-        if outbound["type"] == "wireguard" {
-            // Legacy WireGuard outbounds can also request a system interface;
-            // the CFM baseline projects this protocol into endpoints instead.
-            return Err(invalid());
-        }
     }
     let api = &root["experimental"]["clash_api"];
     exact_keys(api, &["external_controller", "secret"])?;

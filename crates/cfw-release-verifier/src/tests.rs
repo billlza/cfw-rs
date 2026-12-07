@@ -114,6 +114,7 @@ fn a_trusted_comment_needs_a_bounded_timestamp_and_a_file_field() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_staged_path_without_a_utf8_file_name_is_refused() {
     use std::os::unix::ffi::OsStrExt as _;
@@ -165,8 +166,6 @@ struct Staging(std::path::PathBuf);
 
 impl Staging {
     fn new(label: &str) -> Self {
-        use std::os::unix::fs::PermissionsExt as _;
-
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let root = std::env::temp_dir().join(format!(
             "cfw-release-verifier-{label}-{}-{}",
@@ -174,7 +173,11 @@ impl Staging {
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         fs::create_dir(&root).expect("staging directory");
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).expect("private");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).expect("private");
+        }
         let staging = Self(root);
         staging.write_config(FIXTURE_PUBLIC_KEY);
         fs::write(staging.archive(), FIXTURE_ARCHIVE).expect("archive");
@@ -363,15 +366,18 @@ fn every_input_must_be_a_bounded_single_link_regular_file() {
     );
     staging.write_config(FIXTURE_PUBLIC_KEY);
 
-    let linked = staging.0.join("linked.json");
-    fs::rename(staging.config(), &linked).expect("move the configuration");
-    std::os::unix::fs::symlink(&linked, staging.config()).expect("link");
-    assert_eq!(
-        staging.rejection(),
-        format!("{} is not a regular file", staging.config().display())
-    );
-    fs::remove_file(staging.config()).expect("remove link");
-    fs::rename(&linked, staging.config()).expect("restore the configuration");
+    #[cfg(unix)]
+    {
+        let linked = staging.0.join("linked.json");
+        fs::rename(staging.config(), &linked).expect("move the configuration");
+        std::os::unix::fs::symlink(&linked, staging.config()).expect("link");
+        assert_eq!(
+            staging.rejection(),
+            format!("{} is not a regular file", staging.config().display())
+        );
+        fs::remove_file(staging.config()).expect("remove link");
+        fs::rename(&linked, staging.config()).expect("restore the configuration");
+    }
 
     let second = staging.0.join("second-link.tar.gz");
     fs::hard_link(staging.archive(), &second).expect("hard link");
@@ -386,10 +392,28 @@ fn every_input_must_be_a_bounded_single_link_regular_file() {
 
     fs::remove_file(staging.archive()).expect("remove the archive");
     let error = staging.rejection();
+    let missing_file_operation = if cfg!(windows) { "open" } else { "inspect" };
     assert!(
-        error.starts_with(&format!("inspect {}: ", staging.archive().display())),
+        error.starts_with(&format!(
+            "{missing_file_operation} {}: ",
+            staging.archive().display()
+        )),
         "{error}"
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_verified_file_cannot_be_written_while_held() {
+    let staging = Staging::new("deny-shared-write");
+    let path = staging.archive();
+    let file = open_regular_file(&path).expect("open the fixture");
+    assert!(fs::OpenOptions::new().write(true).open(&path).is_err());
+    drop(file);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .expect("closing the verifier handle allows writes again");
 }
 
 /// The signature file with its untrusted comment line replaced, as the signing

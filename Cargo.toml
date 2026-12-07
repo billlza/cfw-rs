@@ -55,7 +55,7 @@ qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
 saphyr-parser = "0.3.4"
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
+serde_json = "1.0.157"
 sha2 = "0.11.0"
 thiserror = "2.0.21"
 tempfile = "3.27.0"

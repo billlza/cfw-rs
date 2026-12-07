@@ -90,13 +90,17 @@ export async function loadControllerSnapshotWithRetry(attempts = 4, delayMs = 60
   return false;
 }
 
+let rulesRequest = 0;
+
 export async function loadRulesSnapshot(token = captureEngineIdentityToken()) {
   if (!engineIdentityTokenIsCurrent(token)) {
     if (!state.engine.active) state.rules = [];
     return false;
   }
+  const request = ++rulesRequest;
   try {
     const snapshot = await invoke("rules_snapshot");
+    if (request !== rulesRequest) return null;
     if (!engineIdentityTokenIsCurrent(token)) return false;
     const rules = Array.isArray(snapshot?.rules) ? snapshot.rules : [];
     state.rules = rules.map((rule) => ({
@@ -111,6 +115,7 @@ export async function loadRulesSnapshot(token = captureEngineIdentityToken()) {
     }));
     return true;
   } catch (error) {
+    if (request !== rulesRequest) return null;
     if (!engineIdentityTokenIsCurrent(token)) return false;
     state.rules = [];
     appendLog("error", "rules", errorText(error));

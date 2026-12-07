@@ -138,6 +138,7 @@ export const state = {
   proxyGroupHideTimeouts: new Map(),
   proxyDelayResults: new Map(),
   proxyDelayMessage: null,
+  proxyDelayGroup: null,
   toggles: {
     systemProxy: false,
     tunMode: false,
@@ -195,6 +196,7 @@ export const state = {
   // section its editor goes to as it is first drawn, and `draft` is what is
   // typed in that editor until it is saved.
   profileInspector: null,
+  profileFileImporting: false,
   /** @type {{ id: string, x: number, y: number } | null} */
   profileContextMenu: null,
   updateInfo: null,

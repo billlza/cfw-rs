@@ -42,6 +42,7 @@ export function createProxyCommands({ renderPage, enqueueControllerMutation, fre
       if (state.savedProxySelectionBusy || !group || !isManualProxyGroup(group.type)
         || !group.options.some((item) => item.name === proxyName)) return false;
       state.savedProxySelectionBusy = true;
+      renderPage();
       try {
         await invoke("select_proxy", { profileId: policy.profileId, group: groupName, proxy: proxyName });
         await loadProfilesSnapshot();

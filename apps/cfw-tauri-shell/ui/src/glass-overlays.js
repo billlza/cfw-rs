@@ -103,6 +103,50 @@ export function createGlassOverlays({
     editingRender.renderOverlays(shownView(), drawGlassOverlays);
   }
 
+  let dialogTrigger = null;
+  let inertBackground = [];
+
+  function tabStops(dialog) {
+    return [...dialog.querySelectorAll("button, a[href], input, select, textarea, [tabindex]")]
+      .filter((element) => element.tabIndex >= 0 && !element.matches(":disabled") && element.getClientRects().length);
+  }
+
+  function manageDialogFocus(dialog, previousFocus, previousIndex) {
+    if (!dialog) {
+      if (!dialogTrigger) return;
+      for (const element of inertBackground) element.inert = false;
+      inertBackground = [];
+      const { node, action, visit } = dialogTrigger;
+      dialogTrigger = null;
+      if (state.pageVisit === visit) {
+        const target = node?.isConnected ? node : action && document.querySelector(`[data-action="${CSS.escape(action)}"]`);
+        target?.focus();
+      }
+      return;
+    }
+
+    if (!dialogTrigger) {
+      dialogTrigger = { node: previousFocus, action: previousFocus?.dataset?.action, visit: state.pageVisit };
+      inertBackground = [...document.querySelectorAll(".app-shell, .status-bar")].filter((element) => !element.inert);
+      for (const element of inertBackground) element.inert = true;
+    }
+    dialog.setAttribute("aria-modal", "true");
+    dialog.tabIndex = -1;
+    const stops = tabStops(dialog);
+    (stops[previousIndex] ?? stops[0] ?? dialog).focus({ preventScroll: true });
+    dialog.addEventListener("keydown", (event) => {
+      if (event.key !== "Tab") return;
+      const currentStops = tabStops(dialog);
+      const first = currentStops[0];
+      const last = currentStops.at(-1);
+      const active = document.activeElement;
+      if (!first || !currentStops.includes(active) || (event.shiftKey ? active === first : active === last)) {
+        event.preventDefault();
+        ((event.shiftKey ? last : first) ?? dialog).focus();
+      }
+    });
+  }
+
   /// Draws the overlays, by themselves or as part of a render of the page.
   function drawGlassOverlays() {
     // Invalidate native input before replacing any overlay.
@@ -110,6 +154,9 @@ export function createGlassOverlays({
     if (profileMenu.nativeProfileMenuEnabled()) profileMenu.syncNativeProfileMenu();
     const root = document.getElementById("glass-menu-root");
     if (!root) return;
+    const previousDialog = root.querySelector?.('[role="dialog"]');
+    const previousFocus = document.activeElement;
+    const previousIndex = previousDialog ? tabStops(previousDialog).indexOf(previousFocus) : -1;
 
     const parts = [];
     parts.push(profileMenu.renderInPageMenu());
@@ -152,6 +199,7 @@ export function createGlassOverlays({
     automationSettingsUI.bindDialog();
     profileMenu.positionGlassMenu();
     bindGlassOverlayEvents();
+    manageDialogFocus(root.querySelector?.('[role="dialog"]'), previousFocus, previousIndex);
     nativeGeneralSwitches.refresh();
   }
 

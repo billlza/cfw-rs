@@ -8,7 +8,8 @@ import { appendLog } from "./app-log.js";
 import { savedProfilePolicy } from "./profile-policy.js";
 import { loadControllerSnapshot } from "./controller-reads.js";
 
-export function createProfileData({ cancelDelayTest, loadProvidersSnapshot, providerSelectionChanged, loadEngineStatus, loadRuntimeProjection }) {
+export function createProfileData({ cancelDelayTest, loadProvidersSnapshot, beginProviderProfileChange,
+  providerSelectionChanged, loadEngineStatus, loadRuntimeProjection }) {
   // For each profile, how often the subscription URL read for it was dropped.
   // A read that began before the last drop may answer for a changed URL.
   const sourceDrops = new Map();
@@ -35,11 +36,12 @@ export function createProfileData({ cancelDelayTest, loadProvidersSnapshot, prov
         sourceUrl = text?.source_url ?? null;
       } catch (error) {
         sourceError = errorText(error);
-        appendLog("error", "profile", t("Could not read {name} source metadata: {sourceError}", { name: profile.name, sourceError }));
       }
       if ((sourceDrops.get(id) ?? 0) !== drops) continue;
       const shown = state.profiles.find((item) => item.id === id);
       if (!shown) return undefined;
+      if (shown.sourceUrl !== undefined) return shown.sourceUrl;
+      if (sourceError) appendLog("error", "profile", t("Could not read {name} source metadata: {sourceError}", { name: shown.name, sourceError }));
       Object.assign(shown, { sourceUrl, sourceError });
       return sourceUrl;
     }
@@ -99,6 +101,7 @@ export function createProfileData({ cancelDelayTest, loadProvidersSnapshot, prov
   }
 
   async function invokeProfileChange(command, args) {
+    const endProviderProfileChange = beginProviderProfileChange();
     try {
       const result = await invoke(command, args);
       if (result?.reset_proxy_groups?.length) {
@@ -106,23 +109,45 @@ export function createProfileData({ cancelDelayTest, loadProvidersSnapshot, prov
       }
       return result;
     } finally {
-      await loadProfilesSnapshot();
-      await loadEngineStatus();
-      if (state.engine.active) await loadControllerSnapshot();
-      await loadRuntimeProjection();
+      try {
+        await loadProfilesSnapshot();
+        await loadEngineStatus();
+        if (state.engine.active) await loadControllerSnapshot();
+        await loadRuntimeProjection();
+      } finally {
+        endProviderProfileChange();
+      }
     }
   }
 
-  async function selectProfileById(id) {
-    const profile = state.profiles.find((item) => item.id === id);
-    if (!profile) throw new Error(t("profile not found: {id}", { id: id }));
-    if (profile.active) {
-      appendLog("info", "profile", t("{name} is already active", { name: profile.name }));
-      return false;
-    }
-    await invokeProfileChange("select_profile", { id });
-    appendLog("info", "profile", t("{name} selected", { name: profile.name }));
-    return true;
+  let selectionIntent = 0;
+  let selectionQueue = Promise.resolve();
+
+  function reserveProfileSelection() {
+    // An import can finish after a later click. Only the newest intent may
+    // start a selection, and each admitted selection finishes its read-back
+    // before the next one decides whether its target is already active.
+    const intent = ++selectionIntent;
+    return (id) => {
+      const selected = selectionQueue.then(async () => {
+        if (intent !== selectionIntent) return false;
+        const profile = state.profiles.find((item) => item.id === id);
+        if (!profile) throw new Error(t("profile not found: {id}", { id: id }));
+        if (profile.active) {
+          appendLog("info", "profile", t("{name} is already active", { name: profile.name }));
+          return false;
+        }
+        await invokeProfileChange("select_profile", { id });
+        appendLog("info", "profile", t("{name} selected", { name: profile.name }));
+        return true;
+      });
+      selectionQueue = selected.catch(() => {});
+      return selected;
+    };
+  }
+
+  function selectProfileById(id) {
+    return reserveProfileSelection()(id);
   }
 
   async function loadSavedProfilePolicy() {
@@ -143,6 +168,7 @@ export function createProfileData({ cancelDelayTest, loadProvidersSnapshot, prov
         cancelDelayTest();
         state.proxyDelayResults.clear();
         state.proxyGroupHideTimeouts.clear();
+        state.proxyDelayGroup = null;
         state.proxyDelayMessage = null;
       }
       runtime.savedProfilePolicyBody = text.body;
@@ -240,7 +266,7 @@ export function createProfileData({ cancelDelayTest, loadProvidersSnapshot, prov
   }
 
   return {
-    loadProfilesSnapshot, loadSavedProfilePolicy, resolveProfileSource, saveProfileSource, invokeProfileChange, selectProfileById,
+    loadProfilesSnapshot, loadSavedProfilePolicy, resolveProfileSource, saveProfileSource, invokeProfileChange, selectProfileById, reserveProfileSelection,
     applyActiveProfile,
   };
 }

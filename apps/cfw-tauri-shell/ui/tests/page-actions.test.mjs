@@ -130,9 +130,11 @@ test("the Connections page binds rows, search, sorting, copying and facets", asy
   const byHost = element("button", { dataset: { connectionSort: "host" } });
   const bySpeed = element("button", { dataset: { connectionSort: "speed" } });
   dom.setAll("[data-connection-sort]", [byHost, bySpeed]);
+  const detailFields = dom.set("[data-connection-fields]", element("dl"));
+  const closeDetail = dom.set("[data-connection-detail-close]", element("button"));
   const copy = element("button", { dataset: { copyText: "example.test" } });
   const empty = element("button", { dataset: {} });
-  dom.setAll("[data-copy-text]", [copy, empty]);
+  const clickCopy = (button) => detailFields.fire("click", { target: { closest: () => button } });
   const facet = element("button", { dataset: { connectionFacet: "rule:MATCH" } });
   dom.setAll("[data-connection-facet]", [facet]);
   connectionActions({ renderPage, bindConnectionRowEvents }).bindPage();
@@ -148,18 +150,21 @@ test("the Connections page binds rows, search, sorting, copying and facets", asy
   assert.equal(state.connectionSort, "speed");
   assert.equal(state.connectionSortDesc, false, "a new column starts ascending");
 
-  await copy.fire("click");
-  await empty.fire("click");
+  await clickCopy(copy);
+  await clickCopy(empty);
   assert.deepEqual(clipboard.written, ["example.test", ""]);
   assert.equal(lastLog().message, "Connection field copied");
   clipboard.writeError = new Error("denied");
-  await copy.fire("click");
+  await clickCopy(copy);
   assert.equal(lastLog().level, "warning");
   assert.equal(lastLog().message, "Clipboard API refused copy");
 
   await facet.fire("click");
   assert.equal(state.connectionSearch, "rule:MATCH");
-  assert.equal(renderPage.count(), 7);
+  state.connectionDetailId = "open";
+  await closeDetail.fire("click");
+  assert.equal(state.connectionDetailId, null);
+  assert.equal(renderPage.count(), 8);
 });
 
 test("the request log stream follows the same engine and refusal rules", async () => {
@@ -253,6 +258,25 @@ test("logs are cleared, copied in order and their folder opened per platform", a
   assert.equal(renderPage.count(), 7);
 });
 
+test("copy preserves log fields and counts the rows it sent before the clipboard replied", async () => {
+  const { actions } = createLogActions({ renderPage: spy(), patchLogStream: spy() });
+  state.logs = ["Blue", "Gold"].map((value) => ({ time: "10:00:00", level: "info", message: "route", fields: [{ key: "group", value }] }));
+  const writing = Promise.withResolvers();
+  const write = spy(() => writing.promise);
+  const original = navigator.clipboard.writeText;
+  navigator.clipboard.writeText = write;
+  try {
+    const copying = actions["copy-logs"]();
+    await actions["clear-logs"]();
+    writing.resolve();
+    await copying;
+    assert.deepEqual(write.calls, [['[10:00:00] info route group="Blue"\n[10:00:00] info route group="Gold"']]);
+    assert.equal(lastLog().message, "Copied 2 log line(s) to clipboard");
+  } finally {
+    navigator.clipboard.writeText = original;
+  }
+});
+
 test("log search patches the stream without a full render", async () => {
   const patchLogStream = spy();
   const search = dom.set("[data-log-search]", element("input"));
@@ -267,11 +291,13 @@ test("log search patches the stream without a full render", async () => {
 test("rules open their page, reload from a running engine and page through results", async () => {
   const renderPage = spy();
   const changeRulePage = spy();
-  const { actions, bindPage } = createRuleActions({ renderPage, changeRulePage });
+  const loadSavedProfilePolicy = spy(async () => undefined);
+  const { actions, bindPage } = createRuleActions({ renderPage, changeRulePage, loadSavedProfilePolicy });
   await actions["open-rules"]();
   assert.equal(state.activePage, "rules");
   await actions["reload-rules"]();
-  assert.equal(lastLog().message, "Rules reload is unavailable while the engine is Off");
+  assert.equal(loadSavedProfilePolicy.count(), 2);
+  assert.deepEqual(host.argsOf("rules_snapshot"), []);
   runEngine();
   host.respond("rules_snapshot", { rules: [{ index: 0, kind: "DOMAIN", payload: "example.test", proxy: "Proxy" }] });
   await actions["reload-rules"]();
@@ -288,6 +314,6 @@ test("rules open their page, reload from a running engine and page through resul
   assert.deepEqual(changeRulePage.calls, [[2]]);
   await search.fire("input", { currentTarget: { value: "DOMAIN" } });
   assert.equal(state.ruleSearch, "DOMAIN");
-  assert.equal(renderPage.count(), 5);
+  assert.equal(renderPage.count(), 6);
   await settle();
 });

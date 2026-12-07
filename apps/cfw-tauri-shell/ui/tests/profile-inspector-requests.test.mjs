@@ -146,6 +146,32 @@ test("a menu item's inspector asked for before a button's opens nothing as its r
   assert.deepEqual(messages(), ["edit opened for home"]);
 });
 
+test("reopening the same editor reuses its draft and supersedes another pending open", async () => {
+  const d = actionDeps();
+  const { buttons, editor } = await openEditor(d, "work");
+  const original = state.profileInspector;
+  await type(editor, '{"route":{}}');
+  const reads = holdReads("read_profile_text");
+  const pending = buttons.home.fire("click");
+  await type(editor, '{"route":{"final":"direct"}}');
+  await buttons.work.fire("click");
+  assert.deepEqual(reads.asked(), ["home"]);
+  reads.answer("home", stored("home", "h"));
+  await pending;
+  assert.equal(state.profileInspector, original);
+  assert.equal(bindPage(d).editor.value, '{"route":{"final":"direct"}}');
+});
+
+test("closing the editor also cancels a pending request to open another", async () => {
+  const { actions, buttons } = await openEditor(actionDeps(), "work");
+  const reads = holdReads("read_profile_text");
+  const pending = buttons.home.fire("click");
+  await actions["close-profile-inspector"]();
+  reads.answer("home", stored("home", "h"));
+  await pending;
+  assert.equal(state.profileInspector, null);
+});
+
 test("a save that ends after its inspector was closed leaves it closed", async () => {
   const { change, answer } = heldChange();
   const d = actionDeps({ invokeProfileChange: change });

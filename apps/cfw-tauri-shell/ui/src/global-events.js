@@ -52,7 +52,7 @@ export function createGlobalEvents({
     document.addEventListener("keydown", (event) => {
       const key = event.key.toLowerCase();
       const usesCommand = event.metaKey || event.ctrlKey;
-      if (!usesCommand || event.altKey) return;
+      if (!usesCommand || event.altKey || document.querySelector('#glass-menu-root [aria-modal="true"]')) return;
 
       const target = event.target;
       const isEditable = target instanceof HTMLInputElement

@@ -473,11 +473,18 @@ pub(crate) async fn save_profile_text(
     .await
 }
 
+#[derive(Serialize)]
+pub(crate) struct UiProfileQrCode {
+    name: String,
+    source_url: String,
+    svg: String,
+}
+
 #[tauri::command]
 pub(crate) async fn profile_qrcode_svg(
     profiles: State<'_, ManagedProfiles>,
     id: String,
-) -> Result<String, String> {
+) -> Result<UiProfileQrCode, String> {
     let stored = read_repository(profiles.repository(), move |repository| {
         load_profile(repository, &id)
     })
@@ -486,12 +493,17 @@ pub(crate) async fn profile_qrcode_svg(
         .source_url
         .ok_or_else(|| "local profiles do not have subscription URLs to encode".to_owned())?;
     let code = QrCode::new(source_url.as_bytes()).map_err(|error| error.to_string())?;
-    Ok(code
+    let svg = code
         .render::<svg::Color<'_>>()
         .min_dimensions(190, 190)
         .dark_color(svg::Color("#2c3e50"))
         .light_color(svg::Color("#ffffff"))
-        .build())
+        .build();
+    Ok(UiProfileQrCode {
+        name: stored.record.name,
+        source_url,
+        svg,
+    })
 }
 
 #[tauri::command]

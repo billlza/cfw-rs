@@ -27,7 +27,7 @@ function toggleDeps(overrides = {}) {
     loadRuntimeProjection: spy(async () => true),
     applyPersistedSettings: spy(),
     persistedSettingsFromUi: () => ({ ...SETTINGS }),
-    loadSettingsSnapshot: spy(async () => snapshotOf()),
+    loadSettingsSnapshot: spy(async () => { state.settingsUnavailableReason = null; return snapshotOf(); }),
     ...overrides,
   };
 }

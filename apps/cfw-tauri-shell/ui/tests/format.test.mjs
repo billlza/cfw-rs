@@ -9,6 +9,7 @@ import { invoke, listen } from "../src/ipc.js";
 import { logEntry, normalizeLevel, withLogRow, withLogRows } from "../src/app-log.js";
 import { pageById } from "../src/state.js";
 import { providerBatchSummary, providerBatchSucceeded } from "../src/provider-results.js";
+import { getLocale, setLocale } from "../src/i18n.js";
 import { MAX_LOG_ROWS } from "../src/state.js";
 
 test("page lookup accepts declared ids and rejects unknown ids", () => {
@@ -54,10 +55,20 @@ test("normalizes controller log levels and delay history", () => {
 
 test("summarizes provider batches without hiding failures", () => {
   const result = { requested: 3, succeeded: ["a"], failed: [{ name: "b", error: "boom" }] };
-  assert.equal(
-    providerBatchSummary("Proxy providers", result),
-    "Proxy providers: 1/3 succeeded, 1 failed (b: boom)",
-  );
+  const previous = getLocale();
+  try {
+    for (const [locale, expected] of [
+      ["en", "Proxy providers: 1/3 succeeded, 1 failed (b: boom)"],
+      ["zh-Hans", "Proxy providers：1/3 项成功，1 项失败 (b: boom)"],
+      ["zh-Hant", "Proxy providers：1/3 項成功，1 項失敗 (b: boom)"],
+      ["ja", "Proxy providers：3 件中 1 件成功、失敗 1 (b: boom)"],
+    ]) {
+      setLocale(locale);
+      assert.equal(providerBatchSummary("Proxy providers", result), expected);
+    }
+  } finally {
+    setLocale(previous);
+  }
   assert.equal(providerBatchSucceeded(result), false);
   assert.equal(providerBatchSucceeded({ requested: 1, succeeded: ["a"], failed: [] }), true);
   assert.equal(providerBatchSucceeded({ requested: 2, succeeded: ["a"], failed: [] }), false);

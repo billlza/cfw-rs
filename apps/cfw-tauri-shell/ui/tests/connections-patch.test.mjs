@@ -154,6 +154,25 @@ test("facets count the busiest rules and chains", () => {
   assert.deepEqual(facets.chains, [["HK", 2], ["Proxy", 1]]);
 });
 
+test("Close All reports the global count for zero, one and all matching rows", async () => {
+  const { connections } = view();
+  state.connections = ["a", "b", "c", "d"].map((id) => connection(id));
+  const closeAll = element("button");
+  dom.set("[data-connections-root]", element("section", {
+    querySelector: (selector) => selector === "[data-conn-close-all]" ? closeAll : null,
+  }));
+  for (const [search, ids] of [["missing", []], ["a.test", ["a"]], ["", ["a", "b", "c", "d"]]]) {
+    state.connectionSearch = search;
+    const html = connections.renderConnections();
+    assert.deepEqual([...html.matchAll(/data-connection-id="([^"]+)"/gu)].map((match) => match[1]), ids);
+    assert.match(html, /data-conn-close-all[^>]*>Close All \(4\)/u);
+    dom.set("[data-conn-scroll]", scrollElement(ids.map(rowElement)));
+    connections.scheduleConnectionsPatch();
+    await settle();
+    assert.equal(closeAll.textContent, "Close All (4)");
+  }
+});
+
 test("the connection detail lists its fields with copy buttons", () => {
   const { connections } = view();
   state.connections = [connection("a", { metadata: { network: "tcp", empty: "", missing: null } })];
@@ -163,6 +182,27 @@ test("the connection detail lists its fields with copy buttons", () => {
   assert.match(html, /<dt>network<\/dt>\s*<dd>tcp<\/dd>/u);
   assert.doesNotMatch(html, /<dt>empty<\/dt>/u);
   assert.match(html, /data-copy-text="Proxy"/u);
+});
+
+test("the live detail updates its text and first copy payload together", async () => {
+  const { connections } = view();
+  state.connectionDetailId = "a";
+  state.connections = [connection("a", { download: "7.8 KB" })];
+  const rows = Array.from({ length: 6 }, () => {
+    const dt = element("dt");
+    const dd = element("dd", { textContent: "200 B" });
+    const copy = element("button", { dataset: { copyText: "200 B" } });
+    return { dt, dd, copy, querySelector: (selector) => ({ dt, dd, "[data-copy-text]": copy })[selector] };
+  });
+  const list = element("dl", { children: rows });
+  const detail = element("div", { querySelector: (selector) => selector === "[data-connection-fields]" ? list : null });
+  dom.set("[data-connections-root]", element("section", { querySelector: (selector) => selector === ".modal-backdrop" ? detail : null }));
+  dom.set("[data-conn-scroll]", scrollElement([rowElement("a")]));
+  connections.scheduleConnectionsPatch();
+  await settle();
+  assert.equal(rows[4].dt.textContent, "Download");
+  assert.equal(rows[4].dd.textContent, "7.8 KB");
+  assert.equal(rows[4].copy.dataset.copyText, "7.8 KB");
 });
 
 test("a row opens its detail and closes its connection on the running engine", async () => {

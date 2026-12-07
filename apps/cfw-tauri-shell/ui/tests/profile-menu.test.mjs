@@ -140,7 +140,7 @@ test("each profile menu action does exactly its own work", async () => {
   const d = deps();
   const menu = createProfileMenu(d);
   host.respond("read_profile_text", ({ id }) => ({ id, name: "Work", body: "{}", digest: "d" }));
-  host.respond("profile_qrcode_svg", "<svg/>");
+  host.respond("profile_qrcode_svg", { name: "Work", source_url: "https://example.test/sub", svg: "<svg/>" });
   host.respond("open_profile_externally", null);
   host.respond("reveal_profile", null);
 

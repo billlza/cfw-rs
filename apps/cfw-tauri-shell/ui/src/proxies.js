@@ -73,7 +73,10 @@ function delayConcurrency() {
 function cancelDelayTest() {
   runtime.delayTestGeneration = (runtime.delayTestGeneration ?? 0) + 1;
   state.toggles.testingDelays = false;
-  if (runtime.delayBatchInFlight) state.proxyDelayMessage = t("Stopping latency test after the current batch…");
+  if (runtime.delayBatchInFlight && state.proxyDelayGroup !== null) {
+    runtime.delayStopping = true;
+    state.proxyDelayMessage = t("Stopping latency test after the current batch…");
+  }
 }
 
 function visibleProxyNodeNames() {
@@ -204,14 +207,16 @@ function renderProxies() {
   const filter = state.proxyFilter.trim().toLowerCase();
   const options = activeGroup?.options.length ? activeGroup.options : activeGroup?.observedOption ? [activeGroup.observedOption] : [];
   const visibleNodes = options.filter((node) => {
-    const matchesFilter = !filter || activeGroup.name.toLowerCase().includes(filter) || (node.label ?? node.name).toLowerCase().includes(filter);
+    const matchesFilter = !filter || [activeGroup.name, node.name, node.label].some((name) => name?.toLowerCase().includes(filter));
     return matchesFilter && !(hideTimedOutProxies(activeGroup) && node.delayFailure === "timeout");
   });
   const key = currentPageKey(activeGroup);
   if (key !== pageKey) { pageKey = key; pageNumber = 0; }
   const page = proxyPage(visibleNodes, pageNumber);
   pageNumber = page.page;
-  const manual = Boolean(activeGroup && isManualProxyGroup(activeGroup.type) && (controllerLive || engineIsOff()) && !state.savedProxySelectionBusy);
+  const manual = Boolean(activeGroup && isManualProxyGroup(activeGroup.type) && (controllerLive || engineIsOff()));
+  const savingSelection = manual && state.savedProxySelectionBusy;
+  const canSelect = manual && !savingSelection;
   const hideTimedOut = activeGroup ? hideTimedOutProxies(activeGroup) : false;
   const showProxiesList = state.toggles.showProxiesList !== false;
   const blinkNode = state.proxyBlinkNode;
@@ -248,12 +253,12 @@ function renderProxies() {
               <button class="proxy-tool ${showProxiesList ? "active" : ""}" data-action="toggle-show-proxies" title="${escapeHtml(t("Show/hide proxies"))}">${proxyToolIcon(showProxiesList ? "eye" : "eye-off")}</button>
             </div>
           </div>
-          ${state.proxyDelayMessage ? `<p role="status" class="muted">${escapeHtml(state.proxyDelayMessage)}</p>` : ""}
+          ${state.proxyDelayGroup === activeGroup.name && state.proxyDelayMessage ? `<p role="status" class="muted">${escapeHtml(state.proxyDelayMessage)}</p>` : ""}
           <div class="cfw-proxy-content">
             ${showProxiesList ? `
             <div class="cfw-node-grid" data-proxy-node-grid>
               ${page.nodes.map((node) => `
-                <button class="cfw-node-card ${activeGroup.now === node.name ? "selected" : ""} ${blinkNode === node.name ? "blink" : ""} ${manual ? "" : "readonly"}" data-proxy-node="${escapeHtml(node.name)}" ${manual ? `data-group="${escapeHtml(activeGroup.name)}" data-node="${escapeHtml(node.name)}"` : "disabled"} title="${escapeHtml(t(manual ? "Select proxy" : "This group type is chosen by the engine, not by the dashboard"))}">
+                <button class="cfw-node-card ${activeGroup.now === node.name ? "selected" : ""} ${blinkNode === node.name ? "blink" : ""} ${canSelect ? "" : "readonly"}" data-proxy-node="${escapeHtml(node.name)}" ${canSelect ? `data-group="${escapeHtml(activeGroup.name)}" data-node="${escapeHtml(node.name)}"` : "disabled"} title="${escapeHtml(t(savingSelection ? "Saving proxy selection…" : manual ? "Select proxy" : "This group type is chosen by the engine, not by the dashboard"))}">
                   <i></i>
                   <span>
                     <strong>${nodePrefix(node.label ?? node.name)}${escapeHtml(node.label ?? node.name)}</strong>

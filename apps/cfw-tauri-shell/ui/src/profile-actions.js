@@ -4,12 +4,12 @@ import { errorText, formatBytes } from "./text-format.js";
 import { t } from "./i18n.js";
 import { appendLog } from "./app-log.js";
 import { isSubscriptionSource, readProfileSourceFile } from "./profile-import.js";
-import { focusProfileEditorSection, openProfileInspector, refreshProfileInspector } from "./profile-inspector.js";
+import { closeProfileInspector, focusProfileEditorSection, openProfileInspector, refreshProfileInspector } from "./profile-inspector.js";
 import { offerDialog } from "./dialog-requests.js";
 
 export function createProfileActions({
   renderPage, renderGlassOverlays, scheduleRender, runProfileMenuAction, invokeProfileChange, loadProfilesSnapshot,
-  selectProfileById, openCredentialSetup, resolveProfileSource, openProfileContextMenu, showInvalidProfileSource,
+  selectProfileById, reserveProfileSelection, openCredentialSetup, resolveProfileSource, openProfileContextMenu, showInvalidProfileSource,
 }) {
   // What is typed in the import box. The page draws its markup again at each
   // render, and the box is drawn empty: what is typed is put back into it as
@@ -18,6 +18,16 @@ export function createProfileActions({
   // as the secrets typed for a profile's credentials are, and let go once it
   // is imported.
   let typedLink = "";
+  let linkRevision = 0;
+
+  async function selectAndCheckImport(select, offered, result) {
+    try {
+      await select(result.id);
+    } catch (error) {
+      appendLog("error", "profile", t("{action} failed: {error}", { action: t("Select"), error: errorText(error) }));
+    }
+    await checkCredentials(offered, result);
+  }
 
   /// Asks for the credentials of the profile `result` that an action
   /// imported or saved, in the dialog that checks the vault for them, if
@@ -47,54 +57,63 @@ export function createProfileActions({
     },
     "import-profile": async () => {
       const offered = offerDialog(state);
-      const typed = typedLink;
-      const url = typed.trim();
+      const revision = linkRevision;
+      const url = typedLink.trim();
       if (!url) {
         appendLog("warning", "profile", t("A subscription URL or node link is required before import"));
       } else {
+        const select = reserveProfileSelection();
         const subscription = isSubscriptionSource(url);
         const result = subscription
-          ? await invokeProfileChange("import_profile_url", { url, name: null, activate: true })
+          ? await invokeProfileChange("import_profile_url", { url, name: null, activate: false })
           : await invokeProfileChange("import_profile_text", { name: null, body: url });
         // A link typed while it was imported stays in the box.
-        if (typedLink === typed) typedLink = "";
+        if (linkRevision === revision) {
+          typedLink = "";
+          linkRevision += 1;
+        }
         await loadProfilesSnapshot();
         appendLog("info", "profile", t("Profile imported: {name} ({value2})", { name: result.name, value2: formatBytes(result.bytes ?? 0) }));
-        if (!subscription) {
-          await selectProfileById(result.id);
-        }
-        await checkCredentials(offered, result);
+        await selectAndCheckImport(select, offered, result);
       }
       renderPage();
     },
     "paste-profile-url": async () => {
+      const revision = ++linkRevision;
       try {
-        typedLink = (await navigator.clipboard.readText()).trim();
+        const text = await navigator.clipboard.readText();
+        if (revision !== linkRevision) return;
+        typedLink = text.trim();
         appendLog("info", "profile", t("Profile URL pasted from clipboard"));
       } catch (_error) {
+        if (revision !== linkRevision) return;
         appendLog("warning", "profile", t("Clipboard read was refused"));
       }
       renderPage();
     },
     "import-profile-file": async () => {
-      const offered = offerDialog(state);
+      if (state.profileFileImporting) return;
       const input = document.querySelector("[data-profile-file]");
       const file = input?.files?.[0];
       if (!file) {
         input?.click();
         return;
       }
+      const offered = offerDialog(state);
+      const select = reserveProfileSelection();
+      state.profileFileImporting = true;
+      renderPage();
       try {
         const body = await readProfileSourceFile(file);
         const result = await invokeProfileChange("import_profile_text", { name: file.name, body });
         await loadProfilesSnapshot();
         appendLog("info", "profile", t("Local profile imported: {name} ({value2})", { name: result.name, value2: formatBytes(result.bytes ?? 0) }));
-        await selectProfileById(result.id);
-        await checkCredentials(offered, result);
+        await selectAndCheckImport(select, offered, result);
       } finally {
         input.value = "";
+        state.profileFileImporting = false;
+        renderPage();
       }
-      renderPage();
     },
     "update-all-profiles": async (action) => {
       let updated = 0;
@@ -157,7 +176,7 @@ export function createProfileActions({
       renderPage();
     },
     "close-profile-inspector": async () => {
-      state.profileInspector = null;
+      closeProfileInspector();
       renderPage();
     },
   };
@@ -185,7 +204,10 @@ export function createProfileActions({
     const linkBox = document.querySelector("[data-profile-url]");
     if (linkBox) {
       linkBox.value = typedLink;
-      linkBox.addEventListener("input", () => { typedLink = linkBox.value; });
+      linkBox.addEventListener("input", () => {
+        typedLink = linkBox.value;
+        linkRevision += 1;
+      });
     }
     bindEditor();
 
@@ -207,8 +229,8 @@ export function createProfileActions({
         if (!id) return;
         try {
           await selectProfileById(id);
-        } catch (_error) {
-          // selectProfileById already logged
+        } catch (error) {
+          appendLog("error", "profile", t("{action} failed: {error}", { action: t("Select"), error: errorText(error) }));
         }
         renderPage();
       });
@@ -267,12 +289,13 @@ export function createProfileActions({
   /// the next is imported.
   async function importDroppedProfiles(paths) {
     const offered = offerDialog(state);
+    const select = reserveProfileSelection();
     for (const path of paths) {
       try {
-        const result = await invokeProfileChange("import_profile_file", { path, name: null, activate: true });
+        const result = await invokeProfileChange("import_profile_file", { path, name: null, activate: false });
         await loadProfilesSnapshot();
         appendLog("info", "profile", t("Dropped profile imported: {name} ({value2})", { name: result.name, value2: formatBytes(result.bytes ?? 0) }));
-        await checkCredentials(offered, result);
+        await selectAndCheckImport(select, offered, result);
         scheduleRender();
       } catch (error) {
         appendLog("error", "profile", t("Drag-drop import failed: {error}", { error: errorText(error) }));

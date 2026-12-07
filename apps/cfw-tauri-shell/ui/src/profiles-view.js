@@ -21,8 +21,8 @@ export function renderProfiles() {
         </div>
         <button class="cfw-big-button" data-action="import-profile" ${blocked}>${escapeHtml(t("Import Link"))}</button>
         <button class="cfw-big-button" data-action="update-all-profiles" ${blocked}>${escapeHtml(t("Update All"))}</button>
-        <button class="cfw-big-button" data-action="import-profile-file" ${blocked}>${escapeHtml(t("Import File"))}</button>
-        <input class="profile-file-hidden" data-profile-file type="file" accept="${PROFILE_SOURCE_ACCEPT}" aria-label="${escapeHtml(t("Local JSON, YAML, WireGuard, or node-link profile"))}" ${blocked} />
+        <button class="cfw-big-button" data-action="import-profile-file" ${state.profileFileImporting ? 'disabled aria-busy="true"' : blocked}>${escapeHtml(t("Import File"))}</button>
+        <input class="profile-file-hidden" data-profile-file type="file" accept="${PROFILE_SOURCE_ACCEPT}" aria-label="${escapeHtml(t("Local JSON, YAML, WireGuard, or node-link profile"))}" ${state.profileFileImporting ? "disabled" : blocked} />
       </section>
 
       <p class="profile-note">${escapeHtml(t("Clash YAML imports nodes, groups, supported routing rules, DNS, and hosts. Unsupported policies are reported before saving."))}</p>

@@ -361,6 +361,7 @@ export function createRuntimeSettingsUI({ state, invoke, appendLog, renderPage, 
   async function open(enableLAN = false) {
     if (state.engineMutationBusy || state.migrationHandoff) return;
     const latest = askForDialog(state);
+    const visit = state.pageVisit;
     let snapshot;
     try {
       snapshot = await loadForEdit();
@@ -369,7 +370,7 @@ export function createRuntimeSettingsUI({ state, invoke, appendLog, renderPage, 
       renderPage();
       return;
     }
-    if (latest()) present(snapshot, enableLAN);
+    if (latest() && state.pageVisit === visit) present(snapshot, enableLAN);
     else renderPage();
   }
   function close() {

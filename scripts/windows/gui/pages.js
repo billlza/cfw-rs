@@ -1,6 +1,6 @@
 // Consumed by `playwright-cli run-code --filename`. All IPC below is the
-// installed application's real IPC: observations plus explicit rejection tests
-// for Mac-only migration commands. No renderer state is injected.
+// installed application's real IPC, including rejection tests for copied-folder
+// migration. No renderer state is injected.
 (async (page) => {
   // Product identity is delivered by boot_payload below. The shared page has
   // no #product-name element; wait for its actual navigation to be rendered.
@@ -73,25 +73,43 @@
     }
     if (id === 'profiles') {
       if (await page.locator('[data-action="migrate-legacy-profiles"]').count()) {
-        throw new Error('First Windows release offers an inapplicable predecessor migration');
+        throw new Error('Windows offers the macOS in-place migration');
       }
       await page.locator('[data-action="import-profile-file"]:enabled').waitFor();
       await page.locator('[data-action="import-profile"]:enabled').waitFor();
-      const migration = await page.evaluate(async () => {
+
+      await page.locator('[data-action="migrate-copied-legacy-profiles"]').click();
+      const source = page.getByRole('dialog', { name: 'Import from a copied legacy folder', exact: true });
+      const directory = source.locator('input[name="sourceDirectory"][required]');
+      await directory.waitFor();
+      if (await directory.inputValue() !== '') {
+        throw new Error('Windows migration supplied a source path without the user choosing it');
+      }
+      await source.locator('button[data-glass-dismiss]').click();
+      await source.waitFor({ state: 'hidden' });
+
+      const attempts = [
+        { command: 'preview_legacy_cfw_profile_migration', args: {}, refusal: 'Enter the full path' },
+        { command: 'preview_legacy_cfw_profile_migration', args: { sourceDirectory: 'profiles' },
+          refusal: 'Enter the full path' },
+        { command: 'commit_legacy_cfw_profile_migration',
+          args: { previewId: '00000000-0000-4000-8000-000000000000', confirmed: true },
+          refusal: 'legacy migration preview is missing or expired' },
+      ];
+      const migration = await page.evaluate(async (requests) => {
         const results = [];
-        for (const command of ['preview_legacy_cfw_profile_migration', 'commit_legacy_cfw_profile_migration']) {
+        for (const { command, args } of requests) {
           try {
-            await window.__TAURI_INTERNALS__.invoke(command, {
-              previewId: '00000000-0000-4000-8000-000000000000', confirmed: true,
-            });
+            await window.__TAURI_INTERNALS__.invoke(command, args);
             results.push({ command, rejected: false });
           } catch (error) { results.push({ command, rejected: true, error: String(error) }); }
         }
         return results;
-      });
-      if (!migration.every(item => item.rejected && item.error.startsWith('Historical Mac profile migration does not apply'))) {
-        throw new Error(`Windows historical profile admission is incorrect: ${JSON.stringify(migration)}`);
+      }, attempts);
+      if (!migration.every((item, i) => item.rejected && item.error.startsWith(attempts[i].refusal))) {
+        throw new Error(`Windows copied-folder migration admission is incorrect: ${JSON.stringify(migration)}`);
       }
+      checks.copied_legacy_folder_dialog = true;
       checks.legacy_profile_migration_rejections = migration;
     }
     if (id === 'settings') {

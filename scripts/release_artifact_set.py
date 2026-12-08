@@ -401,7 +401,7 @@ strip = true
 base64 = { version = "0.23.0", default-features = false, features = ["std"] }
 fips204 = { version = "0.5.0", default-features = false, features = ["ml-dsa-65"] }
 minisign-verify = "0.3.0"
-serde_json = "1.0.151"
+serde_json = "1.0.157"
 sha2 = "0.11"
 """
 SEMVER_RE = re.compile(

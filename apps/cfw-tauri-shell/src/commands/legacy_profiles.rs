@@ -6,7 +6,6 @@
 //! the exact sidecar/document pair and rejects any source drift before writing
 //! the new repository or credential vault.
 
-use std::borrow::Cow;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -51,8 +50,7 @@ const PREVIEW_TTL: Duration = Duration::from_secs(5 * 60);
 pub(super) struct LegacyProfileMigrationAuthority {
     pub(super) preview_id: String,
     pub(super) created_at: Instant,
-    pub(super) active_profile: String,
-    pub(super) metadata_digest: [u8; 32],
+    source: LegacySourceRevision,
     source_directory: Option<PathBuf>,
 }
 
@@ -62,7 +60,6 @@ impl fmt::Debug for LegacyProfileMigrationAuthority {
             .debug_struct("LegacyProfileMigrationAuthority")
             .field("preview_id", &self.preview_id)
             .field("created_at", &self.created_at)
-            .field("active_profile", &self.active_profile)
             .finish_non_exhaustive()
     }
 }
@@ -115,9 +112,14 @@ enum LegacyCandidateState {
     Ready(LegacyCandidate),
 }
 
-struct LegacyCandidate {
-    active_profile: String,
+#[derive(PartialEq, Eq)]
+struct LegacySourceRevision {
+    identity: String,
     metadata_digest: [u8; 32],
+}
+
+struct LegacyCandidate {
+    source: LegacySourceRevision,
     name: String,
     source_url: reqwest::Url,
     source_host: String,
@@ -159,9 +161,7 @@ pub(crate) fn preview_legacy_cfw_profile_migration(
         }
         LegacyCandidateState::Ready(candidate) => {
             let settings = engine.engine_settings()?;
-            let identity =
-                migration_source_identity(source_directory.as_deref(), &candidate.active_profile);
-            let namespace = migration_namespace(&identity);
+            let namespace = migration_namespace(&candidate.source.identity);
             validated_subscription_import_with_namespace(
                 &candidate.document,
                 &settings,
@@ -171,8 +171,7 @@ pub(crate) fn preview_legacy_cfw_profile_migration(
             let authority = LegacyProfileMigrationAuthority {
                 preview_id: preview_id.clone(),
                 created_at: Instant::now(),
-                active_profile: candidate.active_profile,
-                metadata_digest: candidate.metadata_digest,
+                source: candidate.source,
                 source_directory,
             };
             *profiles
@@ -214,26 +213,13 @@ pub(crate) async fn commit_legacy_cfw_profile_migration(
         .reserve_profile_mutation()
         .map_err(|error| error.to_string())?;
     let authority = take_preview_authority(&profiles, &preview_id)?;
-    let source_directory = authority.source_directory.as_deref();
-    let LegacyCandidateState::Ready(candidate) = read_selected_legacy_candidate(source_directory)?
-    else {
-        return Err("the selected legacy profile is no longer a migratable subscription".into());
-    };
-    if candidate.active_profile != authority.active_profile
-        || candidate.metadata_digest != authority.metadata_digest
-    {
-        return Err(
-            "legacy profile metadata changed after preview; review the current candidate before retrying"
-                .into(),
-        );
-    }
+    let candidate = reread_preview(&authority)?;
 
     let settings = engine.engine_settings()?;
-    let identity = migration_source_identity(source_directory, &candidate.active_profile);
-    let namespace = migration_namespace(&identity);
+    let namespace = migration_namespace(&candidate.source.identity);
     let imported =
         validated_subscription_import_with_namespace(&candidate.document, &settings, namespace)?;
-    let profile_id = deterministic_profile_uuid(&identity)
+    let profile_id = deterministic_profile_uuid(&candidate.source.identity)
         .hyphenated()
         .to_string();
 
@@ -303,6 +289,18 @@ fn take_preview_authority_from(
         .ok_or_else(|| "legacy migration preview disappeared during validation".into())
 }
 
+fn reread_preview(authority: &LegacyProfileMigrationAuthority) -> Result<LegacyCandidate, String> {
+    let LegacyCandidateState::Ready(candidate) =
+        read_selected_legacy_candidate(authority.source_directory.as_deref())?
+    else {
+        return Err("the selected legacy profile is no longer a migratable subscription".into());
+    };
+    if candidate.source != authority.source {
+        return Err("legacy profile source changed after preview; review the current candidate before retrying".into());
+    }
+    Ok(candidate)
+}
+
 fn legacy_source_directory(directory: Option<String>) -> Result<Option<PathBuf>, String> {
     match directory {
         None if cfg!(target_os = "macos") => Ok(None),
@@ -349,12 +347,25 @@ fn read_selected_legacy_candidate(
         return Ok(LegacyCandidateState::NoActiveProfile);
     };
     let profiles_dir = open_directory_at(&app_home, "profiles")?;
-    read_candidate_from_directory(&profiles_dir, &active_profile)
+    #[cfg(windows)]
+    let identity = {
+        let (volume, id) = app_home
+            .identity()
+            .map_err(|error| format!("legacy source directory identity is unavailable: {error}"))?;
+        format!(
+            "windows-directory-v1\0{volume:016x}\0{:032x}\0{active_profile}",
+            u128::from_be_bytes(id)
+        )
+    };
+    #[cfg(unix)]
+    let identity = active_profile.clone();
+    read_candidate_from_directory(&profiles_dir, &active_profile, identity)
 }
 
 fn read_candidate_from_directory(
     directory: &Directory,
     active_profile: &str,
+    identity: String,
 ) -> Result<LegacyCandidateState, String> {
     validate_legacy_basename(active_profile)?;
     let sidecar_name = format!("{active_profile}.json");
@@ -409,8 +420,10 @@ fn read_candidate_from_directory(
         .map(Zeroizing::new)
         .map_err(|_| "the selected legacy profile document is not UTF-8")?;
     Ok(LegacyCandidateState::Ready(LegacyCandidate {
-        active_profile: active_profile.to_owned(),
-        metadata_digest,
+        source: LegacySourceRevision {
+            identity,
+            metadata_digest,
+        },
         name: sidecar.name,
         source_url,
         source_host,
@@ -477,16 +490,6 @@ fn migration_namespace(active_profile: &str) -> Uuid {
     hasher.update(active_profile.as_bytes());
     let digest = hasher.finalize();
     uuid_from_digest(digest, 5)
-}
-
-/// Keep the existing Mac identity. Independent copied folders may both use
-/// the same basename, so Windows scopes both credentials and profile IDs to
-/// the chosen folder without deriving them from the subscription or secrets.
-fn migration_source_identity<'a>(directory: Option<&Path>, basename: &'a str) -> Cow<'a, str> {
-    match directory {
-        Some(path) => Cow::Owned(format!("{}\0{basename}", path.display())),
-        None => Cow::Borrowed(basename),
-    }
 }
 
 fn deterministic_profile_uuid(active_profile: &str) -> Uuid {

@@ -1051,6 +1051,18 @@ must agree byte for byte: their tests pin the statement, the context and the
 comment line, and the release-tool tests sign with the real tool and verify
 with the real verifier.
 
+Windows CI also runs the native release verifier on its public fixture and
+cross-checks the archive statement with Q-Periapt 0.2.1 in both directions.
+The interoperability tests have their own Cargo lock and use public test keys.
+On macOS, run the following commands from the repository root.
+
+```sh
+cargo build --locked -p cfw-release-verifier
+CFW_RELEASE_VERIFIER="$PWD/target/debug/cfw-release-verifier" \
+  cargo test --locked --manifest-path tools/update-signature-interop/Cargo.toml
+(cd tools/update-signature-interop && cargo deny --locked check -D warnings)
+```
+
 Create the key once, on the release Mac, in the release user's own login
 session:
 

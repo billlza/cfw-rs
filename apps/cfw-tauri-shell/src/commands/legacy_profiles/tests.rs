@@ -201,7 +201,9 @@ fn write_candidate(directory: &Path, source_url: Option<&str>) {
 
 fn ready(directory: &Path) -> LegacyCandidate {
     let file = open_owned_directory(directory, false).expect("open legacy directory");
-    match read_candidate_from_directory(&file, "active-profile").expect("read candidate") {
+    match read_candidate_from_directory(&file, "active-profile", "active-profile".into())
+        .expect("read candidate")
+    {
         LegacyCandidateState::Ready(candidate) => candidate,
         _ => panic!("ready candidate"),
     }
@@ -229,7 +231,8 @@ fn local_config_is_reported_without_becoming_a_subscription() {
     write_candidate(directory.path(), None);
     let file = open_owned_directory(directory.path(), false).expect("open directory");
     assert!(matches!(
-        read_candidate_from_directory(&file, "active-profile").expect("read candidate"),
+        read_candidate_from_directory(&file, "active-profile", "active-profile".into())
+            .expect("read candidate"),
         LegacyCandidateState::NotSubscription { .. }
     ));
 }
@@ -248,8 +251,8 @@ fn source_drift_changes_internal_authority() {
     )
     .expect("change YAML");
     let second = ready(directory.path());
-    assert_ne!(first.metadata_digest, second.metadata_digest);
-    assert_eq!(first.active_profile, second.active_profile);
+    assert_ne!(first.source.metadata_digest, second.source.metadata_digest);
+    assert_eq!(first.source.identity, second.source.identity);
 }
 
 #[test]
@@ -261,10 +264,11 @@ fn symlinks_hard_links_ambiguous_extensions_and_oversize_fail_closed() {
     );
     write_legacy_file(directory.path(), "active-profile.yml", b"proxies: []");
     let file = open_owned_directory(directory.path(), false).expect("open directory");
-    let error = match read_candidate_from_directory(&file, "active-profile") {
-        Err(error) => error,
-        Ok(_) => panic!("ambiguous YAML must fail"),
-    };
+    let error =
+        match read_candidate_from_directory(&file, "active-profile", "active-profile".into()) {
+            Err(error) => error,
+            Ok(_) => panic!("ambiguous YAML must fail"),
+        };
     assert!(error.contains("ambiguous .yaml and .yml"), "{error}");
     fs::remove_file(directory.path().join("active-profile.yml")).expect("remove YAML");
 
@@ -273,12 +277,16 @@ fn symlinks_hard_links_ambiguous_extensions_and_oversize_fail_closed() {
     fs::remove_file(directory.path().join("active-profile.json")).expect("remove sidecar");
     symlink(&outside, directory.path().join("active-profile.json")).expect("sidecar symlink");
     let file = open_owned_directory(directory.path(), false).expect("open directory");
-    assert!(read_candidate_from_directory(&file, "active-profile").is_err());
+    assert!(
+        read_candidate_from_directory(&file, "active-profile", "active-profile".into()).is_err()
+    );
     fs::remove_file(directory.path().join("active-profile.json")).expect("remove symlink");
     fs::hard_link(&outside, directory.path().join("active-profile.json"))
         .expect("sidecar hard link");
     let file = open_owned_directory(directory.path(), false).expect("open directory");
-    assert!(read_candidate_from_directory(&file, "active-profile").is_err());
+    assert!(
+        read_candidate_from_directory(&file, "active-profile", "active-profile".into()).is_err()
+    );
 
     fs::remove_file(directory.path().join("active-profile.json")).expect("remove hard link");
     write_candidate(
@@ -291,7 +299,9 @@ fn symlinks_hard_links_ambiguous_extensions_and_oversize_fail_closed() {
     )
     .expect("oversized YAML");
     let file = open_owned_directory(directory.path(), false).expect("open directory");
-    assert!(read_candidate_from_directory(&file, "active-profile").is_err());
+    assert!(
+        read_candidate_from_directory(&file, "active-profile", "active-profile".into()).is_err()
+    );
 }
 
 #[cfg(unix)]
@@ -320,6 +330,9 @@ fn deterministic_profile_namespace_and_identity_are_uuid_v5() {
     assert_ne!(profile, deterministic_profile_uuid("other-profile"));
 }
 
+#[cfg(windows)]
+mod copied_folder;
+
 #[test]
 fn migration_preview_authority_is_expiring_one_shot_and_wrong_ids_do_not_consume_it() {
     let now = Instant::now();
@@ -327,8 +340,11 @@ fn migration_preview_authority_is_expiring_one_shot_and_wrong_ids_do_not_consume
     let authority = || LegacyProfileMigrationAuthority {
         preview_id: preview_id.clone(),
         created_at: now,
-        active_profile: "active-profile".into(),
-        metadata_digest: [7; 32],
+        source: LegacySourceRevision {
+            identity: "active-profile".into(),
+            metadata_digest: [7; 32],
+        },
+        source_directory: None,
     };
 
     let mut stored = Some(authority());

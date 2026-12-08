@@ -74,14 +74,14 @@ test("Reload From Disk draws what each read came to without waiting for the othe
     const before = reloaded();
     for (const read of preferences.asked) read.answer();
     await Promise.all([first, second]);
-    assert.equal(reloaded(), before + 2);
+    assert.equal(reloaded(), before + 1, "only the most recent read can refresh preferences");
     preferences.release();
     // And the preferences do not wait for the network settings.
     network = hold("read_runtime_settings_snapshot");
     const third = appModule.handleAction("reload-settings");
     await turns();
     assert.equal(network.asked.length, 1);
-    assert.equal(reloaded(), before + 3);
+    assert.equal(reloaded(), before + 2);
     network.asked[0].answer();
     await third;
   } finally {

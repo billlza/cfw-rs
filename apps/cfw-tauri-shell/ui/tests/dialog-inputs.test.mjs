@@ -97,6 +97,36 @@ test("the copy of a profile and its information keep what is typed in them", asy
   assert.match(drawn.markup, /data-glass-settings-url value="" /u);
 });
 
+test("profile settings lock both fields until the save and its read-back finish", async () => {
+  const save = Promise.withResolvers();
+  const readBack = Promise.withResolvers();
+  const closeGlassDialog = spy();
+  const profiles = createProfileDialogs({ ...page(), closeGlassDialog, loadProfilesSnapshot: () => readBack.promise,
+    saveProfileSource: (_id, update) => update() });
+  host.respond("update_profile_info", () => save.promise);
+  state.glassDialog = { kind: "settings", id: PROFILE.id, name: "Office", url: PROFILE.sourceUrl };
+  const button = element("button", { dataset: { glassSettingsConfirm: PROFILE.id } });
+  dom.setAll("[data-glass-settings-confirm]", [button]);
+  dom.set("[data-glass-settings-name]", element("input", { value: "Office" }));
+  dom.set("[data-glass-settings-url]", element("input", { value: PROFILE.sourceUrl }));
+  profiles.dialogs.bind();
+  const saving = button.fire("click");
+  const assertLocked = () => {
+    const html = profiles.dialogs.render(state.glassDialog, PROFILE);
+    assert.match(html, /aria-busy="true"/u);
+    for (const field of ["name", "url", "confirm"]) assert.match(html, new RegExp(`data-glass-settings-${field}[^>]* disabled`, "u"));
+  };
+  assertLocked();
+  await button.fire("click");
+  assert.deepEqual(host.argsOf("update_profile_info"), [{ id: PROFILE.id, name: "Office", url: PROFILE.sourceUrl }]);
+  save.resolve(null);
+  await settle();
+  assertLocked();
+  readBack.resolve(true);
+  await saving;
+  assert.deepEqual(closeGlassDialog.calls, [[state.glassDialog]]);
+});
+
 test("the credential dialog puts the secrets typed in it back into the fields it draws, and never into its markup", async () => {
   const credentials = createCredentialSetup(page());
   const drawAgain = () => drawCredentials(credentials);

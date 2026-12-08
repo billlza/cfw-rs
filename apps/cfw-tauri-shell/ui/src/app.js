@@ -152,7 +152,7 @@ const runtimeSettingsUI = createRuntimeSettingsUI({ state, invoke, appendLog, re
 const { runtimeProjectionActionAllowed, loadRuntimeProjection } = createRuntimeProjection({ runtimeSettingsUI });
 
 const { renderProviders, loadProvidersSnapshot, bindProviderButtons, handleProviderAction,
-  providerSelectionChanged } = createProviderUI({ state, invoke, appendLog, renderPage,
+  beginProviderProfileChange, providerSelectionChanged } = createProviderUI({ state, invoke, appendLog, renderPage,
   refreshProfile: async () => {
     await loadProfilesSnapshot();
     await loadRuntimeProjection();
@@ -163,9 +163,9 @@ const { renderProviders, loadProvidersSnapshot, bindProviderButtons, handleProvi
 
 const {
   loadProfilesSnapshot, loadSavedProfilePolicy, resolveProfileSource, saveProfileSource, invokeProfileChange, selectProfileById,
-  applyActiveProfile,
+  applyActiveProfile, reserveProfileSelection,
 } = createProfileData({
-  cancelDelayTest, loadProvidersSnapshot, providerSelectionChanged, loadEngineStatus, loadRuntimeProjection,
+  cancelDelayTest, loadProvidersSnapshot, beginProviderProfileChange, providerSelectionChanged, loadEngineStatus, loadRuntimeProjection,
 });
 const settings = createSettingsController({
   windowGlass, renderPage, renderGlassOverlays, loadProfilesSnapshot, runtimeSettingsUI, closeGlassDialog,
@@ -274,10 +274,10 @@ const engineActions = createEngineActions({ renderPage, reconcileStartupServices
 const generalActions = createGeneralActions({ renderPage, renderGlassOverlays, automationSettingsUI, runtimeSettingsUI });
 const connectionActions = createConnectionActions({ renderPage, bindConnectionRowEvents });
 const logActions = createLogActions({ renderPage, patchLogStream });
-const ruleActions = createRuleActions({ renderPage, changeRulePage });
+const ruleActions = createRuleActions({ renderPage, changeRulePage, loadSavedProfilePolicy });
 const profileActions = createProfileActions({
   renderPage, renderGlassOverlays, scheduleRender, runProfileMenuAction, invokeProfileChange, loadProfilesSnapshot,
-  selectProfileById, openCredentialSetup, resolveProfileSource, openProfileContextMenu, showInvalidProfileSource,
+  selectProfileById, reserveProfileSelection, openCredentialSetup, resolveProfileSource, openProfileContextMenu, showInvalidProfileSource,
 });
 const { importDroppedProfiles } = profileActions;
 const subscriptionUpdates = createSubscriptionUpdates({ renderPage, loadProfilesSnapshot, loadRuntimeProjection, runProfileMenuAction });
@@ -382,6 +382,7 @@ const shellActions = {
     await handleProviderAction(action);
   },
   "health-check-all": (action) => shellActions["update-all-providers"](action),
+  "retry-providers": (action) => shellActions["update-all-providers"](action),
   "quit-app": async () => {
     await invoke("quit_app");
   },
@@ -444,6 +445,7 @@ async function reloadPayload() {
 
 async function bootstrap() {
   bindGlobalEvents();
+  settings.observeSystemTheme();
   await loadBootPayload();
   if (state.migrationHandoff) state.activePage = "general";
 

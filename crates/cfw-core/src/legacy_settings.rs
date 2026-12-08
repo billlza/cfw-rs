@@ -8,7 +8,7 @@ use crate::{
     UiPreferences,
 };
 
-const MAX_LEGACY_SETTINGS_BYTES: usize = 1024 * 1024;
+pub const MAX_LEGACY_SETTINGS_BYTES: usize = 1024 * 1024;
 const MAX_DNS_SERVERS: usize = 32;
 const MAX_LEGACY_PROFILE_ID_BYTES: usize = 128;
 
@@ -43,13 +43,7 @@ impl LegacySettingsMigration {
         else {
             return Ok(None);
         };
-        let text = std::str::from_utf8(&stored.bytes).map_err(|error| {
-            SettingsStoreError::InvalidLegacySettings {
-                line: 1,
-                message: format!("legacy settings are not UTF-8: {error}"),
-            }
-        })?;
-        let (preferences, network, active_profile) = parse_legacy_settings(text)?;
+        let (preferences, network, active_profile) = parse_legacy_settings_bytes(&stored.bytes)?;
         Ok(Some(Self {
             preferences,
             network,
@@ -66,6 +60,25 @@ impl LegacySettingsMigration {
             FilePolicy::LegacyReadOnly,
         )
     }
+}
+
+pub fn read_legacy_profile_selection(bytes: &[u8]) -> Result<Option<String>, SettingsStoreError> {
+    let (_, _, selected) = parse_legacy_settings_bytes(bytes)?;
+    Ok(selected)
+}
+
+fn parse_legacy_settings_bytes(
+    bytes: &[u8],
+) -> Result<(UiPreferences, LegacyNetworkState, Option<String>), SettingsStoreError> {
+    if bytes.len() > MAX_LEGACY_SETTINGS_BYTES {
+        return legacy_error(1, "legacy settings exceed the size limit");
+    }
+    let text =
+        std::str::from_utf8(bytes).map_err(|error| SettingsStoreError::InvalidLegacySettings {
+            line: 1,
+            message: format!("legacy settings are not UTF-8: {error}"),
+        })?;
+    parse_legacy_settings(text)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

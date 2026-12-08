@@ -119,7 +119,9 @@ fn tailscale_projects_an_exit_node_endpoint_with_its_vault_slot() {
     assert_eq!(endpoint["exit_node"], "exit-mac");
     assert_eq!(
         endpoint["state_directory"],
-        format!("tailscale/{PROFILE_ID}")
+        format!(
+            "tailscale/{PROFILE_ID}-8841dd00c69376a18d80918667efa17c00f9e85bbd230d5d2c29f3cfac3acf10"
+        )
     );
     assert!(endpoint["domain_resolver"].is_object());
     for absent in [

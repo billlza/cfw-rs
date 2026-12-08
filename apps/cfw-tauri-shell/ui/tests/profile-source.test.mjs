@@ -43,9 +43,12 @@ function profilesPage() {
     selectProfileById: spy(), invokeProfileChange: spy(), loadProfilesSnapshot: data.loadProfilesSnapshot, openCredentialSetup: spy() });
   const dialogs = createProfileDialogs({ renderPage: spy(), renderGlassOverlays: spy(), closeGlassDialog: spy(),
     loadProfilesSnapshot: data.loadProfilesSnapshot, invokeProfileChange: spy(), saveProfileSource: data.saveProfileSource });
-  const confirm = element("button", { dataset: { glassSettingsConfirm: "work" } });
-  dom.setAll("[data-glass-settings-confirm]", [confirm]);
-  dialogs.dialogs.bind();
+  const confirm = () => {
+    const button = element("button", { dataset: { glassSettingsConfirm: "work" } });
+    dom.setAll("[data-glass-settings-confirm]", [button]);
+    dialogs.dialogs.bind();
+    return button;
+  };
   return { data, menu, dialogs, confirm };
 }
 
@@ -70,7 +73,7 @@ async function saveHeld(confirm, name, url) {
   dom.set("[data-glass-settings-url]", element("input", { value: url }));
   const answer = Promise.withResolvers();
   host.respond("update_profile_info", () => answer.promise);
-  const saving = confirm.fire("click");
+  const saving = confirm().fire("click");
   await settle();
   return { saving, answer };
 }
@@ -180,51 +183,46 @@ test("a dialog that saves its change draws what it saves until the change ends",
   const { saving, answer } = await saveHeld(confirm, " Office ", OLD);
   const fields = drawn(dialogs, dialog);
   assert.match(fields.url, /value="https:\/\/example\.test\/old"/u);
-  assert.doesNotMatch(fields.save, /disabled/u);
+  assert.match(fields.save, /disabled/u, "the in-flight save cannot be submitted again");
   answer.resolve(null);
   await saving;
   assert.equal(state.logs[0].message, "Profile settings saved: Office");
 });
 
 test("a refused change puts nothing back while a later change of the URL runs", async () => {
-  const { data, menu, confirm } = profilesPage();
+  const { data, menu } = profilesPage();
   host.respond("read_profile_text", { id: "work", source_url: OLD });
   await data.resolveProfileSource("work");
-  state.glassDialog = { kind: "settings", id: "work" };
-  const first = await saveHeld(confirm, "Office", NEW);
-  // Save is pressed again before the first change has ended.
-  const second = await saveHeld(confirm, "Office", NEW);
-  first.answer.resolve(new Error("profile repository is busy"));
-  await first.saving;
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const firstSave = data.saveProfileSource("work", () => first.promise);
+  const secondSave = data.saveProfileSource("work", () => second.promise);
+  first.reject(new Error("profile repository is busy"));
+  await assert.rejects(firstSave, /busy/u);
   state.profileContextMenu = { id: "work", x: 0, y: 0 };
   assert.match(settingsItem(menu), /disabled title="Reading this profile…"/u, "the URL read before is not offered while the second change runs");
-  host.respond("profiles_snapshot", LIST);
-  second.answer.resolve(null);
-  await second.saving;
+  second.resolve(null);
+  await secondSave;
   host.respond("read_profile_text", { id: "work", source_url: NEW });
   assert.equal(await data.resolveProfileSource("work"), NEW);
   assert.equal(host.argsOf("read_profile_text").length, 2);
 });
 
 test("a read waits for a change of the URL still being saved after a later change was refused", async () => {
-  const { data, menu, dialogs, confirm } = profilesPage();
+  const { data, menu, dialogs } = profilesPage();
   host.respond("read_profile_text", { id: "work", source_url: OLD });
   await data.resolveProfileSource("work");
-  state.glassDialog = { kind: "settings", id: "work" };
-  const first = await saveHeld(confirm, "Office", NEW);
-  // Save is pressed again, and the host refuses the second change at once.
-  const second = await saveHeld(confirm, "Office", NEW);
-  second.answer.resolve(new Error("another change of this profile is running"));
-  await second.saving;
+  const first = Promise.withResolvers();
+  const firstSave = data.saveProfileSource("work", () => first.promise);
+  await assert.rejects(data.saveProfileSource("work", async () => { throw new Error("another change of this profile is running"); }), /another change/u);
   state.profileContextMenu = { id: "work", x: 0, y: 0 };
   assert.match(settingsItem(menu), /disabled title="Reading this profile…"/u, "the URL read before is not offered");
   const reading = data.resolveProfileSource("work");
   await settle();
   assert.equal(host.argsOf("read_profile_text").length, 1, "the read waits for the first change");
-  host.respond("profiles_snapshot", LIST);
   host.respond("read_profile_text", { id: "work", source_url: NEW });
-  first.answer.resolve(null);
-  await first.saving;
+  first.resolve(null);
+  await firstSave;
   assert.equal(await reading, NEW);
   assert.doesNotMatch(settingsItem(menu), /disabled/u);
   assert.match(drawn(dialogs, { kind: "settings", id: "work" }).url, /value="https:\/\/example\.test\/new"/u);

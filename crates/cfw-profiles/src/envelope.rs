@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use cfw_singbox_config::{ConfigError, ValidatedSingBoxProfile, sha256_hex};
+use cfw_singbox_config::{ConfigError, SavedTailscaleState, ValidatedSingBoxProfile, sha256_hex};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -33,6 +33,8 @@ struct ProfileEnvelope {
     proxy_selections: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     provider_sources: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tailscale_state: Option<SavedTailscaleState>,
 }
 
 /// A stored envelope that passed every file, schema, identity, canonical-form
@@ -93,6 +95,7 @@ pub(crate) fn encode_with_timestamp(
             .transpose()?,
         proxy_selections: profile.proxy_selections().clone(),
         provider_sources: profile.provider_sources(),
+        tailscale_state: profile.saved_tailscale_state(),
     };
     let bytes = serde_json::to_vec(&envelope)?;
     if bytes.len() > MAX_ENVELOPE_BYTES {
@@ -151,6 +154,7 @@ pub(crate) fn decode(expected_id: &str, mut file: File) -> Result<DecodedEntry, 
     // invalid once the stored document is shown to be intact.
     let profile = match ValidatedSingBoxProfile::parse(&document)
         .and_then(|profile| profile.with_provider_sources(envelope.provider_sources.clone()))
+        .and_then(|profile| profile.with_saved_tailscale_state(envelope.tailscale_state.as_ref()))
     {
         Ok(profile) => profile,
         Err(error) => return decode_invalid(expected_id, envelope, &bytes, &document, error),

@@ -18,19 +18,35 @@ let requests = 0;
 /// while it is the inspector asked for last. Answers whether it opened.
 export async function openProfileInspector(id, mode, focusKey = null) {
   const asked = ++requests;
-  const profile = await invoke("read_profile_text", { id });
-  const inspector = { id, mode, profile, focusKey };
-  if (mode === "qrcode") {
-    try {
-      inspector.svg = await invoke("profile_qrcode_svg", { id });
-    } catch (error) {
-      inspector.error = errorText(error);
-      appendLog("error", "profile", t("Could not render the profile QR code: {error}", { error: inspector.error }));
+  const open = state.profileInspector;
+  if (mode === "edit" && open?.mode === mode && open.id === id) {
+    open.focusKey = focusKey;
+    return true;
+  }
+  const inspector = { id, mode, focusKey };
+  try {
+    if (mode === "qrcode") {
+      // Both the image and the displayed address come from one native read.
+      const { name, source_url, svg } = await invoke("profile_qrcode_svg", { id });
+      Object.assign(inspector, { profile: { name, source_url }, svg });
+    } else {
+      inspector.profile = await invoke("read_profile_text", { id });
     }
+  } catch (error) {
+    if (asked !== requests) return false;
+    if (mode !== "qrcode") throw error;
+    inspector.profile = { name: state.profiles.find((profile) => profile.id === id)?.name };
+    inspector.error = errorText(error);
+    appendLog("error", "profile", t("Could not render the profile QR code: {error}", { error: inspector.error }));
   }
   if (asked !== requests) return false;
   state.profileInspector = inspector;
   return true;
+}
+
+export function closeProfileInspector() {
+  requests += 1;
+  state.profileInspector = null;
 }
 
 /// Shows profile `id` as it is stored now in the editor of `inspector`,
@@ -51,13 +67,20 @@ export function focusProfileEditorSection(key) {
   const editor = document.querySelector("[data-profile-editor]");
   if (!(editor instanceof HTMLTextAreaElement)) return;
   const body = editor.value;
-  const match = body.match(new RegExp(`"${key}"\\s*:`, "m"));
-  if (!match || match.index == null) return;
-  const start = match.index;
-  editor.focus();
-  editor.setSelectionRange(start, start + match[0].length);
-  const before = body.slice(0, start);
-  const line = before.split("\n").length - 1;
-  const lineHeight = Number.parseFloat(getComputedStyle(editor).lineHeight) || 18;
-  editor.scrollTop = Math.max(0, line * lineHeight - 40);
+  const property = JSON.stringify(key);
+  let depth = 0;
+  // Match whole strings so brackets and escaped quotes in values are skipped.
+  for (const { 0: token, index } of body.matchAll(/"(?:\\.|[^"\\])*"|[{}\[\]]/gu)) {
+    if (token === "{" || token === "[") depth += 1;
+    else if (token === "}" || token === "]") depth -= 1;
+    if (depth !== 1 || token !== property) continue;
+    const separator = /^\s*:/u.exec(body.slice(index + token.length));
+    if (!separator) continue;
+    editor.focus();
+    editor.setSelectionRange(index, index + token.length + separator[0].length);
+    const line = body.slice(0, index).split("\n").length - 1;
+    const lineHeight = Number.parseFloat(getComputedStyle(editor).lineHeight) || 18;
+    editor.scrollTop = Math.max(0, line * lineHeight - 40);
+    return;
+  }
 }

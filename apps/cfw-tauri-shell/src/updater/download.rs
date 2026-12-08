@@ -33,7 +33,10 @@ const UPDATE_REQUEST_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// A transfer that delivers nothing for this long has stalled; the whole
 /// request is bounded separately.
 const STALL_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(not(windows))]
 const EMBEDDED_TAURI_CONFIG: &str = include_str!("../../tauri.conf.json");
+#[cfg(windows)]
+const EMBEDDED_TAURI_CONFIG: &str = include_str!("../../tauri.windows.conf.json");
 const MAX_TRUSTED_COMMENT_BYTES: usize = 1024;
 const MAX_ARCHIVE_NAME_BYTES: usize = 255;
 

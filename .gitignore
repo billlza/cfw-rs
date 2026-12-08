@@ -3,6 +3,7 @@
 
 # Physical collector local Go build/test caches
 /tools/physical-collector/target/
+/tools/update-signature-interop/target/
 
 # Atomic-write staging files
 **/*.tmp

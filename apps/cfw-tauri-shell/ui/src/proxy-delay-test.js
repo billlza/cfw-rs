@@ -40,6 +40,7 @@ export function createProxyDelayTest({ state, runtime, view, invoke, activeProfi
         && (offline ? engineIsOff() && policyEpoch === runtime.savedProfilePolicyEpoch
           && profileId === state.savedProfilePolicy?.profileId : engineIdentityTokenIsCurrent(engineToken));
       state.toggles.testingDelays = true;
+      state.proxyDelayGroup = activeGroup.name;
       state.proxyDelayMessage = t("Testing latency…");
       state.toggles.showProxiesList = true;
       if (activeGroup) {
@@ -129,9 +130,10 @@ export function createProxyDelayTest({ state, runtime, view, invoke, activeProfi
       } finally {
         if ((runtime.delayTestGeneration ?? 0) === generation) {
           state.toggles.testingDelays = false;
-        } else if (!state.toggles.testingDelays && state.proxyDelayMessage?.startsWith(t("Stopping latency"))) {
+        } else if (runtime.delayStopping && state.proxyDelayGroup === activeGroup.name) {
           state.proxyDelayMessage = t("Latency test cancelled.");
         }
+        runtime.delayStopping = false;
         if (state.activePage === "proxies") renderPage();
       }
     }

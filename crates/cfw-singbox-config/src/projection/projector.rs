@@ -59,6 +59,7 @@ impl ValidatedSingBoxProfile {
                 fallback_servers: &bootstrap_tags[1..],
             },
             self.proxy_selections(),
+            self.legacy_tailscale_owner.as_deref(),
         )?;
         let selected_outbound = runtime_outbounds.selected_outbound.clone();
         let direct_outbound = runtime_outbounds.direct_outbound.clone();

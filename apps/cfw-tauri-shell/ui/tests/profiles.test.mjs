@@ -47,6 +47,7 @@ beforeEach(() => {
 });
 
 function actionDeps(overrides = {}) {
+  const selectProfileById = spy(async () => true);
   return {
     renderPage: spy(),
     renderGlassOverlays: spy(),
@@ -54,7 +55,8 @@ function actionDeps(overrides = {}) {
     runProfileMenuAction: spy(async () => undefined),
     invokeProfileChange: spy(async (command) => ({ id: "new", name: "New", bytes: 2048, command })),
     loadProfilesSnapshot: spy(async () => true),
-    selectProfileById: spy(async () => true),
+    selectProfileById,
+    reserveProfileSelection: () => selectProfileById,
     openCredentialSetup: spy(async () => undefined),
     resolveProfileSource: spy(async (id) => (id === "work" ? "https://example.test/sub" : null)),
     openProfileContextMenu: spy(),
@@ -63,7 +65,7 @@ function actionDeps(overrides = {}) {
   };
 }
 
-test("importing needs a link; a subscription is imported active, a node link is selected after import", async () => {
+test("a subscription or node link is selected after it is imported", async () => {
   const d = actionDeps();
   const { actions, bindPage } = createProfileActions(d);
   await actions["import-profile"]();
@@ -72,16 +74,16 @@ test("importing needs a link; a subscription is imported active, a node link is 
 
   await type(drawBox(bindPage), "  https://example.test/sub  ");
   await actions["import-profile"]();
-  assert.deepEqual(d.invokeProfileChange.calls[0], ["import_profile_url", { url: "https://example.test/sub", name: null, activate: true }]);
+  assert.deepEqual(d.invokeProfileChange.calls[0], ["import_profile_url", { url: "https://example.test/sub", name: null, activate: false }]);
   assert.equal(drawBox(bindPage).value, "", "the box is drawn empty once its link is imported");
-  assert.equal(d.selectProfileById.count(), 0, "a subscription import activates itself");
+  assert.deepEqual(d.selectProfileById.calls, [["new"]]);
   assert.deepEqual(d.openCredentialSetup.calls, [["new"]]);
   assert.match(messages().find((message) => message.startsWith("Profile imported")), /New \(2\.0 KB\)/u);
 
   await type(drawBox(bindPage), "socks5://127.0.0.1:1080");
   await actions["import-profile"]();
   assert.deepEqual(d.invokeProfileChange.calls[1], ["import_profile_text", { name: null, body: "socks5://127.0.0.1:1080" }]);
-  assert.deepEqual(d.selectProfileById.calls, [["new"]]);
+  assert.deepEqual(d.selectProfileById.calls, [["new"], ["new"]]);
   assert.equal(d.renderPage.count(), 3);
 });
 
@@ -97,7 +99,7 @@ test("a refused import keeps its link in the box, and an import keeps a link typ
   const { actions, bindPage } = createProfileActions(d);
   await type(drawBox(bindPage), "https://example.test/first");
   const importing = actions["import-profile"]();
-  assert.deepEqual(d.invokeProfileChange.calls, [["import_profile_url", { url: "https://example.test/first", name: null, activate: true }]]);
+  assert.deepEqual(d.invokeProfileChange.calls, [["import_profile_url", { url: "https://example.test/first", name: null, activate: false }]]);
   await type(drawBox(bindPage), "https://example.test/second");
   answer({ id: "new", name: "New", bytes: 2 });
   assert.equal(await outcome(importing), undefined, "the import ends");
@@ -115,6 +117,23 @@ test("pasting puts the link in the box as the page draws it again, or reports a 
   await actions["paste-profile-url"]();
   assert.match(lastLog().message, /Clipboard read was refused/u);
   assert.equal(drawBox(bindPage).value, "https://example.test/pasted", "a refused read leaves the box as it was");
+});
+
+test("a late clipboard read leaves the newer typed link in the box", async () => {
+  const d = actionDeps();
+  const { actions, bindPage } = createProfileActions(d);
+  const clipboardRead = Promise.withResolvers();
+  const original = navigator.clipboard.readText;
+  navigator.clipboard.readText = () => clipboardRead.promise;
+  try {
+    const pasting = actions["paste-profile-url"]();
+    await type(drawBox(bindPage), "https://example.test/new");
+    clipboardRead.resolve("https://example.test/old");
+    await pasting;
+    assert.equal(drawBox(bindPage).value, "https://example.test/new");
+  } finally {
+    navigator.clipboard.readText = original;
+  }
 });
 
 test("a local file import asks for a file first, then imports, selects and always clears the picker", async () => {
@@ -144,7 +163,26 @@ test("a picker change imports the file and reports a refusal", async () => {
   await picker.fire("change");
   await settle();
   assert.match(lastLog().message, /too large/u);
-  assert.equal(d.renderPage.count(), 1);
+  assert.equal(d.renderPage.count(), 3);
+});
+
+test("a picked file submits once while its import is pending and can be picked again later", async () => {
+  const reading = Promise.withResolvers();
+  const read = spy(() => reading.promise);
+  const file = { name: "home.json", size: 2, arrayBuffer: read };
+  dom.set("[data-profile-file]", element("input", { files: [file] }));
+  const d = actionDeps();
+  const { actions } = createProfileActions(d);
+  const importing = actions["import-profile-file"]();
+  assert.match(renderProfiles(), /data-action="import-profile-file" disabled aria-busy="true"/u);
+  await actions["import-profile-file"]();
+  assert.equal(read.count(), 1);
+  reading.resolve(new TextEncoder().encode("{}").buffer);
+  await importing;
+  assert.equal(d.invokeProfileChange.count(), 1);
+  dom.set("[data-profile-file]", element("input", { files: [file] }));
+  await actions["import-profile-file"]();
+  assert.equal(d.invokeProfileChange.count(), 2);
 });
 
 test("Update All updates subscriptions, skips local profiles and counts every outcome", async () => {
@@ -237,7 +275,7 @@ test("the editor keeps what is typed in it as the page draws it again, and goes 
 });
 
 test("a profile card selects on click, opens its menu on right click and ignores its own buttons", async () => {
-  const d = actionDeps({ selectProfileById: spy(async () => { throw new Error("already logged"); }) });
+  const d = actionDeps({ selectProfileById: spy(async () => { throw new Error("invalid profile"); }) });
   const card = element("article", { dataset: { profileCard: "work" } });
   const empty = element("article", { dataset: {} });
   dom.setAll("[data-profile-card]", [card, empty]);
@@ -246,6 +284,7 @@ test("a profile card selects on click, opens its menu on right click and ignores
   assert.equal(d.selectProfileById.count(), 0);
   await card.fire("click", { target: element("i") });
   assert.deepEqual(d.selectProfileById.calls, [["work"]]);
+  assert.equal(lastLog().message, "Select failed: invalid profile");
   assert.equal(d.renderPage.count(), 1, "a refused selection still renders");
   await empty.fire("click", { target: element("i") });
   assert.equal(d.selectProfileById.count(), 1, "a card without an id selects nothing");
@@ -258,15 +297,17 @@ test("a profile's edit button opens the inspector and reports a failed read", as
   const d = actionDeps();
   const edit = element("button", { dataset: { profileAction: "edit", profileId: "work" } });
   dom.setAll("[data-profile-action]", [edit]);
-  createProfileActions(d).bindPage();
+  const { actions, bindPage } = createProfileActions(d);
+  bindPage();
   host.respond("read_profile_text", { id: "work", name: "Work", body: "{}" });
   await edit.fire("click");
   assert.equal(state.profileInspector.mode, "edit");
   assert.equal(lastLog().message, "edit opened for work");
+  await actions["close-profile-inspector"]();
   host.respond("read_profile_text", new Error("gone"));
   await edit.fire("click");
   assert.equal(lastLog().message, "edit failed for work: gone");
-  assert.equal(d.renderPage.count(), 2);
+  assert.equal(d.renderPage.count(), 3);
 });
 
 test("an invalid profile offers deletion and its subscription URL, and rejects anything else", async () => {
@@ -294,7 +335,7 @@ test("a dropped profile is imported, set up and rendered, or its failure reporte
   const d = actionDeps();
   const { importDroppedProfiles } = createProfileActions(d);
   await importDroppedProfiles(["/tmp/node.yaml"]);
-  assert.deepEqual(d.invokeProfileChange.calls[0], ["import_profile_file", { path: "/tmp/node.yaml", name: null, activate: true }]);
+  assert.deepEqual(d.invokeProfileChange.calls[0], ["import_profile_file", { path: "/tmp/node.yaml", name: null, activate: false }]);
   assert.deepEqual(d.openCredentialSetup.calls, [["new"]]);
   assert.equal(d.scheduleRender.count(), 1);
   d.invokeProfileChange = spy(async () => { throw new Error("not a profile"); });
@@ -304,9 +345,11 @@ test("a dropped profile is imported, set up and rendered, or its failure reporte
 
 test("the inspector opens a profile, renders a QR code or states why there is none", async () => {
   host.respond("read_profile_text", { id: "work", name: "Work", body: "{}" });
-  host.respond("profile_qrcode_svg", "<svg id=\"qr\"/>");
+  host.respond("profile_qrcode_svg", { name: "Work", source_url: "https://example.test/current", svg: '<svg id="qr"/>' });
   await openProfileInspector("work", "qrcode");
   assert.equal(state.profileInspector.svg, "<svg id=\"qr\"/>");
+  assert.equal(host.argsOf("read_profile_text").length, 0);
+  assert.match(renderProfiles(), /https:\/\/example\.test\/current/u);
   host.respond("profile_qrcode_svg", new Error("local profile"));
   await openProfileInspector("work", "qrcode");
   assert.equal(state.profileInspector.error, "local profile");
@@ -329,9 +372,13 @@ test("the editor focuses the section a menu item named", () => {
   assert.equal(editor.focused, true);
   assert.deepEqual(editor.selection, [17, 25], "the section key is selected");
   assert.equal(editor.scrollTop, 0, "an early section needs no scrolling");
-  editor.value = `${"\n".repeat(10)}"route": {}`;
+  editor.value = `{${"\n".repeat(10)}"route": {}}`;
   focusProfileEditorSection("route");
   assert.equal(editor.scrollTop, 10 * 18 - 40);
+  editor.value = '{"experimental":{"stats":{"outbounds":[]}}, "outbounds":[]}';
+  focusProfileEditorSection("outbounds");
+  const root = editor.value.lastIndexOf('"outbounds"');
+  assert.deepEqual(editor.selection, [root, root + '"outbounds":'.length]);
 });
 
 test("the inspector panel shows the editor, a QR code or the profile's identity", () => {
@@ -366,6 +413,7 @@ function dataDeps(overrides = {}) {
   return {
     cancelDelayTest: spy(),
     loadProvidersSnapshot: spy(async () => undefined),
+    beginProviderProfileChange: spy(() => () => {}),
     providerSelectionChanged: spy(),
     loadEngineStatus: spy(async () => true),
     loadRuntimeProjection: spy(async () => true),
@@ -420,6 +468,37 @@ test("selecting the active profile is a no-op and an unknown profile is an error
   assert.equal(await data.selectProfileById("home"), false);
   assert.equal(lastLog().message, "Home is already active");
   await assert.rejects(() => data.selectProfileById("ghost"), /profile not found: ghost/u);
+});
+
+test("the last manual selection wins during an earlier selection and a pending auto-selection", async () => {
+  const data = createProfileData(dataDeps());
+  const imported = data.reserveProfileSelection();
+  const firstAck = Promise.withResolvers();
+  const readBack = Promise.withResolvers();
+  let selected = "home";
+  host.respond("select_profile", async ({ id }) => {
+    if (id === "work") await firstAck.promise;
+    selected = id;
+    return null;
+  });
+  host.respond("profiles_snapshot", async () => {
+    if (selected === "work") await readBack.promise;
+    return { profiles: ["work", "home"].map((id) => ({ id, name: id, active: id === selected, source_kind: "local" })), invalid_profiles: [] };
+  });
+  host.respond("read_profile_text", ({ id }) => ({ id, body: "{}" }));
+  const switchingAway = data.selectProfileById("work");
+  await settle();
+  assert.deepEqual(host.argsOf("select_profile"), [{ id: "work" }]);
+  const switchingBack = data.selectProfileById("home");
+  firstAck.resolve();
+  await settle();
+  assert.deepEqual(host.argsOf("select_profile"), [{ id: "work" }]);
+  readBack.resolve();
+  assert.equal(await switchingAway, true);
+  assert.equal(await switchingBack, true);
+  assert.equal(await imported("new"), false);
+  assert.deepEqual(host.argsOf("select_profile"), [{ id: "work" }, { id: "home" }]);
+  assert.equal(state.profiles.find(({ active }) => active).id, "home");
 });
 
 test("credential setup for a profile that disappeared is closed", async () => {
@@ -494,33 +573,42 @@ test("two confirmations including a redrawn copy dialog commit only one copy", a
 
 test("editing a profile's name and URL saves both and reports a refusal", async () => {
   const d = dialogDeps();
-  const dialog = { kind: "settings", id: "work" };
-  state.glassDialog = dialog;
-  const confirm = element("button", { dataset: { glassSettingsConfirm: "work" } });
-  dom.setAll("[data-glass-settings-confirm]", [confirm]);
-  createProfileDialogs(d).dialogs.bind();
+  const { dialogs } = createProfileDialogs(d);
+  const open = () => {
+    state.glassDialog = { kind: "settings", id: "work" };
+    const confirm = element("button", { dataset: { glassSettingsConfirm: "work" } });
+    dom.setAll("[data-glass-settings-confirm]", [confirm]);
+    dialogs.bind();
+    return confirm;
+  };
+  const confirm = open();
+  const dialog = state.glassDialog;
   host.respond("update_profile_info", null);
   await confirm.fire("click");
-  assert.deepEqual(host.argsOf("update_profile_info"), [{ id: "work", name: "", url: "" }], "missing fields are sent empty");
+  assert.deepEqual(host.argsOf("update_profile_info"), [], "missing fields cannot clear stored metadata");
   dom.set("[data-glass-settings-name]", element("input", { value: " Office " }));
   dom.set("[data-glass-settings-url]", element("input", { value: " https://example.test/o " }));
   await confirm.fire("click");
-  assert.deepEqual(host.argsOf("update_profile_info")[1], { id: "work", name: "Office", url: "https://example.test/o" });
+  assert.deepEqual(host.argsOf("update_profile_info")[0], { id: "work", name: "Office", url: "https://example.test/o" });
   assert.equal(lastLog().message, "Profile settings saved: Office");
   host.respond("update_profile_info", new Error("invalid URL"));
-  await confirm.fire("click");
+  await open().fire("click");
   assert.equal(lastLog().message, "Settings failed: invalid URL");
-  assert.deepEqual(d.closeGlassDialog.calls.map(([closed]) => closed === dialog), [true, true], "each saved change closes its dialog");
-  assert.deepEqual(d.saveProfileSource.calls.map(([id]) => id), ["work", "work", "work"], "each change is saved as a change of the URL");
+  assert.deepEqual(d.closeGlassDialog.calls, [[dialog]], "the saved change closes its dialog");
+  assert.deepEqual(d.saveProfileSource.calls.map(([id]) => id), ["work", "work"], "each change is saved as a change of the URL");
 });
 
 test("a URL saved in Settings is read again, so the dialog shows it and never saves the old one back", async () => {
   const data = createProfileData(dataDeps());
   const d = dialogDeps({ loadProfilesSnapshot: data.loadProfilesSnapshot, saveProfileSource: data.saveProfileSource });
   const dialogs = createProfileDialogs(d);
-  const confirm = element("button", { dataset: { glassSettingsConfirm: "work" } });
-  dom.setAll("[data-glass-settings-confirm]", [confirm]);
-  dialogs.dialogs.bind();
+  const open = () => {
+    state.glassDialog = { kind: "settings", id: "work" };
+    const confirm = element("button", { dataset: { glassSettingsConfirm: "work" } });
+    dom.setAll("[data-glass-settings-confirm]", [confirm]);
+    dialogs.dialogs.bind();
+    return confirm;
+  };
   // Opening the context menu reads the URL the profile was imported from.
   host.respond("read_profile_text", { id: "work", source_url: "https://example.test/old" });
   assert.equal(await data.resolveProfileSource("work"), "https://example.test/old");
@@ -531,7 +619,7 @@ test("a URL saved in Settings is read again, so the dialog shows it and never sa
   host.respond("update_profile_info", null);
   dom.set("[data-glass-settings-name]", element("input", { value: "Office" }));
   dom.set("[data-glass-settings-url]", element("input", { value: "https://example.test/new" }));
-  await confirm.fire("click");
+  await open().fire("click");
   assert.equal(lastLog().message, "Profile settings saved: Office");
   // The next menu reads the stored URL again and offers Settings only then:
   // before, the dialog's URL field would be empty and saving it would clear
@@ -548,7 +636,7 @@ test("a URL saved in Settings is read again, so the dialog shows it and never sa
   assert.match(dialogs.dialogs.render({ kind: "settings", id: "work" }, profile), /data-glass-settings-url value="https:\/\/example\.test\/new"/u);
   // A refused change leaves the URL that was read.
   host.respond("update_profile_info", new Error("invalid URL"));
-  await confirm.fire("click");
+  await open().fire("click");
   assert.equal(lastLog().message, "Settings failed: invalid URL");
   assert.equal(await data.resolveProfileSource("work"), "https://example.test/new");
   assert.equal(host.argsOf("read_profile_text").filter(({ id }) => id === "work").length, 2);

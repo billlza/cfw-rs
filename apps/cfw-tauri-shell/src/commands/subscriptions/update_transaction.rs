@@ -83,7 +83,7 @@ pub(super) async fn prepare_update(
     .map_err(failed)?;
     let (_, reset_groups) = imported
         .profile
-        .inherit_proxy_selections(&stored.profile)
+        .inherit_runtime_state(&stored.profile)
         .map_err(|error| failed(error.to_string()))?;
     let running = running_profile == RunningProfile::Kept
         && is_selected(repository, &stored.record.id).map_err(failed)?;
@@ -242,7 +242,7 @@ pub(in crate::commands) async fn prepare_subscription_update_attempt(
     let source_url = source_url.map(str::to_owned);
     let (profile, _) = imported
         .profile
-        .inherit_proxy_selections(&expected.profile)
+        .inherit_runtime_state(&expected.profile)
         .map_err(|error| SubscriptionUpdateCommitError::Mutation(error.to_string()))?;
     let commit_profile = profile.clone();
     Ok(cfw_application::ProfileChange {

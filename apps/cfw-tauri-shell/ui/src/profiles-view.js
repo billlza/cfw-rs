@@ -21,8 +21,8 @@ export function renderProfiles() {
         </div>
         <button class="cfw-big-button" data-action="import-profile" ${blocked}>${escapeHtml(t("Import Link"))}</button>
         <button class="cfw-big-button" data-action="update-all-profiles" ${blocked}>${escapeHtml(t("Update All"))}</button>
-        <button class="cfw-big-button" data-action="import-profile-file" ${blocked}>${escapeHtml(t("Import File"))}</button>
-        <input class="profile-file-hidden" data-profile-file type="file" accept="${PROFILE_SOURCE_ACCEPT}" aria-label="${escapeHtml(t("Local JSON, YAML, WireGuard, or node-link profile"))}" ${blocked} />
+        <button class="cfw-big-button" data-action="import-profile-file" ${state.profileFileImporting ? 'disabled aria-busy="true"' : blocked}>${escapeHtml(t("Import File"))}</button>
+        <input class="profile-file-hidden" data-profile-file type="file" accept="${PROFILE_SOURCE_ACCEPT}" aria-label="${escapeHtml(t("Local JSON, YAML, WireGuard, or node-link profile"))}" ${state.profileFileImporting ? "disabled" : blocked} />
       </section>
 
       <p class="profile-note">${escapeHtml(t("Clash YAML imports nodes, groups, supported routing rules, DNS, and hosts. Unsupported policies are reported before saving."))}</p>
@@ -50,7 +50,8 @@ export function renderProfiles() {
           <div class="empty-profile-state">
             <p>${escapeHtml(t("No profiles found in the managed profiles directory."))}</p>
             ${state.payload.product.operating_system === "macos"
-              ? `<button data-action="migrate-legacy-profiles">${escapeHtml(t("Migrate selected legacy subscription"))}</button>` : ""}
+              ? `<button data-action="migrate-legacy-profiles">${escapeHtml(t("Migrate selected legacy subscription"))}</button>`
+              : `<button data-action="migrate-copied-legacy-profiles">${escapeHtml(t("Import from a copied legacy folder"))}</button>`}
           </div>
         `}
       </section>

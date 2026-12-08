@@ -477,7 +477,7 @@ test("while Off a selection is saved to the profile and confirmed by reading it 
   assert.deepEqual(host.argsOf("select_proxy"), [{ profileId: "work", group: "Proxy", proxy: "JP" }]);
   assert.equal(lastLog().message, "Saved JP for Proxy; it will apply on the next start");
   assert.equal(state.savedProxySelectionBusy, false);
-  assert.equal(renderPage.count(), 1);
+  assert.equal(renderPage.count(), 2, "the controls redraw at submission and after read-back");
 
   for (const [group, proxy] of [["Auto", "HK"], ["Proxy", "SG"], ["Missing", "HK"]]) {
     assert.equal(await commands().applyProxySelection(group, proxy), false, `${group}/${proxy}`);

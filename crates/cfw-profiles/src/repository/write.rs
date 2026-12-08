@@ -81,8 +81,10 @@ impl ProfileRepository {
         }
         if existing.records.iter().any(|record| record.id == id) {
             let current = self.decode(id, directory.open_profile_file(id)?)?;
+            let mut replay = profile.clone();
+            replay.inherit_tailscale_state(&current.profile);
             if current.record.name == name
-                && current.profile == *profile
+                && current.profile == replay
                 && current.source_url.as_deref() == source_url
             {
                 return Ok(ExactProfileImportOutcome {
@@ -136,7 +138,7 @@ impl ProfileRepository {
         profile: &ValidatedSingBoxProfile,
         source_url: Option<&str>,
     ) -> Result<ProfileImportResult, ProfileError> {
-        self.replace_with_timestamp(id, name, profile, source_url, None, None)
+        self.replace_with_timestamp(id, name, profile, source_url, ReplacementTime::Renew, None)
             .map(|(result, _stored)| result)
     }
 
@@ -159,7 +161,7 @@ impl ProfileRepository {
             name,
             profile,
             source_url,
-            None,
+            ReplacementTime::Renew,
             Some(expected),
         )
     }
@@ -175,7 +177,7 @@ impl ProfileRepository {
             Some(&stored.record.name),
             &stored.profile,
             stored.source_url.as_deref(),
-            Some(stored.record.created_epoch_secs),
+            ReplacementTime::Restore(stored.record.created_epoch_secs),
             None,
         )
         .map(|(result, _stored)| result)
@@ -201,7 +203,7 @@ impl ProfileRepository {
             Some(&stored.record.name),
             &stored.profile,
             stored.source_url.as_deref(),
-            Some(stored.record.created_epoch_secs),
+            ReplacementTime::Restore(stored.record.created_epoch_secs),
             Some(expected_current),
         )
         .map(|(result, _stored)| result)
@@ -213,7 +215,7 @@ impl ProfileRepository {
         name: Option<&str>,
         profile: &ValidatedSingBoxProfile,
         source_url: Option<&str>,
-        created_epoch_secs: Option<u64>,
+        time: ReplacementTime,
         expected: Option<&StoredProfile>,
     ) -> Result<(ProfileImportResult, StoredProfile), ProfileError> {
         let directory = RepositoryDirectory::open_or_create(&self.profiles_dir)?;
@@ -226,7 +228,7 @@ impl ProfileRepository {
                 name,
                 profile,
                 source_url,
-                created_epoch_secs,
+                time,
                 expected,
             },
         )
@@ -242,7 +244,7 @@ impl ProfileRepository {
             name,
             profile,
             source_url,
-            created_epoch_secs,
+            time,
             expected,
         } = replacement;
         let id = validate_profile_id(id)?;
@@ -263,13 +265,17 @@ impl ProfileRepository {
             Some(name) => normalize_name(name)?,
             None => current.record.name.clone(),
         };
-        let timestamp = match created_epoch_secs {
-            Some(timestamp) => timestamp,
-            None => std::time::SystemTime::now()
+        let mut profile = profile.clone();
+        if !matches!(time, ReplacementTime::Restore(_)) {
+            profile.inherit_tailscale_state(&current.profile);
+        }
+        let timestamp = match time {
+            ReplacementTime::Keep(timestamp) | ReplacementTime::Restore(timestamp) => timestamp,
+            ReplacementTime::Renew => std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_secs(),
         };
-        let bytes = encode_with_timestamp(id, &name, profile, source_url, timestamp)?;
+        let bytes = encode_with_timestamp(id, &name, &profile, source_url, timestamp)?;
         ensure_repository_bytes(
             existing.stored_bytes.saturating_sub(replaced_bytes),
             bytes.len(),
@@ -295,7 +301,7 @@ impl ProfileRepository {
                 created_epoch_secs: timestamp,
                 source_kind: ProfileSourceKind::from_source_url(source_url),
             },
-            profile: profile.clone(),
+            profile,
             source_url: source_url.map(ToOwned::to_owned),
         };
 

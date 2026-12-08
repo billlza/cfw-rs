@@ -1,0 +1,18 @@
+[package]
+name = "cfw-update-signature-interop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+publish = false
+
+# The interoperability oracle is test-only and has its own lock. The release
+# verifier is also built in isolation for publication.
+[workspace]
+
+[dependencies]
+base64 = "0.23.1"
+q-periapt-backends = "=0.2.1"
+serde_json = "1.0.157"
+sha2 = "0.11"
+tempfile = "3.27"

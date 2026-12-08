@@ -26,6 +26,7 @@ mod limits;
 mod recovery;
 mod recovery_conflicts;
 mod source_kind;
+mod tailscale_state;
 
 fn repository(name: &str) -> (PathBuf, ProfileRepository) {
     let root = std::env::temp_dir().join(format!(

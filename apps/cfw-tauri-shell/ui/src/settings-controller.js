@@ -12,12 +12,16 @@ export function createSettingsController({
   windowGlass, renderPage, renderGlassOverlays, loadProfilesSnapshot, runtimeSettingsUI, closeGlassDialog, loadUnreadableSettings,
   loadSubscriptionUpdates,
 }) {
+  let settingsRevision = 0;
+  let settingsRead = 0;
+
   /// Applies a `SettingsSnapshot`. The preference store holds exactly seven
   /// renderer-owned fields; everything the 0.3.5 file used to carry now lives in
   /// the projected engine configuration and is read, never written, from there.
   function applyPersistedSettings(snapshot) {
     const settings = normalizeSettingsSnapshot(snapshot);
     const launchAtLogin = normalizeLaunchAtLoginState(snapshot);
+    settingsRevision += 1;
     state.settingsSnapshot = snapshot;
     state.settingsUnavailableReason = null;
     state.launchAtLogin = launchAtLogin;
@@ -34,6 +38,7 @@ export function createSettingsController({
   }
 
   function resetPersistedSettingsToSafeState() {
+    settingsRevision += 1;
     state.settingsSnapshot = {
       persisted: defaultSettingsSnapshot.persisted,
       resolved_locale: getLocale(),
@@ -85,6 +90,16 @@ export function createSettingsController({
     }
   }
 
+  function observeSystemTheme() {
+    window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", () => {
+      const settings = state.settingsSnapshot?.settings ?? defaultSettings;
+      if (settings.theme === "system") {
+        applyAppearance(settings);
+        renderPage();
+      }
+    });
+  }
+
   function localizeShell() {
     document.querySelectorAll("[data-i18n]").forEach((element) => { element.textContent = t(element.dataset.i18n); });
     const nav = document.getElementById("nav");
@@ -108,9 +123,19 @@ export function createSettingsController({
   }
 
   async function loadSettingsSnapshot(includeLiveStatus = true) {
-    const snapshot = includeLiveStatus
-      ? await invoke("read_settings_snapshot")
-      : await invoke("read_settings_snapshot", { includeLoginItemStatus: false });
+    const read = ++settingsRead;
+    const revision = settingsRevision;
+    const current = () => read === settingsRead && revision === settingsRevision;
+    let snapshot;
+    try {
+      snapshot = includeLiveStatus
+        ? await invoke("read_settings_snapshot")
+        : await invoke("read_settings_snapshot", { includeLoginItemStatus: false });
+    } catch (error) {
+      if (!current()) return null;
+      throw error;
+    }
+    if (!current()) return null;
     applyPersistedSettings(snapshot);
     return snapshot;
   }
@@ -135,11 +160,13 @@ export function createSettingsController({
   /// preferences could not be read, which have no Login Item status to show.
   async function refreshStartupLoginItemStatus(expectedSettings) {
     if (expectedSettings === null) return;
+    const read = settingsRead;
+    const stillStarting = () => settingsRead === read && state.settingsSnapshot === expectedSettings;
     try {
       const snapshot = await invoke("read_settings_snapshot");
-      if (state.settingsSnapshot === expectedSettings) applyPersistedSettings(snapshot);
+      if (stillStarting()) applyPersistedSettings(snapshot);
     } catch {
-      if (state.settingsSnapshot === expectedSettings) {
+      if (stillStarting()) {
         state.launchAtLogin.observationError = state.payload?.product?.operating_system === "windows"
           ? t("Windows startup registration could not be read. Reload to retry; the failure is recorded in local diagnostics.")
           : t("macOS Login Item status could not be read. Reload to retry; the failure is recorded in local diagnostics.");
@@ -266,7 +293,7 @@ export function createSettingsController({
 
   return {
     applyPersistedSettings, resetPersistedSettingsToSafeState, persistedSettingsFromUi, loadSettingsSnapshot,
-    loadPreferences, refreshStartupLoginItemStatus, confirmSettingsReset,
+    loadPreferences, refreshStartupLoginItemStatus, confirmSettingsReset, observeSystemTheme,
     dialogs: { kinds: ["reset-settings"], prompt, render: renderResetDialog, bind: bindResetDialog },
     actions,
     bindPage,

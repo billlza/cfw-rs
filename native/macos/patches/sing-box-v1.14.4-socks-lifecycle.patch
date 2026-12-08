@@ -1,11 +1,11 @@
 diff --git a/cmd/cfm-build-workspace/main.go b/cmd/cfm-build-workspace/main.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..5672ee441fbdfd38439849e425b71a85a0cd0ae0
+index 0000000000000000000000000000000000000000..2dbd9bbf0c170322ca391066a69f443475e8a3de
 --- /dev/null
 +++ b/cmd/cfm-build-workspace/main.go
-@@ -0,0 +1,282 @@
-+// Build an isolated workspace with the source-bound sing v0.9.7-0.20261023115459-5dc452e537bf packet-address
-+// correction. The original source and checksum-verified module cache stay intact.
+@@ -0,0 +1,441 @@
++// Build an isolated workspace with source-bound sing protocol corrections.
++// The original source and checksum-verified module cache stay intact.
 +package main
 +
 +import (
@@ -147,6 +147,165 @@ index 0000000000000000000000000000000000000000..5672ee441fbdfd38439849e425b71a85
 +				firstPacket.Release()`},
 +			{`socksPacketConn = bufio.NewCachedPacketConn(socksPacketConn, firstPacket, destination)
 +			handler.NewPacketConnectionEx(ctx, socksPacketConn, M.SocksaddrFromNet(serverConn.RemoteAddr()).Unwrap(), destination, onClose)`, "routeUDPAssociation(ctx, socksPacketConn, firstPacket, M.SocksaddrFromNet(serverConn.RemoteAddr()).Unwrap(), destination, udpTimeout, handler, onClose)"},
++		},
++	},
++	{
++		path: "protocol/http/handshake.go", digest: "fa5cf907d7a50a29ee9292cf56d6aa9fb1a4b3a82de2bc233b43653cb9cbb7e9",
++		edits: []sourceEdit{
++			{`	"net"
++	"net/http"
++	"strings"
++	"sync"
++
++	"github.com/sagernet/sing/common"
++`, `	"net"
++	"net/http"
++	"net/http/httptrace"
++	"net/textproto"
++	"strings"
++	"sync"
++	"time"
++
++	"github.com/sagernet/sing/common"
++`},
++			{`	"github.com/sagernet/sing/common/bufio"
++	E "github.com/sagernet/sing/common/exceptions"
++	F "github.com/sagernet/sing/common/format"
++	M "github.com/sagernet/sing/common/metadata"
++	N "github.com/sagernet/sing/common/network"
++`, `	"github.com/sagernet/sing/common/bufio"
++	E "github.com/sagernet/sing/common/exceptions"
++	M "github.com/sagernet/sing/common/metadata"
++	N "github.com/sagernet/sing/common/network"
++`},
++			{`				}
++			}
++			_, err = conn.Write([]byte(F.ToString("HTTP/", request.ProtoMajor, ".", request.ProtoMinor, " 200 Connection established\r\n\r\n")))
++			if err != nil {
++				return E.Cause(err, "write http response")
++			}
++			var requestConn net.Conn
++			if reader.Buffered() > 0 {
++`, `				}
++			}
++			var requestConn net.Conn
++			if reader.Buffered() > 0 {
++`},
++			{`				requestConn = conn
++			}
++			handler.NewConnectionEx(ctx, requestConn, source, destination, onClose)
++			return nil
++		} else if strings.ToLower(request.Header.Get("Connection")) == "upgrade" {
++`, `				requestConn = conn
++			}
++			handler.NewConnectionEx(ctx, &connectHandshakeConn{Conn: requestConn, protocol: request.Proto}, source, destination, onClose)
++			return nil
++		} else if strings.ToLower(request.Header.Get("Connection")) == "upgrade" {
++`},
++			{`}
++
++func handleHTTPConnection(
++	ctx context.Context,
++`, `}
++
++// The router reports the dial result before it starts copying tunnel data.
++type connectHandshakeConn struct {
++	net.Conn
++	protocol   string
++	replyOnce  sync.Once
++	replyError error
++}
++
++func (c *connectHandshakeConn) reply(status string) error {
++	c.replyOnce.Do(func() {
++		_, c.replyError = io.WriteString(c.Conn, c.protocol+" "+status)
++	})
++	return c.replyError
++}
++
++func (c *connectHandshakeConn) HandshakeSuccess() error {
++	return c.reply("200 Connection established\r\n\r\n")
++}
++
++func (c *connectHandshakeConn) HandshakeFailure(error) error {
++	return c.reply("502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
++}
++
++func (c *connectHandshakeConn) ReaderReplaceable() bool { return true }
++func (c *connectHandshakeConn) WriterReplaceable() bool { return true }
++func (c *connectHandshakeConn) Upstream() any           { return c.Conn }
++
++func handleHTTPConnection(
++	ctx context.Context,
++`},
++			{`	request *http.Request, source M.Socksaddr,
++) error {
++	keepAlive := !(request.ProtoMajor == 1 && request.ProtoMinor == 0) && strings.TrimSpace(strings.ToLower(request.Header.Get("Proxy-Connection"))) == "keep-alive"
++	request.RequestURI = ""
++
++`, `	request *http.Request, source M.Socksaddr,
++) error {
++	keepAlive := request.ProtoAtLeast(1, 1) && !request.Close && strings.EqualFold(strings.TrimSpace(request.Header.Get("Proxy-Connection")), "keep-alive")
++	request.RequestURI = ""
++
++`},
++			{`	httpClient := &http.Client{
++		Transport: &http.Transport{
++			DisableCompression: true,
++			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
++				input, output := pipe.Pipe()
++`, `	httpClient := &http.Client{
++		Transport: &http.Transport{
++			DisableCompression:    true,
++			ExpectContinueTimeout: time.Second,
++			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
++				input, output := pipe.Pipe()
++`},
++			{`
++	requestCtx, cancel := context.WithCancel(ctx)
++	response, err := httpClient.Do(request.WithContext(requestCtx))
++	if err != nil {
++`, `
++	requestCtx, cancel := context.WithCancel(ctx)
++	if request.ProtoAtLeast(1, 1) {
++		// net/http resets its header limit after each delivered 1xx. Retain
++		// an aggregate bound across the interim responses we forward.
++		informationalBytes := 0
++		requestCtx = httptrace.WithClientTrace(requestCtx, &httptrace.ClientTrace{
++			Got1xxResponse: func(status int, headers textproto.MIMEHeader) error {
++				informationalBytes += len(request.Proto) + len(http.StatusText(status)) + 10
++				for name, values := range headers {
++					for _, value := range values {
++						informationalBytes += len(name) + len(value) + 4
++					}
++				}
++				if informationalBytes > 10<<20 {
++					return E.New("http: informational response headers exceed 10 MiB")
++				}
++				response := responseWith(request, status)
++				response.Header = http.Header(headers).Clone()
++				removeHopByHopHeaders(response.Header)
++				return response.Write(conn)
++			},
++		})
++	}
++	response, err := httpClient.Do(request.WithContext(requestCtx))
++	if err != nil {
++`},
++			{`	removeHopByHopHeaders(response.Header)
++
++	if keepAlive {
++		response.Header.Set("Proxy-Connection", "keep-alive")
++`, `	removeHopByHopHeaders(response.Header)
++
++	// A response with neither a length nor a transfer coding uses EOF
++	// to delimit its body. The downstream client needs the same boundary.
++	if response.Close && response.ContentLength < 0 && len(response.TransferEncoding) == 0 {
++		keepAlive = false
++	}
++	if keepAlive {
++		response.Header.Set("Proxy-Connection", "keep-alive")
++`},
 +		},
 +	},
 +}

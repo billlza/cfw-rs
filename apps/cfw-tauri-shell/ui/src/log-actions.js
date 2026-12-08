@@ -29,15 +29,18 @@ export function createLogActions({ renderPage, patchLogStream }) {
       renderPage();
     },
     "copy-logs": async () => {
-      const text = state.logs.map((entry) => {
+      const entries = state.logs;
+      const count = entries.length;
+      const text = entries.map((entry) => {
         const time = entry.time ?? entry.at ?? "";
         const level = entry.level ?? "info";
         const message = entry.message ?? entry.payload ?? String(entry);
-        return `[${time}] ${level} ${message}`;
+        const fields = (entry.fields ?? []).map(({ key, value }) => `${key}=${JSON.stringify(value)}`);
+        return [`[${time}] ${level} ${message}`, ...fields].join(" ");
       }).join("\n");
       try {
         await navigator.clipboard.writeText(text || t("(no logs)"));
-        appendLog("info", "logs", t("Copied {count} log line(s) to clipboard", { count: state.logs.length }));
+        appendLog("info", "logs", t("Copied {count} log line(s) to clipboard", { count }));
       } catch (error) {
         appendLog("warning", "logs", t("Copy logs refused: {error}", { error: errorText(error) }));
       }

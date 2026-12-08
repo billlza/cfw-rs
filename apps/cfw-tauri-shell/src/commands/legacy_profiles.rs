@@ -7,8 +7,7 @@
 //! the new repository or credential vault.
 
 use std::fmt;
-#[cfg(test)]
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod source;
@@ -46,14 +45,13 @@ const MAX_LEGACY_PROFILE_NAME_BYTES: usize = 256;
 const PREVIEW_TTL: Duration = Duration::from_secs(5 * 60);
 
 /// Backend-only authority. None of the source digest, URL, or namespace is
-/// serialized to the renderer. The deterministic namespace is derived only
-/// from the inert basename, so a process restart can recover by previewing the
-/// same source pair again without exposing secret-derived identifiers.
+/// serialized to the renderer. On Windows the preview also retains the exact
+/// user-supplied source directory for the read-only commit.
 pub(super) struct LegacyProfileMigrationAuthority {
     pub(super) preview_id: String,
     pub(super) created_at: Instant,
-    pub(super) active_profile: String,
-    pub(super) metadata_digest: [u8; 32],
+    source: LegacySourceRevision,
+    source_directory: Option<PathBuf>,
 }
 
 impl fmt::Debug for LegacyProfileMigrationAuthority {
@@ -62,7 +60,6 @@ impl fmt::Debug for LegacyProfileMigrationAuthority {
             .debug_struct("LegacyProfileMigrationAuthority")
             .field("preview_id", &self.preview_id)
             .field("created_at", &self.created_at)
-            .field("active_profile", &self.active_profile)
             .finish_non_exhaustive()
     }
 }
@@ -115,9 +112,14 @@ enum LegacyCandidateState {
     Ready(LegacyCandidate),
 }
 
-struct LegacyCandidate {
-    active_profile: String,
+#[derive(PartialEq, Eq)]
+struct LegacySourceRevision {
+    identity: String,
     metadata_digest: [u8; 32],
+}
+
+struct LegacyCandidate {
+    source: LegacySourceRevision,
     name: String,
     source_url: reqwest::Url,
     source_host: String,
@@ -129,14 +131,15 @@ struct LegacyCandidate {
 pub(crate) fn preview_legacy_cfw_profile_migration(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
+    source_directory: Option<String>,
 ) -> Result<LegacyProfileMigrationPreview, String> {
-    crate::platform_maintenance::require_legacy_profile_migration()?;
+    let source_directory = legacy_source_directory(source_directory)?;
     // The preview validates the same Off boundary as commit, but does not create
     // directories or write any durable state.
     let _maintenance = engine
         .reserve_profile_mutation()
         .map_err(|error| error.to_string())?;
-    match read_selected_legacy_candidate()? {
+    match read_selected_legacy_candidate(source_directory.as_deref())? {
         LegacyCandidateState::NoActiveProfile => {
             *profiles
                 .legacy_profile_migration_preview()
@@ -158,7 +161,7 @@ pub(crate) fn preview_legacy_cfw_profile_migration(
         }
         LegacyCandidateState::Ready(candidate) => {
             let settings = engine.engine_settings()?;
-            let namespace = migration_namespace(&candidate.active_profile);
+            let namespace = migration_namespace(&candidate.source.identity);
             validated_subscription_import_with_namespace(
                 &candidate.document,
                 &settings,
@@ -168,8 +171,8 @@ pub(crate) fn preview_legacy_cfw_profile_migration(
             let authority = LegacyProfileMigrationAuthority {
                 preview_id: preview_id.clone(),
                 created_at: Instant::now(),
-                active_profile: candidate.active_profile,
-                metadata_digest: candidate.metadata_digest,
+                source: candidate.source,
+                source_directory,
             };
             *profiles
                 .legacy_profile_migration_preview()
@@ -193,7 +196,6 @@ pub(crate) async fn commit_legacy_cfw_profile_migration(
     preview_id: String,
     confirmed: bool,
 ) -> Result<LegacyProfileMigrationOutcome, String> {
-    crate::platform_maintenance::require_legacy_profile_migration()?;
     if !confirmed {
         return Err("legacy profile migration requires explicit confirmation".into());
     }
@@ -211,23 +213,13 @@ pub(crate) async fn commit_legacy_cfw_profile_migration(
         .reserve_profile_mutation()
         .map_err(|error| error.to_string())?;
     let authority = take_preview_authority(&profiles, &preview_id)?;
-    let LegacyCandidateState::Ready(candidate) = read_selected_legacy_candidate()? else {
-        return Err("the selected legacy profile is no longer a migratable subscription".into());
-    };
-    if candidate.active_profile != authority.active_profile
-        || candidate.metadata_digest != authority.metadata_digest
-    {
-        return Err(
-            "legacy profile metadata changed after preview; review the current candidate before retrying"
-                .into(),
-        );
-    }
+    let candidate = reread_preview(&authority)?;
 
     let settings = engine.engine_settings()?;
-    let namespace = migration_namespace(&candidate.active_profile);
+    let namespace = migration_namespace(&candidate.source.identity);
     let imported =
         validated_subscription_import_with_namespace(&candidate.document, &settings, namespace)?;
-    let profile_id = deterministic_profile_uuid(&candidate.active_profile)
+    let profile_id = deterministic_profile_uuid(&candidate.source.identity)
         .hyphenated()
         .to_string();
 
@@ -297,24 +289,83 @@ fn take_preview_authority_from(
         .ok_or_else(|| "legacy migration preview disappeared during validation".into())
 }
 
-fn read_selected_legacy_candidate() -> Result<LegacyCandidateState, String> {
-    let store = settings_store()?;
-    let Some(settings) = cfw_core::LegacySettingsMigration::read(store.paths())
-        .map_err(|error| format!("legacy settings are unreadable: {error}"))?
+fn reread_preview(authority: &LegacyProfileMigrationAuthority) -> Result<LegacyCandidate, String> {
+    let LegacyCandidateState::Ready(candidate) =
+        read_selected_legacy_candidate(authority.source_directory.as_deref())?
     else {
+        return Err("the selected legacy profile is no longer a migratable subscription".into());
+    };
+    if candidate.source != authority.source {
+        return Err("legacy profile source changed after preview; review the current candidate before retrying".into());
+    }
+    Ok(candidate)
+}
+
+fn legacy_source_directory(directory: Option<String>) -> Result<Option<PathBuf>, String> {
+    match directory {
+        None if cfg!(target_os = "macos") => Ok(None),
+        Some(directory) if cfg!(windows) && Path::new(&directory).is_absolute() => {
+            Ok(Some(directory.into()))
+        }
+        _ if cfg!(windows) => {
+            Err("Enter the full path to the copied legacy configuration folder.".into())
+        }
+        _ => Err("This platform uses its existing legacy application folder.".into()),
+    }
+}
+
+fn read_selected_legacy_candidate(
+    source_directory: Option<&Path>,
+) -> Result<LegacyCandidateState, String> {
+    let (app_home, active_profile) = if let Some(directory) = source_directory {
+        let app_home = open_owned_directory(directory, false)?;
+        let Some(bytes) = read_optional_legacy_entry(
+            &app_home,
+            cfw_core::LEGACY_SETTINGS_FILE_NAME,
+            cfw_core::MAX_LEGACY_SETTINGS_BYTES,
+        )?
+        else {
+            return Ok(LegacyCandidateState::NoActiveProfile);
+        };
+        let active = cfw_core::read_legacy_profile_selection(&bytes)
+            .map_err(|error| format!("legacy settings are unreadable: {error}"))?;
+        (app_home, active)
+    } else {
+        let store = settings_store()?;
+        let Some(settings) = cfw_core::LegacySettingsMigration::read(store.paths())
+            .map_err(|error| format!("legacy settings are unreadable: {error}"))?
+        else {
+            return Ok(LegacyCandidateState::NoActiveProfile);
+        };
+        if settings.active_profile.is_none() {
+            return Ok(LegacyCandidateState::NoActiveProfile);
+        }
+        let app_home = open_owned_directory(&store.paths().app_home, true)?;
+        (app_home, settings.active_profile)
+    };
+    let Some(active_profile) = active_profile else {
         return Ok(LegacyCandidateState::NoActiveProfile);
     };
-    let Some(active_profile) = settings.active_profile.as_deref() else {
-        return Ok(LegacyCandidateState::NoActiveProfile);
-    };
-    let app_home = open_owned_directory(&store.paths().app_home, true)?;
     let profiles_dir = open_directory_at(&app_home, "profiles")?;
-    read_candidate_from_directory(&profiles_dir, active_profile)
+    #[cfg(windows)]
+    let identity = {
+        let (volume, id) = app_home
+            .identity()
+            .map_err(|error| format!("legacy source directory identity is unavailable: {error}"))?;
+        format!(
+            "windows-directory-v1\0{volume:016x}\0{:032x}\0{active_profile}",
+            u128::from_be_bytes(id)
+        )
+    };
+    #[cfg(unix)]
+    let identity = active_profile.clone();
+    read_candidate_from_directory(&profiles_dir, &active_profile, identity)
 }
 
 fn read_candidate_from_directory(
     directory: &Directory,
     active_profile: &str,
+    identity: String,
 ) -> Result<LegacyCandidateState, String> {
     validate_legacy_basename(active_profile)?;
     let sidecar_name = format!("{active_profile}.json");
@@ -369,8 +420,10 @@ fn read_candidate_from_directory(
         .map(Zeroizing::new)
         .map_err(|_| "the selected legacy profile document is not UTF-8")?;
     Ok(LegacyCandidateState::Ready(LegacyCandidate {
-        active_profile: active_profile.to_owned(),
-        metadata_digest,
+        source: LegacySourceRevision {
+            identity,
+            metadata_digest,
+        },
         name: sidecar.name,
         source_url,
         source_host,

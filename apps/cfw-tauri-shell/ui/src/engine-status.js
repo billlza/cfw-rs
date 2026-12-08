@@ -21,6 +21,7 @@ export function createEngineStatus({ renderPage, updateStatusBar, cancelDelayTes
     }
     cancelDelayTest();
     state.proxyDelayResults.clear();
+    state.proxyDelayGroup = null;
     state.proxyDelayMessage = null;
     clearControllerBackedState();
     state.controllerVersion = null;

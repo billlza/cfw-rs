@@ -56,6 +56,12 @@ impl LegacyReadDirectory {
         Ok(directory)
     }
 
+    /// Volume and 128-bit file ID of this already opened, ownership-checked directory.
+    pub fn identity(&self) -> Result<(u64, [u8; 16]), Error> {
+        self.validate()?;
+        crate::exclusive::identity(&self.file)
+    }
+
     pub fn open_child(&self, name: &str, policy: ReadPolicy) -> Result<Self, Error> {
         self.validate()?;
         let file = open_relative(&self.file, name, FILE_OPEN, true, Access::Read, None)?;

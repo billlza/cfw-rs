@@ -100,11 +100,18 @@ export function createToggles({ renderPage, scheduleLogStreamPatch, runtimeSetti
       return true;
     } catch (error) {
       state.toggles[key] = previous;
-      if (key === "startAtLogin") {
+      if (PERSISTED_TOGGLES.has(key)) {
+        // Native writes can succeed before their display-status read fails.
+        // Re-read the store before another action can write a full snapshot.
+        state.settingsUnavailableReason = t("Preferences are unavailable because the native settings snapshot could not be verified. Reload from disk before changing them.");
         try {
           await loadSettingsSnapshot();
         } catch (refreshError) {
-          appendLog("error", "settings", t("Could not refresh the Login Item state after refusal: {error}", { error: errorText(refreshError) }));
+          const reason = { error: errorText(refreshError) };
+          const message = key === "startAtLogin"
+            ? t("Could not refresh the Login Item state after refusal: {error}", reason)
+            : t("Native settings recovery failed: {error}", reason);
+          appendLog("error", "settings", message);
         }
       }
       if (isEngineMutation) {

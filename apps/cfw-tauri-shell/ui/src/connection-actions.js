@@ -81,17 +81,20 @@ export function createConnectionActions({ renderPage, bindConnectionRowEvents })
       });
     });
 
-    document.querySelectorAll("[data-copy-text]").forEach((button) => {
-      button.addEventListener("click", async (event) => {
-        const value = event.currentTarget.dataset.copyText ?? "";
-        try {
-          await navigator.clipboard.writeText(value);
-          appendLog("info", "clipboard", t("Connection field copied"));
-        } catch (_error) {
-          appendLog("warning", "clipboard", t("Clipboard API refused copy"));
-        }
-        renderPage();
-      });
+    const detailClose = document.querySelector("[data-connection-detail-close]");
+    detailClose?.addEventListener("click", actions["close-connection-detail"]);
+
+    const detailFields = document.querySelector("[data-connection-fields]");
+    detailFields?.addEventListener("click", async (event) => {
+      const button = event.target?.closest?.("[data-copy-text]");
+      if (!button) return;
+      try {
+        await navigator.clipboard.writeText(button.dataset.copyText ?? "");
+        appendLog("info", "clipboard", t("Connection field copied"));
+      } catch (_error) {
+        appendLog("warning", "clipboard", t("Clipboard API refused copy"));
+      }
+      renderPage();
     });
 
     document.querySelectorAll("[data-connection-facet]").forEach((button) => {

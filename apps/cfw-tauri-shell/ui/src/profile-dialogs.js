@@ -104,14 +104,14 @@ export function createProfileDialogs({
     const unread = url === undefined ? escapeHtml(unreadSourceReason(profile, t)) : null;
     return (`
         <div class="glass-dialog-backdrop" data-glass-dismiss></div>
-        <div class="glass-dialog" role="dialog" aria-label="${escapeHtml(t("Edit profile information"))}">
+        <div class="glass-dialog" role="dialog" aria-label="${escapeHtml(t("Edit profile information"))}"${dialog.saving ? ' aria-busy="true"' : ""}>
           <h3>${escapeHtml(t("Edit profile information"))}</h3>
-          <label>${escapeHtml(t("Name"))}<input data-glass-settings-name value="${escapeHtml(dialog.name ?? profile.name)}" /></label>
-          <label>URL<input data-glass-settings-url value="${escapeHtml(url ?? "")}" placeholder="https://..."${unread ? " disabled" : ""} /></label>
+          <label>${escapeHtml(t("Name"))}<input data-glass-settings-name value="${escapeHtml(dialog.name ?? profile.name)}"${dialog.saving ? " disabled" : ""} /></label>
+          <label>URL<input data-glass-settings-url value="${escapeHtml(url ?? "")}" placeholder="https://..."${dialog.saving || unread ? " disabled" : ""} /></label>
           ${unread ? `<p class="glass-dialog-copy" role="status">${unread}</p>` : ""}
           <div class="glass-dialog-actions">
             <button type="button" class="glass-btn ghost" data-glass-dismiss>${escapeHtml(t("Cancel"))}</button>
-            <button type="button" class="glass-btn" data-glass-settings-confirm="${escapeHtml(profile.id)}"${unread ? ` disabled title="${unread}"` : ""}>${escapeHtml(t("Save"))}</button>
+            <button type="button" class="glass-btn" data-glass-settings-confirm="${escapeHtml(profile.id)}"${dialog.saving || unread ? " disabled" : ""}${unread ? ` title="${unread}"` : ""}>${escapeHtml(t("Save"))}</button>
           </div>
         </div>
       `);
@@ -194,17 +194,22 @@ export function createProfileDialogs({
     document.querySelectorAll("[data-glass-settings-confirm]").forEach((button) => {
       button.addEventListener("click", async (event) => {
         const id = event.currentTarget.dataset.glassSettingsConfirm;
-        const name = document.querySelector("[data-glass-settings-name]")?.value?.trim() ?? "";
-        const url = document.querySelector("[data-glass-settings-url]")?.value?.trim() ?? "";
-        const dialog = state.glassDialog;
-        // The dialog shows what it saves while the change runs.
-        if (dialog?.kind === "settings" && dialog.id === id) Object.assign(dialog, { name, url });
+        const dialog = typedIn;
+        if (dialog?.kind !== "settings" || dialog.id !== id || state.glassDialog !== dialog || dialog.saving) return;
+        const nameField = document.querySelector("[data-glass-settings-name]");
+        const urlField = document.querySelector("[data-glass-settings-url]");
+        if (!nameField || !urlField || urlField.disabled) return;
+        const name = nameField.value.trim();
+        const url = urlField.value.trim();
+        Object.assign(dialog, { name, url, saving: true });
+        renderGlassOverlays();
         try {
           await saveProfileSource(id, () => invoke("update_profile_info", { id, name, url }));
           await loadProfilesSnapshot();
           closeGlassDialog(dialog);
           appendLog("info", "profile", t("Profile settings saved: {name}", { name: name }));
         } catch (error) {
+          dialog.saving = false;
           appendLog("error", "profile", t("Settings failed: {error}", { error: errorText(error) }));
         }
         renderPage();

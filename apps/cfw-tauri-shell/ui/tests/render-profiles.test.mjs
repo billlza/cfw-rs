@@ -378,7 +378,7 @@ test("SOCKS5 links, local YAML, and dropped text use native conversion and never
     return importedRecord;
   };
   responses.import_profile_file = () => {
-    responses.profiles_snapshot = { profiles: [{ ...importedRecord, active: true }], invalid_profiles: [] };
+    responses.profiles_snapshot = { profiles: [{ ...importedRecord, active: false }], invalid_profiles: [] };
     return importedRecord;
   };
   responses.select_profile = () => {
@@ -422,7 +422,7 @@ test("SOCKS5 links, local YAML, and dropped text use native conversion and never
     await emit("tauri://drag-drop", { paths: ["/private/synthetic/nodes.yaml", "/private/synthetic/nodes.txt"] });
     calls = invocationDetails.slice(before).filter(({ command }) => command === "import_profile_file");
     assert.deepEqual(calls.map(({ args }) => args.path), ["/private/synthetic/nodes.yaml", "/private/synthetic/nodes.txt"]);
-    assert.ok(calls.every(({ args }) => args.activate === true));
+    assert.ok(calls.every(({ args }) => args.activate === false));
     assert.equal(JSON.stringify(state.logs).includes("synthetic-secret"), false);
     assert.equal(JSON.stringify(state.logs).includes("synthetic-user"), false);
 

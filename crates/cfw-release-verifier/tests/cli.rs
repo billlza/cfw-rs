@@ -14,14 +14,16 @@ struct Staging(PathBuf);
 
 impl Staging {
     fn new(label: &str) -> Self {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let root = std::env::temp_dir().join(format!(
             "cfw-release-verifier-cli-{label}-{}",
             std::process::id()
         ));
         fs::create_dir(&root).expect("staging directory");
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).expect("private");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).expect("private");
+        }
         let config = format!(
             r#"{{"plugins":{{"updater":{{"pubkey":"{}","mlDsa65Pubkey":"{}"}}}}}}"#,
             fixture::PUBLIC_KEY,

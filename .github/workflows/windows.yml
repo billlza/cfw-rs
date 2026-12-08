@@ -520,6 +520,24 @@ jobs:
         run: cargo clippy --locked -p cfw-engine-api -p cfw-singbox-config -p cfw-controller -p cfw-application -p cfw-core -p cfw-windows-storage -p cfw-profiles -p cfw-windows-credentials -p cfw-windows-engine -p cfw-platform --all-targets --features cfw-windows-engine/native-engine-validation,cfw-windows-engine/native-service-validation -- -D warnings
       - name: Test shared Rust contracts on Windows
         run: cargo test --locked --no-fail-fast -p cfw-engine-api -p cfw-singbox-config -p cfw-controller -p cfw-application -p cfw-core -p cfw-windows-storage -p cfw-profiles -p cfw-windows-credentials -p cfw-windows-engine -p cfw-platform --all-targets
+      - name: Run the native Windows release verifier and its CLI tests
+        run: |
+          cargo clippy --locked -p cfw-release-verifier --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw 'Release verifier lint failed' }
+          cargo test --locked -p cfw-release-verifier --all-targets
+          if ($LASTEXITCODE -ne 0) { throw 'Native release verifier tests failed' }
+      - name: Verify update signatures with Q-Periapt in both directions
+        run: |
+          $manifest = 'tools/update-signature-interop/Cargo.toml'
+          cargo build --locked -p cfw-release-verifier
+          if ($LASTEXITCODE -ne 0) { throw 'Native release verifier build failed' }
+          $env:CFW_RELEASE_VERIFIER = (Resolve-Path 'target/debug/cfw-release-verifier.exe' -ErrorAction Stop).Path
+          cargo fmt --manifest-path $manifest -- --check
+          if ($LASTEXITCODE -ne 0) { throw 'Signature interoperability formatting failed' }
+          cargo clippy --locked --manifest-path $manifest --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw 'Signature interoperability lint failed' }
+          cargo test --locked --manifest-path $manifest --test archive
+          if ($LASTEXITCODE -ne 0) { throw 'Signature interoperability tests failed' }
       - name: Install locked UI dependencies
         working-directory: apps/cfw-tauri-shell
         run: node $env:CFW_NPM_CLI ci --ignore-scripts=false --install-links=true
@@ -531,6 +549,7 @@ jobs:
       - name: Record the scope of this validation
         run: |
           "Validated the shared Rust packages, Windows storage and native desktop observations, and the bundled UI contract tests on Windows x64." >> $env:GITHUB_STEP_SUMMARY
+          "Ran the native archive verifier CLI and verified the ML-DSA-65 archive statement in both directions with Q-Periapt using public test fixtures." >> $env:GITHUB_STEP_SUMMARY
           "This job does not build or launch a Windows application, install a service or TUN driver, or establish desktop, network, signing, or release acceptance." >> $env:GITHUB_STEP_SUMMARY
   supply-chain:
     name: Windows x64 Rust supply-chain policy

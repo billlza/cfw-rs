@@ -69,6 +69,7 @@ function pageDeps(change) {
     invokeProfileChange: change,
     loadProfilesSnapshot: spy(async () => true),
     selectProfileById: spy(async () => true),
+    reserveProfileSelection: () => async () => true,
     openCredentialSetup: spy(async (id) => { state.glassDialog = { kind: "credentials", id }; }),
     resolveProfileSource: spy(async () => null),
     openProfileContextMenu: spy(),

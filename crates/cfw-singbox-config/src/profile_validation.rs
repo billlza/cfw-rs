@@ -3,14 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 mod endpoints;
 mod groups;
 mod hysteria2;
+mod tailscale;
 mod tls;
 mod transport;
 mod wireguard;
 
-pub use endpoints::is_projected_tailscale_endpoint;
-pub(crate) use endpoints::{
-    remote_endpoint_ip_is_unusable, tailscale_state_directory, validate_server_name,
-};
+pub(crate) use endpoints::{remote_endpoint_ip_is_unusable, validate_server_name};
 use endpoints::{
     validate_remote_endpoint, validate_tailscale_control_server, validate_tailscale_hostname,
 };
@@ -19,6 +17,7 @@ use hysteria2::{
     validate_hysteria2_bandwidth, validate_hysteria2_hop_interval,
     validate_hysteria2_obfs_packet_sizes, validate_hysteria2_server_ports,
 };
+pub use tailscale::{is_projected_tailscale_endpoint, validate_projected_tailscale_detours};
 use tls::{validate_optional_tls, validate_quic_tls, validate_required_tls};
 use transport::{
     validate_optional_transport, validate_transport_tls_compatibility,

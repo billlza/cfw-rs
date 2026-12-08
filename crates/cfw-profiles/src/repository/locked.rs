@@ -120,9 +120,9 @@ impl LockedCredentialProfileMutation {
                 name,
                 profile,
                 source_url,
-                created_epoch_secs: match saved_time {
-                    SavedTime::Renewed => None,
-                    SavedTime::Kept => Some(expected.record.created_epoch_secs),
+                time: match saved_time {
+                    SavedTime::Renewed => ReplacementTime::Renew,
+                    SavedTime::Kept => ReplacementTime::Keep(expected.record.created_epoch_secs),
                 },
                 expected: Some(expected),
             },
@@ -148,7 +148,9 @@ impl LockedCredentialProfileMutation {
                             .map(normalize_name)
                             .transpose()?
                             .unwrap_or_else(|| expected.record.name.clone());
-                        if current.profile != *profile
+                        let mut candidate = profile.clone();
+                        candidate.inherit_tailscale_state(&expected.profile);
+                        if current.profile != candidate
                             || current.record.name != candidate_name
                             || current.source_url.as_deref() != source_url
                         {

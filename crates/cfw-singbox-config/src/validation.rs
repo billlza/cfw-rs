@@ -53,6 +53,7 @@ pub struct ValidatedSingBoxProfile {
     pub(crate) canonical_json: String,
     pub(crate) document: ProfileDocument,
     digest: String,
+    pub(crate) legacy_tailscale_owner: Option<String>,
     proxy_selections: std::collections::BTreeMap<String, String>,
     pub(crate) dns_projection: DnsProjection,
     pub(crate) release_packet_evidence_case: Option<ReleasePacketEvidenceCase>,
@@ -94,6 +95,7 @@ impl ValidatedSingBoxProfile {
             canonical_json,
             document,
             digest,
+            legacy_tailscale_owner: None,
             proxy_selections: std::collections::BTreeMap::new(),
             dns_projection: DnsProjection::Ordinary,
             release_packet_evidence_case: None,
@@ -201,8 +203,18 @@ impl ValidatedSingBoxProfile {
         Ok(profile)
     }
 
-    /// Retain valid manual choices. Removed groups or members use the new
-    /// document's default and are explicitly reported for the update receipt.
+    /// Carry the prior endpoint registration and valid manual choices into the
+    /// candidate used by both the running engine and the repository transaction.
+    pub fn inherit_runtime_state(
+        &self,
+        previous: &Self,
+    ) -> Result<(Self, Vec<String>), ConfigError> {
+        let (mut profile, reset) = self.inherit_proxy_selections(previous)?;
+        profile.inherit_tailscale_state(previous);
+        Ok((profile, reset))
+    }
+
+    /// Retain valid manual choices and report groups whose selection is reset.
     pub fn inherit_proxy_selections(
         &self,
         previous: &Self,
@@ -388,8 +400,9 @@ pub fn canonicalize(value: Value) -> Value {
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex_digest(&Sha256::digest(bytes))
+}
+
+pub(crate) fn hex_digest(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }

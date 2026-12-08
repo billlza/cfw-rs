@@ -75,6 +75,7 @@ impl ProfileDocument {
         profile_id: &str,
         bootstrap_resolver: DomainResolverTags<'_>,
         proxy_selections: &BTreeMap<String, String>,
+        legacy_tailscale_owner: Option<&str>,
     ) -> Result<RuntimeOutboundProjection, ConfigError> {
         let proxy_tags = self
             .dns
@@ -108,8 +109,12 @@ impl ProfileDocument {
             } else {
                 outbounds.len()
             };
-            let (mut projected, mut outbound_slots) =
-                outbound.runtime_projection(index, profile_id, bootstrap_resolver)?;
+            let (mut projected, mut outbound_slots) = outbound.runtime_projection(
+                index,
+                profile_id,
+                bootstrap_resolver,
+                legacy_tailscale_owner,
+            )?;
             if let Some(detour) = self.detours.get(outbound.tag()) {
                 let object = projected
                     .as_object_mut()

@@ -44,6 +44,7 @@ impl ProfileOutbound {
         index: usize,
         profile_id: &str,
         bootstrap_resolver: DomainResolverTags<'_>,
+        legacy_tailscale_owner: Option<&str>,
     ) -> Result<(Value, Vec<CredentialSlot>), ConfigError> {
         let (mut object, slots) = match self {
             Self::WireGuard {
@@ -94,15 +95,20 @@ impl ProfileOutbound {
                 exit_node_allow_lan_access,
             } => {
                 let mut object = base_outbound("tailscale", tag);
-                // The node's key lives with the profile, inside the runtime's own
-                // working directory, so the agent and the tunnel daemon each keep
-                // their own registration and no other profile can reuse it.
-                object.insert(
-                    "state_directory".into(),
-                    json!(crate::profile_validation::tailscale_state_directory(
-                        profile_id
-                    )),
+                let key = crate::tailscale_state::endpoint_key(
+                    tag,
+                    auth_key_credential_ref,
+                    control_server.as_deref(),
                 );
+                let directory = if cfg!(target_os = "macos") && legacy_tailscale_owner == Some(&key)
+                {
+                    // Only Mac shipped the old directory. A stored profile can
+                    // assign it to its one known original registration.
+                    format!("tailscale/{profile_id}")
+                } else {
+                    crate::tailscale_state::scoped_directory(profile_id, &key)
+                };
+                object.insert("state_directory".into(), json!(directory));
                 object.insert("auth_key".into(), json!(""));
                 if let Some(server) = control_server {
                     object.insert("control_url".into(), json!(server));

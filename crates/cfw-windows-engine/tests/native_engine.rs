@@ -74,6 +74,65 @@ fn reserve() -> TcpListener {
     TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap()
 }
 
+#[test]
+fn native_worker_constructs_two_tailscale_endpoints_with_a_socks_detour() {
+    use cfw_engine_api::{EngineCommandContext, EngineStartRequest};
+    use cfw_windows_engine::CheckedStartConfiguration;
+    use serde_json::json;
+
+    let endpoint = |tag: &str| {
+        json!({
+            "type": "tailscale", "tag": tag, "exit_node": "qa-exit",
+            "auth_key_credential_ref": {
+                "id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "kind": "tailscale_auth_key"
+            }
+        })
+    };
+    let source = json!({
+        "outbounds": [
+            endpoint("home"), endpoint("work"),
+            {"type":"socks5", "tag":"relay", "server":"relay.example.com", "server_port":1080}
+        ],
+        "detours": {"work":"relay"}, "route": {"final":"work"}
+    });
+    let profile = ValidatedSingBoxProfile::parse(&source.to_string()).unwrap();
+    let mode = ProjectionMode::LocalProxy;
+    let projection = profile
+        .project(
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            mode,
+            &EngineSettings::default(),
+        )
+        .unwrap();
+    let checked = CheckedStartConfiguration::new(EngineStartRequest {
+        context: EngineCommandContext {
+            installation_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".into(),
+            config_epoch: 1,
+            generation: 1,
+        },
+        mode,
+        config_json: projection.as_json().into(),
+        config_content_digest: projection.configuration_digest().into(),
+        config_digest: projection.digest().into(),
+        credential_audience: projection.credential_audience().clone(),
+        credential_slots: projection.credential_slots().to_vec(),
+        tunnel_options: None,
+    })
+    .unwrap();
+    let refs = checked.credential_references();
+    assert_eq!(refs.len(), 1);
+    let resolved = checked
+        .resolve([(&refs[0], "tskey-auth-fixture-offline-only")])
+        .unwrap();
+    let private = tempfile::tempdir().unwrap();
+    let worker =
+        EngineProcess::spawn(executable(), &private.path().join("checked"), TIMEOUT).unwrap();
+    // The real worker constructs and closes sing-box without registering a
+    // tailnet device, starting a listener or changing the runner's network.
+    let receipt = worker.check(&resolved, TIMEOUT).unwrap();
+    assert_eq!(receipt.configuration_digest, projection.digest());
+}
+
 /// Imported proxy endpoints reject loopback IPs. Select this runner's private
 /// interface locally; UDP connect chooses a route without sending a datagram.
 fn private_interface_listener() -> TcpListener {

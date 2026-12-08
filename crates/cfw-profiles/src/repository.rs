@@ -317,12 +317,19 @@ struct CredentialSnapshotIdentity<'a> {
     selected_profile_id: Option<&'a str>,
 }
 
+// Restoring a snapshot also restores its endpoint-registration ownership.
+enum ReplacementTime {
+    Renew,
+    Keep(u64),
+    Restore(u64),
+}
+
 struct ProfileReplacement<'a> {
     id: &'a str,
     name: Option<&'a str>,
     profile: &'a ValidatedSingBoxProfile,
     source_url: Option<&'a str>,
-    created_epoch_secs: Option<u64>,
+    time: ReplacementTime,
     expected: Option<&'a StoredProfile>,
 }
 

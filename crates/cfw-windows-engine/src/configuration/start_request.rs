@@ -8,10 +8,11 @@ use cfw_singbox_config::{
     SYSTEM_PROXY_INBOUND_TAG, TUNNEL_ADDRESS_PLAN, TUNNEL_INBOUND_TAG,
     canonicalize_configuration_value, configuration_identity_digest,
     is_projected_tailscale_endpoint, lan_access_rule, sha256_hex, validate_credential_slots,
+    validate_projected_tailscale_detours,
 };
 use serde_json::Value;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     net::{Ipv4Addr, SocketAddr},
 };
 use zeroize::Zeroize;
@@ -220,27 +221,40 @@ fn exact_keys(value: &Value, keys: &[&str]) -> Result<(), Error> {
 }
 
 fn validate_endpoint_resources(root: &Value, request: &EngineStartRequest) -> Result<(), Error> {
-    let mut tailscale_slots: BTreeSet<_> = request
+    let mut tailscale_slots: BTreeMap<_, _> = request
         .credential_slots
         .iter()
         .filter(|slot| slot.target() == CredentialTarget::TailscaleAuthKey)
-        .map(|slot| usize::from(slot.outbound_index()))
+        .map(|slot| (usize::from(slot.outbound_index()), slot.reference()))
         .collect();
+    let outbounds = root["outbounds"].as_array().ok_or_else(invalid)?;
     if let Some(endpoints) = root.get("endpoints") {
-        for (index, endpoint) in endpoints.as_array().ok_or_else(invalid)?.iter().enumerate() {
+        let endpoints = endpoints.as_array().ok_or_else(invalid)?;
+        let mut directories = BTreeSet::new();
+        for (index, endpoint) in endpoints.iter().enumerate() {
             match endpoint["type"].as_str() {
                 // Shared WireGuard projections explicitly disable the system interface.
                 Some("wireguard") if endpoint["system"] == false => {}
-                Some("tailscale")
-                    if is_projected_tailscale_endpoint(endpoint, &request.credential_audience)
-                        && tailscale_slots.remove(&index) => {}
+                Some("tailscale") => {
+                    let credential = tailscale_slots.remove(&index).ok_or_else(invalid)?;
+                    let directory = endpoint["state_directory"].as_str().ok_or_else(invalid)?;
+                    if !directories.insert(directory)
+                        || !is_projected_tailscale_endpoint(
+                            endpoint,
+                            &request.credential_audience,
+                            credential,
+                        )
+                    {
+                        return Err(invalid());
+                    }
+                }
                 _ => return Err(invalid()),
             }
         }
+        validate_projected_tailscale_detours(endpoints, outbounds).map_err(|_| invalid())?;
     }
     // These protocols are endpoints in the shared projection. The legacy
     // WireGuard outbound could otherwise request a system interface.
-    let outbounds = root["outbounds"].as_array().ok_or_else(invalid)?;
     if !tailscale_slots.is_empty()
         || outbounds
             .iter()

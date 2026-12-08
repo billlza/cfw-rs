@@ -88,7 +88,7 @@
         },
         "exit_node": "exit-mac",
         "hostname": "office-mac",
-        "state_directory": "tailscale/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "state_directory": "tailscale/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa-0ffd740aec6103fbb64de027ea2e02cf95d80c9f2436e066bbd99a48d878b41a",
         "tag": "ts",
         "type": "tailscale"
       }

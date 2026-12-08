@@ -29,7 +29,9 @@ pub use domain_pattern::DomainPattern;
 mod release_dns;
 mod release_packet;
 mod routing;
+mod tailscale_state;
 mod validation;
+pub use tailscale_state::SavedTailscaleState;
 mod webrtc_leak;
 
 /// Product-owned minimum for every remote TLS connection emitted by the
@@ -51,7 +53,9 @@ pub use credentials::{
 pub use error::{ConfigError, ProfileParseError};
 pub use profile::{MAX_OUTBOUNDS, UtlsFingerprint};
 pub use profile_projection::AppSelector;
-pub use profile_validation::is_projected_tailscale_endpoint;
+pub use profile_validation::{
+    is_projected_tailscale_endpoint, validate_projected_tailscale_detours,
+};
 pub use projection::{
     AuthenticatedDnsServer, CONFIGURATION_IDENTITY_SCHEMA_VERSION, DEFAULT_MIXED_PORT,
     EngineSettings, ProjectedConfig, ProjectionMode, ProxyProbe, ROUTING_CACHE_PATH,

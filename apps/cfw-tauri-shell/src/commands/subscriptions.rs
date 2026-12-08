@@ -408,7 +408,7 @@ pub(crate) async fn save_profile_text(
             .into_valid();
         let active = previous.as_ref().is_some_and(|prior| prior.record.id == id);
         let (profile, reset_proxy_groups) = validated_profile(&body, &settings)?
-            .inherit_proxy_selections(&stored.profile)
+            .inherit_runtime_state(&stored.profile)
             .map_err(|error| error.to_string())?;
         let mut sources = stored.profile.provider_sources();
         sources.extend(profile.provider_sources());

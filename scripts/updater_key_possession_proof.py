@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Prove the fixed updater key can sign for the embedded updater trust root.
 
-The production ``create`` path invokes only ``updater_signing_launcher.py`` to
-acquire the Keychain password and use the encrypted private key.  This module
-never opens either secret.  It retains only a non-secret challenge, signature,
-the source-pinned embedded-public-key verifier receipts, and a canonical proof.
+The production ``create`` path invokes only the two production update signers
+(``updater_production_signers``), each of which acquires its own key from the
+login Keychain.  This module never opens a secret.  It retains only a
+non-secret challenge, the signature file carrying both signatures, the
+source-pinned embedded-public-key verifier receipts, and a canonical proof.
 
 ``verify-preflight`` and ``verify-frozen`` are pure evidence consumers: they
 rebuild the source-pinned verifier and replay the public signature check without
@@ -23,13 +24,12 @@ from pathlib import Path
 import re
 import secrets
 import stat
-import subprocess
 import sys
 import tempfile
 from typing import Any, Callable, Final, Iterator, Mapping, Sequence
 
 if __package__:
-    from .publication.bounded_process import BoundedProcessError, run_bounded_process
+    from .publication.bounded_process import run_bounded_process
     from .publication.common import PublicationError, canonical_json
     from .publication.durable_file import (
         exclusive_rooted_directory_lock,
@@ -38,8 +38,13 @@ if __package__:
     )
     from .release_build_identity import ACTIVE_RELEASE_IDENTITY, ga_preflight_root, ga_root
     from .repository_source_identity import SourceIdentityError, current_identity
+    from .updater_production_signers import (
+        ProcessRunner,
+        ProductionSignerError,
+        run_production_signers,
+    )
 else:
-    from publication.bounded_process import BoundedProcessError, run_bounded_process
+    from publication.bounded_process import run_bounded_process
     from publication.common import PublicationError, canonical_json
     from publication.durable_file import (
         exclusive_rooted_directory_lock,
@@ -48,6 +53,11 @@ else:
     )
     from release_build_identity import ACTIVE_RELEASE_IDENTITY, ga_preflight_root, ga_root
     from repository_source_identity import SourceIdentityError, current_identity
+    from updater_production_signers import (
+        ProcessRunner,
+        ProductionSignerError,
+        run_production_signers,
+    )
 
 
 CHALLENGE_DOCUMENT: Final = "cfm-updater-key-possession-challenge-v1"
@@ -76,22 +86,18 @@ PROOF_FILES: Final = frozenset(
     }
 )
 
-SYSTEM_PATH: Final = "/usr/bin:/bin:/usr/sbin:/sbin"
 MAX_CHALLENGE_BYTES: Final = 64 * 1024
 MAX_SIGNATURE_BYTES: Final = 16 * 1024
 MAX_VERIFICATION_BYTES: Final = 64 * 1024
 MAX_VERIFIER_BINDING_BYTES: Final = 4 * 1024 * 1024
 MAX_PROOF_BYTES: Final = 256 * 1024
 MAX_TAURI_CONFIGURATION_BYTES: Final = 4 * 1024 * 1024
-MAX_SIGNER_OUTPUT_BYTES: Final = 256 * 1024
-SIGNER_TIMEOUT_SECONDS: Final = 600
 SHA256_RE: Final = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_RE: Final = re.compile(r"^[0-9a-f]{40}$")
 NONCE_RE: Final = re.compile(r"^[0-9a-f]{64}$")
 
 SourceIdentityReader = Callable[[Path], dict[str, str]]
 EmbeddedVerifier = Callable[[Path, Path, Path], tuple[dict[str, Any], dict[str, Any]]]
-ProcessRunner = Callable[..., subprocess.CompletedProcess[bytes]]
 
 
 class UpdaterKeyPossessionError(RuntimeError):
@@ -402,44 +408,12 @@ def _run_production_signer(
     *,
     process_runner: ProcessRunner = run_bounded_process,
 ) -> None:
-    launcher = repository / "scripts/updater_signing_launcher.py"
-    command = [
-        sys.executable,
-        "-I",
-        "-S",
-        "-B",
-        "-W",
-        "error",
-        str(launcher),
-        str(challenge),
-    ]
-    environment = {
-        "LANG": "C",
-        "LC_ALL": "C",
-        "PATH": SYSTEM_PATH,
-        "PYTHONDONTWRITEBYTECODE": "1",
-    }
     try:
-        result = process_runner(
-            command,
-            cwd=repository,
-            environment=environment,
-            timeout=SIGNER_TIMEOUT_SECONDS,
-            output_limit=MAX_SIGNER_OUTPUT_BYTES,
+        run_production_signers(
+            repository, challenge, process_runner=process_runner
         )
-    except (OSError, BoundedProcessError) as error:
-        raise UpdaterKeyPossessionError(
-            "production updater signer did not complete inside its fixed boundary"
-        ) from error
-    if (
-        not isinstance(result.stdout, bytes)
-        or not isinstance(result.stderr, bytes)
-        or result.returncode != 0
-        or result.stderr
-    ):
-        raise UpdaterKeyPossessionError(
-            "production updater signer failed or emitted diagnostics"
-        )
+    except ProductionSignerError as error:
+        raise UpdaterKeyPossessionError(str(error)) from error
 
 
 def _release_artifact_verifier_module() -> Any:
@@ -841,7 +815,7 @@ def create_possession_proof(
     embedded_verifier: EmbeddedVerifier = _production_embedded_verifier,
     process_runner: ProcessRunner = run_bounded_process,
 ) -> VerifiedUpdaterKeyPossession:
-    """Use the production signer once, atomically publish, then replay the proof."""
+    """Sign once with both production keys, atomically publish, then replay."""
 
     repository = _canonical_repository(repository)
     root = _candidate_root(repository, ga_preflight_root(repository))

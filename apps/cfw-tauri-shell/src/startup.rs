@@ -26,12 +26,12 @@ async fn initialize(app: AppHandle) -> Result<(), String> {
     let worker = app.clone();
     let (profiles, prepared, language) = prepare_off_main(move || {
         let diagnostics = worker.state::<Diagnostics>();
-        let bridge = diagnostics
-            .startup_step("native_bridge", || {
-                Ok::<_, std::convert::Infallible>(cfw_apple_network::NativeFrameworkBridge::load())
-            })
-            .map_err(|error| error.to_string())?;
-        if let Some(error) = bridge.unavailable_reason() {
+        let store = crate::settings_store()?;
+        store.ensure_layout().map_err(|error| error.to_string())?;
+        let services = diagnostics.startup_step("native_bridge", || {
+            crate::platform_runtime::PlatformRuntime::load(&store.paths().app_home)
+        })?;
+        if let Some(error) = &services.unavailable_reason {
             diagnostics.record(
                 cfw_core::DiagnosticTopic::Startup,
                 "native_bridge_unavailable",
@@ -39,15 +39,18 @@ async fn initialize(app: AppHandle) -> Result<(), String> {
             );
         }
         let profiles = diagnostics.startup_step("profile_store", || {
-            crate::commands::build_managed_profiles(bridge.clone())
+            crate::commands::build_managed_profiles(std::sync::Arc::clone(&services.credentials))
         })?;
         let engine = diagnostics.startup_step("engine_manager", || {
-            crate::engine::prepare_managed_engine(bridge)
+            crate::engine::prepare_managed_engine(services)
         })?;
-        let language = crate::settings_store()?
-            .read_or_default()
-            .map_err(|error| error.to_string())?
-            .language;
+        let language = startup_language(&store, |reason| {
+            diagnostics.record(
+                cfw_core::DiagnosticTopic::Startup,
+                "preferences_unavailable",
+                reason,
+            )
+        });
         Ok((profiles, engine, language))
     })
     .await?;
@@ -70,18 +73,23 @@ async fn initialize(app: AppHandle) -> Result<(), String> {
     let worker = app.clone();
     prepare_off_main(move || {
         crate::engine::start_engine_event_forwarder(worker.clone());
+        crate::tunnel_approval::start(worker.clone())?;
+        #[cfg(target_os = "macos")]
         worker
             .state::<Diagnostics>()
             .startup_step("launch_preflight", || {
                 crate::legacy::run_launch_preflight(&worker)
-            })
+            })?;
+        Ok(())
     })
     .await?;
 
+    #[cfg(target_os = "macos")]
     if app.state::<crate::LaunchContext>().is_migration_handoff() {
         app.state::<crate::LaunchContext>()
             .mark_renderer_native_ready()?;
-    } else {
+    }
+    if !app.state::<crate::LaunchContext>().is_migration_handoff() {
         on_main(&app, |app| {
             if !app
                 .state::<crate::lifecycle::AppLifecycle>()
@@ -92,7 +100,9 @@ async fn initialize(app: AppHandle) -> Result<(), String> {
             app.state::<Diagnostics>()
                 .startup_step("tray", || crate::shell::build_tray(&app))
                 .map_err(|error| error.to_string())?;
-            crate::commands::start_provider_refresh(app.clone())
+            crate::commands::start_provider_refresh(app.clone())?;
+            crate::commands::start_subscription_updates(app.clone());
+            Ok(())
         })
         .await?;
         // Optional startup controls may complete after the dashboard is ready.
@@ -136,6 +146,23 @@ async fn initialize(app: AppHandle) -> Result<(), String> {
         "",
     );
     Ok(())
+}
+
+/// The language the startup applies: that of the preferences, or the
+/// system's while they cannot be read, after `unavailable` is told why. They
+/// choose only how the app looks, so the dashboard opens without them, shows
+/// why they cannot be read and offers to replace a file whose contents are.
+fn startup_language(
+    store: &cfw_core::SettingsStore,
+    unavailable: impl FnOnce(&str),
+) -> cfw_core::UiLanguage {
+    match store.read_or_default() {
+        Ok(preferences) => preferences.language,
+        Err(error) => {
+            unavailable(&error.to_string());
+            cfw_core::UiLanguage::System
+        }
+    }
 }
 
 /// Only short AppKit work belongs here. The caller awaits the main queue from

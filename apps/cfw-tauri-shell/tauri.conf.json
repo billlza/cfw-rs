@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Clash for Mac",
-  "version": "0.5.0",
+  "version": "0.5.2",
   "identifier": "com.bill.clashformac",
   "build": {
     "frontendDist": "ui/dist",
@@ -69,8 +69,9 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIzM0U5MjQ1ODFGMjBBQ0IKUldUTEN2S0JSWkkrSXhYUFFZTWFUWkI2d2tycWVFcnJTVmVZcTFwdndKSVB3aXhnWWhaTW5UL0oK",
+      "mlDsa65Pubkey": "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",
       "endpoints": [
-        "https://github.com/billlza/cfw-rs/releases/latest/download/latest.json"
+        "https://github.com/billlza/cfw-rs/releases/latest/download/latest-macos.json"
       ]
     }
   }

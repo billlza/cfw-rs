@@ -16,6 +16,7 @@ from scripts.publication.sealed_closure import (
     derive_supply_chain,
     validate_sealed_closure,
 )
+from scripts.release_build_identity import PRODUCT_VERSION
 
 REPOSITORY = Path(__file__).resolve().parent.parent.parent
 
@@ -24,6 +25,7 @@ REPOSITORY = Path(__file__).resolve().parent.parent.parent
 # the repository rather than to the digest pins the production code reads.
 PATCH_PATH_PINS = (
     "SING_BOX_SOCKS_LIFECYCLE_PATCH_PATH",
+    "TAILSCALE_EMBEDDING_PATCH_PATH",
     "SING_BOX_SECURITY_PATCH_PATH",
     "SING_BOX_RAW_PACKET_PATCH_PATH",
     "SING_BOX_DNS_FAILOVER_PATCH_PATH",
@@ -110,7 +112,7 @@ def _artifact_manifest() -> dict:
 
 def _request(**overrides) -> dict:
     request = {
-        "product": {"name": "Clash for Mac", "version": "0.5.0", "build_number": "40000"},
+        "product": {"name": "Clash for Mac", "version": PRODUCT_VERSION, "build_number": "40000"},
         "commit": _sha("commit")[:40],
         "sbom": _sbom_graph(),
         "ccs": {"sha256": _sha("ccs-tree"), "archive_sha256": _sha("ccs-archive")},
@@ -157,7 +159,7 @@ class DeriveSupplyChainTests(unittest.TestCase):
         # The bound patch closure must be exactly the six patch files that live
         # in this repository, hashed from their bytes here.
         on_disk = sorted(_file_sha256(pins[key]) for key in PATCH_PATH_PINS)
-        self.assertEqual(len(patched_source["patch_digests"]), 6)
+        self.assertEqual(len(patched_source["patch_digests"]), 7)
         self.assertEqual(patched_source["patch_digests"], on_disk)
 
         # The combined diff covers the whole materialized working tree
@@ -308,7 +310,7 @@ class SealedClosureRejectionTests(unittest.TestCase):
 
 class CrossConsistentGraphTests(unittest.TestCase):
     def test_dependency_graph_must_cover_every_component(self) -> None:
-        product = {"name": "Clash for Mac", "version": "0.5.0", "build_number": "40000"}
+        product = {"name": "Clash for Mac", "version": PRODUCT_VERSION, "build_number": "40000"}
         graph = _sbom_graph()
         from scripts.publication.sealed_closure import _sbom_graph as normalize
 

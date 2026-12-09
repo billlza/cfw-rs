@@ -1,6 +1,6 @@
 [package]
 name = "cfw-profiles"
-version = "0.5.0"
+version = "0.5.2"
 edition = "2024"
 license.workspace = true
 
@@ -11,3 +11,6 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+cfw-windows-storage = { path = "../cfw-windows-storage" }

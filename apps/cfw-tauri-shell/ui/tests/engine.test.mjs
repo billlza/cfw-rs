@@ -1,7 +1,8 @@
+import { testInEnglish } from "./support/english-messages.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { engineStateLabel, normalizeEngineStatus, summarizeEngineEvent, systemProxyValueLabel, tunnelValueLabel } from "../src/format.js";
+import { engineStateLabel, normalizeEngineStatus, summarizeEngineEvent, systemProxyValueLabel, tunnelValueLabel } from "../src/engine-status-model.js";
 
 function proxyEnvelope(overrides = {}) {
   return {
@@ -25,6 +26,30 @@ function proxyEnvelope(overrides = {}) {
   };
 }
 
+test("Windows runtime owners preserve mode and identity checks in the shared UI", () => {
+  for (const [mode, state, owner, wrongOwner] of [
+    ["local_proxy", "local_proxy_active", "windows_user_agent", "windows_tunnel_service"],
+    ["system_proxy", "proxy_active", "windows_user_agent", "windows_tunnel_service"],
+    ["tunnel", "tunnel_active", "windows_tunnel_service", "windows_user_agent"],
+    ["tunnel_system_proxy", "tunnel_system_proxy_active", "windows_tunnel_service", "windows_user_agent"],
+  ]) {
+    const envelope = proxyEnvelope();
+    envelope.snapshot.desired_mode = mode;
+    envelope.snapshot.state.state = state;
+    envelope.snapshot.state.runtime.owner = owner;
+    const active = normalizeEngineStatus(envelope);
+    assert.equal(active.active, true);
+    assert.equal(active.runtimeIdentity.owner, owner);
+    envelope.snapshot.state.runtime.owner = wrongOwner;
+    assert.throws(() => normalizeEngineStatus(envelope), /identity/u);
+    envelope.snapshot.state.runtime.owner = "unrecognized_windows_owner";
+    assert.throws(() => normalizeEngineStatus(envelope), /identity/u);
+    envelope.snapshot.state.runtime.owner = owner;
+    envelope.snapshot.state.runtime.context.generation += 1;
+    assert.throws(() => normalizeEngineStatus(envelope), /identity/u);
+  }
+});
+
 test("startup recovery requires the typed capability and a failed Off snapshot", () => {
   const failed = {
     snapshot: { desired_mode: "off", generation: 0, config_digest: null,
@@ -45,7 +70,7 @@ test("startup recovery requires the typed capability and a failed Off snapshot",
   assert.equal(normalizeEngineStatus({ ...proxyEnvelope(), startup_recovery_available: true }).startupRecoveryAvailable, false);
 });
 
-test("combined readiness checks both switches only after one ready tunnel attestation", () => {
+testInEnglish("combined readiness checks both switches only after one ready tunnel attestation", () => {
   const envelope = proxyEnvelope();
   envelope.snapshot.desired_mode = "tunnel_system_proxy";
   envelope.snapshot.state.state = "tunnel_system_proxy_active";
@@ -65,7 +90,18 @@ test("combined readiness checks both switches only after one ready tunnel attest
   assert.equal(tunnelValueLabel(failed), "Failed");
 });
 
-test("accepts an identity-bound active proxy snapshot", () => {
+test("the combined mode's capability is read on its own and only as an explicit true", () => {
+  for (const [value, expected] of [[true, true], [false, false], [undefined, false], ["true", false], [1, false], [null, false]]) {
+    const envelope = proxyEnvelope();
+    envelope.capabilities = { system_proxy: true, tunnel: true, tunnel_system_proxy: value };
+    const engine = normalizeEngineStatus(envelope);
+    assert.equal(engine.systemProxyAvailable, true);
+    assert.equal(engine.tunnelAvailable, true);
+    assert.equal(engine.tunnelSystemProxyAvailable, expected, String(value));
+  }
+});
+
+testInEnglish("accepts an identity-bound active proxy snapshot", () => {
   const engine = normalizeEngineStatus(proxyEnvelope());
   assert.equal(engine.mode, "system-proxy");
   assert.equal(engine.state, "ProxyActive");
@@ -84,7 +120,7 @@ test("accepts an identity-bound active proxy snapshot", () => {
   assert.equal(tunnelValueLabel(engine), "Off");
 });
 
-test("a local proxy core never lights either OS integration switch", () => {
+testInEnglish("a local proxy core never lights either OS integration switch", () => {
   const envelope = proxyEnvelope();
   envelope.snapshot.desired_mode = "local_proxy";
   envelope.snapshot.state.state = "local_proxy_active";
@@ -109,7 +145,7 @@ test("a local proxy core never lights either OS integration switch", () => {
   assert.throws(() => normalizeEngineStatus(envelope), /identity/u);
 });
 
-test("mode labels retain stopping state while another mode is requested", () => {
+testInEnglish("mode labels retain stopping state while another mode is requested", () => {
   assert.equal(systemProxyValueLabel({ state: "ProxyStopping", desiredMode: "tunnel" }), "Stopping…");
   assert.equal(tunnelValueLabel({ state: "TunnelStopping", desiredMode: "system-proxy" }), "Stopping…");
   assert.equal(systemProxyValueLabel({ state: "ProxyStarting", desiredMode: "system-proxy" }), "Starting…");
@@ -160,7 +196,7 @@ test("rejects a malformed envelope instead of assuming Off", () => {
   );
 });
 
-test("keeps the fail-closed capability reason and the tunnel lifecycle labels", () => {
+testInEnglish("keeps the fail-closed capability reason and the tunnel lifecycle labels", () => {
   const failed = normalizeEngineStatus({
     snapshot: {
       desired_mode: "tunnel",
@@ -184,7 +220,7 @@ test("keeps the fail-closed capability reason and the tunnel lifecycle labels", 
       config_digest: null,
       state: { state: "awaiting_approval", generation: 2 },
     },
-    capabilities: { system_proxy: true, tunnel: true },
+    capabilities: { system_proxy: true, tunnel: true, tunnel_system_proxy: true },
   });
   assert.equal(awaiting.state, "AwaitingApproval");
   assert.equal(tunnelValueLabel(awaiting), "Needs approval");
@@ -204,7 +240,22 @@ test("redacts and bounds engine boundary failures before they reach the log pane
   assert.equal(summarizeEngineEvent(null), "invalid engine event payload");
 });
 
-test("a failed snapshot pending its recheck is flagged and labelled as a wait, not a verdict", () => {
+test("a reason or an event of the engine is bounded between characters", () => {
+  // U+1F600 takes two code units, and the bound of a reason, 512 of them,
+  // ends between the two.
+  const reason = `${"r".repeat(511)}\u{1F600} and more`;
+  const bounded = (text) => [text.length, text.isWellFormed()];
+  assert.deepEqual(bounded(normalizeEngineStatus(proxyEnvelope({ unavailable_reason: reason })).availabilityReason), [511, true]);
+  assert.deepEqual(bounded(normalizeEngineStatus(proxyEnvelope({ cutover_unavailable_reason: reason })).cutoverReason), [511, true]);
+  const failed = proxyEnvelope({ unavailable_reason: null });
+  failed.snapshot = { desired_mode: "tunnel", generation: 4, config_digest: null,
+    state: { state: "failed", generation: 4, target: "tunnel", error: reason } };
+  assert.deepEqual(bounded(normalizeEngineStatus(failed).availabilityReason), [511, true]);
+  // "state: " and 2,040 more fill 2,047 of the 2,048 an event keeps.
+  assert.deepEqual(bounded(summarizeEngineEvent({ type: "state", message: `${"x".repeat(2040)}\u{1F600}` })), [2047, true]);
+});
+
+testInEnglish("a failed snapshot pending its recheck is flagged and labelled as a wait, not a verdict", () => {
   const failed = (state) => proxyEnvelope({
     snapshot: { desired_mode: "system_proxy", generation: 3, config_digest: null, state },
   });

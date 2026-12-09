@@ -40,7 +40,7 @@ the release verifier's inputs record.
 | Go | `GO_VERSION`, `GO_DARWIN_ARM64_SHA256` | official darwin-arm64 archive SHA-256 |
 | Packet-evidence endpoint (evidence tool) | `PACKET_EVIDENCE_ENDPOINT_GO_VERSION`, `PACKET_EVIDENCE_ENDPOINT_GO_DARWIN_ARM64_SHA256`, `PACKET_EVIDENCE_ENDPOINT_BINARY_SHA256` | the pinned-input verifier requires the exact README recipe (its own official darwin-arm64 Go archive SHA-256, a reproducible Linux/amd64 build compared with the binary pin), which an operator runs to rebuild; the installer and instance identities are checked against the binary pin |
 | XcodeGen | `XCODEGEN_VERSION`, `XCODEGEN_COMMIT` and the other `XCODEGEN_*` pins | official source and `Package.resolved` SHA-256 values, digest-pinned installed-resource patch, isolated resolved-only SwiftPM build, resource-generation probe, temporary-path rejection, and complete installed-tree manifest |
-| Tauri CLI | `TAURI_CLI_VERSION` and the other `TAURI_*` pins | official crate SHA-256, unchanged published lock digest, isolated dependency fetch, offline locked install, and complete clean-payload manifest |
+| Tauri CLI | `TAURI_CLI_VERSION` and the other `TAURI_*` pins | official crate SHA-256, original and reviewed lock digests, isolated dependency fetch, offline locked install, and complete clean-payload manifest |
 | gomobile/gobind | `GOMOBILE_VERSION`, `GOMOBILE_COMMIT`, `GOMOBILE_MODULE_SUM` | embedded Go module identity, module checksum, source tag commit, patched sing-box module graph, and source helper-install pins |
 | govulncheck | `GOVULNCHECK_VERSION`, `GOVULNCHECK_MODULE_SUM` | embedded Go module identity and module checksum |
 | cargo-deny | `CARGO_DENY_VERSION` | locked source install with the pinned Rust, version identity, and target-aware policy run |
@@ -49,7 +49,7 @@ the release verifier's inputs record.
 | Apple provider reference | `SING_BOX_APPLE_REFERENCE_COMMIT` | Git commit identity; reference only |
 | deployment | `MACOS_DEPLOYMENT_TARGET`, arm64 | Cargo build guard, Tauri config, Xcode settings, artifact inspection |
 
-The pin file holds the active 0.5.0 development values;
+The pin file holds the active development values;
 frozen 0.4.0 source and candidate receipts retain their original sources and toolchain.
 Each signed application's own receipts remain authoritative. Earlier July and August reviews are historical records, not the
 current version inventory. The exact XcodeGen, sing-box, and gomobile tags resolve
@@ -119,14 +119,16 @@ Network access is isolated to explicit preparation:
    content, modes, and internal relative symlinks against the package-lock and
    verified Node tree. UI builds verify this tree before and after execution.
 4. `scripts/materialize_libbox_source.sh` accepts only a clean checkout at the
-   pinned commit, clones it locally without hard links, applies the six
-   digest-pinned patches in a fixed order, and verifies both the dependency-only
-   module diff and the complete source diff.
+   pinned commit, clones it locally without hard links, and applies the six
+   sing-box patches in order. It verifies the dependency-only module diff and
+   the complete source diff.
 5. `scripts/prepare_libbox_modules.sh` accepts only that materialized source,
-   fills the isolated Go module cache, runs `go mod verify`, and seals the
-   completed module-cache tree.
+   verifies the official Tailscale module and applies the last of the seven
+   digest-pinned patches. Go checks the derived module against go.sum before
+   the script seals the verified module cache.
 6. `scripts/scan_libbox_vulnerabilities.sh` runs the pinned govulncheck against
-   the exact patched macOS package graph and the official Go vulnerability DB.
+   the exact patched macOS package graph and checks the original Tailscale
+   packages under their upstream identity in the official Go vulnerability DB.
 7. `scripts/build_libbox.sh` sets `GOPROXY=off`, `GOTOOLCHAIN=local`, and
    `ZERO_AR_DATE=1`. The archive setting removes the wall-clock timestamp from
    Apple's `__.SYMDEF` member, so independent builds from identical inputs are
@@ -173,11 +175,52 @@ The 2026-09-02 SSH advisories `GO-2026-6354` and `GO-2026-6355` prompted the
 isolated `x/crypto v0.56.0` update. Its minimum module Go version is `1.26.0`;
 the Go `1.26.6` compiler, Rust `1.97.1`, and all other selected dependencies
 remain unchanged.
-The sealed cache, source tests, and XCFramework were regenerated from this
-closure. The current scan reports zero symbol and imported-package
-vulnerabilities without an ignore. It still reports `GO-2026-5932` at module
-scope because `golang.org/x/crypto/openpgp` has no fixed version; that package
-is absent from the scanned import graph.
+The sealed cache, source tests, and XCFramework were regenerated from that
+closure. Its scan reported zero symbol and imported-package vulnerabilities
+without an ignore. It retained `GO-2026-5932` at module scope: OpenPGP was
+unmaintained and absent from the scanned import graph. The 0.5.1 review below
+supersedes that historical module-level finding.
+
+Two advisories published after the 0.5.0 GA concern the same distrusted
+certificate authority intermediates. `GO-2026-6809` (2026-10-21) adds a
+`crypto/x509` denylist that `Certificate.Verify` applies; the scanned libbox
+graph reaches it, so `GO_VERSION` and the security patch's module Go directive
+moved to the fixed compiler release. `RUSTSEC-2026-0382` (2026-10-20) makes
+`rustls-webpki` reject those intermediates; the shipped Rust graph moved from
+`0.103.15` to `0.103.16`, which changes no other locked package. The released
+0.5.0 artifacts keep their recorded inputs.
+
+The 2026-11-05 review of the 0.5.1 inputs checked the official advisory records
+against both the versioned libbox graph and its generated build workspace,
+using the pinned macOS/arm64 build tags. Both graphs contained 1,043 packages;
+neither imported `golang.org/x/net/html` or any `golang.org/x/crypto/openpgp`
+package. This established an absent-package boundary for the earlier
+`x/net v0.61.0` and `x/crypto v0.58.0` findings, rather than treating a
+module-level scan result as an observed product exploit.
+
+The candidate nevertheless moves only those two module requirements to the
+first selected fixed revisions, leaving the compiler and other module
+requirements unchanged:
+
+- [`GO-2026-6860`](https://pkg.go.dev/vuln/GO-2026-6860) concerns quadratic
+  allocation/copy work in the HTML parser. `x/net v0.62.0` contains the fix.
+- [`GO-2026-6866`](https://pkg.go.dev/vuln/GO-2026-6866) concerns foreign-namespace
+  transitions when rendering HTML for re-parsing. It is also fixed by
+  `x/net v0.62.0`.
+- [`GO-2026-5932`](https://pkg.go.dev/vuln/GO-2026-5932), updated on 2026-11-02,
+  identifies `x/crypto v0.58.1-0.20261009181718-2f1f834330b2` as the main-module
+  boundary. The [upstream commit](https://github.com/golang/crypto/commit/2f1f834330b2d36ab3db8bfb33aaa1ac16794588)
+  splits OpenPGP into its own module; it does not repair or endorse OpenPGP.
+  CFM imports neither that module nor its packages.
+
+The selected revisions pass module checksum verification. The release source
+was re-materialized from the pinned patch, its module cache sealed, the source
+regressions (including race tests and Rust-generated DNS projections) run, and
+the XCFramework rebuilt. The release symbol scans of both the original and
+corrected graphs report no vulnerabilities, including no module-only findings.
+No advisory ID is ignored, and old source/cache/artifact receipts remain bound
+to their original inputs. These checks do not replace the candidate's signed
+and installed runtime acceptance.
 
 The v1.13.15 rebase overlap is explicit. The raw-packet and endpoint-conflict patches share no path
 with the upstream v1.13.14-to-v1.13.15 change set. The DNS patch shares only
@@ -238,9 +281,13 @@ applied to the macOS slice.
 The direct binder invocation adds the explicit `-macosversion` release
 requirement from `MACOS_DEPLOYMENT_TARGET`, which the upstream wrapper does not
 expose. The product tag set is
-intentionally smaller than the upstream Apple client: the unsupported Naive,
-Tailscale and DHCP surfaces are not compiled, so their transitive archives and
-warning-prone Cronet payload are absent rather than suppressed. WireGuard and
+intentionally smaller than the upstream Apple client: the unsupported Naive
+and DHCP surfaces are not compiled, so their transitive archives and
+warning-prone Cronet payload are absent rather than suppressed. Tailscale is
+compiled (`with_tailscale`) for the exit-node endpoint, with the same
+`ts_omit_*` tags as the upstream Apple build, so the log upload, the SSH
+server, Taildrive, Taildrop, the web client and the platform integrations the
+Mac never uses stay out of the archive. WireGuard and
 gVisor are compiled (`with_wireguard`, `with_gvisor`) for the userspace
 WireGuard endpoint described above.
 
@@ -255,6 +302,62 @@ in the projection (`crates/cfw-singbox-config/src/controller.rs`) reachable.
 `scripts/verify_pinned_build_inputs.py` requires the pinned tag list to be
 exactly the policy's required tags and fails closed if that block exists without
 the tag.
+
+The Rust target audit denies warning advisories as well as vulnerabilities.
+`RUSTSEC-2026-0386` (informational, unsound) reports that tokio's safe
+`AsyncFd` constructors violate I/O safety, so the shipped Rust graph moved from
+tokio `1.53.1` to the fixed `1.53.3`, which changes no other locked package.
+That release deprecates those constructors; the workspace calls none of them,
+so the move adds no warning.
+
+`RUSTSEC-2026-0543` (informational, unmaintained; in the database since
+2026-11-18) reports that chrono is unmaintained, and no release fixes it.
+chrono is in Cargo.lock only because serde_with, which Tauri's `tauri-utils`
+uses with its default features, names it in weak features such as
+`chrono_0_4?/alloc`. Cargo records such a dependency in the lockfile and in the
+resolve graph of `cargo metadata`, although no enabled feature builds it, so
+neither shipped program compiles chrono. The target audit therefore follows a
+resolved dependency only when one of its declarations is required or a
+resolved feature of the dependent enables it, and fails closed on an edge,
+feature or declaration it cannot account for. That removed fourteen packages
+from the audited graph of each target (macOS 323 to 309, Windows 321 to 307),
+among them chrono, jiff, schemars 0.9 and 1, and zlib-rs. `cargo tree` with all
+features lists none of the fourteen for either target, and every package it
+lists for the macOS program is still audited.
+
+The audited graph of a target starts from every crate of the workspace, with
+all features, not from the program alone. It therefore also covers the release
+verifier, `cfw-legacy-tombstone` and the crates of the other platform. On the
+Windows target, `cfw-apple-network` brings `core-foundation`,
+`security-framework` and their `-sys` crates, which the Windows program does
+not build. An advisory in any of them fails the audit all the same.
+
+`SING_BOX_VERSION` follows the newest upstream stable release, and its tag
+commit carries a verified upstream signature. The six patches were ported onto
+upstream's scoped component lifecycle, in which a component registers its
+cleanups when it starts instead of exposing `Close`: the DNS router closes its
+named policies in that scope, the controller and the mixed inbound still report
+an occupied port as an endpoint conflict, and a profile probe whose start fails
+still reports a failed cleanup beside the start failure. A component whose own
+start fails cleans up what it began and is not closed again, and closing an
+instance closes only the components that started. Upstream's box close now
+succeeds again once it ran, so the daemon's service instance closes once and
+reports `os.ErrClosed` after that: an instance whose close failed stays with its
+owner, and a later stop or reload reports it instead of releasing it as closed.
+Upstream now routes a group to its selected member rather than through the
+group, so the fallback and load-balancing groups, which choose a member for
+each connection, implement `adapter.ConnectionSelectingGroup` and the router
+keeps dialing through them; `RealTag` keeps a load-balancing group's own tag,
+under which its health history is kept. The dependency-security patch moves
+every third-party Go module that the patched tree requires directly to its
+newest release, while sing-box's own modules stay at the versions upstream
+released together; the set of modules linked into Libbox is unchanged. Its
+`golang.org/x/tools` requirement serves only the gomobile bind closure that
+module preparation resolves read-only, so `go mod tidy` alone would drop it.
+The SOCKS-lifecycle build workspace binds the `github.com/sagernet/sing`
+version the upstream release requires; the two files it corrects are
+byte-identical to the previous version's, so their recorded checksums are
+unchanged.
 
 ## Artifact identity
 
@@ -292,7 +395,14 @@ builder convention.
 The signed/unsigned application manifests bind the canonical toolchain identity
 and every constituent release tree: Go, Go release tools, Go module cache,
 Node.js, the sealed UI dependencies, XcodeGen, and Tauri. The libbox manifest
-independently binds its Go inputs. These local manifests detect drift after a
+independently binds its Go inputs and the Xcode that compiled and linked its cgo
+code (`xcodeVersion`, `xcodeBuild`): the pinned Xcode in production, the observed
+one in the unsigned-validation role, exactly as the XcodeGen and Tauri CLI trees
+record theirs. After an Xcode change every existing XCFramework is therefore
+refused and must be rebuilt: move `target/native-dependencies/Libbox.xcframework`
+and its `.manifest.json` aside (never delete them; `build-libbox` refuses to
+overwrite an existing artifact), then run the `build-libbox` gate again.
+These local manifests detect drift after a
 clean bootstrap; they do not turn a same-user-compromised machine into a trusted
 builder, so release generation still requires a clean ephemeral runner whose
 downloads are observed against the repository pins.
@@ -427,15 +537,34 @@ hooks, caller secret variables,
 repository-local key material, symlinks, hard links, ACL grants, path drift,
 and ambient signer-process inheritance are release failures.
 
+From 0.5.2 the updater trust root has a second half: an ML-DSA-65 (FIPS 204)
+key whose public key is embedded as `plugins.updater.mlDsa65Pubkey`. An
+update needs both signatures over the same archive, and neither verifier
+treats one as a fallback for the other. The second signature is there for
+the years an installed client keeps its trust root: an adversary who learns
+to forge Ed25519 signatures in that time, with a quantum computer for
+example, still cannot forge an update. The first signature stays because
+lattice signatures and their implementations are young. The key seed lives
+only in the release Mac's login Keychain and in its offline copy, in a
+non-synchronized item under service `com.bill.clashformac.release.updater`,
+account `updater-mldsa65-v1`, that trusts no application, so each read is
+approved at a prompt. `scripts/updater_ml_dsa_keygen.swift` creates it and
+`scripts/updater_ml_dsa_sign.swift` signs with it through Apple CryptoKit;
+the application and the release verifier verify with the `fips204` crate,
+built for ML-DSA-65 only and without a random number generator. The seed is
+never printed, written to a file or placed on a command line, and signing
+fails unless it derives the embedded public key. `RELEASE.md` gives the
+signature format and the key procedure.
+
 The private half of the updater key embedded in 0.3.5 is unavailable. Therefore
 0.3.5 cannot authenticate the 0.4.0 archive: the supported transition is a
 manual installation from the signed, notarized, stapled 0.4.0 DMG. No second
 signature, legacy key fallback, or unsigned compatibility archive is allowed.
 From 0.4.0 an installation the user owns in `/Applications` can install a
 later release in place. Installed clients accept an archive only if it is
-signed with the release key above and contains a bundle signed by the release
-Developer ID, so the custody of both and a tested backup of the key are
-release-critical. `RELEASE.md` describes the installation transaction and the
+signed with the release key above, from 0.5.2 also with the ML-DSA-65 key,
+and contains a bundle signed by the release Developer ID, so the custody of
+all three and tested backups of both update keys are release-critical. `RELEASE.md` describes the installation transaction and the
 contract installed clients depend on.
 
 The physical-evidence collector uses a separate trust domain from Apple
@@ -491,8 +620,8 @@ been proved by source checks alone. These runtime boundaries must be assessed
 from the candidate's actual acceptance evidence, not inferred from unit tests.
 Signing, notarization, stapling, Gatekeeper, installation, and publication are
 separate stages whose status comes from the current candidate's receipts.
-The module-only, unfixable `GO-2026-5932` boundary also needs explicit release
-review. Updater
+Fresh dependency findings still need explicit release review; the 0.5.1 input
+update above supersedes the earlier module-only `GO-2026-5932` boundary. Updater
 metadata and its signed artifact contract have project-owned bounds in the
 publication script. Runtime revalidates bounded metadata and consumes a one-use
 authorization before opening the canonical GitHub release page or downloading

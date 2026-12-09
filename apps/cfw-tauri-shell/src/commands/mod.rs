@@ -1,6 +1,11 @@
+pub(crate) mod connection_diagnostics;
 mod controller;
 pub(crate) use controller::select_proxy_with_persistence;
 mod imported_credentials;
+mod installation_recovery;
+pub(crate) use installation_recovery::{
+    recover_installation_identity, restart_after_identity_recovery,
+};
 mod legacy_profiles;
 mod profiles;
 mod providers;
@@ -13,6 +18,8 @@ mod settings;
 mod shell_ops;
 mod subscriptions;
 mod toggles;
+mod unreadable_settings;
+pub(crate) use unreadable_settings::{read_unreadable_settings, replace_unreadable_settings};
 
 pub(crate) use controller::{
     LiveStreams, client_from_app as controller_client_for_app, close_all_connections,
@@ -32,9 +39,11 @@ pub(crate) use profiles::{
 pub(crate) use runtime::{
     apply_active_profile, geoip_database_status, read_runtime_config_text, update_geoip_database,
 };
+#[cfg(target_os = "macos")]
+pub(crate) use settings::sanitize_legacy_preferences;
 pub(crate) use settings::{
-    UiSettingsMutations, read_settings_snapshot, sanitize_legacy_preferences,
-    set_launch_at_login_enabled, write_settings_snapshot,
+    UiSettingsMutations, read_settings_snapshot, set_launch_at_login_enabled,
+    write_settings_snapshot,
 };
 pub(crate) use shell_ops::{
     NetworkDiagnosticsGate, force_quit_app, move_dashboard_to_nearest_monitor, network_diagnostics,
@@ -42,15 +51,16 @@ pub(crate) use shell_ops::{
     refresh_tray_menu, reveal_home_directory, reveal_logs_directory, toggle_devtools,
 };
 pub(crate) use subscriptions::{
-    import_profile_file, import_profile_text, import_profile_url, open_profile_externally,
-    profile_qrcode_svg, read_profile_text, reveal_profile, save_profile_text, update_profile,
-    update_profile_info,
+    SubscriptionUpdates, copy_profile, import_profile_file, import_profile_text,
+    import_profile_url, open_profile_externally, profile_qrcode_svg, read_profile_text,
+    reveal_profile, save_profile_text, set_subscription_update_interval,
+    start_subscription_updates, subscription_updates, update_profile, update_profile_info,
 };
 pub(crate) use toggles::{
     apply_restore_dns_servers, current_platform_design, reconcile_startup_services,
     reset_settings_snapshot, set_allow_lan, set_bind_address, set_core_enabled, set_log_level,
-    set_mixin_enabled, set_proxy_mode, set_system_proxy_enabled, set_tun_enabled,
-    system_proxy_state, tun_runtime_state,
+    set_mixin_enabled, set_proxy_mode, set_runtime_switch, set_system_proxy_enabled,
+    set_tun_enabled, system_proxy_state, tun_runtime_state,
 };
 
 pub(crate) use providers::{

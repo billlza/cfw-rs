@@ -16,6 +16,11 @@ release fallbacks.
 
 ## Architecture
 
+CFW 0.5.0 Windows development starts from the published CFM 0.5.0 source.
+The [parity matrix, architecture decision, validation plan and current status](docs/planning/cfw-0.5.0.md)
+track that work. Shared-source or CI contract coverage does not establish an
+available Windows application or release.
+
 ```text
 Tauri UI
   -> cfw-application::EngineModeCoordinator
@@ -40,16 +45,24 @@ proxy settings. A mode is active only when the
 observed runtime identity, generation, configuration digest, and readiness all
 match the requested projection.
 
-The profile validator implements a closed typed subset: one to 128 uniquely
-tagged `direct`, `block`, SOCKS5, Shadowsocks, VMess, VLESS (including Reality),
-Trojan, Hysteria2, AnyTLS, TUIC v5 and selector outbounds. Ordered domain, IP,
+The profile validator accepts 1 to 1,154 uniquely tagged outbounds, including
+direct and block, with separate limits of 1,024 proxy nodes, 128 policy groups
+and 32,768 group memberships in total. Supported proxy types include
+SOCKS5, Shadowsocks, VMess, VLESS (including Reality), Trojan, Hysteria2,
+AnyTLS and TUIC v5. Ordered domain, IP,
 process, port, network, country and site-category (GEOSITE) rules can route to
 declared tags. Country and site-category rules use app-owned sing-box rule-set
 downloads, at most 256 distinct datasets per profile. Settings › Engine ›
 Mainland China direct adds, in Rule mode, direct routes for mainland China
 destinations after a profile's own rules when the selected route is a proxy,
 and, for a profile without its own DNS policy, encrypted DNS in mainland China
-for mainland names; it is off by default. Persistent JSON contains canonical credential references,
+for mainland names; it is off by default. Settings › Engine › DNS leak
+protection refuses, in TUN Mode, every connection to port 853 (DNS over TLS and
+DNS over QUIC), so no resolver an app carries itself passes names around the
+core's DNS; it is off by default. Settings › Engine › TCP concurrency makes the
+core dial the addresses of a name at once, instead of one after another, when
+it connects to a proxy server or a direct destination itself; it is on by
+default. Persistent JSON contains canonical credential references,
 never passwords, UUID values, private keys, or other secrets. TUIC keeps its
 UUID and password in two independently typed references. Projection emits only
 empty credential placeholders and closed injection slots. DNS outside the
@@ -155,9 +168,14 @@ Tunnel, numeric direct bootstrap servers are referenced only while resolving a
 domain-named proxy endpoint. Every ordinary engine query and route-level
 destination lookup uses certificate-verified DoH detoured through the selected
 outbound; Tunnel additionally hijacks packet-flow port 53 into that same
-authenticated path. While Mainland China direct applies, mainland names in Rule
-mode instead use DoH in mainland China dialled directly, as Settings › Engine
-describes. This is acyclic because authenticated DoH endpoints are
+authenticated path, and refuses port 853 (DNS over TLS and DNS over QUIC)
+while DNS leak protection is on. While WebRTC leak protection is on, Tunnel
+also refuses the STUN it captures outside Direct mode, so a page cannot ask a
+STUN server through it for an address of this Mac. Settings › Engine › WebRTC
+leak protection lists what it does not cover, such as a packet sent outside
+the tunnel's route coverage. While Mainland China direct applies, mainland
+names in Rule mode instead use DoH in mainland China dialled directly, as
+Settings › Engine describes. This is acyclic because authenticated DoH endpoints are
 numeric and the selected outbound's own domain endpoint has an explicit direct
 bootstrap pair. The pinned source patch gives both roles one bounded fallback
 for rejected responses or transport errors. Each resolver is attempted at most

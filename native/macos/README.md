@@ -178,7 +178,9 @@ replies with a retryable timeout `ProxyAgentCallBudget.configurationCheckReply`
 after a check arrived, and `profileProbeReplyAllowance` past a probe's own
 timeout, in awake time; the call keeps running and keeps the next check or
 probe out until it returns; one that returned frees its slot before its
-reply. A call still inside libbox `abandonAfterReply` after its reply, or a
+reply. libbox times a probe's nodes from when the probe's instance has
+started, so building, starting and closing that instance fall in the
+allowance. A call still inside libbox `abandonAfterReply` after its reply, or a
 check or probe whose instance libbox could not close, retires the agent: it
 refuses checks, probes and starts, lets a running session stop as usual, and
 ends once it owns no start and no bound owner context. A spent agent refuses
@@ -264,8 +266,9 @@ build the four immutable native products in a candidate-specific directory:
 ./scripts/run_release_ci_gate.sh verify-xcode-project
 ./scripts/run_release_ci_gate.sh build-script-boundary
 
+source scripts/release_identity.env
 export CFW_BUILD_NUMBER=40000
-export CFW_NATIVE_PRODUCTS_OUTPUT="$PWD/target/candidates/0.5.0/native-validation/40000/native-products"
+export CFW_NATIVE_PRODUCTS_OUTPUT="$PWD/target/candidates/$CFW_PRODUCT_VERSION/native-validation/40000/native-products"
 ./scripts/run_release_ci_gate.sh build-native-products-unsigned
 ./scripts/run_release_ci_gate.sh xcode-unsigned-test
 ```
@@ -307,9 +310,9 @@ Apple references:
 `scripts/dependency_pins.env` pins sing-box `SING_BOX_VERSION` at commit
 `SING_BOX_COMMIT`, Go `GO_VERSION`, and gomobile `GOMOBILE_VERSION` at commit
 `GOMOBILE_COMMIT`; this document names those keys, never their values. The
-materialization step applies six digest-pinned patches in a
-fixed order, each at the path and digest its `SING_BOX_*_PATCH_PATH` and
-`SING_BOX_*_PATCH_SHA256` pins name:
+engine uses seven digest-pinned patches. Source materialization applies the
+first six to sing-box. Module preparation applies the seventh to Tailscale.
+The release contract binds the path and SHA-256 of each input.
 
 1. The security dependencies patch (`SING_BOX_SECURITY_PATCH_PATH`) updates the
    pinned Go module graph, including go-chi `v5.3.2`, `x/crypto v0.57.0`,
@@ -320,13 +323,23 @@ fixed order, each at the path and digest its `SING_BOX_*_PATCH_PATH` and
    absent without an ignore. The `x/crypto` refresh fixes `GO-2026-6354` and
    `GO-2026-6355`; `x/crypto v0.57.0` requires Go `1.26.0` or later. The
    2026-10-08 Go security release and `x/net v0.60.0` fix that day's standard
-   library and `x/net` advisories.
+   library and `x/net` advisories. The Go directive follows `GO_VERSION`, which
+   moved past the 2026-10-21 `GO-2026-6809` `crypto/x509` distrusted
+   intermediate denylist fix.
 2. The raw-packet patch (`SING_BOX_RAW_PACKET_PATCH_PATH`) adds the explicit Darwin raw-packet
    contract. It accepts only a connected `AF_UNIX/SOCK_DGRAM` descriptor,
    validates MTU/routing/GSO constraints, transfers descriptor ownership, and
    presents headerless IP datagrams to sing-tun.
 3. The DNS failover patch (`SING_BOX_DNS_FAILOVER_PATCH_PATH`) implements the bounded primary/fallback
-   resolver contract required by the closed product projection.
+   resolver contract required by the closed product projection. It also adds
+   `route.tcp_concurrent`, off unless a configuration sets it: a dialer that
+   opens its TCP connections itself, without a detour and without TCP Fast
+   Open, then dials the addresses of a name at once, at most eight at a time,
+   keeps the first connection that opens, cancels the other attempts and
+   closes a connection one of them still completes. The addresses are split
+   by family first, so the fallback delay between IPv4 and IPv6 holds; UDP
+   and a dial through another outbound are unchanged. The option lives in
+   this patch because it changes dialer files this patch already owns.
 4. The endpoint-conflict patch (`SING_BOX_ENDPOINT_CONFLICT_PATCH_PATH`) reports only exact mixed-listener
    and controller `EADDRINUSE` failures as structured conflicts while preserving
    ordinary startup and cleanup failures. On macOS it marks loopback TCP
@@ -340,7 +353,11 @@ fixed order, each at the path and digest its `SING_BOX_*_PATCH_PATH` and
    and the probe instance is closed once before it replies, its close failure
    reported even after a failed start: the probe starts it with the
    endpoint-conflict patch's `StartWithExternalCleanup`, which leaves a failed
-   start's close to the caller. It adds `CheckConfigClosingInstance`, which
+   start's close to the caller. A probe's `route` may name the default
+   domain resolver and `tcp_concurrent`, which decide how the core reaches a
+   node, and the inline rule sets its DNS rules name, and nothing else: no
+   rule set a probe would have to read from a file or fetch. It adds
+   `CheckConfigClosingInstance`, which
    checks a configuration as `CheckConfig` does but reports a failed close of
    the instance it built apart from a rejection, which `CheckConfig` drops; the
    platform stub's interface monitor, which a check never starts, closes
@@ -354,6 +371,17 @@ fixed order, each at the path and digest its `SING_BOX_*_PATCH_PATH` and
    connection. It also carries the isolated build-workspace step that applies
    the source-bound `sing` packet-address correction without changing the
    original source or the checksum-verified module cache.
+
+7. The Tailscale embedding patch (`TAILSCALE_EMBEDDING_PATCH_PATH`) preserves
+   the engine's DNS, interface selection, packet forwarding and log-upload
+   policy on the official Tailscale release. Preparation verifies the upstream
+   Go module and ZIP, applies the patch, and verifies the derived module
+   against the engine's go.sum. A local file proxy supplies that single module
+   during preparation. The build consumes the sealed cache. Both platforms
+   also scan the original Tailscale packages under their upstream module name.
+   The adapter keeps the sing-box gVisor stack for interoperability and uses
+   the WireGuard backend selected by the upstream Tailscale release. The
+   embedding hooks come from the [SagerNet integration](https://github.com/SagerNet/tailscale/tree/19fb802f42bee68b97609bfe09c73addc1d86176).
 
 `LibboxPacketEngineFactory` and `LibboxProxyEngineFactory` now construct
 `SourceBuiltLibboxRuntimeFactory`; `project.yml` links the same source-built

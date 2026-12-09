@@ -1,12 +1,15 @@
 use cfw_engine_api::{
     CutoverPreflightRequest, CutoverPreflightRequestError, EngineCommandContext, EngineMode,
-    EngineSessionIdentity, EngineStartRequest, EngineState, TunnelNetworkOptions,
+    EngineSessionIdentity, EngineStartRequest, TunnelNetworkOptions,
 };
 use cfw_singbox_config::{
     EngineSettings, ProjectedConfig, ProjectionMode, ValidatedSingBoxProfile,
 };
 
-use crate::{EngineCoordinatorError, runtime::CoordinatorState};
+use crate::{
+    EngineCoordinatorError,
+    runtime::{CoordinatorState, proven_off},
+};
 
 pub(crate) fn prepare_cutover_request(
     state: &CoordinatorState,
@@ -21,15 +24,18 @@ pub(crate) fn prepare_cutover_request(
             CutoverPreflightRequestError::ActiveTargetRequired,
         ));
     }
-    if state.snapshot.desired_mode != EngineMode::Off
-        || state.snapshot.state != EngineState::Off
-        || state.native_lease.is_some()
-    {
+    if !proven_off(state) {
         return Err(EngineCoordinatorError::CutoverRequiresOff);
     }
     if !profile.routes_through_remote() {
         return Err(EngineCoordinatorError::CutoverRequiresRemoteOutbound);
     }
+    // Cutover preparation checks both projections, including the tunnel even
+    // when the requested final mode is System Proxy.
+    state
+        .runtime_platform
+        .tunnel_mtu_limits()
+        .validate(settings.tunnel_mtu)?;
 
     let generation = state
         .snapshot
@@ -37,8 +43,15 @@ pub(crate) fn prepare_cutover_request(
         .checked_add(1)
         .ok_or(EngineCoordinatorError::GenerationExhausted)?;
     let context = EngineCommandContext::new(session, generation);
-    let system_proxy = profile.project(profile_id, ProjectionMode::SystemProxy, settings)?;
-    let tunnel = profile.project(profile_id, ProjectionMode::Tunnel, settings)?;
+    let stack = state.runtime_platform.tunnel_stack();
+    let system_proxy = profile.project_with_tunnel_stack(
+        profile_id,
+        ProjectionMode::SystemProxy,
+        settings,
+        stack,
+    )?;
+    let tunnel =
+        profile.project_with_tunnel_stack(profile_id, ProjectionMode::Tunnel, settings, stack)?;
     CutoverPreflightRequest::new(
         target,
         start_request(&system_proxy, settings, context.clone()),

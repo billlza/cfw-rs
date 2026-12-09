@@ -82,12 +82,25 @@ pub enum EngineCoordinatorError {
         "{source}; exact runtime cleanup is required before the previous configuration can be restored"
     )]
     ProfileChangeRecoveryRequired { source: Box<EngineCoordinatorError> },
+    #[error(
+        "the candidate differs from what the engine is running; the engine was kept and nothing was changed"
+    )]
+    RunningEngineKept,
+    /// Off was asked for, but a stop or its proof failed: the runtime may
+    /// still run the selected profile with the saved settings, so no change
+    /// of either is committed.
+    #[error(
+        "the engine was asked to stop but is not proven off; turn it off again before changing its profile or settings"
+    )]
+    ProfileChangeRequiresOff,
     #[error("engine coordinator is no longer running")]
     CoordinatorClosed,
     #[error("engine coordinator command queue is full")]
     CommandQueueFull,
     #[error("configuration projection failed: {0}")]
     InvalidConfiguration(#[from] ConfigError),
+    #[error(transparent)]
+    InvalidTunnelMtu(#[from] cfw_engine_api::TunnelMtuError),
     #[error("saved proxy selections could not be applied: {0}")]
     ProxySelectionInitialization(String),
     #[error("cutover preparation requires the replacement engine to be exactly Off")]

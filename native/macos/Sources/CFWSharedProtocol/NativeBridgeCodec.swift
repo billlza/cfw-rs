@@ -48,7 +48,8 @@ private enum NativeBridgeRequestShape {
       throw NativeBridgeProtocolError.invalidCommand
     }
     switch opcode {
-    case .queryStatus, .authorizeSystemProxy, .authorizeSystemProxyRestoration:
+    case .queryStatus, .authorizeSystemProxy, .authorizeSystemProxyRestoration,
+      .authorizeInstallationRecovery:
       try exactKeys(command, ["opcode"])
     case .maintainCurrentServices:
       try exactKeys(command, ["opcode", "payload"])
@@ -58,7 +59,8 @@ private enum NativeBridgeRequestShape {
       .authorizeTunnelConfiguration:
       try exactKeys(command, ["opcode", "payload"])
       try validateEngineStartRequest(requestPayload(command))
-    case .stopLocalProxy, .stopSystemProxy, .installTunnel, .cancelTunnelInstall, .stopTunnel:
+    case .stopLocalProxy, .stopSystemProxy, .installTunnel, .awaitTunnelApproval,
+      .cancelTunnelInstall, .stopTunnel:
       try exactKeys(command, ["opcode", "payload"])
       let payload = try object(command["payload"])
       try exactKeys(payload, ["context"])

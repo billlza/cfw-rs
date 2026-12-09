@@ -14,14 +14,13 @@ use tauri::State;
 
 use super::ManagedProfiles;
 use super::profiles::read_repository;
-use super::subscriptions::{fetch_provider_resources, prepare_subscription_update_attempt};
+use super::subscriptions::fetch_provider_resources;
 use crate::engine::{ManagedEngine, apply_profile_change};
-use crate::legacy::LegacyRetirementGate;
-use crate::subscription_import::{
-    ProviderKind, ProviderRequest, replace_provider_resources, stored_provider_requests,
-};
+use crate::platform_maintenance::PlatformMaintenanceGate;
+use crate::subscription_import::{ProviderKind, ProviderRequest, stored_provider_requests};
 
 mod refresh;
+pub(super) use refresh::prepare_resource_refresh;
 pub(crate) use refresh::start_provider_refresh;
 
 #[derive(Default)]
@@ -48,7 +47,8 @@ struct ResourceStatus {
     health: Option<String>,
 }
 
-fn now() -> Result<u64, String> {
+/// Seconds since the Unix epoch, as the profile repository records them.
+pub(in crate::commands) fn now() -> Result<u64, String> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|value| value.as_secs())
@@ -231,17 +231,37 @@ async fn selected(profiles: &ManagedProfiles) -> Result<StoredProfile, String> {
     .await
 }
 
+fn require_provider_selection(selected_id: Option<&str>, expected_id: &str) -> Result<(), String> {
+    if selected_id != Some(expected_id) {
+        return Err("The selected profile changed. Refresh Providers before trying again.".into());
+    }
+    Ok(())
+}
+
+async fn selected_for_request(
+    profiles: &ManagedProfiles,
+    expected_profile_id: &str,
+) -> Result<StoredProfile, String> {
+    let stored = selected(profiles).await?;
+    require_provider_selection(Some(&stored.record.id), expected_profile_id)?;
+    Ok(stored)
+}
+
 #[tauri::command]
 pub(crate) async fn providers_snapshot(
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
+    expected_profile_id: Option<String>,
 ) -> Result<ProvidersSnapshot, String> {
-    let stored = read_repository(profiles.repository(), |repository| {
-        match repository
+    let stored = read_repository(profiles.repository(), move |repository| {
+        let selected_id = repository
             .snapshot()
             .map_err(|error| error.to_string())?
-            .selected_profile_id
-        {
+            .selected_profile_id;
+        if let Some(expected_id) = expected_profile_id.as_deref() {
+            require_provider_selection(selected_id.as_deref(), expected_id)?;
+        }
+        match selected_id {
             Some(id) => repository
                 .load(&id)
                 .map_err(|error| error.to_string())?
@@ -270,7 +290,7 @@ fn unchanged_source(before: &StoredProfile, current: &StoredProfile) -> bool {
 
 async fn update_resources(
     engine: &ManagedEngine,
-    retirement: &LegacyRetirementGate,
+    retirement: &PlatformMaintenanceGate,
     profiles: &ManagedProfiles,
     manager: &ManagedProviders,
     stored: StoredProfile,
@@ -294,33 +314,17 @@ async fn update_resources(
     }
     let operation = async {
         let route = super::subscriptions::SubscriptionRoute::for_engine(engine)?;
-        let resources = fetch_provider_resources(requests.clone(), 0, route).await?;
+        let resources = fetch_provider_resources(requests.clone(), 0, &route).await?;
         let repository = profiles.repository().clone();
         let vault = profiles.credential_vault().clone();
         let before = stored.clone();
         apply_profile_change(engine, retirement, move |settings| async move {
-            let current = repository.require_selected().map_err(|error| error.to_string())?;
-            if !unchanged_source(&before, &current) {
-                return Err("selected provider configuration changed while downloading; the response was not applied".into());
-            }
-            let mut imported = replace_provider_resources(&current.profile, &resources, false)?;
-            // An endpoint change must never copy an old secret to that endpoint.
-            // Only the freshly downloaded provider rotates; retained nodes keep
-            // their original references and are rebound natively.
-            if imported.profile.retained_credential_references(&current.profile).is_err() {
-                imported = replace_provider_resources(&current.profile, &resources, true)?;
-            }
-            match prepare_subscription_update_attempt(&repository, &vault, &current, current.source_url.as_deref(), &imported, Some(&settings)).await {
-                Ok(candidate) => Ok(candidate),
-                Err(error) if error.is_immutable_conflict() => {
-                    let rotated = replace_provider_resources(&current.profile, &resources, true)?;
-                    prepare_subscription_update_attempt(&repository, &vault, &current, current.source_url.as_deref(), &rotated, Some(&settings)).await.map_err(|error| error.to_string())
-                }
-                Err(error) => Err(error.to_string()),
-            }
-        }).await?;
+            prepare_resource_refresh(&repository, &vault, &before, &resources, &settings).await
+        })
+        .await?;
         Ok::<_, String>(())
-    }.await;
+    }
+    .await;
     match operation {
         Ok(()) => {
             let current = selected(profiles).await?;
@@ -343,13 +347,14 @@ async fn update_resources(
 
 async fn update_kind(
     engine: &ManagedEngine,
-    retirement: &LegacyRetirementGate,
+    retirement: &PlatformMaintenanceGate,
     profiles: &ManagedProfiles,
     providers: &ManagedProviders,
+    expected_profile_id: &str,
     kind: ProviderKind,
     name: Option<&str>,
 ) -> Result<ProviderBatchResult, String> {
-    let stored = selected(profiles).await?;
+    let stored = selected_for_request(profiles, expected_profile_id).await?;
     let requests = stored_provider_requests(&stored.profile, kind, name)?;
     update_resources(engine, retirement, profiles, providers, stored, requests).await
 }
@@ -357,9 +362,10 @@ async fn update_kind(
 #[tauri::command]
 pub(crate) async fn update_proxy_provider(
     engine: State<'_, ManagedEngine>,
-    retirement: State<'_, LegacyRetirementGate>,
+    retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
+    expected_profile_id: String,
     name: String,
 ) -> Result<(), String> {
     update_kind(
@@ -367,6 +373,7 @@ pub(crate) async fn update_proxy_provider(
         &retirement,
         &profiles,
         &providers,
+        &expected_profile_id,
         ProviderKind::Proxy,
         Some(&name),
     )
@@ -376,9 +383,10 @@ pub(crate) async fn update_proxy_provider(
 #[tauri::command]
 pub(crate) async fn update_rule_provider(
     engine: State<'_, ManagedEngine>,
-    retirement: State<'_, LegacyRetirementGate>,
+    retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
+    expected_profile_id: String,
     name: String,
 ) -> Result<(), String> {
     update_kind(
@@ -386,6 +394,7 @@ pub(crate) async fn update_rule_provider(
         &retirement,
         &profiles,
         &providers,
+        &expected_profile_id,
         ProviderKind::Rule,
         Some(&name),
     )
@@ -395,15 +404,17 @@ pub(crate) async fn update_rule_provider(
 #[tauri::command]
 pub(crate) async fn update_all_proxy_providers(
     engine: State<'_, ManagedEngine>,
-    retirement: State<'_, LegacyRetirementGate>,
+    retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
+    expected_profile_id: String,
 ) -> Result<ProviderBatchResult, String> {
     update_kind(
         &engine,
         &retirement,
         &profiles,
         &providers,
+        &expected_profile_id,
         ProviderKind::Proxy,
         None,
     )
@@ -412,15 +423,17 @@ pub(crate) async fn update_all_proxy_providers(
 #[tauri::command]
 pub(crate) async fn update_all_rule_providers(
     engine: State<'_, ManagedEngine>,
-    retirement: State<'_, LegacyRetirementGate>,
+    retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
+    expected_profile_id: String,
 ) -> Result<ProviderBatchResult, String> {
     update_kind(
         &engine,
         &retirement,
         &profiles,
         &providers,
+        &expected_profile_id,
         ProviderKind::Rule,
         None,
     )
@@ -431,13 +444,14 @@ async fn health_check(
     engine: &ManagedEngine,
     profiles: &ManagedProfiles,
     manager: &ManagedProviders,
+    expected_profile_id: &str,
     name: Option<&str>,
 ) -> Result<ProviderBatchResult, String> {
     let _guard = manager
         .probe
         .try_lock()
         .map_err(|_| "another provider health check is in progress")?;
-    let stored = selected(profiles).await?;
+    let stored = selected_for_request(profiles, expected_profile_id).await?;
     let catalog = stored
         .profile
         .providers()
@@ -521,9 +535,17 @@ pub(crate) async fn health_check_proxy_provider(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
+    expected_profile_id: String,
     name: String,
 ) -> Result<(), String> {
-    let result = health_check(&engine, &profiles, &providers, Some(&name)).await?;
+    let result = health_check(
+        &engine,
+        &profiles,
+        &providers,
+        &expected_profile_id,
+        Some(&name),
+    )
+    .await?;
     if result.is_complete_success() {
         Ok(())
     } else {
@@ -541,18 +563,20 @@ pub(crate) async fn health_check_all_proxy_providers(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
+    expected_profile_id: String,
 ) -> Result<ProviderBatchResult, String> {
-    health_check(&engine, &profiles, &providers, None).await
+    health_check(&engine, &profiles, &providers, &expected_profile_id, None).await
 }
 
 #[tauri::command]
 pub(crate) async fn update_all_providers(
     engine: State<'_, ManagedEngine>,
-    retirement: State<'_, LegacyRetirementGate>,
+    retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
+    expected_profile_id: String,
 ) -> Result<ProviderBatchResult, String> {
-    let stored = selected(&profiles).await?;
+    let stored = selected_for_request(&profiles, &expected_profile_id).await?;
     let mut requests = stored_provider_requests(&stored.profile, ProviderKind::Proxy, None)?;
     requests.extend(stored_provider_requests(
         &stored.profile,
@@ -568,4 +592,16 @@ pub(crate) async fn update_all_providers(
         requests,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::require_provider_selection;
+
+    #[test]
+    fn a_provider_request_requires_the_profile_that_was_shown() {
+        assert!(require_provider_selection(Some("profile-a"), "profile-a").is_ok());
+        assert!(require_provider_selection(Some("profile-b"), "profile-a").is_err());
+        assert!(require_provider_selection(None, "profile-a").is_err());
+    }
 }

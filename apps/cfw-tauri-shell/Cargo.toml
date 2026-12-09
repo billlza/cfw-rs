@@ -1,6 +1,6 @@
 [package]
 name = "cfw-tauri-shell"
-version = "0.5.0"
+version = "0.5.2"
 edition = "2024"
 license.workspace = true
 build = "build.rs"
@@ -33,7 +33,6 @@ required-features = ["native-dashboard"]
 
 [dependencies]
 cfw-application = { path = "../../crates/cfw-application" }
-cfw-apple-network = { path = "../../crates/cfw-apple-network" }
 cfw-controller = { path = "../../crates/cfw-controller" }
 cfw-core = { path = "../../crates/cfw-core" }
 cfw-engine-api = { path = "../../crates/cfw-engine-api" }
@@ -41,6 +40,7 @@ cfw-platform = { path = "../../crates/cfw-platform" }
 cfw-profiles = { path = "../../crates/cfw-profiles" }
 cfw-singbox-config = { path = "../../crates/cfw-singbox-config" }
 base64.workspace = true
+fips204.workspace = true
 futures-util.workspace = true
 libc.workspace = true
 minisign-verify.workspace = true
@@ -53,9 +53,12 @@ semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tauri = { version = "=2.12.0", features = ["macos-private-api", "tray-icon"] }
-tauri-plugin-single-instance = "=2.4.5"
-tauri-plugin-global-shortcut = "=2.3.2"
+# The pinned Tauri build checker reads this root dependency's feature list,
+# independently of target-specific additions. Keep it consistent with the
+# shared configuration; platform SDK dependencies remain target-selected.
+tauri = { version = "=2.12.3", features = ["macos-private-api", "tray-icon"] }
+tauri-plugin-single-instance = "=2.5.5"
+tauri-plugin-global-shortcut = "=2.4.1"
 thiserror.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "net"] }
@@ -65,16 +68,25 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [build-dependencies]
-cc = "=1.5.1"
+cc = "=1.11.2"
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
-tauri-build = { version = "=2.7.0", features = [] }
+tauri-build = { version = "=2.7.2", features = [] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+cfw-apple-network = { path = "../../crates/cfw-apple-network" }
 core-foundation = "=0.10.1"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "NSRunningApplication"] }
 security-framework = { version = "=3.7.0", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+cfw-windows-engine = { path = "../../crates/cfw-windows-engine" }
+cfw-windows-storage = { path = "../../crates/cfw-windows-storage" }
+windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem", "Win32_System_Diagnostics_Etw", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 dispatch2 = "=0.3.1"

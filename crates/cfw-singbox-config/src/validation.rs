@@ -53,6 +53,7 @@ pub struct ValidatedSingBoxProfile {
     pub(crate) canonical_json: String,
     pub(crate) document: ProfileDocument,
     digest: String,
+    pub(crate) legacy_tailscale_owner: Option<String>,
     proxy_selections: std::collections::BTreeMap<String, String>,
     pub(crate) dns_projection: DnsProjection,
     pub(crate) release_packet_evidence_case: Option<ReleasePacketEvidenceCase>,
@@ -94,6 +95,7 @@ impl ValidatedSingBoxProfile {
             canonical_json,
             document,
             digest,
+            legacy_tailscale_owner: None,
             proxy_selections: std::collections::BTreeMap::new(),
             dns_projection: DnsProjection::Ordinary,
             release_packet_evidence_case: None,
@@ -161,39 +163,58 @@ impl ValidatedSingBoxProfile {
         &self.proxy_selections
     }
 
-    /// Changes only a validated selector's runtime default. Neither the imported
+    /// The app's own selector of this profile, so that a view of the saved
+    /// profile offers the choice the running core offers. `None` when the
+    /// projection injects no selector.
+    pub fn app_selector(&self) -> Option<crate::AppSelector> {
+        self.document.app_selector()
+    }
+
+    /// Changes only a selector's runtime default: a saved group's, or the app's
+    /// own selector's on a profile that declares none. Neither the imported
     /// JSON nor its digest changes when choosing another already-declared node.
     pub fn with_selected_outbound(&self, group: &str, selected: &str) -> Result<Self, ConfigError> {
         let mut profile = self.clone();
-        let selector = profile
-            .document
-            .outbounds
-            .iter_mut()
-            .find(|outbound| outbound.tag() == group);
-        let Some(crate::profile::ProfileOutbound::Selector {
-            outbounds, default, ..
-        }) = selector
-        else {
+        let Some(members) = profile.document.selectable_members(group) else {
             return Err(ConfigError::UnsupportedPolicyShape {
                 path: "$.outbounds".into(),
-                reason: "selection requires a saved selector group".into(),
+                reason: "selection requires a selector group".into(),
             });
         };
-        if !outbounds.iter().any(|tag| tag == selected) {
+        if !members.iter().any(|tag| tag == selected) {
             return Err(ConfigError::UnsupportedPolicyShape {
                 path: "$.outbounds".into(),
                 reason: "selection must name a member of the group".into(),
             });
         }
-        *default = Some(selected.to_owned());
+        // A saved group carries the choice as its default; the app selector
+        // exists only in the projection, which reads the choice from the map.
+        if let Some(crate::profile::ProfileOutbound::Selector { default, .. }) = profile
+            .document
+            .outbounds
+            .iter_mut()
+            .find(|outbound| outbound.tag() == group)
+        {
+            *default = Some(selected.to_owned());
+        }
         profile
             .proxy_selections
             .insert(group.to_owned(), selected.to_owned());
         Ok(profile)
     }
 
-    /// Retain valid manual choices. Removed groups or members use the new
-    /// document's default and are explicitly reported for the update receipt.
+    /// Carry the prior endpoint registration and valid manual choices into the
+    /// candidate used by both the running engine and the repository transaction.
+    pub fn inherit_runtime_state(
+        &self,
+        previous: &Self,
+    ) -> Result<(Self, Vec<String>), ConfigError> {
+        let (mut profile, reset) = self.inherit_proxy_selections(previous)?;
+        profile.inherit_tailscale_state(previous);
+        Ok((profile, reset))
+    }
+
+    /// Retain valid manual choices and report groups whose selection is reset.
     pub fn inherit_proxy_selections(
         &self,
         previous: &Self,
@@ -201,13 +222,10 @@ impl ValidatedSingBoxProfile {
         let mut profile = self.clone();
         let mut reset_groups = Vec::new();
         for (group, selected) in previous.proxy_selections() {
-            let supported = profile.document.outbounds.iter().any(|outbound| {
-                matches!(
-                    outbound,
-                    crate::profile::ProfileOutbound::Selector { tag, outbounds, .. }
-                        if tag == group && outbounds.contains(selected)
-                )
-            });
+            let supported = profile
+                .document
+                .selectable_members(group)
+                .is_some_and(|members| members.contains(selected));
             if supported {
                 profile = profile.with_selected_outbound(group, selected)?;
             } else {
@@ -364,7 +382,10 @@ fn is_forbidden_profile_key(key: &str) -> bool {
     FORBIDDEN_PROFILE_KEYS.contains(&key) || key.ends_with("_path") || key.ends_with("_url")
 }
 
-pub(crate) fn canonicalize(value: Value) -> Value {
+/// Sort object keys recursively while preserving array order and scalar values.
+/// Native receivers can compare the resulting serialization to exact template
+/// bytes; sorting alone does not authenticate or validate a configuration.
+pub fn canonicalize(value: Value) -> Value {
     match value {
         Value::Object(map) => {
             let sorted = map
@@ -379,8 +400,9 @@ pub(crate) fn canonicalize(value: Value) -> Value {
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex_digest(&Sha256::digest(bytes))
+}
+
+pub(crate) fn hex_digest(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }

@@ -1,7 +1,8 @@
+import { testInEnglish } from "./support/english-messages.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createProxyView, indexProxyNodes, PROXY_PAGE_SIZE } from "../src/proxies.js";
-import { escapeHtml } from "../src/format.js";
+import { escapeHtml } from "../src/text-format.js";
 import { createProxyDelayTest, MAX_DELAY_TEST_MILLISECONDS } from "../src/proxy-delay-test.js";
 
 function fixture() {
@@ -31,6 +32,16 @@ test("large subscription pagination reaches every node and selected/filter resul
   console.log(`capacity UI: 1024 nodes / 32 groups, all pages and selection in ${(performance.now()-started).toFixed(2)} ms`);
 });
 
+test("the short name of a group in the rail keeps whole characters", () => {
+  const { state, view } = fixture();
+  // A name without a letter, a digit or a CJK character is shortened to its
+  // first six code units, and U+1F600 takes the sixth and seventh of this one.
+  state.savedProfilePolicy.groups[0].name = "\u0416\u0416\u0416\u0416\u0416\u{1F600}";
+  const html = view.renderProxies();
+  assert.equal(html.isWellFormed(), true);
+  assert.match(html, /data-proxy-group-tab="\u0416{5}\u{1F600}"[^>]*>\u0416{5}<\/button>/u);
+});
+
 test("latency updates share an index and invalidate it when the profile is replaced", () => {
   const { nodes, groups, state, view } = fixture();
   const index = indexProxyNodes(groups);
@@ -47,7 +58,7 @@ test("latency updates share an index and invalidate it when the profile is repla
   console.log(`capacity UI: 1024 latency updates in ${(performance.now()-started).toFixed(2)} ms`);
 });
 
-test("latency run stops at its aggregate budget and preserves untested nodes", async () => {
+testInEnglish("latency run stops at its aggregate budget and preserves untested nodes", async () => {
   const { state, nodes } = fixture();
   const runtime = { savedProfilePolicyEpoch: 1 };
   const view = createProxyView({ state, runtime, escapeHtml, delayFailureLabel: (x) => x, engineStateLabel: () => "Off", engineIsOff: () => true });

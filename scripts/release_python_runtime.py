@@ -82,7 +82,7 @@ _FORBIDDEN_ENVIRONMENT = frozenset(
 )
 
 
-def _pinned_versions(repository: Path) -> tuple[str, str, str, str]:
+def _pinned_versions(repository: Path) -> tuple[str, str, str, str, str]:
     pins_path = repository / "scripts/dependency_pins.env"
     try:
         data = pins_path.read_bytes()
@@ -142,17 +142,39 @@ def _pinned_versions(repository: Path) -> tuple[str, str, str, str]:
             raise ReleasePythonRuntimeError(
                 f"production release {label} version is not pinned exactly"
             )
+    lock_digests = [
+        line.removeprefix("CARGO_AUDIT_PATCHED_CARGO_LOCK_SHA256=")
+        for line in lines
+        if line.startswith("CARGO_AUDIT_PATCHED_CARGO_LOCK_SHA256=")
+    ]
+    if len(lock_digests) != 1 or not re.fullmatch("[0-9a-f]{64}", lock_digests[0]):
+        raise ReleasePythonRuntimeError("production cargo-audit build lock is not pinned exactly")
     return (
         python_versions[0],
         rust_versions[0],
         cargo_audit_versions[0],
         cargo_deny_versions[0],
+        lock_digests[0],
+    )
+
+
+def pinned_release_python_launcher(repository: Path) -> Path:
+    """The Homebrew Cellar launcher of the pinned release Python.
+
+    Homebrew installs python@3.x as an altinstall once a newer series owns its
+    ``python3`` alias, so only the versioned launcher is guaranteed to exist.
+    """
+    version = _pinned_versions(repository)[0]
+    series = version.rsplit(".", 1)[0]
+    return Path(
+        f"/opt/homebrew/Cellar/python@{series}/{version}/Frameworks/"
+        f"Python.framework/Versions/{series}/bin/python{series}"
     )
 
 
 def require_closed_release_runtime(*, allow_unsigned_validation: bool = False) -> None:
     repository = Path(__file__).resolve().parent.parent
-    version, rust_version, cargo_audit_version, cargo_deny_version = (
+    version, rust_version, cargo_audit_version, cargo_deny_version, audit_lock = (
         _pinned_versions(repository)
     )
     if sys.version_info[:3] != tuple(int(part) for part in version.split(".")):
@@ -196,11 +218,8 @@ def require_closed_release_runtime(*, allow_unsigned_validation: bool = False) -
                 "unsigned-validation Python identity cannot be resolved"
             ) from error
     else:
-        expected_root = Path(
-            f"/opt/homebrew/Cellar/python@{series}/{version}/Frameworks/"
-            f"Python.framework/Versions/{series}"
-        )
-        expected_executable = expected_root / "bin" / f"python{series}"
+        expected_executable = pinned_release_python_launcher(repository)
+        expected_root = expected_executable.parent.parent
     expected_runtime = expected_root / "Python"
     expected_stdlib = expected_root / "lib" / f"python{series}"
     try:
@@ -214,7 +233,7 @@ def require_closed_release_runtime(*, allow_unsigned_validation: bool = False) -
     policy_bin = (
         account_home
         / ".cfm-release-tooling"
-        / f"policy-{cargo_audit_version}-{cargo_deny_version}"
+        / f"policy-{cargo_audit_version}-{cargo_deny_version}-{audit_lock}"
         / "bin"
     )
     expected_path = ":".join(

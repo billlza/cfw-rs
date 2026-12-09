@@ -1,8 +1,7 @@
 #!/bin/bash -p
 # Install the pinned Tauri CLI from its checksum-bound crates.io source archive.
 #
-# Preserve the published Cargo.lock byte-for-byte. The official lock already
-# includes the required spin and rustls versions; no dependency patch is applied.
+# Verify the published lock, then update only pin-project-lite with the reviewed patch.
 # Preparation remains isolated and final compilation is offline and locked.
 set -euo pipefail
 unset CDPATH
@@ -13,6 +12,8 @@ cd "$repo_root"
 source "$repo_root/scripts/dependency_pins.env"
 # shellcheck source=scripts/release_toolchain_contract.sh
 source "$repo_root/scripts/release_toolchain_contract.sh"
+# shellcheck source=scripts/tool_cargo_lock.sh
+source "$repo_root/scripts/tool_cargo_lock.sh"
 
 die() {
   echo "error: $*" >&2
@@ -73,7 +74,7 @@ verify_tauri_payload_layout() {
     [[ "$(stat -f '%l' "$source/$required")" == "1" ]] ||
       die "Tauri CLI payload source file must not have hard links: $required"
   done
-  printf '%s  %s\n' "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$source/Cargo.lock" |
+  printf '%s  %s\n' "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$source/Cargo.lock" |
     shasum -a 256 --check >/dev/null
 
   PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B -W error - \
@@ -164,10 +165,10 @@ verify_tauri_workspace_boundary() {
     "$staging_workspace_manifest_sha256" "$staging_workspace_manifest" |
     shasum -a 256 --check >/dev/null
   printf '%s  %s\n' \
-    "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$cargo_lock" |
+    "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$cargo_lock" |
     shasum -a 256 --check >/dev/null
   printf '%s  %s\n' \
-    "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$staging_workspace_lock" |
+    "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$staging_workspace_lock" |
     shasum -a 256 --check >/dev/null
   /usr/bin/cmp -s "$cargo_lock" "$staging_workspace_lock" ||
     die "Tauri source and workspace locks differ"
@@ -292,32 +293,7 @@ else
 fi
 readonly archive="$prepared_archive"
 
-# The archive digest identifies the official payload. Validate its shape as a
-# second boundary before asking tar to write it, rejecting links, special files,
-# absolute paths, path traversal, and entries outside the expected crate root.
-PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B -W error - \
-  "$archive" "tauri-cli-$TAURI_CLI_VERSION" <<'PY'
-import sys
-import tarfile
-from pathlib import PurePosixPath
-
-archive_path, expected_root = sys.argv[1:]
-with tarfile.open(archive_path, mode="r:gz") as archive:
-    members = archive.getmembers()
-    if not members:
-        raise SystemExit("error: the pinned Tauri CLI archive is empty")
-    for member in members:
-        path = PurePosixPath(member.name)
-        if path.is_absolute() or not path.parts or path.parts[0] != expected_root:
-            raise SystemExit(f"error: unsafe Tauri CLI archive path: {member.name!r}")
-        if any(part in ("", ".", "..") for part in path.parts):
-            raise SystemExit(f"error: unsafe Tauri CLI archive component: {member.name!r}")
-        if not (member.isfile() or member.isdir()):
-            raise SystemExit(f"error: unsupported Tauri CLI archive entry: {member.name!r}")
-PY
-/usr/bin/tar -xzf "$archive" -C "$staging"
-printf '%s  %s\n' "$TAURI_CLI_CRATE_SHA256" "$archive" |
-  shasum -a 256 --check >/dev/null
+cfw_unpack_tool_crate "$archive" "tauri-cli-$TAURI_CLI_VERSION" "$staging" "$TAURI_CLI_CRATE_SHA256"
 
 readonly cargo_manifest="$source_root/Cargo.toml"
 readonly cargo_lock="$source_root/Cargo.lock"
@@ -328,8 +304,11 @@ readonly cargo_lock="$source_root/Cargo.lock"
 printf '%s  %s\n' "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$cargo_lock" |
   shasum -a 256 --check
 
-# The extracted source uses the archive's exact official lock. The isolated
-# workspace receives a byte-identical copy; both locks are verified around Cargo.
+cfw_patch_tool_cargo_lock "$source_root" "$repo_root/$TAURI_CLI_LOCK_PATCH_PATH" \
+  "$TAURI_CLI_LOCK_PATCH_SHA256" "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" \
+  "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256"
+
+# The isolated workspace receives the reviewed lock. Both copies are checked around Cargo.
 PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B -W error - \
   "$cargo_manifest" \
   "$cargo_lock" \
@@ -354,7 +333,7 @@ for block in Path(lock_path).read_text(encoding="utf-8").split("[[package]]")[1:
         records.append(fields)
 expected = {"name": "spin", "version": spin_version, "checksum": spin_checksum}
 if records != [expected]:
-    raise SystemExit(f"error: official Tauri CLI lock has unexpected spin records: {records!r}")
+    raise SystemExit(f"error: reviewed Tauri CLI lock has unexpected spin records: {records!r}")
 PY
 
 [[ ! -e "$staging_workspace_manifest" && ! -L "$staging_workspace_manifest" && \
@@ -422,7 +401,7 @@ cfw_run_release_python_script \
   --metadata "artifactKind=pinned-tauri-offline-cache-v3" \
   --metadata "cacheContractSha256=$TAURI_CARGO_CACHE_CONTRACT_SHA256" \
   --metadata "cacheNormalization=cargo-runtime-metadata-v1" \
-  --metadata "cargoLockSha256=$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" \
+  --metadata "cargoLockSha256=$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" \
   --metadata "rustToolchain=$rust_toolchain"
 offline_cache_sha256_before="$(cfw_verify_release_toolchain_manifest \
   "$repo_root" \
@@ -431,7 +410,7 @@ offline_cache_sha256_before="$(cfw_verify_release_toolchain_manifest \
   "artifactKind=pinned-tauri-offline-cache-v3" \
   "cacheContractSha256=$TAURI_CARGO_CACHE_CONTRACT_SHA256" \
   "cacheNormalization=cargo-runtime-metadata-v1" \
-  "cargoLockSha256=$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" \
+  "cargoLockSha256=$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" \
   "rustToolchain=$rust_toolchain")"
 readonly offline_cache_sha256_before
 
@@ -486,7 +465,7 @@ offline_cache_sha256_after="$(cfw_verify_release_toolchain_manifest \
   "artifactKind=pinned-tauri-offline-cache-v3" \
   "cacheContractSha256=$TAURI_CARGO_CACHE_CONTRACT_SHA256" \
   "cacheNormalization=cargo-runtime-metadata-v1" \
-  "cargoLockSha256=$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" \
+  "cargoLockSha256=$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" \
   "rustToolchain=$rust_toolchain")"
 readonly offline_cache_sha256_after
 [[ "$offline_cache_sha256_after" == "$offline_cache_sha256_before" ]] ||
@@ -521,6 +500,7 @@ cfw_run_release_python_script \
   --metadata "rustToolchain=$rust_toolchain" \
   --metadata "spinCrateSha256=$TAURI_CLI_SPIN_CRATE_SHA256" \
   --metadata "spinVersion=$TAURI_CLI_SPIN_VERSION" \
+  --metadata "patchedCargoLockSha256=$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" \
   --metadata "upstreamCargoLockSha256=$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" \
   --metadata "version=$TAURI_CLI_VERSION" \
   --metadata "xcodeBuild=$XCODE_BUILD_VERSION" \

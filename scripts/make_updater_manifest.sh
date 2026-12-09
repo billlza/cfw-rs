@@ -2,9 +2,10 @@
 # Create a Tauri updater archive only from the fully verified release app.
 # The URL origin, target, identity, and updater public key are not configurable.
 
-# Release secrets are acquired only by updater_signing_launcher.py after every
-# preflight. This script rejects legacy caller injection and traced/startup-hook
-# execution before invoking any release logic.
+# Release secrets are acquired only by updater_signing_launcher.py and
+# updater_ml_dsa_sign.swift after every preflight. This script rejects legacy
+# caller injection and traced/startup-hook execution before invoking any
+# release logic.
 case "$-" in
   *x*)
     set +x
@@ -152,7 +153,7 @@ assert_semver() {
   die "updater release creation requires Apple Silicon macOS"
 cfw_verify_tauri_toolchain_tree "$artifact_repository" "$toolchain_root"
 
-readonly ga_root="$artifact_repository/target/candidates/0.5.0/ga/$CFW_GA_BUILD"
+readonly ga_root="$artifact_repository/target/candidates/$CFW_PRODUCT_VERSION/ga/$CFW_GA_BUILD"
 readonly app_path="$ga_root/signed/Clash for Mac.app"
 [[ -d "$app_path" && ! -L "$app_path" ]] || die "app bundle not found or is a symlink: $app_path"
 app_directory="$(dirname "$app_path")"
@@ -167,8 +168,8 @@ version="$bundle_version"
 assert_semver "$version"
 build_number="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info_plist" 2>/dev/null)" ||
   die "cannot read CFBundleVersion"
-[[ "$version" == "0.5.0" && "$build_number" == "$CFW_GA_BUILD" ]] ||
-  die "signed app is not the active GA 0.5.0/$CFW_GA_BUILD identity"
+[[ "$version" == "$CFW_PRODUCT_VERSION" && "$build_number" == "$CFW_GA_BUILD" ]] ||
+  die "signed app is not the active GA $CFW_PRODUCT_VERSION/$CFW_GA_BUILD identity"
 
 native_products_root="$(release_native_products_root_for_app "$app_path")" ||
   die "cannot resolve candidate-specific native products"
@@ -183,7 +184,8 @@ package_root="$ga_root/packages"
 mkdir -p "$package_root"
 package_root="$(cd "$package_root" && pwd -P)"
 
-archive_name="Clash.for.Mac_${version}_aarch64.app.tar.gz"
+update_version="${version}-build.${build_number}"
+archive_name="Clash.for.Mac_${update_version}_aarch64.app.tar.gz"
 updater_root="$package_root/updater"
 [[ ! -L "$updater_root" ]] || die "updater release-set directory must not be a symlink"
 mkdir -p "$updater_root"
@@ -194,6 +196,7 @@ final_set="$updater_root/v$version"
 for legacy_output in \
   "$package_root/$archive_name" \
   "$package_root/$archive_name.sig" \
+  "$package_root/latest-macos.json" \
   "$package_root/latest.json"; do
   [[ ! -e "$legacy_output" && ! -L "$legacy_output" ]] ||
     die "legacy partial updater output must be removed after review: $legacy_output"
@@ -207,7 +210,7 @@ trap cleanup EXIT
 
 staged_archive="$staging/$archive_name"
 staged_signature="$staged_archive.sig"
-staged_latest="$staging/latest.json"
+staged_latest="$staging/latest-macos.json"
 
 echo "==> packing updater archive: $final_set/$archive_name"
 export COPYFILE_DISABLE=1
@@ -246,9 +249,25 @@ set +a
 cfw_verify_tauri_toolchain_tree "$artifact_repository" "$toolchain_root"
 require_regular_file "$staged_signature"
 
-download_url="$official_release_origin/v${version}/${archive_name}"
-notes="${NOTES:-Clash for Mac ${version}}"
-VERSION="$version" NOTES="$notes" SIGNATURE="$(tr -d '\n' <"$staged_signature")" \
+# An update is accepted only with both signatures. The second one is made by
+# the Swift of the Xcode the release gate selected, from the frozen source.
+echo "==> adding the ML-DSA-65 signature to the updater signature"
+require_xtrace_disabled
+set +a
+/usr/bin/env -i \
+  PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+  LC_ALL=C \
+  LANG=C \
+  DEVELOPER_DIR="$DEVELOPER_DIR" \
+  /usr/bin/xcrun swift \
+  "$artifact_repository/scripts/updater_ml_dsa_sign.swift" \
+  "$artifact_repository/apps/cfw-tauri-shell/tauri.conf.json" \
+  "$staged_archive"
+require_regular_file "$staged_signature"
+
+download_url="$official_release_origin/v${update_version}/${archive_name}"
+notes="${NOTES:-Clash for Mac ${version} (build ${build_number})}"
+VERSION="$update_version" NOTES="$notes" SIGNATURE="$(tr -d '\n' <"$staged_signature")" \
 DOWNLOAD_URL="$download_url" LATEST_JSON="$staged_latest" \
   "$python_bin" -I -S -B -W error - <<'PY'
 import json
@@ -283,6 +302,9 @@ with path.open("x", encoding="utf-8") as handle:
     handle.write("\n")
 PY
 require_regular_file "$staged_latest"
+legacy_latest="$artifact_repository/docs/release/macos-legacy-latest.json"
+require_regular_file "$legacy_latest"
+/usr/bin/install -m 0600 "$legacy_latest" "$staging/latest.json"
 
 cfw_run_release_python_script \
   "$repo_root" \
@@ -296,10 +318,12 @@ cfw_run_release_python_script \
 echo "==> updater artifacts ready:"
 echo "    $final_set/$archive_name"
 echo "    $final_set/$archive_name.sig"
+echo "    $final_set/latest-macos.json"
 echo "    $final_set/latest.json"
 echo "    $final_set/updater-set.seal.json"
 shasum -a 256 \
   "$final_set/$archive_name" \
   "$final_set/$archive_name.sig" \
+  "$final_set/latest-macos.json" \
   "$final_set/latest.json" \
   "$final_set/updater-set.seal.json"

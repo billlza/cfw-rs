@@ -156,6 +156,53 @@ class VerifyCiNoMaskingTests(unittest.TestCase):
         # The real, checked-in workflow must satisfy the policy.
         audit_workflow(DEFAULT_WORKFLOW, DEFAULT_PINS)
 
+    def test_native_preflight_uses_the_policy_tools_selected_by_the_release_environment(self) -> None:
+        workflow = DEFAULT_WORKFLOW.read_text(encoding="utf-8")
+        step = workflow.split("      - name: Assert selected Apple validation toolchain\n", 1)[1]
+        step = step.split("\n      - name:", 1)[0]
+        # The preceding assertion validated this interpreter. Run the remaining
+        # workflow commands with a fresh home and independently selected tools.
+        assertions = step.split(' = "Python $PYTHON_VERSION"\n', 1)[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            (scripts / "release_tool_environment.sh").write_text(
+                'cfw_seal_release_tool_environment() {\n'
+                '  test "$1" = unsigned-validation\n'
+                '  test "$CFW_UNSIGNED_VALIDATION_PYTHON" = "$validation_python"\n'
+                '  export CFW_RELEASE_CARGO_AUDIT_EXECUTABLE="$PWD/selected-audit"\n'
+                '  export CFW_RELEASE_CARGO_DENY_EXECUTABLE="$PWD/selected-deny"\n'
+                '}\n', encoding="utf-8",
+            )
+            for name in ("audit", "deny"):
+                tool = root / f"selected-{name}"
+                tool.write_text(
+                    f'#!/bin/sh\ntest "$1" = --version || exit 2\necho "cargo-{name} 1.2.3"\n',
+                    encoding="utf-8",
+                )
+                tool.chmod(0o700)
+            cases = (
+                ("1.2.3", "1.2.3", True),
+                ("0.0.1", "1.2.3", False),
+                ("1.2.3", "0.0.1", False),
+            )
+            for audit, deny, should_pass in cases:
+                with self.subTest(audit=audit, deny=deny):
+                    result = subprocess.run(
+                        ["/bin/bash", "-peuc", assertions],
+                        cwd=root,
+                        capture_output=True,
+                        env={
+                            "HOME": temporary,
+                            "PATH": "/usr/bin:/bin",
+                            "validation_python": "/fixture/python",
+                            "CARGO_AUDIT_VERSION": audit,
+                            "CARGO_DENY_VERSION": deny,
+                        },
+                    )
+                    self.assertEqual(result.returncode == 0, should_pass, result.stderr)
+
     def test_standalone_gate_requires_an_early_unconditional_public_umask(self) -> None:
         source_gate = Path(__file__).resolve().parents[1] / "run_release_ci_gate.sh"
         source = source_gate.read_text(encoding="utf-8")

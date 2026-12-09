@@ -99,6 +99,15 @@ class ObserverTests(unittest.TestCase):
             {"unregistered_peer", "configured_peer_missing"},
         )
 
+    def test_a_returning_configured_peer_preserves_the_observation_gap(self):
+        _, state = observer.evaluate(policy(), {A: (500, 200)}, None, 1_000_000_000)
+        missing, state = observer.evaluate(policy(), {}, state, 2_000_000_000)
+        self.assertIn("configured_peer_missing", [alert["code"] for alert in missing["alerts"]])
+        returned, state = observer.evaluate(policy(), {A: (50, 15)}, state, 3_000_000_000)
+        self.assertIsNone(returned["peers"][0]["interval_bytes"])
+        self.assertIn("counter_reset_or_mismatch", [alert["code"] for alert in returned["alerts"]])
+        self.assertEqual(state["uncertain"], [A])
+
     def test_subsecond_observations_preserve_actual_rate_interval(self):
         first, state = observer.evaluate(policy(), {A: (1, 1)}, None, 1_000_000_000)
         self.assertEqual(first["status"], "ok")

@@ -1,8 +1,29 @@
+#[cfg(target_os = "macos")]
 mod cutover;
 mod endpoints;
 mod maintenance;
+mod mode_switch;
+mod preparation;
+mod runtime_access;
 mod runtime_settings;
-pub(crate) use runtime_settings::change_runtime_preferences;
+#[cfg(test)]
+pub(crate) use mode_switch::apply_profile_change_admitted_by;
+pub(crate) use mode_switch::{
+    EngineAtTurn, KeptEngineChangeError, apply_admitted_engine_mode, apply_profile_change,
+    apply_profile_change_keeping_engine,
+};
+pub(crate) use preparation::{
+    EngineCapabilities, EngineShutdownOutcome, EngineStatusPayload, StagedEndpointRebind,
+    prepare_managed_engine,
+};
+pub(crate) use runtime_access::{
+    RuntimeControllerAccess, RuntimeControllerError, ready_runtime, start_engine_event_forwarder,
+};
+pub(crate) use runtime_settings::{
+    PreferencesBasis, RegisteredChange, RequestedChange, SAVED_PREFERENCES_NOT_IN_FORCE,
+    SavedRuntimePreferences, admit_runtime_preferences_change, change_runtime_preferences,
+    ipv6_dns_enabled_of, read_runtime_preferences,
+};
 #[cfg(feature = "physical-release-evidence")]
 pub mod packet_evidence;
 
@@ -17,19 +38,16 @@ pub(crate) const ENDPOINT_CONFLICT_RETRY_DELAY: std::time::Duration =
     std::time::Duration::from_millis(500);
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::sync::{Arc, RwLock};
+#[cfg(target_os = "macos")]
 use std::time::Instant;
 
-use cfw_apple_network::{
-    AppleNetworkBackend, KeychainEngineGenerationStore, NATIVE_BRIDGE_OUTER_WATCHDOG,
-    NativeBridgeErrorCode, NativeFrameworkBridge,
-};
 use cfw_application::{EngineControllerAccess, EngineCoordinatorError, EngineModeCoordinator};
 use cfw_engine_api::{
-    BackendErrorKind, CutoverPreflightBackend, EngineBackend, EngineEvent, EngineMode, EngineOwner,
-    EngineSnapshot, EngineState,
+    BackendErrorKind, CutoverPreflightBackend, EngineEvent, EngineMode, EngineRuntimePlatform,
+    EngineSnapshot, EngineState, RuntimeIdentity, SystemProxyAuthorization,
 };
 use cfw_profiles::{ProfileError, ProfileRepository};
 use cfw_singbox_config::{EngineSettings, ValidatedSingBoxProfile};
@@ -37,13 +55,23 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::ManagedProfiles;
-use crate::legacy::{LegacyRetirementGate, load_replacement_engine_settings};
+#[cfg(target_os = "macos")]
+use crate::legacy::load_replacement_engine_settings;
+use crate::platform_maintenance::PlatformMaintenanceGate;
 use crate::settings_store;
+#[cfg(target_os = "macos")]
 use cutover::CutoverPreparationGate;
 use endpoints::{EndpointCandidateCursor, EndpointRole};
 pub(crate) use maintenance::{EngineMaintenanceError, EngineMaintenanceLease, ProfileControlError};
 use maintenance::{EngineMaintenanceGate, EngineModeChangeIntent, EngineModeChangeLease};
+use preparation::{ActiveControllerBinding, EngineEndpointBinding};
+use runtime_access::{
+    commit_endpoint_rebind, engine_snapshot_is_off, read_active_controller_access,
+    read_controller_access, read_engine_settings, record_endpoint_runtime,
+    selected_profile_for_mode, stage_endpoint_rebind,
+};
 
+#[cfg(target_os = "macos")]
 pub(crate) use cutover::{
     CutoverAuthority, prepare_legacy_cutover, run_native_preflight, validate_outcome_binding,
 };
@@ -131,73 +159,43 @@ pub(crate) fn serialized_switch_transition(
     Ok(switch_transition(current, switch, enabled))
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
-pub(crate) struct EngineCapabilities {
-    local_proxy: bool,
-    system_proxy: bool,
-    tunnel: bool,
-    provider_management: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct EngineStatusPayload {
-    pub(crate) snapshot: EngineSnapshot,
-    capabilities: EngineCapabilities,
-    startup_recovery_available: bool,
-    cutover_ready: bool,
-    cutover_unavailable_reason: Option<String>,
-    unavailable_reason: Option<String>,
-}
-
-pub(crate) struct EngineShutdownOutcome {
-    result: Result<EngineSnapshot, String>,
-    maintenance: EngineMaintenanceLease,
-}
-
-impl EngineShutdownOutcome {
-    pub(crate) fn into_parts(self) -> (Result<EngineSnapshot, String>, EngineMaintenanceLease) {
-        (self.result, self.maintenance)
-    }
-}
-
 pub struct ManagedEngine {
     pub(crate) coordinator: EngineModeCoordinator,
     capabilities: EngineCapabilities,
     unavailable_reason: Option<String>,
-    pub(crate) preflight_backend: Arc<dyn CutoverPreflightBackend>,
-    authorization_bridge: Arc<dyn cfw_apple_network::NativeBridge>,
+    preflight_backend: Option<Arc<dyn CutoverPreflightBackend>>,
+    system_proxy_authorization: Arc<dyn SystemProxyAuthorization>,
+    pub(crate) profile_delay_backend: Arc<dyn cfw_engine_api::ProfileDelayBackend>,
+    tunnel_approval: Option<Arc<dyn cfw_engine_api::TunnelApprovalBackend>>,
+    #[cfg(target_os = "macos")]
     cutover: CutoverPreparationGate,
     maintenance: EngineMaintenanceGate,
     endpoints: Arc<RwLock<EngineEndpointBinding>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct EngineEndpointBinding {
-    controller: EngineControllerAccess,
-    cursor: EndpointCandidateCursor,
-    active: Option<ActiveControllerBinding>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ActiveControllerBinding {
-    generation: u64,
-    config_digest: String,
-}
-
-pub(crate) struct StagedEndpointRebind {
-    expected: EngineEndpointBinding,
-    replacement: EngineEndpointBinding,
-}
-
-impl StagedEndpointRebind {
-    pub(crate) fn settings(&self) -> &EngineSettings {
-        self.replacement.controller.settings()
-    }
-}
-
 impl ManagedEngine {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn legacy_preflight(&self) -> Result<&dyn CutoverPreflightBackend, String> {
+        self.preflight_backend
+            .as_deref()
+            .ok_or_else(|| "legacy service cutover is unavailable on this platform".into())
+    }
+
+    /// The platform's wait for a Tunnel installation's approval; `None` where
+    /// an installation never awaits one.
+    pub(crate) fn tunnel_approval(
+        &self,
+    ) -> Option<&Arc<dyn cfw_engine_api::TunnelApprovalBackend>> {
+        self.tunnel_approval.as_ref()
+    }
+
     pub(crate) fn mode_intent_revision(&self) -> Result<u64, EngineMaintenanceError> {
         self.maintenance.intent_revision()
+    }
+    /// How many mode intents have been registered. A change of the runtime
+    /// preferences refused before its turn leaves it as it was.
+    pub(crate) fn registered_mode_intents(&self) -> Result<u64, EngineMaintenanceError> {
+        self.maintenance.registered_intents()
     }
     pub(crate) async fn begin_automatic_mode_change(
         &self,
@@ -229,10 +227,16 @@ impl ManagedEngine {
         read_active_controller_access(&self.endpoints, generation, config_digest)
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn record_endpoint_runtime(&self, snapshot: &EngineSnapshot) -> Result<(), String> {
-        record_endpoint_runtime(&self.endpoints, snapshot)
+        record_endpoint_runtime(
+            &self.endpoints,
+            self.coordinator.runtime_platform(),
+            snapshot,
+        )
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn stage_endpoint_rebind(
         &self,
         conflict: BackendErrorKind,
@@ -240,6 +244,7 @@ impl ManagedEngine {
         stage_endpoint_rebind(&self.endpoints, &self.coordinator, conflict)
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn commit_endpoint_rebind(
         &self,
         staged: StagedEndpointRebind,
@@ -267,6 +272,27 @@ impl ManagedEngine {
             .begin_mode_change(EngineModeChangeIntent::ReapplyCurrent)
             .await?;
         Ok((self.coordinator.snapshot().desired_mode, lease))
+    }
+
+    /// Queues storage work that leaves the runtime as it is, and reads once
+    /// its turn has come whether the engine is proven Off. Unlike
+    /// [`Self::begin_current_mode_change`] this is no new mode intent.
+    pub(crate) async fn begin_runtime_preserving_change(
+        &self,
+    ) -> Result<(EngineAtTurn, EngineModeChangeLease), EngineMaintenanceError> {
+        let lease = self
+            .maintenance
+            .begin_mode_change(EngineModeChangeIntent::KeepRuntime)
+            .await?;
+        Ok((self.at_turn(), lease))
+    }
+
+    /// Whether [`Self::begin_runtime_preserving_change`] would be admitted now,
+    /// before it waits for its turn: no exclusive maintenance holds the queue
+    /// and the queue has room. Maintenance may begin right after the answer;
+    /// the turn itself decides.
+    pub(crate) fn admits_runtime_preserving_change(&self) -> Result<(), EngineMaintenanceError> {
+        self.maintenance.admits_change()
     }
 
     pub(crate) fn reserve_maintenance(
@@ -310,7 +336,7 @@ impl ManagedEngine {
             .reserve_maintenance()
             .map_err(|error| error.to_string())?;
         let coordinator = self.coordinator.clone();
-        let authorization = self.authorization_bridge.clone();
+        let authorization = self.system_proxy_authorization.clone();
         let (result, maintenance) = maintenance
             .run_to_completion(async move {
                 authorize_proxy_transition(authorization.as_ref(), true).await?;
@@ -327,6 +353,14 @@ impl ManagedEngine {
         })
     }
 
+    /// The authorization this engine's mode transitions ask for.
+    pub(crate) fn mode_authorization(&self) -> ModeAuthorization {
+        ModeAuthorization {
+            authorization: self.system_proxy_authorization.clone(),
+            platform: self.coordinator.runtime_platform(),
+        }
+    }
+
     /// Runs background service `recovery` once macOS granted the rights to
     /// restore the System Proxy settings an ended session left; see
     /// `recover_after_settings_restoration`.
@@ -337,22 +371,36 @@ impl ManagedEngine {
     where
         R: std::future::Future<Output = Result<(), String>> + Send + 'static,
     {
-        let bridge = self.authorization_bridge.clone();
+        let authorization = self.system_proxy_authorization.clone();
         recover_after_settings_restoration(
-            move |restoration_only| async move { bridge.authorize_system_proxy(restoration_only).await },
+            move |restoration_only| async move {
+                authorization.authorize_system_proxy(restoration_only).await
+            },
             recovery,
         )
     }
 
+    /// Why no mode but Off may start: the saved runtime preferences could not
+    /// be read, and the engine settings are their defaults in their place.
+    fn saved_preferences_unreadable(&self) -> Result<Option<String>, String> {
+        Ok(self
+            .endpoints
+            .read()
+            .map_err(|_| "engine endpoint lock is poisoned")?
+            .saved_preferences_unreadable
+            .clone())
+    }
+
     pub(crate) fn require_capability(&self, mode: EngineMode) -> Result<(), String> {
+        if let Some(reason) = self.saved_preferences_unreadable()? {
+            return Err(reason);
+        }
         let available = match mode {
             EngineMode::Off => false,
             EngineMode::LocalProxy => self.capabilities.local_proxy,
             EngineMode::SystemProxy => self.capabilities.system_proxy,
             EngineMode::Tunnel => self.capabilities.tunnel,
-            EngineMode::TunnelSystemProxy => {
-                self.capabilities.tunnel && self.capabilities.system_proxy
-            }
+            EngineMode::TunnelSystemProxy => self.capabilities.tunnel_system_proxy,
         };
         if available {
             Ok(())
@@ -364,6 +412,7 @@ impl ManagedEngine {
         }
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn take_cutover_authority(
         &self,
         receipt_id: &str,
@@ -373,20 +422,32 @@ impl ManagedEngine {
 
     pub(crate) fn status_payload(
         &self,
-        retirement: &LegacyRetirementGate,
+        retirement: &PlatformMaintenanceGate,
     ) -> Result<EngineStatusPayload, String> {
-        let retirement_reason = retirement.status()?.start_block_reason();
-        let capabilities = if retirement_reason.is_some() {
+        let start_block_reason = crate::platform_maintenance::start_block_reason(retirement)?
+            .or(self.saved_preferences_unreadable()?);
+        let capabilities = if start_block_reason.is_some() {
             EngineCapabilities {
                 local_proxy: false,
                 system_proxy: false,
                 tunnel: false,
+                tunnel_system_proxy: false,
                 provider_management: true,
             }
         } else {
             self.capabilities
         };
+        #[cfg(target_os = "macos")]
         let (cutover_ready, mut cutover_reason) = self.cutover.readiness(Instant::now())?;
+        #[cfg(windows)]
+        let (cutover_ready, mut cutover_reason) = (
+            false,
+            Some("legacy maintenance does not apply to this Windows release".into()),
+        );
+        let cutover_ready = cutover_ready && self.preflight_backend.is_some();
+        if self.preflight_backend.is_none() {
+            cutover_reason = Some("legacy service cutover is unavailable on this platform".into());
+        }
         if self.unavailable_reason.is_some() {
             cutover_reason = self.unavailable_reason.clone();
         }
@@ -394,309 +455,22 @@ impl ManagedEngine {
             snapshot: self.coordinator.snapshot(),
             capabilities,
             startup_recovery_available: self.unavailable_reason.is_none()
-                && retirement_reason.is_none()
+                && start_block_reason.is_none()
                 && self.coordinator.can_reconcile_startup(),
             cutover_ready: cutover_ready
                 && (self.capabilities.system_proxy || self.capabilities.tunnel),
             cutover_unavailable_reason: (!cutover_ready).then_some(cutover_reason).flatten(),
-            unavailable_reason: retirement_reason.or_else(|| self.unavailable_reason.clone()),
+            unavailable_reason: start_block_reason.or_else(|| self.unavailable_reason.clone()),
         })
     }
-}
-
-/// Preparing filesystem / Keychain state never starts the coordinator. The
-/// startup owner admits this task only after checking for an intervening quit.
-pub(crate) struct PreparedEngine {
-    pub(crate) engine: ManagedEngine,
-    pub(crate) task: cfw_application::CoordinatorTask,
-}
-
-pub(crate) fn prepare_managed_engine(
-    bridge: NativeFrameworkBridge,
-) -> Result<PreparedEngine, String> {
-    let store = settings_store()?;
-    store.ensure_layout().map_err(|error| error.to_string())?;
-    let (settings, cursor) = match load_replacement_engine_settings(&store.paths().app_home)? {
-        Some(settings) => {
-            let cursor = EndpointCandidateCursor::from_persisted(settings.clone())
-                .map_err(|error| format!("persisted engine endpoints are unusable: {error}"))?;
-            (settings, cursor)
-        }
-        None => {
-            let preferences = store
-                .runtime_settings::<cfw_singbox_config::RuntimePreferences>()
-                .map_err(|error| error.to_string())?
-                .settings;
-            let settings = preferences
-                .apply_to(EngineSettings::default())
-                .map_err(|error| error.to_string())?;
-            endpoints::select_configured_engine_settings(settings, preferences.preferred_mixed_port)
-                .map_err(|error| format!("engine loopback endpoints are unavailable: {error}"))?
-        }
-    };
-    let controller = EngineControllerAccess::resolve(settings)
-        .map_err(|error| format!("engine settings are unusable: {error}"))?;
-    let native_available = bridge.is_available();
-    let native_failure = bridge.unavailable_reason().map(ToOwned::to_owned);
-    let authorization_bridge = Arc::new(bridge.clone());
-    let concrete_backend = Arc::new(AppleNetworkBackend::new(bridge));
-    let engine_backend: Arc<dyn EngineBackend> = concrete_backend.clone();
-    let preflight_backend: Arc<dyn CutoverPreflightBackend> = concrete_backend;
-    let generation_store =
-        KeychainEngineGenerationStore::new(store.paths().app_home.join("engine"));
-    let mut prepared_task = None;
-    let persisted = match generation_store {
-        Ok(generation_store) => {
-            let generation_store: Arc<dyn cfw_engine_api::EngineGenerationStore> =
-                Arc::new(generation_store);
-            EngineModeCoordinator::spawn_persisted_with(
-                engine_backend.clone(),
-                generation_store,
-                NATIVE_BRIDGE_OUTER_WATCHDOG,
-                |task| prepared_task = Some(task),
-            )
-        }
-        Err(error) => Err(cfw_application::EngineCoordinatorError::Journal(
-            error.to_string(),
-        )),
-    };
-    let (coordinator, lineage_failure) = match persisted {
-        Ok(coordinator) => (coordinator, None),
-        Err(error) => {
-            let message = format!("authoritative engine lineage is unavailable: {error}");
-            let coordinator = EngineModeCoordinator::spawn_journal_unavailable_with(
-                engine_backend,
-                message.clone(),
-                NATIVE_BRIDGE_OUTER_WATCHDOG,
-                |task| prepared_task = Some(task),
-            );
-            (coordinator, Some(message))
-        }
-    };
-
-    let engine = ManagedEngine {
-        coordinator,
-        capabilities: EngineCapabilities {
-            local_proxy: native_available && lineage_failure.is_none(),
-            system_proxy: native_available && lineage_failure.is_none(),
-            tunnel: native_available && lineage_failure.is_none(),
-            // Providers are application-owned resources (commands::providers).
-            // The pinned sing-box 1.14.2 schema has no proxy or rule providers,
-            // so the controller's provider methods stay fail-closed backstops
-            // that nothing probes.
-            provider_management: true,
-        },
-        unavailable_reason: lineage_failure.or(native_failure),
-        preflight_backend,
-        authorization_bridge,
-        cutover: CutoverPreparationGate::default(),
-        maintenance: EngineMaintenanceGate::default(),
-        endpoints: Arc::new(RwLock::new(EngineEndpointBinding {
-            controller,
-            cursor,
-            active: None,
-        })),
-    };
-    let task = prepared_task.ok_or("engine preparation produced no coordinator task")?;
-    Ok(PreparedEngine { engine, task })
-}
-
-pub(crate) fn start_engine_event_forwarder(app: AppHandle) {
-    let engine = app.state::<ManagedEngine>();
-    let coordinator = engine.coordinator.clone();
-    let mut snapshots = coordinator.subscribe();
-    let default_ipv6_enabled = match engine.engine_settings() {
-        Ok(settings) => settings.enable_ipv6,
-        Err(error) => {
-            eprintln!("failed to read engine endpoint state: {error}");
-            return;
-        }
-    };
-    if let Err(error) = crate::release_observation::emit_engine_snapshot(
-        &snapshots.borrow().clone(),
-        default_ipv6_enabled,
-    ) {
-        eprintln!("failed to publish initial release observation: {error}");
-    }
-    tauri::async_runtime::spawn(async move {
-        while snapshots.changed().await.is_ok() {
-            let snapshot = snapshots.borrow().clone();
-            if let EngineState::Failed {
-                generation,
-                target,
-                error,
-                recheck_pending,
-            } = &snapshot.state
-            {
-                let recheck = if *recheck_pending {
-                    " recheck=pending"
-                } else {
-                    ""
-                };
-                crate::diagnostics::record(
-                    &app,
-                    cfw_core::DiagnosticTopic::Network,
-                    "engine_failed",
-                    &format!("generation={generation} target={target:?}{recheck}: {error}"),
-                );
-            }
-            // Evidence transactions may temporarily use a source-owned settings
-            // variant (notably IPv6-disabled and exact Off). Ask the serialized
-            // actor for the settings it accepted for this exact snapshot instead
-            // of publishing the dashboard's ordinary settings for every state.
-            let ipv6_enabled = coordinator
-                .restart_spec()
-                .await
-                .ok()
-                .flatten()
-                .filter(|spec| spec.matches_ready_snapshot(&snapshot))
-                .map_or(default_ipv6_enabled, |spec| spec.settings().enable_ipv6);
-            if let Err(error) =
-                crate::release_observation::emit_engine_snapshot(&snapshot, ipv6_enabled)
-            {
-                eprintln!("failed to publish release observation: {error}");
-            }
-            let event = EngineEvent::SnapshotChanged { snapshot };
-            if let Err(error) = app.emit("cfw://engine-event", event) {
-                eprintln!("failed to publish engine state event: {error}");
-            }
-        }
-    });
 }
 
 #[tauri::command]
 pub(crate) fn engine_snapshot(
     engine: State<'_, ManagedEngine>,
-    retirement: State<'_, LegacyRetirementGate>,
+    retirement: State<'_, PlatformMaintenanceGate>,
 ) -> Result<EngineStatusPayload, String> {
     engine.status_payload(&retirement)
-}
-
-/// The single in-process execution path after a caller transfers its
-/// single-flight transition permit.
-///
-/// Every renderer mutation first acquires an exact target or current-mode
-/// admission, then funnels through here so the live legacy-runtime admission,
-/// capability check, selected profile, and app-owned settings cannot be
-/// skipped. The permit outlives renderer cancellation until the coordinator
-/// actor responds, so accepted native work cannot escape maintenance.
-pub(crate) async fn apply_admitted_engine_mode(
-    engine: &ManagedEngine,
-    retirement: &LegacyRetirementGate,
-    profiles: &ManagedProfiles,
-    mode: EngineMode,
-    mode_lease: EngineModeChangeLease,
-) -> Result<EngineStatusPayload, String> {
-    if mode != EngineMode::Off {
-        crate::legacy::require_network_start_allowed(retirement)?;
-        engine.require_capability(mode)?;
-    }
-    let (profile_id, profile) = selected_profile_for_mode(profiles.repository(), mode)
-        .map_err(|error| error.to_string())?;
-    let coordinator = engine.coordinator.clone();
-    let endpoints = engine.endpoints.clone();
-    let authorization = engine.authorization_bridge.clone();
-    let retry_guard = mode_lease.retry_guard();
-    let completion = mode_lease.run_to_completion(async move {
-        // Authorization precedes the runtime transition, including restoration
-        // after a long session. The existing runtime stays active while macOS
-        // waits; no cleanup deadline or new engine generation has begun.
-        authorize_proxy_transition(authorization.as_ref(), mode != EngineMode::SystemProxy).await?;
-        set_mode_with_endpoint_rebind(
-            &coordinator,
-            &endpoints,
-            mode,
-            &profile_id,
-            &profile,
-            || retry_guard().map_err(|error| error.to_string()),
-            |conflict| {
-                let staged = stage_endpoint_rebind(&endpoints, &coordinator, conflict)?;
-                commit_endpoint_rebind(&endpoints, staged)
-            },
-        )
-        .await
-    });
-    let (result, mode_lease) = completion
-        .await
-        .map_err(|_| "network mode coordinator task ended without a response".to_owned())?;
-    drop(mode_lease);
-    result?;
-    engine.status_payload(retirement)
-}
-
-/// A profile transaction owns the same queue as explicit mode changes. Native
-/// preparation runs in the actor, so status polling cannot mistake bridge Busy
-/// for a crashed active runtime. The owned task survives a dropped UI waiter.
-pub(crate) async fn apply_profile_change<T, F, P>(
-    engine: &ManagedEngine,
-    retirement: &LegacyRetirementGate,
-    prepare: P,
-) -> Result<T, String>
-where
-    T: Send + 'static,
-    F: std::future::Future<Output = Result<cfw_application::ProfileChange<T>, String>>
-        + Send
-        + 'static,
-    P: FnOnce(EngineSettings) -> F + Send + 'static,
-{
-    let (mode, lease) = engine
-        .begin_current_mode_change()
-        .await
-        .map_err(|error| error.to_string())?;
-    let start_admission = if mode != EngineMode::Off {
-        crate::legacy::require_network_start_allowed(retirement)
-            .and_then(|()| engine.require_capability(mode))
-    } else {
-        Ok(())
-    };
-    let settings = engine.engine_settings()?;
-    let coordinator = engine.coordinator.clone();
-    let endpoints = engine.endpoints.clone();
-    let authorization = engine.authorization_bridge.clone();
-    let (result, lease) = lease
-        .run_to_completion(async move {
-            let before = coordinator.snapshot();
-            let preparation_settings = settings.clone();
-            let result = coordinator
-                .change_profile(settings, async move {
-                    let candidate = prepare(preparation_settings)
-                        .await
-                        .map_err(EngineCoordinatorError::ProfilePreparation)?;
-                    if candidate.activate && mode != EngineMode::Off {
-                        start_admission.map_err(EngineCoordinatorError::ProfilePreparation)?;
-                        authorize_proxy_transition(
-                            authorization.as_ref(),
-                            mode != EngineMode::SystemProxy,
-                        )
-                        .await
-                        .map_err(EngineCoordinatorError::ProfilePreparation)?;
-                    }
-                    Ok(candidate)
-                })
-                .await;
-            // Failed replacements may have restored a new generation of the old
-            // source. Always refresh controller identity from the resulting state.
-            let after = coordinator.snapshot();
-            let binding = if after == before {
-                Ok(())
-            } else {
-                record_endpoint_runtime(&endpoints, &after)
-            };
-            match (result, binding) {
-                (Ok(value), Ok(())) => Ok(value),
-                (Err(error), Ok(())) => Err(error.to_string()),
-                (Ok(_), Err(binding)) => Err(format!(
-                    "profile committed, but controller identity refresh failed: {binding}"
-                )),
-                (Err(error), Err(binding)) => Err(format!(
-                    "{error}; controller identity refresh also failed: {binding}"
-                )),
-            }
-        })
-        .await
-        .map_err(|_| "profile transaction task ended without a response".to_owned())?;
-    drop(lease);
-    result
 }
 
 /// What became of the macOS prompt behind a System Proxy rights request that
@@ -712,10 +486,10 @@ enum RightsPromptOutcome {
 }
 
 impl RightsPromptOutcome {
-    fn of(code: NativeBridgeErrorCode) -> Option<Self> {
+    fn of(code: BackendErrorKind) -> Option<Self> {
         match code {
-            NativeBridgeErrorCode::Timeout => Some(Self::Unanswered),
-            NativeBridgeErrorCode::ApprovalDenied | NativeBridgeErrorCode::PermissionDenied => {
+            BackendErrorKind::Timeout => Some(Self::Unanswered),
+            BackendErrorKind::ApprovalDenied | BackendErrorKind::PermissionDenied => {
                 Some(Self::Refused)
             }
             _ => None,
@@ -725,7 +499,12 @@ impl RightsPromptOutcome {
 
 /// What the page shows when System Proxy authorization does not go through:
 /// either outcome the user caused gets the way back.
-fn authorization_failure_message(code: NativeBridgeErrorCode, message: &str) -> String {
+fn authorization_failure_message(code: BackendErrorKind, message: &str) -> String {
+    if cfg!(windows) {
+        return format!(
+            "System Proxy authorization failed: {code:?}: {message}. Check Windows proxy policy and the user session before trying again."
+        );
+    }
     match RightsPromptOutcome::of(code) {
         Some(RightsPromptOutcome::Unanswered) => "System Proxy authorization timed out: macOS did \
              not get an answer to its prompt. Turn System Proxy on again and approve the prompt."
@@ -738,13 +517,34 @@ fn authorization_failure_message(code: NativeBridgeErrorCode, message: &str) -> 
 }
 
 async fn authorize_proxy_transition(
-    authorization: &dyn cfw_apple_network::NativeBridge,
+    authorization: &dyn SystemProxyAuthorization,
     restoration_only: bool,
 ) -> Result<(), String> {
     authorization
         .authorize_system_proxy(restoration_only)
         .await
-        .map_err(|error| authorization_failure_message(error.code, &error.message))
+        .map_err(|error| authorization_failure_message(error.kind, &error.message))
+}
+
+/// What a mode transition of one engine asks its platform for before it
+/// starts. It carries the platform that engine's coordinator runs on, so no
+/// caller chooses it.
+pub(crate) struct ModeAuthorization {
+    authorization: Arc<dyn SystemProxyAuthorization>,
+    platform: EngineRuntimePlatform,
+}
+
+impl ModeAuthorization {
+    /// Authorization before a transition into `mode`. A mode that takes over
+    /// this user's proxy settings on this platform asks for that; every other
+    /// mode, Off included, asks only to restore what an earlier run left.
+    pub(crate) async fn authorize(&self, mode: EngineMode) -> Result<(), String> {
+        authorize_proxy_transition(
+            self.authorization.as_ref(),
+            !self.platform.takes_over_proxy_settings(mode),
+        )
+        .await
+    }
 }
 
 /// Recovers background services once macOS granted the rights to restore the
@@ -761,11 +561,18 @@ async fn recover_after_settings_restoration<A>(
     recovery: impl std::future::Future<Output = Result<(), String>>,
 ) -> Result<(), String>
 where
-    A: std::future::Future<Output = Result<(), cfw_apple_network::NativeBridgeError>>,
+    A: std::future::Future<Output = Result<(), cfw_engine_api::BackendError>>,
 {
     let unrequested = match authorize(true).await {
         Ok(()) => None,
-        Err(error) => match RightsPromptOutcome::of(error.code) {
+        #[cfg(windows)]
+        Err(error) if RightsPromptOutcome::of(error.kind).is_some() => {
+            return Err(format!(
+                "Restoring System Proxy settings was not authorized: {}. Check Windows proxy policy and the user session, then recover background services again.",
+                error.message
+            ));
+        }
+        Err(error) => match RightsPromptOutcome::of(error.kind) {
             Some(RightsPromptOutcome::Unanswered) => {
                 return Err(
                     "Restoring System Proxy settings timed out: macOS did not get an \
@@ -781,7 +588,7 @@ where
                         .into(),
                 );
             }
-            None => Some(format!("{:?}: {}", error.code, error.message)),
+            None => Some(format!("{:?}: {}", error.kind, error.message)),
         },
     };
     recovery.await.map_err(|error| match unrequested {
@@ -790,200 +597,4 @@ where
         ),
         None => error,
     })
-}
-
-async fn set_mode_with_endpoint_rebind(
-    coordinator: &EngineModeCoordinator,
-    endpoints: &RwLock<EngineEndpointBinding>,
-    mode: EngineMode,
-    profile_id: &str,
-    profile: &ValidatedSingBoxProfile,
-    ensure_retry_current: impl Fn() -> Result<(), String>,
-    mut rebind: impl FnMut(BackendErrorKind) -> Result<(), String>,
-) -> Result<EngineSnapshot, String> {
-    let mut ticket_retry_used = false;
-    let mut conflict_retry_used = false;
-    loop {
-        let settings = read_engine_settings(endpoints)?;
-        match coordinator
-            .set_mode(mode, profile_id.to_owned(), profile.clone(), settings)
-            .await
-        {
-            Ok(snapshot) => {
-                record_endpoint_runtime(endpoints, &snapshot)?;
-                return Ok(snapshot);
-            }
-            Err(EngineCoordinatorError::StartEndpointConflictAfterOff { conflict, .. }) => {
-                ensure_retry_current()?;
-                if !conflict_retry_used {
-                    // The coordinator has cleaned the failed attempt and proven
-                    // Off; the endpoint it could not bind was most likely the
-                    // listener it just stopped. Try the same endpoint once more
-                    // before the cursor moves on.
-                    conflict_retry_used = true;
-                    tokio::time::sleep(ENDPOINT_CONFLICT_RETRY_DELAY).await;
-                    continue;
-                }
-                rebind(conflict)?;
-            }
-            Err(EngineCoordinatorError::StartTicketExpiredAfterOff) if !ticket_retry_used => {
-                ensure_retry_current()?;
-                ticket_retry_used = true;
-                // The coordinator has already cleaned the failed attempt and
-                // independently proven Off. The next call allocates a fresh
-                // generation/ticket; it never reuses or extends the old ticket.
-            }
-            Err(error) => return Err(error.to_string()),
-        }
-    }
-}
-
-fn read_engine_settings(
-    endpoints: &RwLock<EngineEndpointBinding>,
-) -> Result<EngineSettings, String> {
-    endpoints
-        .read()
-        .map_err(|_| "engine endpoint state lock is poisoned".to_owned())
-        .map(|binding| binding.controller.settings().clone())
-}
-
-fn read_controller_access(
-    endpoints: &RwLock<EngineEndpointBinding>,
-) -> Result<EngineControllerAccess, String> {
-    endpoints
-        .read()
-        .map_err(|_| "engine endpoint state lock is poisoned".to_owned())
-        .map(|binding| binding.controller.clone())
-}
-
-fn read_active_controller_access(
-    endpoints: &RwLock<EngineEndpointBinding>,
-    generation: u64,
-    config_digest: &str,
-) -> Result<EngineControllerAccess, String> {
-    let binding = endpoints
-        .read()
-        .map_err(|_| "engine endpoint state lock is poisoned".to_owned())?;
-    let expected = ActiveControllerBinding {
-        generation,
-        config_digest: config_digest.to_owned(),
-    };
-    if binding.active.as_ref() != Some(&expected) {
-        return Err("active engine identity does not match the controller binding".into());
-    }
-    Ok(binding.controller.clone())
-}
-
-fn record_endpoint_runtime(
-    endpoints: &RwLock<EngineEndpointBinding>,
-    snapshot: &EngineSnapshot,
-) -> Result<(), String> {
-    let active = match &snapshot.state {
-        EngineState::Off if snapshot.desired_mode == EngineMode::Off => None,
-        EngineState::AwaitingApproval { .. } if snapshot.desired_mode.tunnel_enabled() => None,
-        EngineState::LocalProxyActive { runtime } | EngineState::ProxyActive { runtime }
-            if snapshot.desired_mode == snapshot.state.active_mode()
-                && runtime.owner == EngineOwner::ProxyAgent
-                && runtime.ready
-                && runtime.context.generation == snapshot.generation
-                && snapshot.config_digest.as_deref() == Some(runtime.config_digest.as_str()) =>
-        {
-            Some(ActiveControllerBinding {
-                generation: runtime.context.generation,
-                config_digest: runtime.config_digest.clone(),
-            })
-        }
-        EngineState::TunnelActive { runtime }
-        | EngineState::TunnelSystemProxyActive { runtime }
-            if snapshot.desired_mode == snapshot.state.active_mode()
-                && runtime.owner == EngineOwner::PacketTunnelSystemExtension
-                && runtime.ready
-                && runtime.context.generation == snapshot.generation
-                && snapshot.config_digest.as_deref() == Some(runtime.config_digest.as_str()) =>
-        {
-            Some(ActiveControllerBinding {
-                generation: runtime.context.generation,
-                config_digest: runtime.config_digest.clone(),
-            })
-        }
-        _ => {
-            return Err(
-                "coordinator returned a state that cannot bind controller access".to_owned(),
-            );
-        }
-    };
-    endpoints
-        .write()
-        .map_err(|_| "engine endpoint state lock is poisoned".to_owned())?
-        .active = active;
-    Ok(())
-}
-
-fn stage_endpoint_rebind(
-    endpoints: &RwLock<EngineEndpointBinding>,
-    coordinator: &EngineModeCoordinator,
-    conflict: BackendErrorKind,
-) -> Result<StagedEndpointRebind, String> {
-    let role = match conflict {
-        BackendErrorKind::MixedEndpointInUse => EndpointRole::Mixed,
-        BackendErrorKind::ControllerEndpointInUse => EndpointRole::Controller,
-        _ => return Err("non-endpoint failure cannot advance the endpoint cursor".into()),
-    };
-    if coordinator.snapshot().state != EngineState::Off {
-        return Err("endpoint rebind requires a proven Off coordinator snapshot".into());
-    }
-    let expected = endpoints
-        .read()
-        .map_err(|_| "engine endpoint state lock is poisoned".to_owned())?
-        .clone();
-    let (settings, cursor) = expected
-        .cursor
-        .advance(role)
-        .map_err(|error| error.to_string())?;
-    let controller = EngineControllerAccess::resolve(settings)
-        .map_err(|error| format!("replacement engine settings are unusable: {error}"))?;
-    Ok(StagedEndpointRebind {
-        expected,
-        replacement: EngineEndpointBinding {
-            controller,
-            cursor,
-            active: None,
-        },
-    })
-}
-
-fn commit_endpoint_rebind(
-    endpoints: &RwLock<EngineEndpointBinding>,
-    staged: StagedEndpointRebind,
-) -> Result<(), String> {
-    let mut current = endpoints
-        .write()
-        .map_err(|_| "engine endpoint state lock is poisoned".to_owned())?;
-    if *current != staged.expected {
-        return Err("engine endpoint state changed before rebind commit".into());
-    }
-    *current = staged.replacement;
-    Ok(())
-}
-
-/// Off both as requested and as observed; a pending, failed or stopping
-/// engine is not Off.
-fn engine_snapshot_is_off(snapshot: &EngineSnapshot) -> bool {
-    snapshot.desired_mode == EngineMode::Off && snapshot.state == EngineState::Off
-}
-
-fn selected_profile_for_mode(
-    repository: &ProfileRepository,
-    mode: EngineMode,
-) -> Result<(String, ValidatedSingBoxProfile), ProfileError> {
-    if mode == EngineMode::Off {
-        Ok((
-            "00000000-0000-4000-8000-000000000000".to_owned(),
-            ValidatedSingBoxProfile::direct(),
-        ))
-    } else {
-        repository
-            .require_selected()
-            .map(|stored| (stored.record.id, stored.profile))
-    }
 }

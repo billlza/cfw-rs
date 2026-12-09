@@ -1,5 +1,7 @@
 import { t } from "./i18n.js";
-import { escapeHtml, errorText } from "./format.js";
+import { escapeHtml, errorText } from "./text-format.js";
+import { platformPresentation } from "./platform-presentation.js";
+import { askForDialog } from "./dialog-requests.js";
 
 export const SHORTCUT_ACTIONS = Object.freeze([
   ["show_dashboard", "Show dashboard"], ["toggle_core", "Start / stop core"],
@@ -29,17 +31,41 @@ export function preferencesFromAutomationDraft(draft) {
 }
 
 export function createAutomationSettingsUI({ state, invoke, renderPage, appendLog, dismissOtherDialogs }) {
-  let opening = 0;
+  // The form opens when its read ends, unless another dialog was asked for
+  // meanwhile, which opens in its place, or one that opened meanwhile is
+  // open. Dismissing the overlays meanwhile ends nothing of it: the form is
+  // not open yet, and what is dismissed is another dialog.
   async function open() {
     if (state.migrationHandoff) return;
-    const epoch = ++opening;
+    const latest = askForDialog(state);
     const snapshot = await invoke("read_automation_settings");
-    if (epoch !== opening) return;
+    if (!latest()) return;
     dismissOtherDialogs();
-    state.automationDialog = { snapshot, draft: automationDraft(snapshot.settings), saving: false, error: null };
+    state.automationDialog = {
+      snapshot, draft: automationDraft(snapshot.settings), saving: false, error: null,
+      networkRead: 0, networkReadError: null,
+    };
     renderPage();
   }
-  function close() { if (state.automationDialog?.saving) return; ++opening; state.automationDialog = null; }
+  function close() { if (state.automationDialog?.saving) return; state.automationDialog = null; }
+  async function refreshNetwork(dialog) {
+    const read = ++dialog.networkRead;
+    const current = () => state.automationDialog === dialog && dialog.networkRead === read;
+    try {
+      const fresh = await invoke("read_automation_settings");
+      if (!current()) return;
+      // Keep the editable settings and the revision against which they will be saved.
+      dialog.snapshot.network = fresh.network;
+      dialog.snapshot.network_error = fresh.network_error;
+      dialog.snapshot.error = fresh.error;
+      dialog.networkReadError = null;
+      dialog.notice = null;
+    } catch (error) {
+      if (!current()) return;
+      dialog.networkReadError = errorText(error);
+    }
+    renderPage();
+  }
   async function save() {
     const dialog = state.automationDialog;
     if (!dialog || dialog.saving) return;
@@ -60,16 +86,25 @@ export function createAutomationSettingsUI({ state, invoke, renderPage, appendLo
     const { draft, snapshot, saving } = dialog;
     const disabled = saving ? " disabled" : "";
     const network = snapshot.network;
+    const operatingSystem = state.payload.product.operating_system;
+    const presentation = platformPresentation(operatingSystem);
+    // Windows refuses the complete network observation when SSID access fails;
+    // it does not return a Wi-Fi object with a missing name as macOS does.
+    // Keep that error visible while offering the existing settings entry point.
+    const showWifiHelp = (network?.kind === "wifi" && !network.ssid)
+      || (operatingSystem === "windows" && Boolean(snapshot.network_error));
     const networkLabel = snapshot.network_error ?? (network ? `${network.kind === "wifi" ? "Wi-Fi" : t("Wired")} · ${network.interface}${network.ssid ? ` · ${network.ssid}` : ""}` : t("No active physical network"));
     return `<div class="glass-dialog-backdrop" data-automation-dismiss></div>
       <section class="glass-dialog automation-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="automation-title">
         <h2 id="automation-title">${escapeHtml(t("Shortcuts & network rules"))}</h2>
-        <p class="glass-dialog-copy">${escapeHtml(t("Global shortcuts work while this app is in the background. Include Command, Option or Control; leave a field empty to disable it."))}</p>
-        ${SHORTCUT_ACTIONS.map(([action, label]) => `<label class="glass-input-label">${label}<input class="glass-input" data-shortcut-action="${action}" value="${escapeHtml(draft.shortcuts[action] ?? "")}" placeholder="${escapeHtml(t("Command+Option+P"))}"${disabled}></label>`).join("")}
+        <p class="glass-dialog-copy">${escapeHtml(t(presentation.globalShortcutHint))}</p>
+        ${SHORTCUT_ACTIONS.map(([action, label]) => `<label class="glass-input-label">${escapeHtml(t(label))}<input class="glass-input" data-shortcut-action="${action}" value="${escapeHtml(draft.shortcuts[action] ?? "")}" placeholder="${escapeHtml(t(presentation.shortcutExample))}"${disabled}></label>`).join("")}
         <label class="glass-input-label"><input type="checkbox" data-network-enabled${draft.enabled ? " checked" : ""}${disabled}> ${escapeHtml(t("Apply network rules automatically"))}</label>
-        <p class="glass-dialog-copy">${escapeHtml(t("The first matching rule applies after a network change or when enabled. Manual Stop stays stopped on the same network. Rules run while CFM is open."))}</p>
-        <p class="glass-dialog-copy">${escapeHtml(t("Current network: {network}", { network: networkLabel }))}</p>
-        ${network?.kind === "wifi" && !network.ssid ? `<p class="glass-dialog-copy">${escapeHtml(t("macOS is not providing the Wi-Fi name. Rules for a named Wi-Fi network cannot match until the name is available."))}</p><button type="button" class="glass-btn ghost" data-wifi-permission${disabled}>${escapeHtml(t("Allow Wi-Fi name access…"))}</button>` : ""}
+        <p class="glass-dialog-copy">${escapeHtml(t(presentation.networkRuleHint))}</p>
+        ${dialog.networkReadError
+          ? `<p class="glass-dialog-copy warning" role="alert">${escapeHtml(t("Current network: {network}", { network: dialog.networkReadError }))}</p>`
+          : `<p class="glass-dialog-copy">${escapeHtml(t("Current network: {network}", { network: networkLabel }))}</p>`}
+        ${!dialog.networkReadError && showWifiHelp ? `<p class="glass-dialog-copy">${escapeHtml(t(presentation.wifiNameUnavailable))}</p><button type="button" class="glass-btn ghost" data-wifi-permission${disabled}>${escapeHtml(t(presentation.wifiAccessAction))}</button>` : ""}
         <button type="button" class="glass-btn ghost" data-network-refresh${disabled}>${escapeHtml(t("Refresh network status"))}</button>
         ${dialog.notice ? `<p class="glass-dialog-copy" role="status">${escapeHtml(dialog.notice)}</p>` : ""}
         <div class="automation-rule-list">${draft.rules.map((rule, index) => `<div class="automation-rule-row">
@@ -97,15 +132,11 @@ export function createAutomationSettingsUI({ state, invoke, renderPage, appendLo
     bind("[data-network-remove]", "click", (el) => { dialog.draft.rules.splice(Number(el.dataset.networkRemove), 1); renderPage(); });
     bind("[data-network-up]", "click", (el) => { const i = Number(el.dataset.networkUp); if (i > 0) [dialog.draft.rules[i - 1], dialog.draft.rules[i]] = [dialog.draft.rules[i], dialog.draft.rules[i - 1]]; renderPage(); });
     bind("[data-wifi-permission]", "click", async () => {
-      try { await invoke("request_wifi_name_access"); dialog.notice = t("Respond to the macOS permission prompt, then refresh network status."); }
+      try { await invoke("request_wifi_name_access"); dialog.notice = t(platformPresentation(state.payload.product.operating_system).wifiAccessNotice); }
       catch (error) { dialog.error = errorText(error); }
       renderPage();
     });
-    bind("[data-network-refresh]", "click", async () => {
-      try { const fresh = await invoke("read_automation_settings"); dialog.snapshot.network = fresh.network; dialog.snapshot.network_error = fresh.network_error; dialog.notice = null; }
-      catch (error) { dialog.error = errorText(error); }
-      renderPage();
-    });
+    bind("[data-network-refresh]", "click", () => refreshNetwork(dialog));
     bind("[data-automation-save]", "click", save);
     bind("[data-automation-dismiss]", "click", () => { close(); renderPage(); });
   }

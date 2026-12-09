@@ -1,5 +1,6 @@
 import pageDefinitions from "./pages.json" with { type: "json" };
 import { IDLE_UPDATE_INSTALL } from "./update-install.js";
+import { trackPageVisits } from "./page-visits.js";
 
 // Dashboard pages. 0.3.5 received this list from `boot_payload`; the 0.4.0
 // payload carries product identity only, so the renderer imports the shared
@@ -35,15 +36,6 @@ export const THEME_OPTIONS = [
   { value: "dark", label: "Dark" },
 ];
 
-/// `FontFamily` is a closed enum in the preference store, so the dashboard
-/// offers exactly the values the backend accepts instead of free text that
-/// would be rejected on save.
-export const FONT_OPTIONS = [
-  { value: "", label: "System" },
-  { value: "Avenir Next", label: "Avenir Next" },
-  { value: "SF Mono", label: "SF Mono" },
-];
-
 export const defaultEngineStatus = {
   desiredMode: "off",
   state: "Off",
@@ -54,6 +46,7 @@ export const defaultEngineStatus = {
   systemProxyAvailable: false,
   localProxyAvailable: false,
   tunnelAvailable: false,
+  tunnelSystemProxyAvailable: false,
   providerManagementAvailable: false,
   availabilityReason: null,
   observationRecheckPending: false,
@@ -66,9 +59,12 @@ export const defaultEngineStatus = {
 };
 
 export const state = {
-  payload: { product: { name: "Clash for Mac", version: null } },
+  payload: { product: { name: "Clash", version: null } },
   settingsSnapshot: defaultSettingsSnapshot,
   settingsUnavailableReason: null,
+  // The saved settings files that the host cannot read, and why, or why that
+  // could not be checked.
+  unreadableSettings: { files: [], error: null },
   launchAtLogin: {
     persistedIntent: false,
     liveStatus: "unknown",
@@ -81,6 +77,8 @@ export const state = {
   // Renderer-side feedback only. Rust admission remains the correctness
   // boundary for duplicate shortcuts, direct IPC, and multiple webviews.
   engineMutationBusy: false,
+  identityRecoveryRestartRequired: false,
+  identityRecoveryError: null,
   // The last refused mode request may leave the coordinator Off. Keep its
   // bounded diagnostic visible until the next explicit mode request.
   engineMutationError: null,
@@ -115,7 +113,6 @@ export const state = {
   // projection could not be read, never a placeholder port or endpoint.
   projection: { mixedPort: null, controller: null, logLevel: null, error: null },
   networkDiagnostics: null,
-  activePage: "general",
   mode: "Rule",
   logLevel: null,
   runtimeSettings: null,
@@ -128,6 +125,7 @@ export const state = {
   logSearch: "",
   logsPaused: false,
   connectionSearch: "",
+  connectionPanel: "live",
   ruleSearch: "",
   connectionSort: "age",
   connectionSortDesc: false,
@@ -140,6 +138,7 @@ export const state = {
   proxyGroupHideTimeouts: new Map(),
   proxyDelayResults: new Map(),
   proxyDelayMessage: null,
+  proxyDelayGroup: null,
   toggles: {
     systemProxy: false,
     tunMode: false,
@@ -188,8 +187,16 @@ export const state = {
   // repository. Migration and projection may only interpret the latter as
   // "no selected profile".
   profilesUnavailableReason: null,
+  // Subscriptions refreshed in the background: the stored interval, what the
+  // last attempt left beside a profile (by profile id), why the host's state
+  // could not be read, and the profiles whose waiting change is being applied.
+  subscriptionUpdates: { interval: "off", notes: new Map(), error: null, applying: new Set() },
   legacyProfileMigrationPreview: null,
+  // The profile open in the inspector, as it was read: `focusKey` names the
+  // section its editor goes to as it is first drawn, and `draft` is what is
+  // typed in that editor until it is saved.
   profileInspector: null,
+  profileFileImporting: false,
   /** @type {{ id: string, x: number, y: number } | null} */
   profileContextMenu: null,
   updateInfo: null,
@@ -213,6 +220,9 @@ export const state = {
   providerActions: new Set(),
   providerBulkActions: new Set(),
 };
+// The app opens on General. `trackPageVisits` keeps the page shown and
+// counts its visits.
+trackPageVisits(state, "general");
 
 export const navInitials = {
   general: "G",
@@ -270,3 +280,15 @@ export const runtime = {
     operation: Promise.resolve(),
   },
 };
+
+export function pageById(id) {
+  const page = PAGES.find((candidate) => candidate.id === id);
+  if (!page) throw new TypeError(`unknown renderer page id: ${String(id)}`);
+  return page;
+}
+
+/// The selected valid profile. Another listed profile never stands in for it.
+export function activeProfile() {
+  return state.profiles.find((profile) => profile.active)
+    ?? { id: "none", name: "No Profile", updated: "never", traffic: "0 B", active: false };
+}

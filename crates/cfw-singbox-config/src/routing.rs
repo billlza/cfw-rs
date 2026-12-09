@@ -49,6 +49,53 @@ fn invalid(path: impl Into<String>, reason: &str) -> ConfigError {
     }
 }
 
+/// The stored policy and the native admission of its projected detours use
+/// the same cycle and depth limits. Memoize depth even for a shared subtree.
+pub(crate) fn validate_dependency_paths<'a>(
+    roots: impl IntoIterator<Item = &'a str>,
+    edges: impl Fn(&'a str) -> Result<Vec<&'a str>, ConfigError>,
+) -> Result<(), ConfigError> {
+    fn depth<'a>(
+        tag: &'a str,
+        edges: &impl Fn(&'a str) -> Result<Vec<&'a str>, ConfigError>,
+        visiting: &mut BTreeSet<&'a str>,
+        completed: &mut BTreeMap<&'a str, usize>,
+    ) -> Result<usize, ConfigError> {
+        if let Some(depth) = completed.get(tag) {
+            return Ok(*depth);
+        }
+        if visiting.len() >= 32 {
+            return Err(invalid(
+                "$.outbounds",
+                "outbound dependency depth exceeds 32",
+            ));
+        }
+        if !visiting.insert(tag) {
+            return Err(invalid("$.outbounds", "group references form a cycle"));
+        }
+        let mut length = 1;
+        for target in edges(tag)? {
+            length = length.max(1 + depth(target, edges, visiting, completed)?);
+        }
+        if length > 32 {
+            return Err(invalid(
+                "$.outbounds",
+                "outbound dependency depth exceeds 32",
+            ));
+        }
+        visiting.remove(tag);
+        completed.insert(tag, length);
+        Ok(length)
+    }
+
+    let mut visiting = BTreeSet::new();
+    let mut completed = BTreeMap::new();
+    for root in roots {
+        depth(root, &edges, &mut visiting, &mut completed)?;
+    }
+    Ok(())
+}
+
 impl ProfileDocument {
     pub(crate) fn validate_routing(&self, tags: &BTreeSet<&str>) -> Result<(), ConfigError> {
         let by_tag: BTreeMap<_, _> = self
@@ -73,7 +120,6 @@ impl ProfileDocument {
                 ));
             }
         }
-        let mut completed = BTreeMap::new();
         for outbound in &self.outbounds {
             if let Some(outbounds) = outbound.group_members()
                 && outbounds
@@ -85,13 +131,20 @@ impl ProfileDocument {
                     "group member must name a declared outbound",
                 ));
             }
-            self.validate_group_path(
-                outbound.tag(),
-                &by_tag,
-                &mut BTreeSet::new(),
-                &mut completed,
-            )?;
         }
+        validate_dependency_paths(by_tag.keys().copied(), |tag| {
+            let outbound = by_tag
+                .get(tag)
+                .ok_or_else(|| invalid("$.outbounds", "undeclared outbound"))?;
+            let mut edges: Vec<_> = outbound
+                .group_members()
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect();
+            edges.extend(self.detours.get(tag).map(String::as_str));
+            Ok(edges)
+        })?;
         if let Some(route) = &self.route {
             if route.rules.len() > MAX_RULES {
                 return Err(invalid("$.route.rules", "routing rule count exceeds 8192"));
@@ -125,49 +178,6 @@ impl ProfileDocument {
             }
         }
         Ok(())
-    }
-
-    fn validate_group_path<'a>(
-        &'a self,
-        tag: &'a str,
-        by_tag: &BTreeMap<&'a str, &'a ProfileOutbound>,
-        visiting: &mut BTreeSet<&'a str>,
-        completed: &mut BTreeMap<&'a str, usize>,
-    ) -> Result<usize, ConfigError> {
-        if let Some(depth) = completed.get(tag) {
-            return Ok(*depth);
-        }
-        if visiting.len() >= 32 {
-            return Err(invalid(
-                "$.outbounds",
-                "outbound dependency depth exceeds 32",
-            ));
-        }
-        if !visiting.insert(tag) {
-            return Err(invalid("$.outbounds", "group references form a cycle"));
-        }
-        let mut depth = 1;
-        if let Some(outbounds) = by_tag
-            .get(tag)
-            .and_then(|outbound| outbound.group_members())
-        {
-            for member in outbounds {
-                depth =
-                    depth.max(1 + self.validate_group_path(member, by_tag, visiting, completed)?);
-            }
-        }
-        if let Some(detour) = self.detours.get(tag) {
-            depth = depth.max(1 + self.validate_group_path(detour, by_tag, visiting, completed)?);
-        }
-        if depth > 32 {
-            return Err(invalid(
-                "$.outbounds",
-                "outbound dependency depth exceeds 32",
-            ));
-        }
-        visiting.remove(tag);
-        completed.insert(tag, depth);
-        Ok(depth)
     }
 
     pub(crate) fn selected_route_is_remote(&self) -> bool {

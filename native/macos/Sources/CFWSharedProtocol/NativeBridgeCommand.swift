@@ -2,6 +2,7 @@ import Foundation
 
 public enum NativeBridgeCommand: Equatable, Sendable {
   case queryStatus
+  case authorizeInstallationRecovery
   case authorizeSystemProxy
   case authorizeSystemProxyRestoration
   case maintainCurrentServices(NativeServiceMaintenanceAction)
@@ -11,6 +12,7 @@ public enum NativeBridgeCommand: Equatable, Sendable {
   case startSystemProxy(EngineStartRequest)
   case stopSystemProxy(EngineCommandContext)
   case installTunnel(EngineCommandContext)
+  case awaitTunnelApproval(EngineCommandContext)
   case cancelTunnelInstall(EngineCommandContext)
   case authorizeTunnelConfiguration(EngineStartRequest)
   case startTunnel(EngineStartRequest)
@@ -38,6 +40,7 @@ extension NativeBridgeCommand: Codable {
 
   enum Opcode: String, Codable {
     case queryStatus = "query_status"
+    case authorizeInstallationRecovery = "authorize_installation_recovery"
     case authorizeSystemProxy = "authorize_system_proxy"
     case authorizeSystemProxyRestoration = "authorize_system_proxy_restoration"
     case maintainCurrentServices = "maintain_current_services"
@@ -47,6 +50,7 @@ extension NativeBridgeCommand: Codable {
     case startSystemProxy = "start_system_proxy"
     case stopSystemProxy = "stop_system_proxy"
     case installTunnel = "install_tunnel"
+    case awaitTunnelApproval = "await_tunnel_approval"
     case cancelTunnelInstall = "cancel_tunnel_install"
     case authorizeTunnelConfiguration = "authorize_tunnel_configuration"
     case startTunnel = "start_tunnel"
@@ -64,6 +68,9 @@ extension NativeBridgeCommand: Codable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     let opcode = try container.decode(Opcode.self, forKey: .opcode)
     switch opcode {
+    case .authorizeInstallationRecovery:
+      guard !container.contains(.payload) else { throw NativeBridgeProtocolError.invalidCommand }
+      self = .authorizeInstallationRecovery
     case .queryStatus:
       guard !container.contains(.payload) else {
         throw NativeBridgeProtocolError.invalidCommand
@@ -99,16 +106,19 @@ extension NativeBridgeCommand: Codable {
         self =
           opcode == .startTunnel ? .startTunnel(request) : .authorizeTunnelConfiguration(request)
       }
-    case .stopLocalProxy, .stopSystemProxy, .installTunnel, .cancelTunnelInstall, .stopTunnel:
+    case .stopLocalProxy, .stopSystemProxy, .installTunnel, .awaitTunnelApproval,
+      .cancelTunnelInstall, .stopTunnel:
       let payload = try container.nestedContainer(keyedBy: PayloadKeys.self, forKey: .payload)
       let context = try payload.decode(EngineCommandContext.self, forKey: .context)
       switch opcode {
       case .stopLocalProxy: self = .stopLocalProxy(context)
       case .stopSystemProxy: self = .stopSystemProxy(context)
       case .installTunnel: self = .installTunnel(context)
+      case .awaitTunnelApproval: self = .awaitTunnelApproval(context)
       case .cancelTunnelInstall: self = .cancelTunnelInstall(context)
       case .stopTunnel: self = .stopTunnel(context)
-      case .queryStatus, .authorizeSystemProxy, .authorizeSystemProxyRestoration,
+      case .queryStatus, .authorizeInstallationRecovery, .authorizeSystemProxy,
+        .authorizeSystemProxyRestoration,
         .authorizeTunnelConfiguration,
         .maintainCurrentServices, .checkConfiguration, .startLocalProxy, .startSystemProxy,
         .startTunnel,
@@ -155,6 +165,8 @@ extension NativeBridgeCommand: Codable {
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     switch self {
+    case .authorizeInstallationRecovery:
+      try container.encode(Opcode.authorizeInstallationRecovery, forKey: .opcode)
     case .queryStatus:
       try container.encode(Opcode.queryStatus, forKey: .opcode)
     case .authorizeSystemProxy:
@@ -187,6 +199,10 @@ extension NativeBridgeCommand: Codable {
       try payload.encode(context, forKey: .context)
     case .installTunnel(let context):
       try container.encode(Opcode.installTunnel, forKey: .opcode)
+      var payload = container.nestedContainer(keyedBy: PayloadKeys.self, forKey: .payload)
+      try payload.encode(context, forKey: .context)
+    case .awaitTunnelApproval(let context):
+      try container.encode(Opcode.awaitTunnelApproval, forKey: .opcode)
       var payload = container.nestedContainer(keyedBy: PayloadKeys.self, forKey: .payload)
       try payload.encode(context, forKey: .context)
     case .cancelTunnelInstall(let context):

@@ -78,8 +78,16 @@ def key_digest(public_key: str) -> str:
     return hashlib.sha256(decoded).hexdigest()
 
 
+def read_input(path: Path) -> bytes:
+    with path.open("rb") as source:
+        raw = source.read(MAX_INPUT + 1)
+    if len(raw) > MAX_INPUT:
+        raise GuardError("input file exceeds size bound")
+    return raw
+
+
 def load_policy(path: Path) -> dict:
-    data = exactly(bounded_json(path.read_bytes()), {"version", "interface", "peers"})
+    data = exactly(bounded_json(read_input(path)), {"version", "interface", "peers"})
     if data["version"] != 1 or type(data["version"]) is not int:
         raise GuardError("unsupported policy version")
     if not isinstance(data["interface"], str) or not IFACE.fullmatch(data["interface"]):
@@ -185,8 +193,6 @@ def load_state(path: Path) -> dict | None:
         raise GuardError("invalid state peer table")
     if not isinstance(uncertain, list) or len(uncertain) > MAX_PEERS:
         raise GuardError("invalid uncertain-peer table")
-    if len(set(uncertain)) != len(uncertain):
-        raise GuardError("duplicate uncertain-peer entry")
     for digest, sample in peers.items():
         if not DIGEST.fullmatch(digest):
             raise GuardError("invalid state peer identity")
@@ -196,6 +202,8 @@ def load_state(path: Path) -> dict | None:
     for digest in uncertain:
         if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
             raise GuardError("invalid uncertain-peer identity")
+    if len(set(uncertain)) != len(uncertain):
+        raise GuardError("duplicate uncertain-peer entry")
     return document
 
 
@@ -261,6 +269,8 @@ def evaluate(policy: dict, samples: dict[str, tuple[int, int]],
         alerts.append({"code": "empty_peer_observation", "peer": None})
     for expected, rule in policy["peers"].items():
         if expected not in samples:
+            if expected in prior:
+                uncertain.add(expected)
             alerts.append({"code": "configured_peer_missing", "peer": rule["id"]})
     for digest, (rx, tx) in sorted(samples.items()):
         rule = policy["peers"].get(digest)
@@ -287,6 +297,8 @@ def evaluate(policy: dict, samples: dict[str, tuple[int, int]],
         })
     # A reset remains suspicious across subsequent observations until an
     # operator intentionally establishes a new baseline.
+    if len(uncertain) > MAX_PEERS:
+        raise GuardError("uncertain-peer history exceeds its bound; retained the previous state")
     persisted = {
         "version": 1, "observed_at": observed_at,
         "peers": {digest: {"rx": rx, "tx": tx} for digest, (rx, tx) in samples.items()},
@@ -320,10 +332,7 @@ def main(argv: list[str] | None = None) -> int:
         with exclusive_state(state_path):
             previous = load_state(state_path)
             if opt.sample_file is not None:
-                raw = opt.sample_file.read_bytes()
-                if len(raw) > MAX_INPUT:
-                    raise GuardError("sample file exceeds input bound")
-                observation = raw.decode("utf-8")
+                observation = read_input(opt.sample_file).decode("utf-8")
             else:
                 observation = observe_via_ssh(opt.ssh_host, policy["interface"])
             samples = parse_transfer(observation)

@@ -1,22 +1,34 @@
 use std::env;
-use std::fs::{self, File};
+use std::ffi::OsString;
+#[cfg(any(unix, test))]
+use std::fs;
+use std::fs::File;
 use std::io::Read;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use fips204::ml_dsa_65;
+use fips204::traits::{SerDes as _, Verifier as _};
 use minisign_verify::{PublicKey, Signature};
 use serde_json::json;
-use sha2::{Digest as _, Sha256};
+use sha2::{Digest as _, Sha256, Sha512};
 
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 const MAX_SIGNATURE_BYTES: u64 = 16 * 1024;
 const MAX_TRUSTED_COMMENT_BYTES: usize = 1024;
 const MAX_ARCHIVE_NAME_BYTES: usize = 255;
+// The ML-DSA-65 (FIPS 204) half of the update signature. Keep the context,
+// the comment line and the statement identical to the runtime verifier in
+// apps/cfw-tauri-shell/src/updater/download/ml_dsa.rs and to the signing tool
+// scripts/updater_ml_dsa_sign.swift.
+const ML_DSA_CONTEXT: &[u8] = b"cfw-rs update archive v1";
+const ML_DSA_COMMENT_PREFIX: &str = "untrusted comment: cfw-rs ml-dsa-65 v1 ";
 
 fn main() {
-    match run() {
+    match run(&env::args_os().skip(1).collect::<Vec<_>>()) {
         Ok(Some(receipt)) => println!("{receipt}"),
         Ok(None) => {}
         Err(error) => {
@@ -26,9 +38,8 @@ fn main() {
     }
 }
 
-fn run() -> Result<Option<serde_json::Value>, String> {
-    let arguments = env::args_os().skip(1).collect::<Vec<_>>();
-    let (config_path, archive_path, signature_path, emit_json) = match arguments.as_slice() {
+fn run(arguments: &[OsString]) -> Result<Option<serde_json::Value>, String> {
+    let (config_path, archive_path, signature_path, emit_json) = match arguments {
         [config_path, archive_path, signature_path] => {
             (config_path, archive_path, signature_path, false)
         }
@@ -46,8 +57,10 @@ fn run() -> Result<Option<serde_json::Value>, String> {
     let config = read_bounded_regular_file(Path::new(config_path), MAX_CONFIG_BYTES)?;
     let signature_envelope =
         read_bounded_regular_file(Path::new(signature_path), MAX_SIGNATURE_BYTES)?;
-    let encoded_public_key = extract_updater_public_key(&config)?;
+    let updater = updater_configuration(&config)?;
+    let encoded_public_key = extract_updater_public_key(&updater)?;
     let public_key_envelope = decode_base64_utf8(&encoded_public_key, "public key")?;
+    let ml_dsa_public_key = extract_updater_ml_dsa_public_key(&updater)?;
     let signature = decode_base64_utf8(
         std::str::from_utf8(&signature_envelope)
             .map_err(|error| format!("signature envelope is not UTF-8: {error}"))?
@@ -59,6 +72,7 @@ fn run() -> Result<Option<serde_json::Value>, String> {
         .map_err(|error| format!("embedded updater public key is invalid: {error}"))?;
     let signature = Signature::decode(&signature)
         .map_err(|error| format!("updater signature is invalid: {error}"))?;
+    let ml_dsa_signature = decode_ml_dsa_signature(&signature)?;
     let expected_archive_name = archive_file_name(Path::new(archive_path))?;
     let mut verifier = public_key
         .verify_stream(&signature)
@@ -69,6 +83,7 @@ fn run() -> Result<Option<serde_json::Value>, String> {
         .map_err(|error| format!("inspect updater archive: {error}"))?
         .len();
     let mut archive_sha256 = Sha256::new();
+    let mut archive_sha512 = Sha512::new();
     let mut bytes_read = 0_u64;
     let mut buffer = [0_u8; 64 * 1024];
     loop {
@@ -82,6 +97,7 @@ fn run() -> Result<Option<serde_json::Value>, String> {
             .checked_add(count as u64)
             .ok_or_else(|| "updater archive size overflowed".to_owned())?;
         archive_sha256.update(&buffer[..count]);
+        archive_sha512.update(&buffer[..count]);
         verifier.update(&buffer[..count]);
     }
     if bytes_read != archive_size {
@@ -91,6 +107,10 @@ fn run() -> Result<Option<serde_json::Value>, String> {
         format!("updater signature does not match the embedded public key: {error}")
     })?;
     validate_signature_archive(&signature, expected_archive_name)?;
+    let statement = ml_dsa_statement(expected_archive_name, archive_sha512.finalize().as_ref());
+    if !ml_dsa_public_key.verify(statement.as_bytes(), &ml_dsa_signature, ML_DSA_CONTEXT) {
+        return Err("updater archive does not match its ML-DSA-65 signature".into());
+    }
     if !emit_json {
         return Ok(None);
     }
@@ -202,15 +222,50 @@ fn validate_archive_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn extract_updater_public_key(config: &[u8]) -> Result<String, String> {
-    let value: serde_json::Value = serde_json::from_slice(config)
-        .map_err(|error| format!("Tauri configuration is invalid JSON: {error}"))?;
-    value
+/// The statement the ML-DSA-65 signature covers: the archive's name, which
+/// carries its version and target, and the SHA-512 of its bytes.
+fn ml_dsa_statement(archive_name: &str, sha512: &[u8]) -> String {
+    format!("file={archive_name}\nsha512={}\n", encode_hex(sha512))
+}
+
+/// Reads the ML-DSA-65 signature from the untrusted comment, the one line of
+/// a signature file that minisign does not authenticate.
+fn decode_ml_dsa_signature(signature: &Signature) -> Result<[u8; ml_dsa_65::SIG_LEN], String> {
+    signature
+        .untrusted_comment()
+        .strip_prefix(ML_DSA_COMMENT_PREFIX)
+        .and_then(|encoded| STANDARD.decode(encoded).ok())
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| "updater signature carries no well-formed ML-DSA-65 signature".into())
+}
+
+fn updater_configuration(config: &[u8]) -> Result<serde_json::Value, String> {
+    serde_json::from_slice(config)
+        .map_err(|error| format!("Tauri configuration is invalid JSON: {error}"))
+}
+
+fn extract_updater_public_key(config: &serde_json::Value) -> Result<String, String> {
+    config
         .pointer("/plugins/updater/pubkey")
         .and_then(serde_json::Value::as_str)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
         .ok_or_else(|| "Tauri updater public key is missing".into())
+}
+
+fn extract_updater_ml_dsa_public_key(
+    config: &serde_json::Value,
+) -> Result<ml_dsa_65::PublicKey, String> {
+    let encoded = config
+        .pointer("/plugins/updater/mlDsa65Pubkey")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("Tauri updater ML-DSA-65 public key is missing")?;
+    STANDARD
+        .decode(encoded)
+        .ok()
+        .and_then(|bytes| <[u8; ml_dsa_65::PK_LEN]>::try_from(bytes).ok())
+        .and_then(|bytes| ml_dsa_65::PublicKey::try_from_bytes(bytes).ok())
+        .ok_or_else(|| "embedded updater ML-DSA-65 public key is invalid".into())
 }
 
 fn decode_base64_utf8(value: &str, label: &str) -> Result<String, String> {
@@ -220,6 +275,7 @@ fn decode_base64_utf8(value: &str, label: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|error| format!("{label} envelope is not UTF-8: {error}"))
 }
 
+#[cfg(unix)]
 fn open_regular_file(path: &Path) -> Result<File, String> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| format!("inspect {}: {error}", path.display()))?;
@@ -238,6 +294,61 @@ fn open_regular_file(path: &Path) -> Result<File, String> {
         .map_err(|error| format!("inspect opened {}: {error}", path.display()))?;
     if metadata.dev() != opened.dev() || metadata.ino() != opened.ino() {
         return Err(format!("{} changed while it was opened", path.display()));
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn open_regular_file(path: &Path) -> Result<File, String> {
+    use std::fs::OpenOptions;
+    use std::os::windows::{fs::OpenOptionsExt as _, io::AsRawHandle as _};
+    use std::path::{Component, Prefix};
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_TYPE_DISK, GetFileInformationByHandle,
+        GetFileType,
+    };
+
+    let absolute = std::path::absolute(path)
+        .map_err(|error| format!("resolve {}: {error}", path.display()))?;
+    let ordinary_volume = matches!(
+        absolute.components().next(),
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)
+                | Prefix::UNC(_, _) | Prefix::VerbatimUNC(_, _))
+    );
+    if !ordinary_volume
+        || absolute.components().any(
+            |part| matches!(part, Component::Normal(name) if name.to_string_lossy().contains(':')),
+        )
+    {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+
+    // Hold the file without sharing writes or deletion for the whole
+    // verification, and examine the opened handle instead of following links.
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(&absolute)
+        .map_err(|error| format!("open {}: {error}", path.display()))?;
+    let handle = file.as_raw_handle();
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the File retains the live handle and info is a valid out buffer.
+    let ordinary_disk_file = unsafe {
+        GetFileType(handle) == FILE_TYPE_DISK && GetFileInformationByHandle(handle, &mut info) != 0
+    };
+    if !ordinary_disk_file
+        || info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) != 0
+    {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    if info.nNumberOfLinks != 1 {
+        return Err(format!(
+            "{} must have exactly one hard link",
+            path.display()
+        ));
     }
     Ok(file)
 }
@@ -266,103 +377,7 @@ fn read_bounded_regular_file(path: &Path, maximum: u64) -> Result<Vec<u8>, Strin
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod fixture;
 
-    const V035_SIGNATURE: &str = concat!(
-        "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
-        "UlVUZElOVklSNGhuUVgrL3NFZk9VN0NkckJxbmxiVmFUcXl2QnQyUU9NYTVidm5MZjBD",
-        "K2tIeTM5Yzd6YzZ2U3JuVU1zcFRxZ3dBZ2gwV256bUM1UnVhc0Jnek90eGl2Q0FrPQp0",
-        "cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzg0NjM5ODc0CWZpbGU6Q2xhc2guZm9y",
-        "Lk1hY18wLjMuNV9hYXJjaDY0LmFwcC50YXIuZ3oKckhKallPaXFqTjJIUDVxTDdYZzRI",
-        "dldMNWl0akhqMGwxZkU4Yi8rZDMxNXBlUVBxVjgwejdxbDBIMm5kb0JaSW9vWDBRZW5v",
-        "Y1U5UFVGMHJNMXRZQnc9PQo="
-    );
-
-    #[test]
-    fn extracts_only_the_expected_public_key_location() {
-        let config = br#"{"plugins":{"updater":{"pubkey":"encoded"}}}"#;
-        assert_eq!(extract_updater_public_key(config), Ok("encoded".into()));
-        assert!(extract_updater_public_key(br#"{"pubkey":"wrong"}"#).is_err());
-        assert!(extract_updater_public_key(br#"{"plugins":{"updater":{"pubkey":""}}}"#).is_err());
-    }
-
-    #[test]
-    fn rejects_non_base64_envelopes() {
-        assert!(decode_base64_utf8("%%%", "test").is_err());
-    }
-
-    #[test]
-    fn receipt_digests_use_fixed_lowercase_hex() {
-        assert_eq!(
-            sha256_hex(b"fixture"),
-            "f16d05ec6b29248d2c61adb1e9263f78e4f7bace1b955014a2d17872cfe4064d"
-        );
-    }
-
-    #[test]
-    fn signed_archive_filename_must_match_the_staged_archive() {
-        let envelope =
-            decode_base64_utf8(V035_SIGNATURE, "signature").expect("historical signature envelope");
-        let signature = Signature::decode(&envelope).expect("historical signature");
-        validate_signature_archive(&signature, "Clash.for.Mac_0.3.5_aarch64.app.tar.gz")
-            .expect("matching staged archive");
-        assert!(
-            validate_signature_archive(&signature, "Clash.for.Mac_0.4.0_aarch64.app.tar.gz")
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn trusted_comment_requires_one_canonical_timestamp_and_safe_basename() {
-        assert_eq!(
-            parse_trusted_comment("timestamp:1784639874\tfile:archive.tar.gz")
-                .expect("canonical trusted comment"),
-            "archive.tar.gz"
-        );
-        for comment in [
-            "file:archive.tar.gz\ttimestamp:1784639874",
-            "timestamp:now\tfile:archive.tar.gz",
-            "timestamp:01784639874\tfile:archive.tar.gz",
-            "timestamp:18446744073709551616\tfile:archive.tar.gz",
-            "timestamp:1784639874\tfile:../archive.tar.gz",
-            "timestamp:1784639874\tfile:archive.tar.gz\tfile:second.tar.gz",
-            "timestamp:1784639874\tfile:archive.tar.gz\nfile:second.tar.gz",
-        ] {
-            assert!(
-                parse_trusted_comment(comment).is_err(),
-                "malformed trusted comment was accepted: {comment:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn staged_archive_path_must_have_a_safe_utf8_basename() {
-        assert_eq!(
-            archive_file_name(Path::new("/tmp/archive.tar.gz")),
-            Ok("archive.tar.gz")
-        );
-        assert!(archive_file_name(Path::new("/tmp/archive:name.tar.gz")).is_err());
-    }
-
-    #[test]
-    fn trusted_comment_diagnostics_do_not_echo_untrusted_names() {
-        let secret = "must-not-reach-diagnostics";
-        let oversized = format!("timestamp:1784639874\tfile:{secret}{}", "a".repeat(1024));
-        let diagnostic =
-            parse_trusted_comment(&oversized).expect_err("oversized comment must fail");
-        assert!(!diagnostic.contains(secret));
-
-        let mismatch = validate_signature_archive_for_names(secret, "expected.tar.gz")
-            .expect_err("mismatched names must fail");
-        assert!(!mismatch.contains(secret));
-    }
-
-    fn validate_signature_archive_for_names(actual: &str, expected: &str) -> Result<(), String> {
-        if actual == expected {
-            Ok(())
-        } else {
-            Err("updater signature names a different archive".into())
-        }
-    }
-}
+#[cfg(test)]
+mod tests;

@@ -145,9 +145,15 @@ The safe schema is intentionally closed:
   scripts, executable paths, and unknown fields fail validation.
 
 This does not represent full sing-box protocol support. After import, the app
-checks the native vault and requests only missing references. All missing
-values are submitted atomically; they are never added to the profile, renderer
-store, App Group, logs, or configuration digest. Credential references are
+checks the native vault and requests only missing references. It asks for
+them in a dialog that opens as the import, a save of the editor or a drop
+ends, unless a dialog was asked for since it began or one is open by then,
+whose place it would take: the log then says that they were not checked, and
+the profile's context menu → Credentials checks them. A drop of several
+profiles opens the dialog for one of them, and for another only once no
+dialog is open. All missing values are submitted atomically; they are never
+added to the profile, renderer store, App Group, logs, or configuration
+digest. Credential references are
 immutable across profile audiences: changing a secret requires a new UUID and
 profile update, while an identical retry is idempotent. Explicit cleanup previews unused references and
 revalidates both the full managed-profile snapshot and Keychain revision before
@@ -164,16 +170,48 @@ The file picker and drag-drop accept `.json`, `.yaml`, `.yml`, `.conf`
 (WireGuard), and `.txt`.
 Excel is not a profile format: use its node link or accompanying YAML/JSON.
 
+What is typed in the import box and in the editor of a profile stays as the
+page draws itself again, as it does at a change of the engine and after an
+import or a save is refused, and Paste URL puts the clipboard's text in the
+box. The link is kept out of the page's state and markup, as the secrets
+typed for a profile's credentials are. An import empties the box of the link
+it imported and keeps one typed while it ran. Edits stay in the editor until
+it is saved, updated from the subscription, closed or opened again. What is
+typed while a save runs stays after it, on the profile as that save stored
+it: when the profile changed after the save, as an automatic update changes
+it, the next save is refused until the profile is opened again, rather than
+written over that change. An update replaces what was typed, also while it
+ran. Edit outbounds section and Edit route section go to their
+section as the editor opens, and only then: a later draw of the page leaves
+the caret where the user put it.
+
+The inspector opens for the profile asked for last: one asked for earlier,
+whose read ends later, opens nothing, also when the later one fails. A save
+or an update shows the profile as it stored it only in the inspector it was
+pressed in, while that one is open: an inspector closed since stays closed,
+and one opened since keeps its place and what is typed in it.
+
 Profile cards show the stored display name, source type (`local file` or
-`subscription`), and time since the document was saved in this application.
-The green marker identifies the selected profile. Source type is derived from
-the existing envelope during the repository snapshot; it does not require
-opening each profile, expose a subscription URL, or change the storage schema.
+`subscription`), and time since the document was saved in this application:
+imported, updated, or saved in the editor. Choosing a node and a refresh of
+the profile's providers keep that time, as renaming the profile or changing
+its address does. The green marker identifies the selected profile. Source
+type is derived from the existing envelope during the repository snapshot; it
+does not require opening each profile, expose a subscription URL, or change
+the storage schema.
 Document byte size is available in profile details and is not presented as
 traffic or subscription quota. CFW keeps its display names in a separate
 `profiles/list.yml` index: importing an individual YAML file supplies its file
 name, so its CFW display name must be supplied explicitly or changed in profile
 Settings. The time shown is not the age recorded by CFW.
+
+A subscription can be updated in the background, at an interval chosen under
+Settings › Background controls › Automatic subscription updates (see
+Settings). Such an update replaces a profile only while the core does not run
+it. A change to the running profile leaves the profile, the Keychain and the
+core untouched: its card says that new content is available, and Apply update
+downloads it again and restarts the core onto it, as Update does. A failed
+attempt shows its reason on the card until the next attempt.
 
 Application-managed storage is also bounded and fail closed: each complete
 profile envelope is at most 384 KiB, the repository contains at most 4,096

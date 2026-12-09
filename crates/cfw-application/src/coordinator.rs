@@ -1,8 +1,8 @@
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use cfw_engine_api::{
-    CutoverPreflightRequest, EngineBackend, EngineGenerationStore, EngineMode,
-    EngineSessionIdentity, EngineSnapshot, EngineState,
+    CutoverPreflightRequest, EngineBackend, EngineCommandContext, EngineGenerationStore,
+    EngineMode, EngineRuntimePlatform, EngineSessionIdentity, EngineSnapshot, EngineState,
 };
 use cfw_singbox_config::{EngineSettings, ValidatedSingBoxProfile};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -47,12 +47,20 @@ impl Default for CoordinatorOptions {
 
 #[derive(Clone)]
 pub struct EngineModeCoordinator {
+    runtime_platform: EngineRuntimePlatform,
     commands: mpsc::Sender<Command>,
     snapshots: watch::Receiver<EngineSnapshot>,
     reconciliation: watch::Receiver<Option<ReconciliationOutcome>>,
 }
 
 impl EngineModeCoordinator {
+    /// The platform selected by the trusted backend at construction. Controller
+    /// consumers use the same identity policy as the actor, never an incoming
+    /// runtime's claimed owner or a later backend observation.
+    pub fn runtime_platform(&self) -> EngineRuntimePlatform {
+        self.runtime_platform
+    }
+
     pub fn spawn(backend: Arc<dyn EngineBackend>, session: EngineSessionIdentity) -> Self {
         Self::spawn_with_options(backend, session, CoordinatorOptions::default())
     }
@@ -180,6 +188,7 @@ impl EngineModeCoordinator {
             !options.status_query_timeout.is_zero(),
             "status query timeout must be nonzero"
         );
+        let runtime_platform = backend.runtime_platform();
         let (command_tx, command_rx) = mpsc::channel(COMMAND_QUEUE_CAPACITY);
         let mut initial_snapshot = EngineSnapshot {
             generation: options.initial_generation,
@@ -200,6 +209,7 @@ impl EngineModeCoordinator {
             reconciliation_tx,
             CoordinatorRuntime {
                 backend,
+                runtime_platform,
                 session,
                 generation_store,
                 options,
@@ -208,6 +218,7 @@ impl EngineModeCoordinator {
         ));
         (
             Self {
+                runtime_platform,
                 commands: command_tx,
                 snapshots: snapshot_rx,
                 reconciliation: reconciliation_rx,
@@ -366,6 +377,24 @@ impl EngineModeCoordinator {
             + Send
             + 'static,
     {
+        self.change_profile_with(settings, crate::RunningEngine::Replace, prepare)
+            .await
+    }
+
+    /// [`Self::change_profile`] with the caller's answer for an engine that is
+    /// running something other than the candidate.
+    pub async fn change_profile_with<T, F>(
+        &self,
+        settings: EngineSettings,
+        running: crate::RunningEngine,
+        prepare: F,
+    ) -> Result<T, EngineCoordinatorError>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<crate::ProfileChange<T>, EngineCoordinatorError>>
+            + Send
+            + 'static,
+    {
         let (value_tx, value_rx) = oneshot::channel();
         let preparation = Box::pin(async move {
             let candidate = prepare.await?;
@@ -386,6 +415,7 @@ impl EngineModeCoordinator {
             .try_send(Command::ChangeProfile(Box::new(
                 crate::coordinator_actor::ChangeProfileCommand {
                     settings,
+                    running,
                     prepare: preparation,
                     response: response_tx,
                 },
@@ -416,6 +446,26 @@ impl EngineModeCoordinator {
         response_rx
             .await
             .map_err(|_| EngineCoordinatorError::CoordinatorClosed)?
+    }
+
+    /// The exact context of the Tunnel installation whose System Extension
+    /// approval `observed` shows as awaited, while the actor's state still
+    /// equals `observed`; otherwise `None`. The answer is serialized with
+    /// transitions, so it can never name a newer start.
+    pub async fn pending_tunnel_approval(
+        &self,
+        observed: EngineSnapshot,
+    ) -> Result<Option<EngineCommandContext>, EngineCoordinatorError> {
+        let (response_tx, response_rx) = oneshot::channel();
+        self.commands
+            .try_send(Command::PendingTunnelApproval {
+                observed,
+                response: response_tx,
+            })
+            .map_err(map_send_error)?;
+        response_rx
+            .await
+            .map_err(|_| EngineCoordinatorError::CoordinatorClosed)
     }
 
     /// Fail-closes the actor after a release-evidence restore cannot be proven.

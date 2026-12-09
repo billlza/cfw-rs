@@ -1,13 +1,22 @@
 mod automation;
 mod bootstrap;
+mod checked_settings;
 mod commands;
+mod main_support;
+#[cfg(target_os = "macos")]
+use main_support::migration_handoff_command_allowed;
+use main_support::{admit_dashboard_launch, emit_startup_error};
+mod connection_diagnostics;
 mod diagnostics;
 use automation::{read_automation_settings, request_wifi_name_access, write_automation_settings};
 use diagnostics::{Diagnostics, report_dashboard_startup};
 mod engine;
 mod engine_controls;
+#[cfg(unix)]
+mod file_open;
 mod i18n;
 mod launch;
+#[cfg(target_os = "macos")]
 mod legacy;
 mod lifecycle;
 #[cfg(target_os = "macos")]
@@ -17,32 +26,46 @@ mod native_components;
 mod native_dashboard;
 #[cfg(feature = "physical-release-evidence")]
 mod packet_evidence_transport;
+mod platform_maintenance;
+mod platform_runtime;
 mod private_store;
+mod process_identity;
 #[cfg(test)]
 mod profile_fixtures;
 mod release_observation;
+#[cfg(target_os = "macos")]
 mod service_maintenance;
 mod shell;
 mod startup;
 mod startup_state;
 mod subscription_import;
+#[cfg(all(test, unix))]
+mod test_fifo;
+#[cfg(all(test, unix))]
+mod test_isolation;
 mod transport_security;
+mod tunnel_approval;
 mod updater;
 mod window_state;
 
 #[cfg(feature = "physical-release-evidence")]
 pub use engine::{ManagedEngine, packet_evidence};
 
-use bootstrap::{
-    LaunchContext, acknowledge_migration_handoff_renderer_ready, boot_payload, reload_dashboard,
-    reopen_main_window,
-};
+use bootstrap::{LaunchContext, boot_payload, reload_dashboard};
+#[cfg(target_os = "macos")]
+use bootstrap::{acknowledge_migration_handoff_renderer_ready, reopen_main_window};
 use cfw_core::SettingsStore;
 use cfw_engine_api::EngineEvent;
+#[cfg(target_os = "macos")]
+use commands::connection_diagnostics::connection_network_revision;
+use commands::connection_diagnostics::{
+    cancel_connection_diagnostics, connection_diagnostics, connection_dns_check,
+    connection_ip_information,
+};
 use commands::{
     LiveStreams, apply_active_profile, apply_restore_dns_servers, cancel_credential_gc,
     close_all_connections, close_connection, commit_credential_gc,
-    commit_legacy_cfw_profile_migration, controller_snapshot, controller_version,
+    commit_legacy_cfw_profile_migration, controller_snapshot, controller_version, copy_profile,
     current_platform_design, delete_profile, dns_query, flush_fake_ip_cache, force_quit_app,
     geoip_database_status, health_check_all_proxy_providers, health_check_proxy_provider,
     import_profile_file, import_profile_text, import_profile_url,
@@ -52,22 +75,27 @@ use commands::{
     profile_credential_requirements, profile_qrcode_svg, profiles_snapshot, providers_snapshot,
     provision_profile_credentials, read_profile_source_url, read_profile_text,
     read_runtime_config_text, read_runtime_settings_snapshot, read_settings_snapshot,
-    reconcile_startup_services, refresh_tray_menu, reset_settings_snapshot, reveal_home_directory,
-    reveal_logs_directory, reveal_profile, rules_snapshot, save_profile_text, select_profile,
-    select_proxy, set_allow_lan, set_bind_address, set_core_enabled, set_launch_at_login_enabled,
-    set_log_level, set_mixin_enabled, set_proxy_mode, set_system_proxy_enabled, set_tun_enabled,
-    start_connections_stream, start_log_stream, stop_connections_stream, stop_log_stream,
-    system_proxy_state, test_proxy_delays, toggle_devtools, tun_runtime_state,
-    update_all_providers, update_all_proxy_providers, update_all_rule_providers,
-    update_geoip_database, update_profile, update_profile_info, update_proxy_provider,
-    update_rule_provider, write_runtime_settings_snapshot, write_settings_snapshot,
+    read_unreadable_settings, reconcile_startup_services, recover_installation_identity,
+    refresh_tray_menu, replace_unreadable_settings, reset_settings_snapshot,
+    restart_after_identity_recovery, reveal_home_directory, reveal_logs_directory, reveal_profile,
+    rules_snapshot, save_profile_text, select_profile, select_proxy, set_allow_lan,
+    set_bind_address, set_core_enabled, set_launch_at_login_enabled, set_log_level,
+    set_mixin_enabled, set_proxy_mode, set_runtime_switch, set_subscription_update_interval,
+    set_system_proxy_enabled, set_tun_enabled, start_connections_stream, start_log_stream,
+    stop_connections_stream, stop_log_stream, subscription_updates, system_proxy_state,
+    test_proxy_delays, toggle_devtools, tun_runtime_state, update_all_providers,
+    update_all_proxy_providers, update_all_rule_providers, update_geoip_database, update_profile,
+    update_profile_info, update_proxy_provider, update_rule_provider,
+    write_runtime_settings_snapshot, write_settings_snapshot,
 };
-use engine::{engine_snapshot, prepare_legacy_cutover};
+use engine::engine_snapshot;
+#[cfg(target_os = "macos")]
+use engine::prepare_legacy_cutover;
 use launch::{LaunchMode, STARTUP_ADMISSION_EXIT_CODE, STARTUP_USAGE_EXIT_CODE, parse_launch_mode};
-use legacy::{
-    ConsumedHandoffTicket, LegacyRetirementGate, MigrationHandoffLease, begin_migration_handoff,
-    disable_service_mode, legacy_retirement_status, recover_legacy_cutover,
-};
+#[cfg(target_os = "macos")]
+use legacy::{ConsumedHandoffTicket, MigrationHandoffLease};
+#[cfg(target_os = "macos")]
+use legacy::{begin_migration_handoff, disable_service_mode, recover_legacy_cutover};
 use lifecycle::{AppLifecycle, quit_app, request_shutdown};
 use native_components::general_switches::{
     dismiss_native_general_switches, focus_native_general_switch, sync_native_general_switches,
@@ -85,11 +113,14 @@ use native_components::window_glass::{
 use native_components::{
     dismiss_native_profile_menu, present_native_profile_menu, update_native_profile_menu,
 };
+use platform_maintenance::{PlatformMaintenanceGate, legacy_retirement_status};
 use shell::{TrayMenuState, build_app_menu, focus_main_window, handle_app_menu_event};
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+#[cfg(target_os = "macos")]
+use updater::UpdateInstallLease;
 use updater::{
-    UpdateInstallLease, UpdaterSecurityState, cancel_update_install, check_for_updates,
-    commit_update_install, open_available_update, prepare_update_install, resolve_update_install,
+    UpdaterSecurityState, cancel_update_install, check_for_updates, commit_update_install,
+    open_available_update, prepare_update_install, resolve_update_install,
 };
 use window_state::{WindowBoundsManager, handle_window_bounds_event};
 
@@ -98,52 +129,6 @@ fn settings_store() -> Result<SettingsStore, String> {
 }
 
 type AppInvokeHandler = Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static>;
-
-fn migration_handoff_command_allowed(command: &str) -> bool {
-    matches!(
-        command,
-        "acknowledge_migration_handoff_renderer_ready"
-            | "boot_payload"
-            | "report_dashboard_startup"
-            | "reveal_logs_directory"
-            | "engine_snapshot"
-            | "legacy_retirement_status"
-            | "prepare_legacy_cutover"
-            | "disable_service_mode"
-            | "recover_legacy_cutover"
-            | "quit_app"
-            | "force_quit_app"
-            | "read_settings_snapshot"
-            | "read_runtime_settings_snapshot"
-            | "profiles_snapshot"
-            | "profile_credential_requirements"
-            | "profile_credential_presence"
-            | "controller_snapshot"
-            | "controller_version"
-            | "providers_snapshot"
-            | "rules_snapshot"
-            | "read_profile_text"
-            | "read_runtime_config_text"
-            | "geoip_database_status"
-            | "system_proxy_state"
-            | "tun_runtime_state"
-            | "current_platform_design"
-            | "open_page"
-            | "move_dashboard_to_nearest_monitor"
-            | "parse_deep_links"
-            | "network_diagnostics"
-    )
-}
-
-fn emit_startup_error(app: &tauri::AppHandle, kind: &str, message: String) {
-    diagnostics::record(app, cfw_core::DiagnosticTopic::Startup, kind, &message);
-    if let Err(error) = app.emit(
-        "cfw://engine-event",
-        EngineEvent::boundary_failure(kind, message),
-    ) {
-        eprintln!("failed to publish startup error: {error}");
-    }
-}
 
 fn main() {
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
@@ -155,25 +140,16 @@ fn main() {
         }
     };
     let launch = match launch_arguments {
-        LaunchMode::Dashboard => {
-            let available = settings_store().and_then(|store| {
-                store.ensure_layout().map_err(|error| error.to_string())?;
-                MigrationHandoffLease::acquire(&store.paths().app_home).map(std::mem::drop)?;
-                // The installer process holds this lease while it unregisters
-                // services and exchanges the bundles. No dashboard may start
-                // underneath that exchange.
-                UpdateInstallLease::acquire(&store.paths().app_home)
-                    .map(std::mem::drop)
-                    .map_err(|error| error.to_string())
-            });
-            if let Err(error) = available {
-                eprintln!(
-                    "dashboard launch blocked while a migration handoff or update installation is active: {error}"
-                );
+        LaunchMode::Dashboard => admit_dashboard_launch(),
+        #[cfg(windows)]
+        LaunchMode::ResumeAfterUpdate { transaction } => {
+            if let Err(error) = updater::wait_for_finisher_exit(&transaction) {
+                eprintln!("update restart admission failed: {error}");
                 std::process::exit(STARTUP_ADMISSION_EXIT_CODE);
             }
-            LaunchContext::dashboard()
+            admit_dashboard_launch()
         }
+        #[cfg(target_os = "macos")]
         LaunchMode::MigrationHandoff { token } => {
             let admitted = settings_store().and_then(|store| {
                 store.ensure_layout().map_err(|error| error.to_string())?;
@@ -197,6 +173,7 @@ fn main() {
                 }
             }
         }
+        #[cfg(target_os = "macos")]
         LaunchMode::ServiceMaintenance(action) => {
             if let Err(error) = service_maintenance::run(action) {
                 eprintln!("service maintenance failed: {error}");
@@ -207,7 +184,7 @@ fn main() {
         LaunchMode::FinishUpdate { transaction } => {
             std::process::exit(updater::run_update_finisher(&transaction));
         }
-        #[cfg(feature = "physical-release-evidence")]
+        #[cfg(all(target_os = "macos", feature = "physical-release-evidence"))]
         LaunchMode::PacketEvidence => {
             if let Err(error) = packet_evidence_transport::run_packet_evidence_proxy() {
                 eprintln!("physical Packet evidence Host control failed: {error}");
@@ -233,16 +210,35 @@ fn main() {
         .manage(i18n::NativeLanguage::default())
         .manage(startup_state::NativeStartup::default())
         .manage(launch)
-        .manage(LegacyRetirementGate::default())
+        .manage(PlatformMaintenanceGate::default())
         .manage(AppLifecycle::default())
         .manage(LiveStreams::default())
         .manage(commands::ManagedProviders::default())
+        .manage(commands::SubscriptionUpdates::default())
         .manage(commands::NetworkDiagnosticsGate::default())
+        .manage(connection_diagnostics::DiagnosticsGate::default())
         .manage(TrayMenuState::default())
         .manage(automation::ManagedAutomation::default())
         .manage(WindowBoundsManager::default())
         .manage(commands::UiSettingsMutations::default())
         .manage(UpdaterSecurityState::default());
+    // Observe the event loop before exit plugins run. The application callback
+    // runs after them, so its absence alone cannot locate a stalled shutdown.
+    #[cfg(target_os = "windows")]
+    let builder = builder.plugin(
+        tauri::plugin::Builder::<tauri::Wry, ()>::new("lifecycle-diagnostics")
+            .on_event(|app, event| {
+                if matches!(event, RunEvent::Exit) {
+                    diagnostics::record(
+                        app,
+                        cfw_core::DiagnosticTopic::Startup,
+                        "runtime_exit_before_plugins",
+                        "",
+                    );
+                }
+            })
+            .build(),
+    );
     // The explicit handoff instance must coexist with the still-running 0.3.5
     // GUI so it can validate 0.4.0 without asking the user to quit and trigger
     // old cleanup_runtime. Every destructive command still requires the full
@@ -257,9 +253,12 @@ fn main() {
         ))
     };
     let invoke_handler: AppInvokeHandler = Box::new(tauri::generate_handler![
+        #[cfg(target_os = "macos")]
         acknowledge_migration_handoff_renderer_ready,
         engine_snapshot,
         reconcile_startup_services,
+        recover_installation_identity,
+        restart_after_identity_recovery,
         boot_payload,
         report_dashboard_startup,
         reload_dashboard,
@@ -272,9 +271,13 @@ fn main() {
         request_wifi_name_access,
         write_settings_snapshot,
         legacy_retirement_status,
+        #[cfg(target_os = "macos")]
         begin_migration_handoff,
+        #[cfg(target_os = "macos")]
         prepare_legacy_cutover,
+        #[cfg(target_os = "macos")]
         disable_service_mode,
+        #[cfg(target_os = "macos")]
         recover_legacy_cutover,
         set_launch_at_login_enabled,
         import_profile_text,
@@ -313,6 +316,12 @@ fn main() {
         stop_connections_stream,
         close_connection,
         close_all_connections,
+        connection_diagnostics,
+        #[cfg(target_os = "macos")]
+        connection_network_revision,
+        connection_dns_check,
+        connection_ip_information,
+        cancel_connection_diagnostics,
         dns_query,
         flush_fake_ip_cache,
         read_profile_text,
@@ -320,9 +329,12 @@ fn main() {
         read_runtime_config_text,
         apply_active_profile,
         import_profile_url,
+        copy_profile,
         import_profile_file,
         update_profile,
         update_profile_info,
+        subscription_updates,
+        set_subscription_update_interval,
         profile_qrcode_svg,
         reveal_profile,
         open_profile_externally,
@@ -339,9 +351,12 @@ fn main() {
         set_allow_lan,
         set_bind_address,
         set_log_level,
+        set_runtime_switch,
         set_mixin_enabled,
         apply_restore_dns_servers,
         reset_settings_snapshot,
+        read_unreadable_settings,
+        replace_unreadable_settings,
         current_platform_design,
         open_page,
         reveal_home_directory,
@@ -378,13 +393,15 @@ fn main() {
         .manage(native_components::window_glass::WindowGlassState::default());
     let application = builder
         .invoke_handler(move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+            #[cfg(target_os = "macos")]
             if migration_handoff && !migration_handoff_command_allowed(invoke.message.command()) {
                 let command = invoke.message.command().to_owned();
                 invoke.resolver.reject(format!(
                     "command {command} is unavailable during migration handoff"
                 ));
-                true
-            } else if !startup::command_available_before_ready(invoke.message.command())
+                return true;
+            }
+            if !startup::command_available_before_ready(invoke.message.command())
                 && let Err(error) = invoke
                     .message
                     .webview_ref()
@@ -473,12 +490,23 @@ fn main() {
 
     application.run(|app, event| match event {
         RunEvent::Exit => {
+            diagnostics::record(app, cfw_core::DiagnosticTopic::Startup, "exit_event", "");
             if let Err(error) = app.state::<Diagnostics>().flush() {
                 eprintln!("final diagnostic flush failed: {error}");
             }
         }
         RunEvent::ExitRequested { api, .. } => {
             let lifecycle = app.state::<AppLifecycle>();
+            diagnostics::record(
+                app,
+                cfw_core::DiagnosticTopic::Startup,
+                "exit_requested",
+                if lifecycle.exit_ready() {
+                    "ready=true"
+                } else {
+                    "ready=false"
+                },
+            );
             if !lifecycle.exit_ready() {
                 api.prevent_exit();
                 if let Err(error) = request_shutdown(app.clone(), 0) {
@@ -496,7 +524,7 @@ fn main() {
     });
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::migration_handoff_command_allowed;
 

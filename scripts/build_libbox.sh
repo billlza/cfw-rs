@@ -109,6 +109,8 @@ export MACOSX_DEPLOYMENT_TARGET="$MACOS_DEPLOYMENT_TARGET"
     exit 1
   }
   "$go_bin" mod verify
+  cfw_run_release_python_script "$repo_root" "$repo_root/scripts/embedded_tailscale.py" \
+    verify-linked "$go_bin" "$build_source_root" "$LIBBOX_BUILD_TAGS" ./experimental/libbox
   version_without_prefix="${SING_BOX_VERSION#v}"
   libbox_ldflags="-X github.com/sagernet/sing-box/constant.Version=$version_without_prefix -X internal/godebug.defaultGODEBUG=multipathtcp=0 -s -w -buildid= -checklinkname=0 '-extld=$repo_root/scripts/libbox_clang_linker.sh'"
   "$gobin/gomobile" bind \
@@ -186,10 +188,13 @@ cfw_run_release_python_script \
   --metadata "endpointConflictPatchSha256=$SING_BOX_ENDPOINT_CONFLICT_PATCH_SHA256" \
   --metadata "profileProbePatchSha256=$SING_BOX_PROFILE_PROBE_PATCH_SHA256" \
   --metadata "socksLifecyclePatchSha256=$SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256" \
+  --metadata "tailscaleEmbeddingPatchSha256=$TAILSCALE_EMBEDDING_PATCH_SHA256" \
   --metadata "patchedDiffSha256=$SING_BOX_PATCHED_DIFF_SHA256" \
   --metadata "combinedDiffSha256=$SING_BOX_COMBINED_DIFF_SHA256" \
   --metadata "patchedGoModSha256=$SING_BOX_PATCHED_GO_MOD_SHA256" \
-  --metadata "patchedGoSumSha256=$SING_BOX_PATCHED_GO_SUM_SHA256"
+  --metadata "patchedGoSumSha256=$SING_BOX_PATCHED_GO_SUM_SHA256" \
+  --metadata "xcodeVersion=$XCODE_VERSION" \
+  --metadata "xcodeBuild=$XCODE_BUILD_VERSION"
 libbox_verify_xcframework_artifact \
   "$repo_root" \
   "$output_root" \

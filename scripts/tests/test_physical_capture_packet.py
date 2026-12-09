@@ -27,7 +27,7 @@ from scripts.physical_capture import observation, packet
 from scripts.physical_capture.execution import CommandResult, command_sha256
 from scripts.physical_capture.packet import PacketCaptureAdapterError
 from scripts.physical_capture.session import CaptureEvent, PhysicalCaptureSession
-from scripts.release_build_identity import ACTIVE_RELEASE_IDENTITY
+from scripts.release_build_identity import ACTIVE_RELEASE_IDENTITY, PRODUCT_VERSION
 from scripts import verify_pinned_build_inputs as pinned_inputs
 
 
@@ -54,7 +54,7 @@ class PacketPhysicalCaptureTests(unittest.TestCase):
             binding_sha256=_sha256("collection"),
         )
         self.candidate = {
-            "version": "0.5.0",
+            "version": PRODUCT_VERSION,
             "build_number": GA_BUILD,
             "app_manifest_sha256": _sha256("app"),
             "signed_app_tree_sha256": _sha256("tree"),
@@ -508,7 +508,7 @@ class PacketPhysicalCaptureTests(unittest.TestCase):
         self.assertEqual(transport.remote_port, packet.PACKET_ENDPOINT_TRANSPORT_PORT)
         self.assertEqual(
             transport.endpoint_service_identity_sha256,
-            "31a63eb38ca0aab909cd458540ef01dfd9977e9dfe5422af2a6ef8681715c74b",
+            "9e4baf6a006c3da18e80db768a2eb904ba343ddac59837a061e60ced604943b8",
         )
         self.assertEqual(
             transport.endpoint_service_identity_sha256,

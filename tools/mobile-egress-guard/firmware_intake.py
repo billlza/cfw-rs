@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import stat
 import sys
@@ -39,23 +40,32 @@ def interesting(path: str) -> bool:
     )
 
 
-def digest_archive(path: Path) -> tuple[str, int]:
-    st = path.lstat()
-    if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_COMPRESSED:
+def inspect(path: Path) -> dict:
+    expected = path.lstat()
+    if not stat.S_ISREG(expected.st_mode) or expected.st_size > MAX_COMPRESSED:
         raise IntakeError("input must be a regular archive within the compressed-size bound")
-    digest = hashlib.sha256()
-    total = 0
-    with path.open("rb") as source:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(path, flags), "rb") as source:
+        opened = os.fstat(source.fileno())
+        if not os.path.samestat(expected, opened) or not stat.S_ISREG(opened.st_mode):
+            raise IntakeError("archive changed before inspection")
+        digest = hashlib.sha256()
+        total = 0
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             total += len(chunk)
             if total > MAX_COMPRESSED:
                 raise IntakeError("compressed archive grew beyond its bound")
             digest.update(chunk)
-    return digest.hexdigest(), total
+        source.seek(0)
+        inventory = inventory_members(source)
+        final = os.fstat(source.fileno())
+        if (opened.st_size != total or final.st_size != total
+                or final.st_mtime_ns != opened.st_mtime_ns or final.st_ctime_ns != opened.st_ctime_ns):
+            raise IntakeError("archive changed during inspection")
+    return {"schema": 1, "archive_sha256": digest.hexdigest(), "compressed_bytes": total, **inventory}
 
 
-def inspect(path: Path) -> dict:
-    sha256, compressed_bytes = digest_archive(path)
+def inventory_members(source) -> dict:
     members = 0
     declared_bytes = 0
     regular = 0
@@ -66,7 +76,7 @@ def inspect(path: Path) -> dict:
     duplicate_names = 0
     try:
         # Streaming mode: no extraction, materialisation or execution.
-        with tarfile.open(path, mode="r|*") as archive:
+        with tarfile.open(fileobj=source, mode="r|*") as archive:
             for member in archive:
                 members += 1
                 if members > MAX_MEMBERS:
@@ -93,9 +103,6 @@ def inspect(path: Path) -> dict:
     except (tarfile.TarError, EOFError, OSError) as exc:
         raise IntakeError("archive structure cannot be inspected safely") from exc
     return {
-        "schema": 1,
-        "archive_sha256": sha256,
-        "compressed_bytes": compressed_bytes,
         "members": members,
         "regular_files": regular,
         "declared_regular_bytes": declared_bytes,

@@ -8,6 +8,7 @@ import tarfile
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import firmware_intake
@@ -67,6 +68,16 @@ class FirmwareIntakeTests(unittest.TestCase):
             archive = Path(root) / "duplicated.tgz"
             self.make_archive(archive, ["src/Makefile", "src/Makefile"])
             self.assertEqual(firmware_intake.inspect(archive)["duplicate_paths"], 1)
+
+    def test_hash_and_inventory_read_the_same_open_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "vendor.tgz"
+            self.make_archive(path, ["source/Makefile"])
+            with patch.object(tarfile, "open", wraps=tarfile.open) as reader:
+                report = firmware_intake.inspect(path)
+            self.assertIn("fileobj", reader.call_args.kwargs)
+            self.assertEqual(report["archive_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+            self.assertEqual(report["sample_source_paths"], ["source/Makefile"])
 
     def test_json_cli_has_no_filesystem_side_effects(self):
         with tempfile.TemporaryDirectory() as root:

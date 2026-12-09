@@ -176,16 +176,27 @@ pub(crate) struct InitialWindowSettings {
 }
 
 pub(crate) fn load_initial_window_settings() -> Result<InitialWindowSettings, String> {
-    let store = settings_store()?;
-    let preferences = store.read_or_default().map_err(|error| error.to_string())?;
-    let bounds = load_retained_bounds(preferences.retain_window_bounds, || {
+    Ok(initial_window_settings(&settings_store()?))
+}
+
+/// The window as the preferences have it. While they cannot be read it is
+/// shown, so that the dashboard can say why, and its bounds are neither
+/// restored nor kept: the preferences may have turned that off, and none of
+/// them is taken for its default until they are replaced. The startup tells
+/// the diagnostics why they cannot be read.
+fn initial_window_settings(store: &cfw_core::SettingsStore) -> InitialWindowSettings {
+    let (silent_start, retained) = match store.read_or_default() {
+        Ok(preferences) => (preferences.silent_start, preferences.retain_window_bounds),
+        Err(_) => (false, false),
+    };
+    let bounds = load_retained_bounds(retained, || {
         store.window_bounds().map_err(|error| error.to_string())
     });
-    Ok(InitialWindowSettings {
-        silent_start: preferences.silent_start,
-        retained: preferences.retain_window_bounds,
+    InitialWindowSettings {
+        silent_start,
+        retained,
         bounds,
-    })
+    }
 }
 
 pub(crate) fn restore_initial_window_bounds(
@@ -337,20 +348,54 @@ fn publish_window_state_error(app: &AppHandle, code: &str, message: String) {
 mod tests {
     use super::*;
 
+    /// Preferences that cannot be read show the window, as their defaults do,
+    /// but neither restore its bounds nor keep them: they may have turned
+    /// that off, and no setting of theirs is taken for its default.
+    #[test]
+    fn preferences_that_cannot_be_read_show_the_window_and_keep_no_bounds() {
+        use cfw_core::{AppPaths, SettingsStore, UiPreferences};
+        let root = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(AppPaths::from_app_home(root.path().join("app")));
+        store
+            .write(&UiPreferences {
+                silent_start: true,
+                retain_window_bounds: true,
+                ..UiPreferences::default()
+            })
+            .unwrap();
+        let kept = WindowBounds::new(40, 60, 900, 700).unwrap();
+        store.write_window_bounds(kept).unwrap();
+        let silent = initial_window_settings(&store);
+        assert!(silent.silent_start && silent.retained);
+        assert_eq!(silent.bounds, Ok(Some(kept)));
+        std::fs::write(&store.paths().preferences_file, b"{broken}").unwrap();
+        let shown = initial_window_settings(&store);
+        assert!(!shown.silent_start && !shown.retained);
+        assert_eq!(shown.bounds, Ok(None));
+    }
+
     #[tokio::test]
     async fn a_blocked_settings_write_never_holds_the_window_event_lock() {
-        use cfw_core::{MacOsAppPaths, SettingsStore, UiPreferences};
-        use std::os::fd::AsRawFd;
+        use cfw_core::{AppPaths, SettingsStore, UiPreferences};
         use std::sync::Arc;
 
         let root = tempfile::tempdir().unwrap();
-        let store = SettingsStore::new(MacOsAppPaths::from_app_home(root.path().join("app")));
+        let store = SettingsStore::new(AppPaths::from_app_home(root.path().join("app")));
         store.write(&UiPreferences::default()).unwrap();
-        let file_lock = std::fs::File::open(&store.paths().app_home).unwrap();
-        assert_eq!(
-            unsafe { libc::flock(file_lock.as_raw_fd(), libc::LOCK_EX) },
-            0
-        );
+        #[cfg(target_os = "macos")]
+        let file_lock = {
+            use std::os::fd::AsRawFd;
+            let lock = std::fs::File::open(&store.paths().app_home).unwrap();
+            assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+            lock
+        };
+        #[cfg(windows)]
+        let file_lock =
+            cfw_windows_storage::PrivateDirectory::open_existing(&store.paths().app_home)
+                .unwrap()
+                .unwrap()
+                .write()
+                .unwrap();
         let manager = Arc::new(WindowBoundsManager::default());
         manager.configure(true).unwrap();
         let writer = manager.clone();
@@ -381,7 +426,7 @@ mod tests {
         observer.join().unwrap();
         assert!(
             matches!(observed, Ok(Some(_))),
-            "AppKit events waited on a blocked filesystem write"
+            "native window events waited on a blocked filesystem write"
         );
         assert!(!manager.lock().unwrap().enabled);
     }

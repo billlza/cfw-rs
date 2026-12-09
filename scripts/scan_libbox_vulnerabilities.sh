@@ -57,8 +57,13 @@ export PATH="$toolchain_root/go-$GO_VERSION/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 configure_offline_go_environment
 build_source_root="$(prepare_libbox_build_workspace "$source_root" "$go_bin" "$go_build_cache/workspace")"
 
-# Scan both graphs: local replacements have no advisory version, so the
-# original pinned graph must remain covered as well as the corrected sources.
+# Scan the official module under its upstream advisory identity as well as both
+# engine graphs. The downstream module carries CFM's routing changes.
+upstream_view="$go_build_cache/upstream-tailscale"
+cfw_run_release_python_script "$repo_root" "$repo_root/scripts/embedded_tailscale.py" \
+  upstream-view "$source_root" "$upstream_view"
+"$scanner" -C "$upstream_view" -db https://vuln.go.dev -mode source -scan symbol \
+  -show verbose -tags "$LIBBOX_BUILD_TAGS" tailscale.com/tsnet tailscale.com/derp/derpserver
 for scan_source in "$source_root" "$build_source_root"; do
   "$scanner" \
   -C "$scan_source" \

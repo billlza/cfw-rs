@@ -1,4 +1,6 @@
 import { t } from "./i18n.js";
+import { CONFIGURED_NODES_GROUP } from "./profile-policy.js";
+import { boundedText } from "./text-format.js";
 // Proxy presentation and bounded latency-result updates. Network operations
 // stay in the shared command/identity pipeline.
 export const PROXY_PAGE_SIZE = 96;
@@ -18,6 +20,10 @@ export function indexProxyNodes(groups) {
     }
   }
   return index;
+}
+
+export function isManualProxyGroup(type) {
+  return ["selector", "relay"].includes(String(type ?? "").toLowerCase());
 }
 
 export function createProxyView({state, runtime, escapeHtml, delayFailureLabel, engineStateLabel, engineIsOff}) {
@@ -53,7 +59,7 @@ function delayClass(delay, failure = null) {
 
 function delayLabel(delay, failure = null) {
   if (failure) return delayFailureLabel(failure);
-  if (delay === null || delay === undefined) return state.toggles.testingDelays ? "Testing…" : t("Not tested");
+  if (delay === null || delay === undefined) return t(state.toggles.testingDelays ? "Testing…" : "Not tested");
   if (delay <= 0) return t("Probe failed");
   return `${delay} ms`;
 }
@@ -67,7 +73,10 @@ function delayConcurrency() {
 function cancelDelayTest() {
   runtime.delayTestGeneration = (runtime.delayTestGeneration ?? 0) + 1;
   state.toggles.testingDelays = false;
-  if (runtime.delayBatchInFlight) state.proxyDelayMessage = t("Stopping latency test after the current batch…");
+  if (runtime.delayBatchInFlight && state.proxyDelayGroup !== null) {
+    runtime.delayStopping = true;
+    state.proxyDelayMessage = t("Stopping latency test after the current batch…");
+  }
 }
 
 function visibleProxyNodeNames() {
@@ -124,7 +133,7 @@ function patchProxyDelayLabels(names) {
   const tool = document.querySelector('[data-action="delay-test"]');
   if (tool) {
     tool.classList.toggle("active", Boolean(state.toggles.testingDelays));
-    tool.title = state.toggles.testingDelays ? "Cancel latency test" : t("Test latency");
+    tool.title = t(state.toggles.testingDelays ? "Cancel latency test" : "Test latency");
     tool.disabled = Boolean(runtime.delayBatchInFlight && !state.toggles.testingDelays);
   }
 }
@@ -141,14 +150,6 @@ function finalizeDelayTestNames(names) {
 
 function slugDomId(value) {
   return String(value).replace(/[^a-z0-9_-]/gi, "-");
-}
-
-function proxyInitial(value) {
-  return String(value).trim().slice(0, 2).toUpperCase() || "?";
-}
-
-function isManualProxyGroup(type) {
-  return ["selector", "relay"].includes(String(type ?? "").toLowerCase());
 }
 
 function freshProxyControllerSnapshotAvailable() {
@@ -206,22 +207,24 @@ function renderProxies() {
   const filter = state.proxyFilter.trim().toLowerCase();
   const options = activeGroup?.options.length ? activeGroup.options : activeGroup?.observedOption ? [activeGroup.observedOption] : [];
   const visibleNodes = options.filter((node) => {
-    const matchesFilter = !filter || activeGroup.name.toLowerCase().includes(filter) || (node.label ?? node.name).toLowerCase().includes(filter);
+    const matchesFilter = !filter || [activeGroup.name, node.name, node.label].some((name) => name?.toLowerCase().includes(filter));
     return matchesFilter && !(hideTimedOutProxies(activeGroup) && node.delayFailure === "timeout");
   });
   const key = currentPageKey(activeGroup);
   if (key !== pageKey) { pageKey = key; pageNumber = 0; }
   const page = proxyPage(visibleNodes, pageNumber);
   pageNumber = page.page;
-  const manual = Boolean(activeGroup && isManualProxyGroup(activeGroup.type) && (controllerLive || engineIsOff()) && !state.savedProxySelectionBusy);
+  const manual = Boolean(activeGroup && isManualProxyGroup(activeGroup.type) && (controllerLive || engineIsOff()));
+  const savingSelection = manual && state.savedProxySelectionBusy;
+  const canSelect = manual && !savingSelection;
   const hideTimedOut = activeGroup ? hideTimedOutProxies(activeGroup) : false;
   const showProxiesList = state.toggles.showProxiesList !== false;
   const blinkNode = state.proxyBlinkNode;
   const emptyMessage = controllerLive && state.proxyGroups.length === 0
-    ? "Active profile has no proxy groups. Switch to a subscription with nodes."
+    ? t("Active profile has no proxy groups. Switch to a subscription with nodes.")
     : state.savedProfilePolicyError ?? t("No saved nodes are available. Select or import a profile.");
   const modeUnavailableTitle = controllerLive
-    ? "Switch proxy mode"
+    ? t("Switch proxy mode")
     : t("Start the engine and wait for a live controller snapshot to switch mode");
   const modeSwitch = `
       <div class="mode-switch proxy-mode-header" role="group" aria-label="${escapeHtml(t("Proxy mode"))}">
@@ -238,7 +241,7 @@ function renderProxies() {
         ${activeGroup ? `
           <div class="cfw-proxy-head">
             <div class="cfw-proxy-title">
-              <h2>${escapeHtml(activeGroup.name)}</h2>
+              <h2>${escapeHtml(groupTitle(activeGroup))}</h2>
               <span class="proxy-type-badge">${escapeHtml(activeGroup.type?.slice(0, 1) ?? "S")}</span>
               <b>${escapeHtml(activeGroup.now ?? "")}</b>
             </div>
@@ -246,16 +249,16 @@ function renderProxies() {
               <input class="proxy-filter" data-proxy-filter placeholder="${escapeHtml(t("Filter"))}" value="${escapeHtml(state.proxyFilter)}" aria-label="${escapeHtml(t("Filter proxies"))}" />
               <button class="proxy-tool" data-action="scroll-to-selected-proxy" title="${escapeHtml(t("Scroll to selected proxy"))}">${proxyToolIcon("scroll")}</button>
               <button class="proxy-tool ${hideTimedOut ? "active" : ""}" data-action="toggle-hide-timed-out" title="${escapeHtml(t("Show/Hide timed-out proxies"))}">${proxyToolIcon(hideTimedOut ? "report-off" : "report")}</button>
-              <button class="proxy-tool ${state.toggles.testingDelays ? "active" : ""}" data-action="delay-test" title="${state.toggles.testingDelays ? "Cancel latency test" : t("Test latency")}" ${runtime.delayBatchInFlight && !state.toggles.testingDelays ? "disabled" : ""}>${proxyToolIcon("delay")}</button>
+              <button class="proxy-tool ${state.toggles.testingDelays ? "active" : ""}" data-action="delay-test" title="${escapeHtml(t(state.toggles.testingDelays ? "Cancel latency test" : "Test latency"))}" ${runtime.delayBatchInFlight && !state.toggles.testingDelays ? "disabled" : ""}>${proxyToolIcon("delay")}</button>
               <button class="proxy-tool ${showProxiesList ? "active" : ""}" data-action="toggle-show-proxies" title="${escapeHtml(t("Show/hide proxies"))}">${proxyToolIcon(showProxiesList ? "eye" : "eye-off")}</button>
             </div>
           </div>
-          ${state.proxyDelayMessage ? `<p role="status" class="muted">${escapeHtml(state.proxyDelayMessage)}</p>` : ""}
+          ${state.proxyDelayGroup === activeGroup.name && state.proxyDelayMessage ? `<p role="status" class="muted">${escapeHtml(state.proxyDelayMessage)}</p>` : ""}
           <div class="cfw-proxy-content">
             ${showProxiesList ? `
             <div class="cfw-node-grid" data-proxy-node-grid>
               ${page.nodes.map((node) => `
-                <button class="cfw-node-card ${activeGroup.now === node.name ? "selected" : ""} ${blinkNode === node.name ? "blink" : ""} ${manual ? "" : "readonly"}" data-proxy-node="${escapeHtml(node.name)}" ${manual ? `data-group="${escapeHtml(activeGroup.name)}" data-node="${escapeHtml(node.name)}"` : "disabled"} title="${manual ? "Select proxy" : t("This group type is chosen by the engine, not by the dashboard")}">
+                <button class="cfw-node-card ${activeGroup.now === node.name ? "selected" : ""} ${blinkNode === node.name ? "blink" : ""} ${canSelect ? "" : "readonly"}" data-proxy-node="${escapeHtml(node.name)}" ${canSelect ? `data-group="${escapeHtml(activeGroup.name)}" data-node="${escapeHtml(node.name)}"` : "disabled"} title="${escapeHtml(t(savingSelection ? "Saving proxy selection…" : manual ? "Select proxy" : "This group type is chosen by the engine, not by the dashboard"))}">
                   <i></i>
                   <span>
                     <strong>${nodePrefix(node.label ?? node.name)}${escapeHtml(node.label ?? node.name)}</strong>
@@ -269,7 +272,7 @@ function renderProxies() {
             ` : `<p class="empty proxy-list-hidden">${escapeHtml(t("Proxies hidden — click the eye to show this group’s nodes."))}</p>`}
             <aside class="cfw-group-rail">
               ${groups.map((group) => `
-                <button class="${group.name === activeGroup.name ? "active" : ""}" data-proxy-group-tab="${escapeHtml(group.name)}" title="${escapeHtml(group.name)}">${escapeHtml(groupRailLabel(group.name))}</button>
+                <button class="${group.name === activeGroup.name ? "active" : ""}" data-proxy-group-tab="${escapeHtml(group.name)}" title="${escapeHtml(groupTitle(group))}">${escapeHtml(groupRailLabel(groupTitle(group)))}</button>
               `).join("")}
             </aside>
           </div>
@@ -290,6 +293,12 @@ function nodePrefix(name) {
   return "";
 }
 
+/// A profile's own group is shown under its own name; the listing of a
+/// profile without groups is ours to name.
+function groupTitle(group) {
+  return group.type === "List" && group.name === CONFIGURED_NODES_GROUP ? t(CONFIGURED_NODES_GROUP) : group.name;
+}
+
 function groupRailLabel(name) {
   const value = String(name ?? "").trim();
   if (!value) return "?";
@@ -299,7 +308,7 @@ function groupRailLabel(name) {
     .replace(/[|｜丨&＆/\\()[\]{}【】「」『』·•._\-:：;；,，。!！?？"'“”‘’]+/g, "")
     .replace(/\s+/g, "");
   const cjk = [...withoutFlags].filter((char) => /[\u4e00-\u9fffA-Za-z0-9]/.test(char)).join("");
-  return (cjk || withoutFlags || value).slice(0, 6);
+  return boundedText(cjk || withoutFlags || value, 6);
 }
 
 

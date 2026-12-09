@@ -1,17 +1,24 @@
+#[cfg(target_os = "macos")]
 use std::fs::{self, File};
+#[cfg(target_os = "macos")]
 use std::io::Write as _;
+#[cfg(target_os = "macos")]
 use std::os::unix::fs::OpenOptionsExt as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
 use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use fips204::ml_dsa_65;
 use futures_util::{Stream, StreamExt as _};
-use minisign_verify::{PublicKey, Signature};
+use minisign_verify::{PublicKey, Signature, StreamVerifier};
 use reqwest::Url;
 use reqwest::header::ACCEPT;
 use reqwest::redirect::Policy;
 
+use self::ml_dsa::{ArchiveDigests, MlDsaSignature};
 use super::contract::UpdateAuthorization;
 use super::error::{DownloadFailureStage, NetworkFailureCategory, Result, UpdateError};
 use super::metadata::{
@@ -26,25 +33,85 @@ const UPDATE_REQUEST_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// A transfer that delivers nothing for this long has stalled; the whole
 /// request is bounded separately.
 const STALL_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(not(windows))]
 const EMBEDDED_TAURI_CONFIG: &str = include_str!("../../tauri.conf.json");
+#[cfg(windows)]
+const EMBEDDED_TAURI_CONFIG: &str = include_str!("../../tauri.windows.conf.json");
 const MAX_TRUSTED_COMMENT_BYTES: usize = 1024;
 const MAX_ARCHIVE_NAME_BYTES: usize = 255;
 
-/// Downloads the authorized archive into `destination` and returns its size.
+/// Re-authenticate an already pinned candidate after process handoff, without
+/// downloading again. Callers retain native file/ancestor pins through install.
+#[cfg(windows)]
+pub(super) fn verify_existing_archive(
+    authorization: &UpdateAuthorization,
+    path: &Path,
+) -> Result<[u8; 32]> {
+    let input = std::fs::File::open(path).map_err(|e| UpdateError::Staging {
+        stage: "reopen-authorized-package",
+        kind: e.kind(),
+    })?;
+    verify_archive_reader(
+        &embedded_keys()?,
+        authorization,
+        input,
+        MAX_UPDATE_ARCHIVE_BYTES,
+    )
+}
+
+#[cfg(any(windows, test))]
+fn verify_archive_reader(
+    keys: &UpdateKeys,
+    authorization: &UpdateAuthorization,
+    mut input: impl std::io::Read,
+    maximum: u64,
+) -> Result<[u8; 32]> {
+    let signature = decode_signature(&authorization.signature)?;
+    let mut verifier = ArchiveVerifier::new(keys, &signature, authorization)?;
+    let mut total = 0_u64;
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let count = input.read(&mut buffer).map_err(|e| UpdateError::Staging {
+            stage: "read-authorized-package",
+            kind: e.kind(),
+        })?;
+        if count == 0 {
+            break;
+        }
+        total = total
+            .checked_add(count as u64)
+            .filter(|n| *n <= maximum)
+            .ok_or(UpdateError::ArchiveTooLarge { maximum })?;
+        verifier.update(&buffer[..count]);
+    }
+    if total == 0 {
+        return Err(UpdateError::EmptyArchive);
+    }
+    verifier.finish()
+}
+
+/// Downloads the authorized archive and returns the SHA-256 of the exact
+/// bytes both release signatures authenticate, for binding subsequent native
+/// inspection.
 ///
 /// The file exists afterwards only if every byte was received within bounds
-/// and the complete stream matches the release signature for exactly this
-/// archive name. Nothing parses the archive before that.
+/// and the complete stream matches the minisign and the ML-DSA-65 signature
+/// for exactly this archive name. Nothing parses the archive before that.
 pub(super) async fn download_verified_archive<F>(
     authorization: &UpdateAuthorization,
     destination: &Path,
     cancellation: &DownloadCancellation,
     on_progress: F,
-) -> Result<u64>
+) -> Result<[u8; 32]>
 where
     F: FnMut(u64, Option<u64>) -> Result<()>,
 {
-    let public_key = embedded_public_key()?;
+    let keys = embedded_keys()?;
+    let signature = decode_signature(&authorization.signature)?;
+    // What the signature file alone refuses is refused before the archive is
+    // requested, so such a release fails its authentication, and is
+    // remembered as failing it, also while its archive cannot be reached.
+    let verifier = ArchiveVerifier::new(&keys, &signature, authorization)?;
     let expected_url = authorization.download_url.clone();
     let client = external_https_client_builder()
         .map_err(|_| UpdateError::TlsProviderUnavailable)?
@@ -83,8 +150,7 @@ where
         chunk.map_err(|error| sanitized_network_error(DownloadFailureStage::ArchiveBody, &error))
     });
     receive_verified_archive(
-        &public_key,
-        authorization,
+        verifier,
         ArchiveBounds {
             declared_length,
             maximum: MAX_UPDATE_ARCHIVE_BYTES,
@@ -106,26 +172,18 @@ struct ArchiveBounds {
 }
 
 async fn receive_verified_archive<S, B, F>(
-    public_key: &PublicKey,
-    authorization: &UpdateAuthorization,
+    mut verifier: ArchiveVerifier<'_>,
     bounds: ArchiveBounds,
     chunks: S,
     destination: &Path,
     cancellation: &DownloadCancellation,
     mut on_progress: F,
-) -> Result<u64>
+) -> Result<[u8; 32]>
 where
     S: Stream<Item = Result<B>>,
     B: AsRef<[u8]>,
     F: FnMut(u64, Option<u64>) -> Result<()>,
 {
-    let signature = decode_signature(&authorization.signature)?;
-    // Reject an obviously replayed signature before any transfer. The same
-    // check is repeated after finalize(), when the comment is authenticated.
-    validate_signature_archive(&signature, &authorization.archive_name)?;
-    let mut verifier = public_key
-        .verify_stream(&signature)
-        .map_err(|_| UpdateError::SignatureVerification)?;
     if let Some(declared) = bounds.declared_length
         && declared > bounds.maximum
     {
@@ -176,21 +234,78 @@ where
             actual: received,
         });
     }
-    verifier
-        .finalize()
-        .map_err(|_| UpdateError::SignatureVerification)?;
-    validate_signature_archive(&signature, &authorization.archive_name)?;
+    let sha256 = verifier.finish()?;
     partial.commit()?;
-    Ok(received)
+    Ok(sha256)
+}
+
+/// Both signatures of one archive, checked over a single pass of its bytes.
+struct ArchiveVerifier<'a> {
+    keys: &'a UpdateKeys,
+    /// The archive that the trusted comment of the signature file names.
+    archive_name: &'a str,
+    minisign: StreamVerifier<'a>,
+    ml_dsa: MlDsaSignature,
+    digests: ArchiveDigests,
+}
+
+impl<'a> ArchiveVerifier<'a> {
+    /// Refuses, before any archive byte is requested or read, a signature
+    /// file that cannot authenticate this archive: one that names another
+    /// archive, one without a well-formed ML-DSA-65 signature, and one made
+    /// with another minisign key.
+    fn new(
+        keys: &'a UpdateKeys,
+        signature: &'a Signature,
+        authorization: &'a UpdateAuthorization,
+    ) -> Result<Self> {
+        // The trusted comment is read here before minisign authenticates it:
+        // `finish` fails unless minisign then authenticates this comment.
+        validate_signature_archive(signature, &authorization.archive_name)?;
+        let ml_dsa = MlDsaSignature::from_untrusted_comment(signature)?;
+        let minisign = keys
+            .minisign
+            .verify_stream(signature)
+            .map_err(|_| UpdateError::SignatureVerification)?;
+        Ok(Self {
+            keys,
+            archive_name: &authorization.archive_name,
+            minisign,
+            ml_dsa,
+            digests: ArchiveDigests::default(),
+        })
+    }
+
+    fn update(&mut self, bytes: &[u8]) {
+        self.minisign.update(bytes);
+        self.digests.update(bytes);
+    }
+
+    /// Returns the SHA-256 of the archive once both signatures verify for
+    /// exactly the archive name that `new` checked.
+    fn finish(mut self) -> Result<[u8; 32]> {
+        self.minisign
+            .finalize()
+            .map_err(|_| UpdateError::SignatureVerification)?;
+        let (sha256, sha512) = self.digests.finalize();
+        self.ml_dsa
+            .verify(&self.keys.ml_dsa, self.archive_name, &sha512)?;
+        Ok(sha256)
+    }
 }
 
 /// The archive file while it is still unauthenticated. Dropping it without
 /// `commit` removes the file, so no failed transfer leaves bytes behind.
 struct PartialArchive {
+    #[cfg(target_os = "macos")]
     path: PathBuf,
+    #[cfg(target_os = "macos")]
     file: Option<File>,
+    #[cfg(windows)]
+    stream: Option<cfw_windows_storage::StreamedFile>,
 }
 
+#[cfg(target_os = "macos")]
 impl PartialArchive {
     fn create(path: &Path) -> Result<Self> {
         let file = fs::OpenOptions::new()
@@ -226,6 +341,7 @@ impl PartialArchive {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl Drop for PartialArchive {
     fn drop(&mut self) {
         if self.file.take().is_some()
@@ -236,6 +352,69 @@ impl Drop for PartialArchive {
     }
 }
 
+#[cfg(windows)]
+impl PartialArchive {
+    fn create(path: &Path) -> Result<Self> {
+        let parent = path.parent().ok_or_else(|| {
+            storage_error("create-archive")(cfw_windows_storage::Error::InvalidName)
+        })?;
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| {
+                storage_error("create-archive")(cfw_windows_storage::Error::InvalidName)
+            })?;
+        // Staging owns creation and admission of the transaction directory.
+        // A missing or unsafe parent is never silently created by a download.
+        let directory = cfw_windows_storage::PrivateDirectory::open_existing(parent)
+            .map_err(storage_error("open-archive-directory"))?
+            .ok_or(UpdateError::Staging {
+                stage: "open-archive-directory",
+                kind: std::io::ErrorKind::NotFound,
+            })?;
+        let temporary = format!(".{name}.{}.tmp", uuid::Uuid::new_v4());
+        let stream = directory
+            .begin_stream(name, &temporary, MAX_UPDATE_ARCHIVE_BYTES as usize)
+            .map_err(storage_error("create-archive"))?;
+        Ok(Self {
+            stream: Some(stream),
+        })
+    }
+
+    fn write(&mut self, chunk: &[u8]) -> Result<()> {
+        self.stream
+            .as_mut()
+            .expect("an uncommitted archive keeps its stream")
+            .write_chunk(chunk)
+            .map_err(storage_error("write-archive"))
+    }
+
+    fn commit(mut self) -> Result<()> {
+        self.stream
+            .take()
+            .expect("an uncommitted archive keeps its stream")
+            .commit()
+            .map_err(storage_error("publish-archive"))
+    }
+}
+
+#[cfg(windows)]
+impl Drop for PartialArchive {
+    fn drop(&mut self) {
+        if let Some(stream) = self.stream.take()
+            && let Err(error) = stream.discard()
+        {
+            eprintln!("failed to remove an unauthenticated update archive: {error}");
+        }
+    }
+}
+
+#[cfg(windows)]
+fn storage_error(stage: &'static str) -> impl Fn(cfw_windows_storage::Error) -> UpdateError {
+    move |source| UpdateError::WindowsStorage { stage, source }
+}
+
+#[cfg(target_os = "macos")]
 fn staging_error(stage: &'static str) -> impl Fn(std::io::Error) -> UpdateError {
     move |error| UpdateError::Staging {
         stage,
@@ -254,9 +433,22 @@ fn validate_redirect(
     validate_release_asset_url(target)
 }
 
-fn embedded_public_key() -> Result<PublicKey> {
+/// The two public keys an update must be signed with.
+struct UpdateKeys {
+    minisign: PublicKey,
+    ml_dsa: ml_dsa_65::PublicKey,
+}
+
+fn embedded_keys() -> Result<UpdateKeys> {
     let config: serde_json::Value =
         serde_json::from_str(EMBEDDED_TAURI_CONFIG).map_err(|_| UpdateError::InvalidPublicKey)?;
+    Ok(UpdateKeys {
+        minisign: embedded_minisign_key(&config)?,
+        ml_dsa: ml_dsa::embedded_public_key(&config)?,
+    })
+}
+
+fn embedded_minisign_key(config: &serde_json::Value) -> Result<PublicKey> {
     let encoded = config
         .pointer("/plugins/updater/pubkey")
         .and_then(serde_json::Value::as_str)
@@ -324,446 +516,6 @@ fn decode_base64_utf8(encoded: &str) -> Option<String> {
     String::from_utf8(STANDARD.decode(encoded).ok()?).ok()
 }
 
+mod ml_dsa;
 #[cfg(test)]
-mod tests {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    use futures_util::stream;
-
-    use super::*;
-
-    // The published minisign pre-hashed test vector, also used by
-    // scripts/tests/test_release_verifier_reproducibility.py. It signs the
-    // four bytes "test" and names the archive "test".
-    const TEST_PUBLIC_KEY: &str = concat!(
-        "untrusted comment: minisign public key E7620F1842B4E81F\n",
-        "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
-    );
-    const TEST_SIGNATURE: &str = concat!(
-        "untrusted comment: signature from minisign secret key\n",
-        "RUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/",
-        "z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=\n",
-        "trusted comment: timestamp:1556193335\tfile:test\n",
-        "y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1",
-        "FkZZSNCisQbuQY+bHwhEBg==",
-    );
-    const V035_SIGNATURE: &str = concat!(
-        "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
-        "UlVUZElOVklSNGhuUVgrL3NFZk9VN0NkckJxbmxiVmFUcXl2QnQyUU9NYTVidm5MZjBD",
-        "K2tIeTM5Yzd6YzZ2U3JuVU1zcFRxZ3dBZ2gwV256bUM1UnVhc0Jnek90eGl2Q0FrPQp0",
-        "cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzg0NjM5ODc0CWZpbGU6Q2xhc2guZm9y",
-        "Lk1hY18wLjMuNV9hYXJjaDY0LmFwcC50YXIuZ3oKckhKallPaXFqTjJIUDVxTDdYZzRI",
-        "dldMNWl0akhqMGwxZkU4Yi8rZDMxNXBlUVBxVjgwejdxbDBIMm5kb0JaSW9vWDBRZW5v",
-        "Y1U5UFVGMHJNMXRZQnc9PQo="
-    );
-
-    fn test_key() -> PublicKey {
-        PublicKey::decode(TEST_PUBLIC_KEY).expect("test public key")
-    }
-
-    fn authorization(archive_name: &str) -> UpdateAuthorization {
-        UpdateAuthorization {
-            version: "9.9.9".into(),
-            archive_name: archive_name.into(),
-            download_url: "https://github.com/billlza/cfw-rs/releases/download/v9.9.9/test".into(),
-            signature: STANDARD.encode(TEST_SIGNATURE),
-        }
-    }
-
-    fn bounds(declared_length: Option<u64>) -> ArchiveBounds {
-        ArchiveBounds {
-            declared_length,
-            maximum: 1024,
-            stall_timeout: Duration::from_secs(30),
-        }
-    }
-
-    fn chunks(parts: &[&[u8]]) -> impl Stream<Item = Result<Vec<u8>>> {
-        stream::iter(
-            parts
-                .iter()
-                .map(|part| Ok(part.to_vec()))
-                .collect::<Vec<_>>(),
-        )
-    }
-
-    async fn receive(
-        key: &PublicKey,
-        authorization: &UpdateAuthorization,
-        bounds: ArchiveBounds,
-        parts: &[&[u8]],
-        destination: &Path,
-    ) -> Result<u64> {
-        receive_verified_archive(
-            key,
-            authorization,
-            bounds,
-            chunks(parts),
-            destination,
-            &DownloadCancellation::new(),
-            |_, _| Ok(()),
-        )
-        .await
-    }
-
-    #[tokio::test]
-    async fn an_archive_matching_its_signature_is_kept_privately() {
-        let scratch = tempfile::tempdir().expect("scratch");
-        let destination = scratch.path().join("archive.tar.gz");
-        let mut progress = Vec::new();
-        let received = receive_verified_archive(
-            &test_key(),
-            &authorization("test"),
-            bounds(Some(4)),
-            chunks(&[b"te", b"st"]),
-            &destination,
-            &DownloadCancellation::new(),
-            |downloaded, total| {
-                progress.push((downloaded, total));
-                Ok(())
-            },
-        )
-        .await
-        .expect("verified archive");
-        assert_eq!(received, 4);
-        assert_eq!(progress, [(2, Some(4)), (4, Some(4))]);
-        assert_eq!(fs::read(&destination).expect("archive"), b"test");
-        let mode = fs::metadata(&destination)
-            .expect("metadata")
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600);
-    }
-
-    #[tokio::test]
-    async fn altered_truncated_or_extended_bytes_fail_verification_and_leave_no_file() {
-        let scratch = tempfile::tempdir().expect("scratch");
-        let key = test_key();
-        let cases: [&[&[u8]]; 4] = [&[b"tesT"], &[b"tes"], &[b"test", b"!"], &[b"TEST"]];
-        for (index, parts) in cases.into_iter().enumerate() {
-            let destination = scratch.path().join(format!("archive-{index}"));
-            let outcome = receive(
-                &key,
-                &authorization("test"),
-                bounds(None),
-                parts,
-                &destination,
-            )
-            .await;
-            assert!(
-                matches!(outcome, Err(UpdateError::SignatureVerification)),
-                "{parts:?}: {outcome:?}"
-            );
-            assert!(
-                !destination.exists(),
-                "{parts:?} left an unauthenticated file"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn a_signature_for_another_archive_name_is_refused_before_any_byte_is_stored() {
-        let scratch = tempfile::tempdir().expect("scratch");
-        let destination = scratch.path().join("archive");
-        let outcome = receive(
-            &test_key(),
-            &authorization("Clash.for.Mac_9.9.9_aarch64.app.tar.gz"),
-            bounds(None),
-            &[b"test"],
-            &destination,
-        )
-        .await;
-        assert!(matches!(
-            outcome,
-            Err(UpdateError::SignatureArchiveMismatch)
-        ));
-        assert!(!destination.exists());
-    }
-
-    #[tokio::test]
-    async fn a_signature_from_another_key_is_refused() {
-        let scratch = tempfile::tempdir().expect("scratch");
-        let destination = scratch.path().join("archive");
-        let release_key = embedded_public_key().expect("release key");
-        let outcome = receive(
-            &release_key,
-            &authorization("test"),
-            bounds(None),
-            &[b"test"],
-            &destination,
-        )
-        .await;
-        assert!(matches!(outcome, Err(UpdateError::SignatureVerification)));
-        assert!(!destination.exists());
-    }
-
-    #[tokio::test]
-    async fn size_bounds_are_enforced_before_and_during_the_transfer() {
-        let scratch = tempfile::tempdir().expect("scratch");
-        let key = test_key();
-        let destination = scratch.path().join("archive");
-        let tight = ArchiveBounds {
-            maximum: 3,
-            ..bounds(None)
-        };
-        assert!(matches!(
-            receive(
-                &key,
-                &authorization("test"),
-                tight,
-                &[b"test"],
-                &destination
-            )
-            .await,
-            Err(UpdateError::ArchiveTooLarge { maximum: 3 })
-        ));
-        assert!(!destination.exists());
-
-        let declared = bounds(Some(2048));
-        assert!(matches!(
-            receive(
-                &key,
-                &authorization("test"),
-                declared,
-                &[b"test"],
-                &destination
-            )
-            .await,
-            Err(UpdateError::DeclaredArchiveTooLarge {
-                declared: 2048,
-                maximum: 1024,
-            })
-        ));
-        assert!(!destination.exists());
-
-        assert!(matches!(
-            receive(
-                &key,
-                &authorization("test"),
-                bounds(Some(5)),
-                &[b"test"],
-                &destination
-            )
-            .await,
-            Err(UpdateError::ArchiveLengthMismatch {
-                declared: 5,
-                actual: 4,
-            })
-        ));
-        assert!(!destination.exists());
-
-        assert!(matches!(
-            receive(
-                &key,
-                &authorization("test"),
-                bounds(None),
-                &[],
-                &destination
-            )
-            .await,
-            Err(UpdateError::EmptyArchive)
-        ));
-        assert!(!destination.exists());
-    }
-
-    #[tokio::test]
-    async fn cancellation_and_transfer_errors_remove_the_partial_file() {
-        let scratch = tempfile::tempdir().expect("scratch");
-        let destination = scratch.path().join("archive");
-        let cancellation = DownloadCancellation::new();
-        cancellation.cancel();
-        let cancelled = receive_verified_archive(
-            &test_key(),
-            &authorization("test"),
-            bounds(None),
-            chunks(&[b"test"]),
-            &destination,
-            &cancellation,
-            |_, _| Ok(()),
-        )
-        .await;
-        assert!(matches!(cancelled, Err(UpdateError::DownloadCancelled)));
-        assert!(!destination.exists());
-
-        let failing = stream::iter(vec![
-            Ok(b"te".to_vec()),
-            Err(UpdateError::HttpStatus(reqwest::StatusCode::BAD_GATEWAY)),
-        ]);
-        let failed = receive_verified_archive(
-            &test_key(),
-            &authorization("test"),
-            bounds(None),
-            failing,
-            &destination,
-            &DownloadCancellation::new(),
-            |_, _| Ok(()),
-        )
-        .await;
-        assert!(matches!(failed, Err(UpdateError::HttpStatus(_))));
-        assert!(!destination.exists());
-
-        let progress_failure = receive_verified_archive(
-            &test_key(),
-            &authorization("test"),
-            bounds(None),
-            chunks(&[b"test"]),
-            &destination,
-            &DownloadCancellation::new(),
-            |_, _| Err(UpdateError::ProgressEvent),
-        )
-        .await;
-        assert!(matches!(progress_failure, Err(UpdateError::ProgressEvent)));
-        assert!(!destination.exists());
-    }
-
-    #[tokio::test]
-    async fn a_transfer_that_stops_delivering_bytes_is_a_timeout_and_leaves_nothing() {
-        let scratch = tempfile::tempdir().expect("scratch");
-        let destination = scratch.path().join("archive");
-        let stalled = stream::iter(vec![Ok(b"te".to_vec())]).chain(stream::pending());
-        let started = std::time::Instant::now();
-        let outcome = receive_verified_archive(
-            &test_key(),
-            &authorization("test"),
-            ArchiveBounds {
-                stall_timeout: Duration::from_millis(80),
-                ..bounds(None)
-            },
-            stalled,
-            &destination,
-            &DownloadCancellation::new(),
-            |_, _| Ok(()),
-        )
-        .await;
-        assert!(
-            matches!(
-                outcome,
-                Err(UpdateError::Network {
-                    stage: DownloadFailureStage::ArchiveBody,
-                    category: NetworkFailureCategory::Timeout,
-                    status_code: None,
-                })
-            ),
-            "{outcome:?}"
-        );
-        assert!(started.elapsed() >= Duration::from_millis(80));
-        assert!(!destination.exists());
-    }
-
-    #[tokio::test]
-    async fn an_existing_destination_is_never_overwritten() {
-        let scratch = tempfile::tempdir().expect("scratch");
-        let destination = scratch.path().join("archive");
-        fs::write(&destination, b"earlier").expect("existing file");
-        let outcome = receive(
-            &test_key(),
-            &authorization("test"),
-            bounds(None),
-            &[b"test"],
-            &destination,
-        )
-        .await;
-        assert!(matches!(
-            outcome,
-            Err(UpdateError::Staging {
-                stage: "create-archive",
-                kind: std::io::ErrorKind::AlreadyExists,
-            })
-        ));
-        assert_eq!(fs::read(&destination).expect("untouched"), b"earlier");
-    }
-
-    #[test]
-    fn redirect_policy_accepts_one_github_asset_redirect_only() {
-        let expected = "https://github.com/billlza/cfw-rs/releases/download/v1.2.3/asset.tar.gz";
-        let previous = [Url::parse(expected).expect("initial URL")];
-        let allowed = Url::parse(
-            "https://release-assets.githubusercontent.com/github-production-release-asset/12345/abcdef?sp=r&sig=test",
-        )
-        .expect("asset URL");
-        assert_eq!(validate_redirect(expected, &previous, &allowed), Ok(()));
-
-        let two_hops = [previous[0].clone(), allowed.clone()];
-        assert!(validate_redirect(expected, &two_hops, &allowed).is_err());
-        let wrong_origin =
-            Url::parse("https://example.com/github-production-release-asset/12345/abcdef?sig=test")
-                .expect("wrong origin URL");
-        assert!(validate_redirect(expected, &previous, &wrong_origin).is_err());
-        let other_start = [Url::parse("https://github.com/other/asset.tar.gz").expect("URL")];
-        assert!(validate_redirect(expected, &other_start, &allowed).is_err());
-    }
-
-    #[test]
-    fn embedded_release_public_key_decodes() {
-        embedded_public_key().expect("the release public key must decode");
-    }
-
-    #[test]
-    fn signed_archive_name_must_match_the_authorized_release() {
-        let signature = decode_signature(V035_SIGNATURE).expect("historical signature");
-        validate_signature_archive(&signature, "Clash.for.Mac_0.3.5_aarch64.app.tar.gz")
-            .expect("matching signed archive name");
-        assert!(matches!(
-            validate_signature_archive(&signature, "Clash.for.Mac_0.4.0_aarch64.app.tar.gz"),
-            Err(UpdateError::SignatureArchiveMismatch)
-        ));
-        assert!(matches!(
-            decode_signature("%%%"),
-            Err(UpdateError::InvalidSignature)
-        ));
-        assert!(matches!(
-            decode_signature(&STANDARD.encode("not a signature envelope")),
-            Err(UpdateError::InvalidSignature)
-        ));
-    }
-
-    #[test]
-    fn trusted_comment_parser_requires_one_canonical_timestamp_and_file() {
-        assert_eq!(
-            parse_trusted_comment("timestamp:1784639874\tfile:archive.tar.gz")
-                .expect("canonical comment"),
-            "archive.tar.gz"
-        );
-        for comment in [
-            "file:archive.tar.gz\ttimestamp:1784639874",
-            "timestamp:now\tfile:archive.tar.gz",
-            "timestamp:01784639874\tfile:archive.tar.gz",
-            "timestamp:18446744073709551616\tfile:archive.tar.gz",
-            "timestamp:1784639874\tfile:..",
-            "timestamp:1784639874\tfile:../archive.tar.gz",
-            "timestamp:1784639874\tfile:archive.tar.gz\tfile:second.tar.gz",
-            "timestamp:1784639874\tfile:archive.tar.gz\nfile:second.tar.gz",
-            "timestamp:1784639874",
-            "",
-        ] {
-            assert!(
-                matches!(
-                    parse_trusted_comment(comment),
-                    Err(UpdateError::InvalidSignatureComment)
-                ),
-                "malformed trusted comment was accepted: {comment:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn signature_failures_do_not_echo_untrusted_content() {
-        let secret = "must-not-reach-diagnostics";
-        let oversized = format!("timestamp:1784639874\tfile:{secret}{}", "a".repeat(1024));
-        for comment in [
-            oversized,
-            format!("timestamp:1784639874\tfile:{secret}\u{0007}.tar.gz"),
-            format!("timestamp:1784639874\tfile:{secret}/archive.tar.gz"),
-        ] {
-            let diagnostic = parse_trusted_comment(&comment)
-                .expect_err("untrusted comment must be rejected")
-                .to_string();
-            assert!(!diagnostic.contains(secret));
-        }
-        assert!(
-            !UpdateError::SignatureArchiveMismatch
-                .to_string()
-                .contains(secret)
-        );
-    }
-}
+mod tests;

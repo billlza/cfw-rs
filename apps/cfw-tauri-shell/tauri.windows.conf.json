@@ -1,0 +1,42 @@
+{
+  "productName": "Clash for Windows",
+  "mainBinaryName": "Clash for Windows",
+  "identifier": "com.bill.clashforwindows",
+  "build": {
+    "features": [],
+    "beforeBuildCommand": "powershell -NoProfile -File ../../scripts/build_ui_windows.ps1",
+    "beforeDevCommand": "powershell -NoProfile -File ../../scripts/build_ui_windows.ps1"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Clash for Windows",
+        "width": 1100,
+        "height": 760,
+        "minWidth": 850,
+        "minHeight": 603,
+        "decorations": true,
+        "transparent": true,
+        "resizable": true,
+        "visible": false,
+        "center": true
+      }
+    ]
+  },
+  "bundle": {
+    "active": false,
+    "targets": [],
+    "createUpdaterArtifacts": false,
+    "icon": ["icons/platforms/windows/icon.ico"]
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/billlza/cfw-rs/releases/download/cfw-stable/latest-windows.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVGODlEQjREMEU2M0UwNjcKUldSbjRHTU9UZHVKWDExc3lqUitRQ2VSNy9VYVZQV1NxT1NIWWFuS2hzMXdMdHRJbWtiaC9qZ3EK",
+      "mlDsa65Pubkey": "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"
+    }
+  }
+}

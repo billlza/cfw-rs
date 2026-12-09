@@ -1,9 +1,11 @@
 import { t } from "./i18n.js";
+import { askForDialog } from "./dialog-requests.js";
 // Connection presentation owns incremental row reconciliation and row events.
 // Engine identity and close commands remain in the shared controller pipeline.
 export function createConnectionsView({
   state, runtime, MAX_CONNECTION_ROWS, safeRegex, escapeHtml, formatBytes, renderPage, bindPageEvents,
   controllerActionAllowed, captureEngineIdentityToken, engineIdentityTokenIsCurrent, invoke, loadControllerSnapshot, appendLog, errorText,
+  renderDiagnostics,
 }) {
 function visibleConnections() {
   const regex = safeRegex(state.connectionSearch);
@@ -80,7 +82,18 @@ function connectionRowHtml(connection, showProcess) {
   `;
 }
 
+function closeAllLabel() {
+  return state.closingAllConnections
+    ? t("Closing...")
+    : t("Close All ({count})", { count: state.connections.length });
+}
+
 function renderConnections() {
+  const tabs = `<div class="connection-tabs" role="group" aria-label="${escapeHtml(t("Connections"))}">
+    <button data-action="connections-live" aria-pressed="${state.connectionPanel !== "diagnostics"}">${escapeHtml(t("Live connections"))}</button>
+    <button data-action="connections-diagnostics" aria-pressed="${state.connectionPanel === "diagnostics"}">${escapeHtml(t("Connection diagnostics"))}</button>
+  </div>`;
+  if (state.connectionPanel === "diagnostics") return `<div class="connections-layout">${tabs}${renderDiagnostics()}</div>`;
   const connections = visibleConnections();
   const detail = state.connections.find((connection) => connection.id === state.connectionDetailId);
   const totalUp = formatBytes(state.connectionStream.uploadTotal);
@@ -89,6 +102,7 @@ function renderConnections() {
   runtime.connectionRowEls = null;
   return `
     <div class="connections-layout" data-connections-root>
+      ${tabs}
       <section class="cfw-conn-header">
         <h1>${escapeHtml(t("Connections"))}</h1>
         <div class="cfw-conn-search">
@@ -112,7 +126,7 @@ function renderConnections() {
         `).join("")}
         <span></span>
         <button class="danger" data-action="toggle-connection-stream">${state.connectionPaused ? t("Resume") : t("Pause")}</button>
-        <button class="danger" data-action="close-all" data-conn-close-all ${state.closingAllConnections ? "disabled" : ""}>${state.closingAllConnections ? t("Closing...") : t("Close All ({count})", { count: connections.length })}</button>
+        <button class="danger" data-action="close-all" data-conn-close-all ${state.closingAllConnections ? "disabled" : ""}>${escapeHtml(closeAllLabel())}</button>
       </section>
 
       <section class="cfw-conn-scroll" data-conn-scroll>
@@ -124,6 +138,7 @@ function renderConnections() {
 }
 
 function patchConnectionsDom() {
+  if (state.activePage === "connections" && state.connectionPanel === "diagnostics") return;
   const root = document.querySelector("[data-connections-root]");
   const scroll = document.querySelector("[data-conn-scroll]");
   if (!root || !scroll || state.activePage !== "connections") {
@@ -140,9 +155,7 @@ function patchConnectionsDom() {
   const closeAll = root.querySelector("[data-conn-close-all]");
   if (closeAll) {
     closeAll.disabled = Boolean(state.closingAllConnections);
-    closeAll.textContent = state.closingAllConnections
-      ? t("Closing...")
-      : t("Close All ({count})", { count: connections.length });
+    closeAll.textContent = closeAllLabel();
   }
 
   if (!(runtime.connectionRowEls instanceof Map)) {
@@ -192,6 +205,9 @@ function patchConnectionsDom() {
   if (detail && !existingDetail) {
     root.insertAdjacentHTML("beforeend", renderConnectionDetail(detail));
     bindPageEvents();
+  } else if (detail) {
+    const list = existingDetail.querySelector("[data-connection-fields]");
+    if (list) patchConnectionDetails(list, detail);
   } else if (!detail && existingDetail) {
     existingDetail.remove();
   }
@@ -223,33 +239,55 @@ function connectionFacets(connections) {
   };
 }
 
-function renderConnectionDetail(connection) {
+function connectionDetailFields(connection) {
   const metadata = connection.metadata ?? {};
-  const rows = [
+  return [
     [t("Host"), connection.host],
     [t("Rule"), connection.rule],
     [t("Chains"), (connection.chains ?? []).join(" / ")],
     [t("Upload"), connection.upload],
     [t("Download"), connection.download],
-    ["Speed", connection.speed],
+    [t("Speed"), connection.speed],
     ...Object.entries(metadata).filter(([, value]) => value !== null && value !== undefined && value !== ""),
-  ];
+  ].map(([key, value]) => [key, String(value ?? "")]);
+}
+
+function renderConnectionFields(fields) {
+  return fields.map(([key, value]) => `
+    <div>
+      <dt>${escapeHtml(key)}</dt>
+      <dd>${escapeHtml(value)}</dd>
+      <button data-copy-text="${escapeHtml(value)}">${escapeHtml(t("Copy"))}</button>
+    </div>
+  `).join("");
+}
+
+function patchConnectionDetails(list, connection) {
+  const fields = connectionDetailFields(connection);
+  if (list.children.length !== fields.length) {
+    list.innerHTML = renderConnectionFields(fields);
+    return;
+  }
+  fields.forEach(([key, value], index) => {
+    const row = list.children[index];
+    const label = row.querySelector("dt");
+    const description = row.querySelector("dd");
+    const button = row.querySelector("[data-copy-text]");
+    if (label.textContent !== key) label.textContent = key;
+    if (description.textContent !== value) description.textContent = value;
+    if (button.dataset.copyText !== value) button.dataset.copyText = value;
+  });
+}
+
+function renderConnectionDetail(connection) {
   return `
     <div class="modal-backdrop" data-action="close-connection-detail">
       <section class="connection-info-modal" data-modal-stop>
         <div class="modal-head">
           <h2>${escapeHtml(t("Connection Info"))}</h2>
-          <button data-action="close-connection-detail">×</button>
+          <button type="button" data-connection-detail-close aria-label="${escapeHtml(t("Close"))}">×</button>
         </div>
-        <dl>
-          ${rows.map(([key, value]) => `
-            <div>
-              <dt>${escapeHtml(key)}</dt>
-              <dd>${escapeHtml(String(value ?? ""))}</dd>
-              <button data-copy-text="${escapeHtml(String(value ?? ""))}">${escapeHtml(t("Copy"))}</button>
-            </div>
-          `).join("")}
-        </dl>
+        <dl data-connection-fields>${renderConnectionFields(connectionDetailFields(connection))}</dl>
       </section>
     </div>
   `;
@@ -258,6 +296,9 @@ function renderConnectionDetail(connection) {
 function bindConnectionRowEvents(scope) {
   scope.querySelectorAll("[data-connection-detail]").forEach((button) => {
     button.addEventListener("click", (event) => {
+      // Connection Info is a dialog of the app: one that is still reading
+      // opens nothing over it.
+      askForDialog(state);
       state.connectionDetailId = event.currentTarget.dataset.connectionDetail;
       renderPage();
     });

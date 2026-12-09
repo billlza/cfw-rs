@@ -467,15 +467,49 @@ private final class IntegrationHost: NSObject, NSApplicationDelegate, NSWindowDe
       runtimeRevision += 1
       snapshot["revision"] = "fixture-runtime-\(runtimeRevision)"
       snapshot["settings"] = settings
+      snapshot["saved_ipv6_dns_enabled"] = settings["ipv6_dns_enabled"] ?? true
       snapshot["effective"] = [
-        "mixed_port": settings["preferred_mixed_port"] as? Int ?? 7890,
-        "log_level": settings["log_level"] ?? "info", "tunnel_mtu": settings["tunnel_mtu"] ?? 1500,
-        "ipv6_dns_enabled": settings["ipv6_dns_enabled"] ?? true,
-        "lan_proxy": settings["lan_proxy"] ?? NSNull(),
+        "mixed_port": settings["preferred_mixed_port"] as? Int ?? 7890, "log_level": settings["log_level"] ?? "info",
+        "tunnel_mtu": settings["tunnel_mtu"] ?? 1500, "dns_leak_protection": settings["dns_leak_protection"] ?? false,
+        "ipv6_dns_enabled": settings["ipv6_dns_enabled"] ?? true, "tcp_concurrency": settings["tcp_concurrency"] ?? true,
+        "lan_proxy": (settings["allow_lan"] as? Bool == true ? settings["lan_proxy"] : nil) ?? NSNull(),
         "mainland_china_direct": settings["mainland_china_direct"] ?? false,
+        "webrtc_leak_protection": settings["webrtc_leak_protection"] ?? false,
       ]
       fixtures["read_runtime_settings_snapshot"] = snapshot
       return snapshot
+    case "set_runtime_switch", "set_allow_lan", "set_log_level":
+      // A change of one setting, made as the host makes it: on the saved
+      // settings while they are in force, and written as the form's Apply is.
+      let snapshot = try dictionary(fixture("read_runtime_settings_snapshot"))
+      guard snapshot["in_force"] as? Bool == true else {
+        throw Failure("TEST DATA: the saved network settings are not the ones in use")
+      }
+      var settings = try dictionary(snapshot["settings"] as Any)
+      switch command {
+      case "set_runtime_switch":
+        let switches = [
+          "ipv6_dns_enabled", "mainland_china_direct", "dns_leak_protection",
+          "webrtc_leak_protection", "tcp_concurrency",
+        ]
+        guard let setting = args["setting"] as? String, switches.contains(setting),
+          let enabled = args["enabled"] as? Bool
+        else { throw Failure("TEST DATA runtime switch change is invalid") }
+        settings[setting] = enabled
+      case "set_allow_lan":
+        guard let enabled = args["enabled"] as? Bool else {
+          throw Failure("TEST DATA LAN sharing change is invalid")
+        }
+        settings["allow_lan"] = enabled
+      default:
+        guard let level = args["level"] as? String else {
+          throw Failure("TEST DATA log level change is invalid")
+        }
+        settings["log_level"] = level
+      }
+      return try dispatch(
+        "write_runtime_settings_snapshot",
+        ["settings": settings, "revision": snapshot["revision"] ?? NSNull()])
     case "read_profile_text":
       let profile = try selectedProfile(args["id"] as? String)
       return [

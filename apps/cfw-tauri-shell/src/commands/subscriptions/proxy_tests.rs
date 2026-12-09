@@ -43,8 +43,9 @@ async fn subscription_proxy_receives_only_checked_numeric_destinations_and_failu
         .expect("bounded real proxy handshake")
     });
     let client = subscription_client_with_resolver(
-        SubscriptionRoute::LocalProxy(port),
+        SubscriptionTransport::LocalProxy(port),
         TestResolver("1.1.1.1:443".parse().unwrap()),
+        SUBSCRIPTION_CONNECT_TIMEOUT,
     )
     .unwrap();
     let error = client
@@ -58,22 +59,27 @@ async fn subscription_proxy_receives_only_checked_numeric_destinations_and_failu
 
 #[tokio::test]
 async fn subscription_proxy_cannot_bypass_private_dns_rejection() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let client = subscription_client_with_resolver(
-        SubscriptionRoute::LocalProxy(listener.local_addr().unwrap().port()),
-        TestResolver("192.168.1.2:443".parse().unwrap()),
-    )
-    .unwrap();
-    assert!(
-        client
-            .get("https://provider.example/")
-            .send()
-            .await
-            .is_err()
-    );
-    assert!(
-        tokio::time::timeout(Duration::from_millis(100), listener.accept())
-            .await
-            .is_err()
-    );
+    // A fake-IP pool address names no server, so it is refused like a private one.
+    for answer in ["192.168.1.2:443", "198.19.0.9:443"] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = subscription_client_with_resolver(
+            SubscriptionTransport::LocalProxy(listener.local_addr().unwrap().port()),
+            TestResolver(answer.parse().unwrap()),
+            SUBSCRIPTION_CONNECT_TIMEOUT,
+        )
+        .unwrap();
+        assert!(
+            client
+                .get("https://provider.example/")
+                .send()
+                .await
+                .is_err()
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err(),
+            "{answer}"
+        );
+    }
 }

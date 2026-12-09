@@ -14,7 +14,7 @@ network:
   bootstrap keeps its pinned patch, probe and metadata operations;
 * the exact Cargo cache-normalization contract hashes to its pin and the
   official Tauri CLI installer keeps every checksum-bound operation;
-* the six sing-box patch files exist as regular files whose computed SHA-256
+* the sing-box and Tailscale patch files exist as regular files whose computed SHA-256
   digests match their pins, are distinct, and are not known legacy digests;
 * the combined diff pin is distinct from every single patch digest and from the
   dependency-only diff;
@@ -98,9 +98,6 @@ REQUIRED_PIN_KEYS = frozenset(
         "XCODEGEN_DEPENDENCY_PATCH_SHA256",
         "XCODEGEN_AEXML_COMMIT",
         "XCODEGEN_AEXML_UPSTREAM_MANIFEST_SHA256",
-        "XCODEGEN_AEXML_PATCH_PATH",
-        "XCODEGEN_AEXML_PATCH_SHA256",
-        "XCODEGEN_AEXML_PATCHED_MANIFEST_SHA256",
         "XCODEGEN_PATCH_PATH",
         "XCODEGEN_PATCH_SHA256",
         "XCODEGEN_PATCHED_SETTINGS_BUILDER_SHA256",
@@ -108,10 +105,18 @@ REQUIRED_PIN_KEYS = frozenset(
         "RUST_VERSION",
         "RUST_RELEASE_TOOLCHAIN_BUILD_SURFACE_SHA256",
         "CARGO_AUDIT_VERSION",
+        "CARGO_AUDIT_CRATE_SHA256",
+        "CARGO_AUDIT_UPSTREAM_CARGO_LOCK_SHA256",
+        "CARGO_AUDIT_LOCK_PATCH_PATH",
+        "CARGO_AUDIT_LOCK_PATCH_SHA256",
+        "CARGO_AUDIT_PATCHED_CARGO_LOCK_SHA256",
         "CARGO_DENY_VERSION",
         "TAURI_CLI_VERSION",
         "TAURI_CLI_CRATE_SHA256",
         "TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256",
+        "TAURI_CLI_LOCK_PATCH_PATH",
+        "TAURI_CLI_LOCK_PATCH_SHA256",
+        "TAURI_CLI_PATCHED_CARGO_LOCK_SHA256",
         "TAURI_CLI_SPIN_VERSION",
         "TAURI_CLI_SPIN_CRATE_SHA256",
         "TAURI_CARGO_CACHE_CONTRACT_SHA256",
@@ -123,6 +128,12 @@ REQUIRED_PIN_KEYS = frozenset(
         "NPM_ARCHIVE_SHA256",
         "GO_VERSION",
         "GO_DARWIN_ARM64_SHA256",
+        "GO_WINDOWS_AMD64_SHA256",
+        "WINTUN_VERSION",
+        "WINTUN_ARCHIVE_SHA256",
+        "WINTUN_WINDOWS_AMD64_SHA256",
+        "WINTUN_BINARY_LICENSE_PATH",
+        "WINTUN_BINARY_LICENSE_SHA256",
         "GOMOBILE_VERSION",
         "GOMOBILE_COMMIT",
         "GOMOBILE_MODULE_SUM",
@@ -153,6 +164,8 @@ REQUIRED_PIN_KEYS = frozenset(
         "LIBBOX_NON_MACOS_TAGS",
         "LIBBOX_MODULE_CACHE_CONTRACT_PATH",
         "LIBBOX_MODULE_CACHE_CONTRACT_SHA256",
+        "TAILSCALE_EMBEDDING_PATCH_PATH",
+        "TAILSCALE_EMBEDDING_PATCH_SHA256",
         "SING_BOX_SOCKS_LIFECYCLE_PATCH_PATH",
         "SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256",
         "GO_RELEASE_TOOLS_GO_MOD_SHA256",
@@ -208,6 +221,7 @@ BUILD_SCRIPT_RULE_FIELDS = frozenset(
 # (name, path pin, digest pin) of every sing-box patch the policy must hash.
 REQUIRED_PATCH_POLICIES = frozenset(
     {
+        ("Tailscale embedding patch", "TAILSCALE_EMBEDDING_PATCH_PATH", "TAILSCALE_EMBEDDING_PATCH_SHA256"),
         (
             "sing-box SOCKS lifecycle patch",
             "SING_BOX_SOCKS_LIFECYCLE_PATCH_PATH",
@@ -257,8 +271,13 @@ REQUIRED_ENGINE_START_PATH_BINDINGS = frozenset(
         ),
         (
             "with_clash_api",
-            "crates/cfw-singbox-config/src/projection.rs",
+            "crates/cfw-singbox-config/src/projection/projector.rs",
             'root.insert("experimental".into(), clash_api.experimental_value());',
+        ),
+        (
+            "with_tailscale",
+            "crates/cfw-singbox-config/src/profile_projection.rs",
+            'base_outbound("tailscale", tag)',
         ),
     }
 )
@@ -269,6 +288,18 @@ REQUIRED_LIBBOX_BUILD_TAGS = frozenset(
         "with_quic",
         "with_utls",
         "with_clash_api",
+        "with_tailscale",
+        "ts_omit_logtail",
+        "ts_omit_ssh",
+        "ts_omit_drive",
+        "ts_omit_taildrop",
+        "ts_omit_webclient",
+        "ts_omit_doctor",
+        "ts_omit_capture",
+        "ts_omit_kube",
+        "ts_omit_aws",
+        "ts_omit_synology",
+        "ts_omit_bird",
         "badlinkname",
         "tfogo_checklinkname0",
         "grpcnotrace",
@@ -291,6 +322,7 @@ REQUIRED_BUILD_SCRIPT_POLICIES = {
             "$SING_BOX_ENDPOINT_CONFLICT_PATCH_SHA256",
             "$SING_BOX_PROFILE_PROBE_PATCH_SHA256",
             "$SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256",
+            "$TAILSCALE_EMBEDDING_PATCH_SHA256",
         }
     )
 }
@@ -338,7 +370,7 @@ _PACKET_ENDPOINT_SYSTEMD_UNIT_SHA256 = (
     "7d485a9fe9081ebf019fcc8abc1d596358a64326e2490749d9903197262e3996"
 )
 _PACKET_ENDPOINT_INSTALL_SCRIPT_SHA256 = (
-    "331d82561cf88af651bf9bc854946b443655d5a2e6fa498f8f2925bcc767575a"
+    "fb24d320372c327a033a839c8759fb58afe5c7ecf140d204c31bccb73de06cff"
 )
 _PACKET_ENDPOINT_RESOLVER_CONFIG_SHA256 = (
     "b290cc794e7f0faac9ebbd63f83aad67d23086b48206295d5d6a2767721c1e62"
@@ -350,7 +382,7 @@ _PACKET_ENDPOINT_KNOWN_HOSTS_SHA256 = (
     "3741384531dbd24c65a2225386beae492bf92c61fdf2d5b90b57051d57be36ba"
 )
 _PACKET_ENDPOINT_POLICY_SHA256 = (
-    "9b7e1e8d892bc87568bbd122e502e4c0f74a2d9579e398d9d2563372772be19a"
+    "afa5339dea0b6369f45a6dac9005ad49314e5173b2b62d68b2271d6cfa490f14"
 )
 _PACKET_ENDPOINT_SOURCE_PATHS = frozenset(
     {
@@ -1326,7 +1358,7 @@ def _verify_tauri_cli(manifest: dict, pins: _DeclaredPins, repository: Path) -> 
                 f"Tauri CLI installer does not contain required pinned fragment {fragment!r}"
             )
     exact_counts = {
-        'printf \'%s  %s\\n\' "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$source/Cargo.lock" |\n'
+        'printf \'%s  %s\\n\' "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$source/Cargo.lock" |\n'
         '    shasum -a 256 --check >/dev/null': 1,
         'readonly cargo_cache_contract="$repo_root/scripts/tauri_cargo_cache_contract.py"': 1,
         '"$repo_root" "$cargo_cache_contract"': 2,
@@ -1407,7 +1439,7 @@ def _verify_tauri_cli(manifest: dict, pins: _DeclaredPins, repository: Path) -> 
     require_exact_block(
         "verify_tauri_workspace_boundary() {",
         "\n}",
-        "468af618535337139cfcbaf00616f00ad13eb4017d546d68d7f105c9009d6a75",
+        "79ff796bee6ec01ab2530da6112847aad1a2bf9df786103dbb6e3d2c780fd992",
         "workspace boundary verifier",
     )
     require_exact_block(
@@ -1420,8 +1452,8 @@ def _verify_tauri_cli(manifest: dict, pins: _DeclaredPins, repository: Path) -> 
     def normalized_shell_operation(operation: str) -> str:
         return " ".join(operation.replace("\\\n", " ").split())
 
-    # Official-source mode admits no patch application. Each source/workspace
-    # lock remains independently bound to the exact upstream archive bytes.
+    # Both tools use the digest-bound helper. Direct patch commands in this
+    # installer would bypass its upstream and reviewed-lock checks.
     if any(
         not line.lstrip().startswith("#") and re.search(r"\bapply\b", line)
         for line in installer.replace("\\\n", " ").splitlines()
@@ -1437,7 +1469,7 @@ def _verify_tauri_cli(manifest: dict, pins: _DeclaredPins, repository: Path) -> 
             '"$(stat -f \'%Lp\' "$staging_workspace_lock")" == "600" ]] ||',
             'printf \'%s  %s\\n\' "$staging_workspace_manifest_sha256" '
             '"$staging_workspace_manifest" |',
-            'printf \'%s  %s\\n\' "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" '
+            'printf \'%s  %s\\n\' "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" '
             '"$staging_workspace_lock" |',
             '/usr/bin/cmp -s "$cargo_lock" "$staging_workspace_lock" ||',
             'readonly staging_workspace_manifest="$staging/Cargo.toml"',
@@ -1497,7 +1529,7 @@ def _verify_tauri_cli(manifest: dict, pins: _DeclaredPins, repository: Path) -> 
         ).encode("utf-8")
     ).hexdigest()
     if cargo_control_file_reference_identity != (
-        "42fab0b199f7b0bda2599a314edc45745e629207748b78d2b43972f084f79640"
+        "457cd2590c2d0a1b0f159e1cbccfbfdf96e124c01b6840421e7e1007a14d05c3"
     ):
         raise PinnedInputError(
             "Tauri CLI installer contains an unexpected Cargo control-file reference"
@@ -1522,8 +1554,16 @@ def _verify_tauri_cli(manifest: dict, pins: _DeclaredPins, repository: Path) -> 
         '  shasum -a 256 --check\n',
         preparation_before,
     )
+    reviewed_lock_command = (
+        'cfw_patch_tool_cargo_lock "$source_root" "$repo_root/$TAURI_CLI_LOCK_PATCH_PATH" \\'
+        '\n  "$TAURI_CLI_LOCK_PATCH_SHA256" "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" \\'
+        '\n  "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256"'
+    )
+    if installer.count("cfw_patch_tool_cargo_lock") != 1:
+        raise PinnedInputError("Tauri CLI requires exactly one reviewed lock patch")
+    reviewed_lock = locate(reviewed_lock_command, upstream_lock_digest)
     spin_semantic_check = locate(
-        "official Tauri CLI lock has unexpected spin records", upstream_lock_digest
+        "reviewed Tauri CLI lock has unexpected spin records", reviewed_lock
     )
     workspace_manifest_creation = locate(
         workspace_manifest_creation_command,
@@ -1657,7 +1697,7 @@ def _verify_patches(
 ) -> tuple[str, ...]:
     patches = manifest.get("patches")
     if not isinstance(patches, list) or len(patches) != len(REQUIRED_PATCH_POLICIES):
-        raise PinnedInputError("pinned-input policy must name exactly six patches")
+        raise PinnedInputError("pinned-input policy must name every expected engine patch")
     policy_identities: list[tuple[str, str, str]] = []
     for patch in patches:
         if not isinstance(patch, dict) or set(patch) != PATCH_ENTRY_FIELDS:
@@ -1914,7 +1954,7 @@ def _verify_ci_release_python(repository: Path, pins: _DeclaredPins) -> None:
                 "exactly match dependency_pins.env"
             )
         required_python_fragments = (
-            "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97",
+            "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
             "id: validation-python",
             "architecture: arm64",
             "update-environment: false",
@@ -1963,6 +2003,11 @@ def verify_source_contract(repository: Path) -> VerifiedBuildInputs:
     pins = _verify_pin_formats(manifest, env)
     _verify_packet_evidence_endpoint(manifest, pins, repository)
     _verify_physical_collector_module(manifest, repository)
+    for prefix in ("CARGO_AUDIT", "TAURI_CLI"):
+        patch_path = pins.value(f"{prefix}_LOCK_PATCH_PATH", "repository-path", "tool lock patch")
+        expected = pins.value(f"{prefix}_LOCK_PATCH_SHA256", "sha256", "tool lock patch digest")
+        if hashlib.sha256(_read_bytes(repository, patch_path, "tool lock patch")).hexdigest() != expected:
+            raise PinnedInputError(f"{prefix} lock patch differs from its pinned digest")
     _verify_cargo_deny(manifest, repository)
     _verify_xcodegen(manifest, pins, repository)
     _verify_tauri_cli(manifest, pins, repository)

@@ -1,3 +1,5 @@
+import { getLocale, setLocale } from "../src/i18n.js";
+import { testInEnglish } from "./support/english-messages.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -29,12 +31,21 @@ test("WireGuard provisioning validates canonical nonzero keys before IPC", () =>
   }
 });
 
+test("Tailscale auth keys are one printable token before IPC", () => {
+  const references = [{ id: FIRST.id, kind: "tailscale_auth_key" }];
+  const key = "tskey-auth-kTEST1CNTRL-abcdefghijklmnopqrstuvwxyz0123456789";
+  assert.equal(credentialProvisionBatch(references, [key])[0].secret, key);
+  for (const invalid of ["tskey auth", "tskey-auth-\u00fc", "x".repeat(257)]) {
+    assert.throws(() => credentialProvisionBatch(references, [invalid]), /Tailscale/u);
+  }
+});
+
 test("credential references must be immutable UUIDs of a known kind", () => {
   assert.deepEqual(
     normalizeCredentialReferences([FIRST, SECOND, ANYTLS, TUIC_UUID, TUIC_PASSWORD]),
     [FIRST, SECOND, ANYTLS, TUIC_UUID, TUIC_PASSWORD],
   );
-  assert.deepEqual(CREDENTIAL_KINDS.slice(-5), ["anytls_password", "tuic_uuid", "tuic_password", "wireguard_private_key", "wireguard_pre_shared_key"]);
+  assert.deepEqual(CREDENTIAL_KINDS.slice(-6), ["anytls_password", "tuic_uuid", "tuic_password", "wireguard_private_key", "wireguard_pre_shared_key", "tailscale_auth_key"]);
   assert.deepEqual(normalizeCredentialReferences([]), []);
   for (const rejected of [
     [{ id: "not-a-uuid", kind: "trojan_password" }],
@@ -71,7 +82,7 @@ test("presence results must answer exactly the profile's references, in order", 
   );
 });
 
-test("a provisioning batch must supply every missing reference at once", () => {
+testInEnglish("a provisioning batch must supply every missing reference at once", () => {
   const batch = credentialProvisionBatch([FIRST, SECOND], ["one", "two"]);
   assert.deepEqual(batch, [
     { reference: FIRST, secret: "one" },
@@ -123,7 +134,7 @@ test("cleanup keeps same-reference entries from distinct profile audiences", () 
   assert.deepEqual(preview.orphanReferences, [FIRST, FIRST]);
 });
 
-test("credential kinds are labelled for a person, not for a schema", () => {
+testInEnglish("credential kinds are labelled for a person, not for a schema", () => {
   assert.equal(credentialLabel("socks5_username"), "SOCKS5 Username");
   assert.equal(credentialLabel("socks5_password"), "SOCKS5 Password");
   assert.equal(credentialLabel("hysteria2_obfs_password"), "Hysteria2 Obfs Password");
@@ -133,9 +144,10 @@ test("credential kinds are labelled for a person, not for a schema", () => {
   assert.equal(credentialLabel("tuic_password"), "TUIC Password");
   assert.equal(credentialLabel("wireguard_private_key"), "WireGuard Private Key");
   assert.equal(credentialLabel("wireguard_pre_shared_key"), "WireGuard Pre-shared Key");
+  assert.equal(credentialLabel("tailscale_auth_key"), "Tailscale Auth Key");
 });
 
-test("SOCKS5 credentials preserve text and enforce 255-byte authentication fields", () => {
+testInEnglish("SOCKS5 credentials preserve text and enforce 255-byte authentication fields", () => {
   const references = normalizeCredentialReferences([
     { id: FIRST.id, kind: "socks5_username" },
     { id: SECOND.id, kind: "socks5_password" },
@@ -154,4 +166,15 @@ test("SOCKS5 credentials preserve text and enforce 255-byte authentication field
     assert.throws(() => credentialProvisionBatch([reference], [""]), /required/u);
     assert.throws(() => credentialProvisionBatch([reference], ["bad\nvalue"]), /control/u);
   }
+});
+
+test("the SOCKS5 username label follows the current display language", () => {
+  const labels = { en: "SOCKS5 Username", "zh-Hans": "SOCKS5 用户名", "zh-Hant": "SOCKS5 使用者名稱", ja: "SOCKS5 ユーザー名" };
+  const previous = getLocale();
+  try {
+    for (const [locale, label] of Object.entries(labels)) {
+      setLocale(locale);
+      assert.equal(credentialLabel("socks5_username"), label);
+    }
+  } finally { setLocale(previous); }
 });

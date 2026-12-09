@@ -14,9 +14,6 @@
     "XCODEGEN_DEPENDENCY_PATCH_SHA256": "sha256",
     "XCODEGEN_AEXML_COMMIT": "git-commit",
     "XCODEGEN_AEXML_UPSTREAM_MANIFEST_SHA256": "sha256",
-    "XCODEGEN_AEXML_PATCH_PATH": "repository-path",
-    "XCODEGEN_AEXML_PATCH_SHA256": "sha256",
-    "XCODEGEN_AEXML_PATCHED_MANIFEST_SHA256": "sha256",
     "XCODEGEN_PATCH_PATH": "repository-path",
     "XCODEGEN_PATCH_SHA256": "sha256",
     "XCODEGEN_PATCHED_SETTINGS_BUILDER_SHA256": "sha256",
@@ -24,10 +21,18 @@
     "RUST_VERSION": "version",
     "RUST_RELEASE_TOOLCHAIN_BUILD_SURFACE_SHA256": "sha256",
     "CARGO_AUDIT_VERSION": "version",
+    "CARGO_AUDIT_CRATE_SHA256": "sha256",
+    "CARGO_AUDIT_UPSTREAM_CARGO_LOCK_SHA256": "sha256",
+    "CARGO_AUDIT_LOCK_PATCH_PATH": "repository-path",
+    "CARGO_AUDIT_LOCK_PATCH_SHA256": "sha256",
+    "CARGO_AUDIT_PATCHED_CARGO_LOCK_SHA256": "sha256",
     "CARGO_DENY_VERSION": "version",
     "TAURI_CLI_VERSION": "version",
     "TAURI_CLI_CRATE_SHA256": "sha256",
     "TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256": "sha256",
+    "TAURI_CLI_LOCK_PATCH_PATH": "repository-path",
+    "TAURI_CLI_LOCK_PATCH_SHA256": "sha256",
+    "TAURI_CLI_PATCHED_CARGO_LOCK_SHA256": "sha256",
     "TAURI_CLI_SPIN_VERSION": "version",
     "TAURI_CLI_SPIN_CRATE_SHA256": "sha256",
     "TAURI_CARGO_CACHE_CONTRACT_SHA256": "sha256",
@@ -39,6 +44,12 @@
     "NPM_ARCHIVE_SHA256": "sha256",
     "GO_VERSION": "version",
     "GO_DARWIN_ARM64_SHA256": "sha256",
+    "GO_WINDOWS_AMD64_SHA256": "sha256",
+    "WINTUN_VERSION": "version",
+    "WINTUN_ARCHIVE_SHA256": "sha256",
+    "WINTUN_WINDOWS_AMD64_SHA256": "sha256",
+    "WINTUN_BINARY_LICENSE_PATH": "repository-path",
+    "WINTUN_BINARY_LICENSE_SHA256": "sha256",
     "GOMOBILE_VERSION": "go-module-version",
     "GOMOBILE_COMMIT": "git-commit",
     "GOMOBILE_MODULE_SUM": "go-module-sum",
@@ -75,7 +86,9 @@
     "GO_RELEASE_TOOLS_GO_SUM_SHA256": "sha256",
     "PACKET_EVIDENCE_ENDPOINT_GO_VERSION": "version",
     "PACKET_EVIDENCE_ENDPOINT_GO_DARWIN_ARM64_SHA256": "sha256",
-    "PACKET_EVIDENCE_ENDPOINT_BINARY_SHA256": "sha256"
+    "PACKET_EVIDENCE_ENDPOINT_BINARY_SHA256": "sha256",
+    "TAILSCALE_EMBEDDING_PATCH_PATH": "repository-path",
+    "TAILSCALE_EMBEDDING_PATCH_SHA256": "sha256"
   },
   "packetEvidenceEndpoint": {
     "goVersionKey": "PACKET_EVIDENCE_ENDPOINT_GO_VERSION",
@@ -114,11 +127,11 @@
     "sourceFiles": [
       {
         "path": "tools/packet-evidence-endpoint/go.mod",
-        "sha256": "113b5f4cece6be5e745abd88d733077dce31350351d592050b3970e800693837"
+        "sha256": "c32652eab38e02d74034495aabab46d760384941999851e4bc6ebdbc1af63d56"
       },
       {
         "path": "tools/packet-evidence-endpoint/install-endpoint.sh",
-        "sha256": "331d82561cf88af651bf9bc854946b443655d5a2e6fa498f8f2925bcc767575a"
+        "sha256": "fb24d320372c327a033a839c8759fb58afe5c7ecf140d204c31bccb73de06cff"
       },
       {
         "path": "tools/packet-evidence-endpoint/main.go",
@@ -146,7 +159,7 @@
       },
       {
         "path": "scripts/physical_capture/packet_endpoints.json",
-        "sha256": "9b7e1e8d892bc87568bbd122e502e4c0f74a2d9579e398d9d2563372772be19a"
+        "sha256": "afa5339dea0b6369f45a6dac9005ad49314e5173b2b62d68b2271d6cfa490f14"
       },
       {
         "path": "scripts/physical_capture/packet_known_hosts",
@@ -183,10 +196,12 @@
       "XcodeGenResourceProbe.xcodeproj/project.pbxproj",
       "$XCODEGEN_DEPENDENCY_PATCH_PATH",
       "$XCODEGEN_DEPENDENCY_PATCH_SHA256",
-      "cfw_patch_xcodegen_aexml \"$repo_root\" \"$build_root/checkouts\"",
+      "cfw_reject_swiftpm_warnings \"$resolve_log\" \"dependency resolution\"",
+      "cfw_verify_xcodegen_aexml \"$build_root/checkouts\"",
+      "cfw_reject_swiftpm_warnings \"$build_log\" build",
       "source \"$repo_root/scripts/xcodegen_dependency_contract.sh\"",
       "upstreamPackageResolvedSha256=$XCODEGEN_UPSTREAM_PACKAGE_RESOLVED_SHA256",
-      "aexmlPatchSha256=$XCODEGEN_AEXML_PATCH_SHA256"
+      "aexmlUpstreamManifestSha256=$XCODEGEN_AEXML_UPSTREAM_MANIFEST_SHA256"
     ]
   },
   "cargoDeny": {
@@ -307,6 +322,11 @@
       "name": "sing-box SOCKS lifecycle patch",
       "pathKey": "SING_BOX_SOCKS_LIFECYCLE_PATCH_PATH",
       "sha256Key": "SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256"
+    },
+    {
+      "name": "Tailscale embedding patch",
+      "pathKey": "TAILSCALE_EMBEDDING_PATCH_PATH",
+      "sha256Key": "TAILSCALE_EMBEDDING_PATCH_SHA256"
     }
   ],
   "libboxModuleCacheContract": {
@@ -329,6 +349,54 @@
       {
         "tag": "with_gvisor",
         "reason": "WireGuard uses a userspace stack with system=false so NetworkExtension remains the only owner of system tunnel interfaces."
+      },
+      {
+        "tag": "with_tailscale",
+        "reason": "The Tailscale endpoint projection needs the real tsnet node; include/tailscale_stub.go otherwise refuses every profile that names one."
+      },
+      {
+        "tag": "ts_omit_logtail",
+        "reason": "Compiles out the Tailscale client's log upload to log.tailscale.com; the engine sends no diagnostics off the Mac."
+      },
+      {
+        "tag": "ts_omit_ssh",
+        "reason": "No Tailscale SSH server: the node only uses an exit node."
+      },
+      {
+        "tag": "ts_omit_drive",
+        "reason": "No Taildrive file sharing from the node."
+      },
+      {
+        "tag": "ts_omit_taildrop",
+        "reason": "No Taildrop file transfer into the engine's working directory."
+      },
+      {
+        "tag": "ts_omit_webclient",
+        "reason": "No Tailscale web client served by the node."
+      },
+      {
+        "tag": "ts_omit_doctor",
+        "reason": "Drops the tailscale doctor diagnostics the product never runs."
+      },
+      {
+        "tag": "ts_omit_capture",
+        "reason": "Drops the packet capture service, so no tailnet peer can request captures from the engine."
+      },
+      {
+        "tag": "ts_omit_kube",
+        "reason": "Drops Kubernetes state storage, which the Mac never uses."
+      },
+      {
+        "tag": "ts_omit_aws",
+        "reason": "Drops AWS SSM state storage, which the Mac never uses."
+      },
+      {
+        "tag": "ts_omit_synology",
+        "reason": "Drops Synology platform support."
+      },
+      {
+        "tag": "ts_omit_bird",
+        "reason": "Drops the BIRD route-server integration."
       },
       {
         "tag": "with_quic",
@@ -365,10 +433,17 @@
       },
       {
         "tag": "with_clash_api",
-        "path": "crates/cfw-singbox-config/src/projection.rs",
+        "path": "crates/cfw-singbox-config/src/projection/projector.rs",
         "requiredWhenContains": "root.insert(\"experimental\".into(), clash_api.experimental_value());",
         "triggerRequired": true,
         "reason": "Every projected configuration carries the controller block, so every engine start needs the clash API server compiled in."
+      },
+      {
+        "tag": "with_tailscale",
+        "path": "crates/cfw-singbox-config/src/profile_projection.rs",
+        "requiredWhenContains": "base_outbound(\"tailscale\", tag)",
+        "triggerRequired": true,
+        "reason": "A profile's Tailscale node is projected as a sing-box tailscale endpoint, which only the endpoint registration compiled in by with_tailscale can start."
       }
     ]
   },
@@ -388,7 +463,8 @@
         "$SING_BOX_DNS_FAILOVER_PATCH_SHA256",
         "$SING_BOX_ENDPOINT_CONFLICT_PATCH_SHA256",
         "$SING_BOX_PROFILE_PROBE_PATCH_SHA256",
-        "$SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256"
+        "$SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256",
+        "$TAILSCALE_EMBEDDING_PATCH_SHA256"
       ],
       "forbidNetworkRecursion": true
     }

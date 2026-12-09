@@ -20,6 +20,59 @@ Existing profiles retain their canonical form when these fields are absent.
 Changing a profile document follows the normal profile/credential replacement
 transaction; saved node selections remain separate from that document.
 
+## Tailscale exit node
+
+A profile can carry `tailscale` nodes. Each joins its configured tailnet and
+sends the traffic routed to it through one exit node, such as a machine at
+home or an exit host:
+
+```json
+{
+  "type": "tailscale",
+  "tag": "home",
+  "exit_node": "home-mac",
+  "auth_key_credential_ref": {
+    "id": "77777777-7777-4777-8777-777777777777",
+    "kind": "tailscale_auth_key"
+  },
+  "control_server": "https://headscale.example.com",
+  "hostname": "office-mac",
+  "accept_routes": false,
+  "exit_node_allow_lan_access": false
+}
+```
+
+`exit_node` is the exit node's machine name or tailnet address. The auth key
+is a credential like a WireGuard key: it is provisioned once through the
+credentials prompt, or extracted from an imported sing-box `endpoints` entry,
+and never stored in the profile. `control_server` (an https URL; sing-box's
+`control_url`), `hostname`,
+`accept_routes` and `exit_node_allow_lan_access` are optional; without them
+the node uses Tailscale's coordination server, the computer's hostname, no
+advertised routes and no LAN access through the exit node.
+
+The node only uses an exit node. Advertising routes, offering this Mac as an
+exit node, Tailscale SSH, Taildrop, ephemeral registration and a system
+interface are refused, in the profile and at import. An endpoint may use
+a declared upstream through the profile's `detours` map.
+
+Each registration has a private directory under its runtime's working directory.
+The profile ID, endpoint tag, credential reference and control URL identify
+the registration across reordering and exit-node selection. Use a reusable
+auth key for distinct registrations, including the separate Mac proxy and TUN
+process owners.
+
+When upgrading a stored Mac profile with a single Tailscale endpoint, that
+endpoint keeps its existing registration, including when another endpoint is
+added. Changing its identity gives it a new registration. Older profiles with
+multiple endpoints may have one ambiguous state file. Each endpoint in those
+profiles registers separately, and the old file is retained for recovery.
+Deleting a profile leaves its registration directories and tailnet entries.
+
+The latency test measures a Tailscale node only while the core runs its profile. With the core
+off, the node and any selector or detour using it report unsupported. A
+selector with another saved choice can still measure that choice.
+
 ## TLS 1.3 and hybrid key exchange
 
 Add the following to the existing TLS object of a compatible TLS-based node:
@@ -125,6 +178,14 @@ adapted to this network plan. Arbitrary custom pools require explicit support.
 Exclusions and hosts get real answers. `dns.ipv6: false` returns an empty
 successful AAAA answer. Fake-IP mappings persist in the tunnel owner's cache;
 System Proxy alone does not publish fake addresses it cannot intercept.
+
+Fake addresses answer only lookups that arrive through the tunnel, whose
+connections come back through it. Lookups through the proxy listeners and the
+controller's DNS query get real answers. The tunnel answers the app's own
+system lookups too, so while a tunnel runs, subscription and provider
+downloads ask the engine's resolver through the controller instead. As in
+every mode, they connect only to globally reachable addresses, so a pool
+address is always refused.
 
 ## Reproduce protocol checks
 

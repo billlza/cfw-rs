@@ -107,7 +107,7 @@ REQUIRED_SWIFT_TARGET_INFO_PROBE = (
 # Level 1 integrity identity for the complete dispatch program. This detects
 # unreviewed control-flow drift; it is not an authentication mechanism.
 REQUIRED_RELEASE_CI_GATE_SHA256 = (
-    "1114fccda4ec9ac39c6e3acd690cb723fbfa8cc7de6d60c837c8b44cbe472d09"
+    "a47bd36f670652933ff5dd71336e52955131bb170dcd9880744b649a82cb4fdc"
 )
 REQUIRED_WORKFLOW_SHA256 = (
     "306f74ead0054801a3dc8e147b4569666cec0ebb2d0d6c9491f8a43e20066cac"

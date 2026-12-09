@@ -17,7 +17,7 @@ The machine-readable values live in
 | Go (libbox and release tools) | `1.27.4` | official darwin-arm64 archive SHA-256 |
 | Go (historical physical evidence tools) | `1.27.1` | separately pinned darwin-arm64 archive SHA-256 |
 | XcodeGen | `2.46.0` (`8445e778451c7e44237b90281bde622d764b0084`) | official source and `Package.resolved` SHA-256 values, digest-pinned installed-resource patch, isolated resolved-only SwiftPM build, resource-generation probe, temporary-path rejection, and complete installed-tree manifest |
-| Tauri CLI | `2.12.0` | official crate SHA-256, unchanged published lock digest, isolated dependency fetch, offline locked install, and complete clean-payload manifest |
+| Tauri CLI | `2.12.0` | official crate SHA-256, published and reviewed build lock digests, isolated dependency fetch, offline locked install, and complete clean-payload manifest |
 | gomobile/gobind | `v0.1.13` (`9f03b8f25789099c5c8abef4a02085da783ba923`) | embedded Go module identity, module checksum, source tag commit, patched sing-box module graph, and source helper-install pins |
 | govulncheck | `v1.6.0` | embedded Go module identity and module checksum |
 | cargo-deny | `0.20.2` | Rust `1.98.1` locked source install, version identity, and target-aware policy run |
@@ -79,8 +79,8 @@ Network access is isolated to explicit preparation:
    execution.
 2. `scripts/install_pinned_tauri_cli.sh` builds the checksum-bound Tauri source
    with an isolated Cargo home and target directory. Its sealed payload retains
-   only the thin arm64 executable and clean official crate source (including the
-   unchanged published lock and licenses) under `target/toolchains/tauri-cli-2.12.0`; release
+   the thin arm64 executable, licenses and official crate source with its
+   verified build lock under `target/toolchains/tauri-cli-2.12.0`; release
    scripts call that exact binary and never resolve `cargo tauri` from an
    ambient Cargo home. Cargo's three root-level runtime tracking/lock files are
    validated and removed only from the private offline cache snapshot before

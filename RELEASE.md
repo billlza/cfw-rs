@@ -517,7 +517,9 @@ dependency is proven unreachable in the shipped target and the project owner
 accepts the exact documented boundary; advisory IDs are never silently ignored.
 `rust-target-audit` derives the exact `aarch64-apple-darwin` all-features resolve
 graph before running `cargo-audit` with vulnerability and warning advisories
-denied. It disables only cargo-audit's duplicate per-package yanked query.
+denied. The cargo-audit and Tauri CLI installers verify the published crates and
+upstream lockfiles, apply the checked-in pin-project-lite 0.2.19 patches, and
+verify both resulting lockfile digests before building. The audit gate disables only cargo-audit's duplicate per-package yanked query.
 `cargo-deny` is the sole owner of current yanked status and consumes that same
 closed target metadata: bans, licenses and sources are evaluated against the
 verified offline Cargo inputs, while advisories and yanked status use a fresh

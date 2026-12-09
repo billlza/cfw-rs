@@ -34,7 +34,15 @@
     "XCODEGEN_AEXML_UPSTREAM_MANIFEST_SHA256": "357362479c2c2f0dc7359705b4668f0eb6e67e8ad80eeedc37f711a7a373e80b",
     "XCODEGEN_AEXML_PATCH_PATH": "scripts/aexml-4.7.0-supported-watchos.patch",
     "XCODEGEN_AEXML_PATCH_SHA256": "f83bc62e8060728b37a40ac7443b319c46284ea4735f8c21f545d4089389b5d4",
-    "XCODEGEN_AEXML_PATCHED_MANIFEST_SHA256": "d3fe435823e4966f3da18bdae02c4e6ea3ec9ffecc6453d0aa4e11cc4df2c1b6"
+    "XCODEGEN_AEXML_PATCHED_MANIFEST_SHA256": "d3fe435823e4966f3da18bdae02c4e6ea3ec9ffecc6453d0aa4e11cc4df2c1b6",
+    "CARGO_AUDIT_CRATE_SHA256": "700c2b240f7fd330c24b675fe429f73a5b676531fcc6300400b2b67f155ba12a",
+    "CARGO_AUDIT_UPSTREAM_CARGO_LOCK_SHA256": "1762e201cbd2cd6992bb9250f45dda4ebbdde2f79d6393f37ee89bda4e0d9fd6",
+    "CARGO_AUDIT_LOCK_PATCH_PATH": "scripts/cargo-audit-0.22.2-reviewed-lock.patch",
+    "CARGO_AUDIT_LOCK_PATCH_SHA256": "97169175d81b9be262965cf558771ff957f63d04c888f82711480f404c384a82",
+    "CARGO_AUDIT_PATCHED_CARGO_LOCK_SHA256": "a05be4c9bfd65d3cee56ca9649e358980399a108267c5bbb21d14f6ad40e5371",
+    "TAURI_CLI_LOCK_PATCH_PATH": "scripts/tauri-cli-2.12.0-reviewed-lock.patch",
+    "TAURI_CLI_LOCK_PATCH_SHA256": "11d40b82d932daf3a09604b4fa2046dca2ea2c787ab7e509c8f7cd024d663738",
+    "TAURI_CLI_PATCHED_CARGO_LOCK_SHA256": "500b5c1cb2bf11927eaa032c3bebf411687e120703c0feae44c24e9323390ff9"
   },
   "runtimeTools": {
     "adb": {
@@ -316,7 +324,7 @@
     "ciWorkflowPath": ".github/workflows/ci.yml",
     "requiredCiFragment": "install-tauri-cli",
     "installerPath": "scripts/install_pinned_tauri_cli.sh",
-    "installerSha256": "f99045e8f7fdd95078d27bcd6c4479e511f594ca69d4a4b7de5ea554394fce7f",
+    "installerSha256": "eec8b344ddcfb5954108d21a128309753bad9c32946f6baa0b815006990483b7",
     "requiredInstallerFragments": [
       "https://static.crates.io/crates/tauri-cli/tauri-cli-$TAURI_CLI_VERSION.crate",
       "$TAURI_CLI_CRATE_SHA256",
@@ -762,7 +770,7 @@
       "\"$release_repository/scripts/release_rust_toolchain.py\" verify-selected",
       "--selection \"$rust_toolchain_selection\"",
       "export CFW_RELEASE_RUST_TOOLCHAIN=\"$rust_toolchain_selection\"",
-      "policy_tool_root=\"$release_home/.cfm-release-tooling/policy-$CARGO_AUDIT_VERSION-$CARGO_DENY_VERSION\"",
+      "policy_tool_root=\"$release_home/.cfm-release-tooling/policy-$CARGO_AUDIT_VERSION-$CARGO_DENY_VERSION-$CARGO_AUDIT_PATCHED_CARGO_LOCK_SHA256\"",
       "cargo_aux_bin=\"$policy_tool_root/bin\"",
       "python_root=\"/opt/homebrew/Cellar/python@$python_series/$PYTHON_VERSION/",
       "/usr/bin:/bin:/usr/sbin:/sbin:$rust_bin:$cargo_aux_bin",
@@ -1740,7 +1748,7 @@
       "source \"$repo_root/scripts/release_policy_tool_directory.sh\"",
       "cfw_require_private_policy_directory",
       "cfw_run_warning_free_policy_install",
-      "--root \"$CFW_RELEASE_POLICY_TOOL_ROOT\"",
+      "--root \"$policy_install_root\"",
       "prepare-cargo-workspace-inputs",
       "cargo-fetch.XXXXXX",
       "cfw_run_with_release_cargo_runtime",
@@ -1768,7 +1776,10 @@
       "core.hooksPath=/dev/null",
       "empty_git_template",
       "init -q",
-      "build-native-products-unsigned"
+      "build-native-products-unsigned",
+      "cfw_unpack_tool_crate \"$audit_archive\"",
+      "cfw_patch_tool_cargo_lock \"$audit_source\"",
+      "--path \"$audit_source\" --locked --force"
     ],
     "scripts/run_release_python_tests.py": [
       "unittest.defaultTestLoader.discover(",
@@ -3455,6 +3466,12 @@
       "export CFW_DEVELOPMENT_NATIVE_UI_PRODUCTS=\"$products\"",
       "--locked --workspace --all-targets --all-features -- -D warnings",
       "cfw_run_with_release_cargo_runtime"
+    ],
+    "scripts/tool_cargo_lock.sh": [
+      "cfw_patch_tool_cargo_lock() {",
+      "cfw_unpack_tool_crate() {",
+      "apply --unidiff-zero --include=Cargo.lock --check",
+      "archive.extractall(staging, members=members, filter=\"data\")"
     ]
   },
   "artifactSourceSha256": {
@@ -3466,9 +3483,9 @@
     "scripts/build_ui_with_pinned_node.sh": "5b9df6542382e6475bd829446737537c773d0f92a0a5c424e33f4e70a422edad",
     "scripts/build_unsigned_candidate.sh": "60949afdfe6c50327c94ec84f3558a560ec3327110ec7858aa392a7a59d69e82",
     "scripts/build_signed_candidate.sh": "e2f92a4a9a9dd76ca7934c4e5e9c96f8e67796637fd39dc9508dd7140dea1872",
-    "scripts/release_tool_environment.sh": "b6bdd4e08b323ed32209b75e4dd943e080bc5881c8839ea8773239818633029b",
+    "scripts/release_tool_environment.sh": "1a5f6fabc24d30b81b328c693d74e0f2e4b4d81eb8a2b97d8ff866a835f413b9",
     "scripts/publication/ci_lanes.py": "476c6f019701060544ebb4f7a31c7af9767af23c62b579f20710138c7ad49b5e",
-    "scripts/publication/release_environment.py": "1070bbc1435ce302d542bc12c6b9c03ed6ea22c1d7a5fcc99e6d6075aca2a135",
+    "scripts/publication/release_environment.py": "f9433944806d226267d6b330668a44b6f37feaae052d032aa589be511b574d49",
     "scripts/publication/release_toolchains.py": "febc6ad04ccb0ee8a6ef6ce94921b82f5b5e6d5e8e1a87cf77ae438b89c966c0",
     "scripts/publication/graph_model.py": "779440a6ec49dc84e3085a070de2c0612ce93af65e28348da89cc52aa1cfa1ad",
     "scripts/candidate_artifact_binding.py": "0baffb212f283e3021442f7480a26f5f36b6abdd14e245259ee9dd2e2fdb8f62",
@@ -3484,7 +3501,7 @@
     "scripts/publication/artifact_preparation.py": "65c584801ce49328313cc675d863a2722c11e8386a23922d6ced60f3fded480a",
     "scripts/prepare_publication_evidence.sh": "79c45634e64965e0b9ca6bb25fd2a0afa96689a0ef0d760099de1bc40604b1a6",
     "scripts/prepare_publication_evidence.py": "204204877eb7e0dce49d0deda0599df7c11bb859d3363f48ba3ad3df23a53327",
-    "scripts/verify_ci_no_masking.py": "a3e1a902ad0dcd5e4b4387380bd4efd1c0fc0ddf514fa0acc189029c29c9dbdd",
+    "scripts/verify_ci_no_masking.py": "6122e2a7f74d54029f1209677d3f4f671a04a8407413ccdc4fef29f5090f688c",
     ".github/workflows/ci.yml": "306f74ead0054801a3dc8e147b4569666cec0ebb2d0d6c9491f8a43e20066cac",
     "scripts/dormant_app_install.py": "4204add20b26496d46a2b51f565b7feb65b93ad0e54ce448b7291080059ba01a",
     "scripts/current_service_transaction.py": "07efe01bb40d32862cee6acb85542c149f8b06ed16791dc965ba66ee2539f193",
@@ -3502,7 +3519,7 @@
     "scripts/release_cargo_inputs.py": "c2c6f59b75e053024069ee4db95b5157566c10d79149618b9f5f65acb0e21daf",
     "scripts/release_cargo_inputs.sh": "548f5279e951c90492aba0e6cf8162705d8bad140d899a4eb963aabbea58f7aa",
     "scripts/release_python_launcher.sh": "80c2be4bc813785a9be4e3abed1f360a5c09a72a95ff96629a9fd568bd1600e2",
-    "scripts/release_python_runtime.py": "f73d2b9e2fec9925931588ba33961004282623697421007e3b6b45377b3cab32",
+    "scripts/release_python_runtime.py": "3777b19e76c45f55da7f01d68d7e08dc415589b37c9d9ff1e2e9005a956f2b50",
     "scripts/release_build_identity.py": "c0252a4a913078b08e736d975c5883758087d89ca125aea52c7ab65238427d5c",
     "scripts/release_regular_file.py": "9b623ad7d818abb35400e33a92bd408d200451aa20b8bbaf06319f73571190f0",
     "scripts/release_bundle_codesign.sh": "98b4c8e66b76dc4fe5d638ab79e36473304850feca36c035fe41a5169d4d4555",
@@ -3510,7 +3527,7 @@
     "scripts/release_rust_toolchain.py": "91e99325a1adb141c7572f1f784965136c63fcf3a4496b55afe7c68f4ba8d93e",
     "scripts/publication/bounded_process.py": "5d92917377e8c81e26b2b739b5c4248ba359d51448183a318074904afbfd3bd3",
     "scripts/publication/durable_file.py": "4fda8f5a128560b2a449ed1c76cf19b7c0fb599d9a174b8b57f970f271b444ba",
-    "scripts/run_release_ci_gate.sh": "1114fccda4ec9ac39c6e3acd690cb723fbfa8cc7de6d60c837c8b44cbe472d09",
+    "scripts/run_release_ci_gate.sh": "a47bd36f670652933ff5dd71336e52955131bb170dcd9880744b649a82cb4fdc",
     "scripts/run_release_python_tests.py": "74c9a181317e2d412a3bcf7111e1eb3871d11dd01ddab747db6f7ddfc3945f29",
     "scripts/verify_pinned_source_contract.py": "e5521232297924b4538ffe48c928f3d2e2072fc6ba8f046aa79b5c4ab8dfe291",
     "scripts/authorize_release_worktree.sh": "c5287430d9fef6059be1db8ddf0308ba5ca2b644d0146faceb1246a65598d085",
@@ -3524,13 +3541,13 @@
     "scripts/verify_remote_release.py": "c27f446e8bc9970d9b9f6acfd3cd926a7123a6d74ee50bc7ca61176a895b5193",
     "scripts/make_dmg.sh": "eb11f970c15398eabc99dc40e0ef71ad273b6e43089a90ea95b91aaa01efd55f",
     "scripts/make_updater_manifest.sh": "6145538724e20896c185a166ce4c47652b2c515784a718221c137db982245306",
-    "scripts/release_toolchain_contract.sh": "437f118597d09944c469e45111512701afe8274e4177bc3214809d506ef909f9",
+    "scripts/release_toolchain_contract.sh": "389495a12b6a07b8e3f1db22cfa8fdd9ba21459ddf656f078733fb10e082b611",
     "scripts/release_publication_gate.sh": "54976099455007ef9a763e31941db220278a4df53547c045e2e99557177cbfa8",
     "scripts/release_publication_path_contract.sh": "cd45f5141177728280d448834065ae1a217ec9d5c5b9f3dbac9ee372a815a60b",
     "scripts/release_workspace_secret_gate.sh": "4cec57910016a47dbc311a162d9229f9b30ad66d1e20f8fc99d96018e4e72499",
     "scripts/release_secret_material_blocker.py": "f0ff202fdd8b206ad78a1d63ed662186e10e84a76d52f9c28861c1570f2a65b1",
-    "RELEASE.md": "139644f36cba8a357cec018d4dc0275da182885926519656d66e82f3141232fd",
-    "scripts/updater_signing_launcher.py": "31a3841dba08f49aa080773e1aad10b8eb814e9de477aa95325855dc4969fb07",
+    "RELEASE.md": "77232122b35d211e58f1ae8fc0815ff7e21e21662dc98c88666b718313098bab",
+    "scripts/updater_signing_launcher.py": "b6303162428de8e6bc38b74eb4f677d5489b5ff4e25a23d787dc10309aa18f1a",
     "scripts/validate_updater_archive.py": "bb731b99dc30d10961db39ee6a39bd1e29d3090907d11d6e1d31eac15416e482",
     "CHANGELOG.md": "8be87402efabcde91e7bec25c75e24f43766d2d9b6a5c1b54fce2f4ca1d9d8fe",
     "crates/cfw-release-verifier/src/main.rs": "0ab2b47e53ccbbff56524c4f90259e915d0bf5a8aa55a0785fa677b34ecff4a1",
@@ -3643,6 +3660,7 @@
     "scripts/prepare_preview_candidate.sh": "9421d3191c3575e5f7a191de834530f6dc041469934e5b6cb43dbaef6ae8709b",
     "apps/cfw-tauri-shell/build_support/development_native_ui.rs": "0789e0f17a2c86c7ba7a491fc22a475e57cf6f3229605e2b47c651c8defefae9",
     "scripts/prepare_development_native_ui.py": "30d757277d18eb9345a367e1b76561522a1878634f884b646f10ab2d758c31ec",
-    "scripts/native_ui_development_checks.sh": "c193d7c8d262a0703686c637e9fc87ec568c256269f22415bd21ef012e4d0d83"
+    "scripts/native_ui_development_checks.sh": "c193d7c8d262a0703686c637e9fc87ec568c256269f22415bd21ef012e4d0d83",
+    "scripts/tool_cargo_lock.sh": "f4cea6f66630a139ed59af2393d9b0ec5d17c0c4875566524dbf8897493e3530"
   }
 }

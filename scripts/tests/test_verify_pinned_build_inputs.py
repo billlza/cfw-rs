@@ -305,7 +305,7 @@ verify_tauri_payload_source() {
   for required in Cargo.toml Cargo.lock LICENSE-APACHE-2.0 LICENSE-MIT; do
     test -f "$payload/source/$required"
   done
-  printf '%s  %s\\n' "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$source/Cargo.lock" |
+  printf '%s  %s\\n' "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$source/Cargo.lock" |
     shasum -a 256 --check >/dev/null
   "$python_bin" - <<'PY'
 root = None
@@ -343,10 +343,10 @@ verify_tauri_workspace_boundary() {
     "$staging_workspace_manifest_sha256" "$staging_workspace_manifest" |
     shasum -a 256 --check >/dev/null
   printf '%s  %s\\n' \
-    "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$cargo_lock" |
+    "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$cargo_lock" |
     shasum -a 256 --check >/dev/null
   printf '%s  %s\\n' \
-    "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$staging_workspace_lock" |
+    "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$staging_workspace_lock" |
     shasum -a 256 --check >/dev/null
   /usr/bin/cmp -s "$cargo_lock" "$staging_workspace_lock" ||
     die "Tauri source and workspace locks differ"
@@ -370,6 +370,9 @@ readonly cargo_lock="$source_root/Cargo.lock"
 verify_cargo_preparation_cache "$prepared_cargo_home"
 printf '%s  %s\\n' "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$cargo_lock" |
   shasum -a 256 --check
+cfw_patch_tool_cargo_lock "$source_root" "$repo_root/$TAURI_CLI_LOCK_PATCH_PATH" \\
+  "$TAURI_CLI_LOCK_PATCH_SHA256" "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" \\
+  "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256"
 PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B -W error - \\
   "$cargo_manifest" \\
   "$cargo_lock" \\
@@ -377,7 +380,7 @@ PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B -W error - \\
   "$TAURI_CLI_SPIN_VERSION" \\
   "$TAURI_CLI_SPIN_CRATE_SHA256" <<'PY'
 PY
-echo "official Tauri CLI lock has unexpected spin records"
+echo "reviewed Tauri CLI lock has unexpected spin records"
 [[ ! -e "$staging_workspace_manifest" && ! -L "$staging_workspace_manifest" && \
   ! -e "$staging_workspace_lock" && ! -L "$staging_workspace_lock" ]] ||
   die "temporary Tauri workspace inputs already exist"
@@ -1084,6 +1087,10 @@ class Fixture:
         ):
             self.env[key] = SHIPPED_PINNED_MANIFEST["tools"][key]
             self.manifest["tools"][key] = self.env[key]
+        for key, value in SHIPPED_PINNED_MANIFEST["tools"].items():
+            if key.startswith(("CARGO_AUDIT_", "TAURI_CLI_")) and not key.endswith("_VERSION"):
+                self.env[key] = value
+                self.manifest["tools"][key] = value
         self._extra_env_text = ""
 
     def env_text(self) -> str:
@@ -1163,6 +1170,9 @@ class Fixture:
         )
         (root / ".github/workflows").mkdir(parents=True, exist_ok=True)
         (root / ".github/workflows/ci.yml").write_text(self.ci_workflow, encoding="utf-8")
+        for prefix in ("CARGO_AUDIT", "TAURI_CLI"):
+            relative = self.env[f"{prefix}_LOCK_PATCH_PATH"]
+            (root / relative).write_bytes((REPO_ROOT / relative).read_bytes())
         for relative, contents in self.extra_artifact_files.items():
             path = root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1831,6 +1841,14 @@ class PinnedBuildInputsTests(unittest.TestCase):
         fixture.env["TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256"] = "a" * 64
         self._assert_fails(fixture, "Tauri CLI upstream Cargo.lock digest")
 
+    def test_tool_lock_patch_bytes_are_bound_for_both_installers(self) -> None:
+        for prefix in ("CARGO_AUDIT", "TAURI_CLI"):
+            with self.subTest(tool=prefix):
+                fixture = Fixture()
+                relative = fixture.env[f"{prefix}_LOCK_PATCH_PATH"]
+                fixture.extra_artifact_files[relative] = "unreviewed lock patch\n"
+                self._assert_fails(fixture, f"{prefix} lock patch differs from its pinned digest")
+
     def test_tauri_cli_installer_content_drift_fails(self) -> None:
         fixture = Fixture()
         fixture.tauri_installer += '/usr/bin/touch "$source_root/UNREVIEWED"\n'
@@ -1860,7 +1878,7 @@ class PinnedBuildInputsTests(unittest.TestCase):
         fixture = Fixture()
         original = fixture.tauri_installer
         fixture.tauri_installer = original.replace(
-            '"$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$source/Cargo.lock" |',
+            '"$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$source/Cargo.lock" |',
             '"unbound" "$source/Cargo.lock" |',
             1,
         )
@@ -1916,8 +1934,8 @@ class PinnedBuildInputsTests(unittest.TestCase):
             1,
         )
         fixture.tauri_installer = fixture.tauri_installer.replace(
-            'echo "official Tauri CLI lock has unexpected spin records"',
-            'echo "official Tauri CLI lock has unexpected spin records"' + "\n" + colon_check.rstrip(),
+            'echo "reviewed Tauri CLI lock has unexpected spin records"',
+            'echo "reviewed Tauri CLI lock has unexpected spin records"' + "\n" + colon_check.rstrip(),
             1,
         )
         self._assert_fails(
@@ -2209,7 +2227,7 @@ class PinnedBuildInputsTests(unittest.TestCase):
         fixture = Fixture()
         original = fixture.tauri_installer
         fixture.tauri_installer = original.replace(
-            '"$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$staging_workspace_lock" |',
+            '"$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$staging_workspace_lock" |',
             '"unbound" "$staging_workspace_lock" |',
             1,
         )

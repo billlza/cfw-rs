@@ -415,7 +415,7 @@ class ReleaseToolEnvironmentTests(unittest.TestCase):
                     / ".cfm-release-tooling"
                     / (
                         f"policy-{self.pins['CARGO_AUDIT_VERSION']}-"
-                        f"{self.pins['CARGO_DENY_VERSION']}"
+                        f"{self.pins['CARGO_DENY_VERSION']}-{self.pins['CARGO_AUDIT_PATCHED_CARGO_LOCK_SHA256']}"
                     )
                     / "bin"
                 ),

@@ -77,30 +77,54 @@ if [[ "$gate" == "bootstrap-policy-tools" ]]; then
     fi
   }
   trap cleanup_policy_bootstrap EXIT
+  policy_install_root="$policy_bootstrap_root/install"
+  /bin/mkdir -m 0700 "$policy_install_root" "$policy_install_root/bin"
   policy_bootstrap_environment=(
     /usr/bin/env -i
     "HOME=$policy_bootstrap_root/home"
     "CARGO_HOME=$policy_bootstrap_root/cargo-home"
     "CARGO_TARGET_DIR=$policy_bootstrap_root/target"
-    "PATH=$PATH"
+    "PATH=$PATH:$policy_install_root/bin"
     "LANG=C"
     "LC_ALL=C"
     "MACOSX_DEPLOYMENT_TARGET=$MACOS_DEPLOYMENT_TARGET"
   )
+  # The registry lock of cargo-audit names a withdrawn dependency. Verify the
+  # published crate and both lock digests before Cargo reads the private source.
+  # shellcheck source=scripts/tool_cargo_lock.sh
+  source "$repo_root/scripts/tool_cargo_lock.sh"
+  audit_archive="$policy_bootstrap_root/cargo-audit.crate"
+  audit_source="$policy_bootstrap_root/cargo-audit-$CARGO_AUDIT_VERSION"
+  /usr/bin/curl --proto '=https' --proto-redir '=https' --location --fail --silent --show-error \
+    --max-time 120 --max-filesize 1048576 \
+    "https://static.crates.io/crates/cargo-audit/cargo-audit-$CARGO_AUDIT_VERSION.crate" \
+    --output "$audit_archive"
+  cfw_unpack_tool_crate "$audit_archive" "cargo-audit-$CARGO_AUDIT_VERSION" \
+    "$policy_bootstrap_root" "$CARGO_AUDIT_CRATE_SHA256"
+  cfw_patch_tool_cargo_lock "$audit_source" "$repo_root/$CARGO_AUDIT_LOCK_PATCH_PATH" \
+    "$CARGO_AUDIT_LOCK_PATCH_SHA256" "$CARGO_AUDIT_UPSTREAM_CARGO_LOCK_SHA256" \
+    "$CARGO_AUDIT_PATCHED_CARGO_LOCK_SHA256"
   cfw_run_warning_free_policy_install \
     "cargo-audit installation" \
     "$CFW_RELEASE_POLICY_TOOL_ROOT/.cargo-audit-install.log" \
     "${policy_bootstrap_environment[@]}" \
     "$CFW_RELEASE_CARGO_EXECUTABLE" install \
-    cargo-audit --version "$CARGO_AUDIT_VERSION" --locked --force \
-    --root "$CFW_RELEASE_POLICY_TOOL_ROOT"
+    --path "$audit_source" --locked --force \
+    --root "$policy_install_root"
   cfw_run_warning_free_policy_install \
     "cargo-deny installation" \
     "$CFW_RELEASE_POLICY_TOOL_ROOT/.cargo-deny-install.log" \
     "${policy_bootstrap_environment[@]}" \
     "$CFW_RELEASE_CARGO_EXECUTABLE" install \
     cargo-deny --version "$CARGO_DENY_VERSION" --locked --force \
-    --root "$CFW_RELEASE_POLICY_TOOL_ROOT"
+    --root "$policy_install_root"
+  [[ "$("$policy_install_root/bin/cargo-audit" --version)" == "cargo-audit $CARGO_AUDIT_VERSION" &&
+     "$("$policy_install_root/bin/cargo-deny" --version)" == "cargo-deny $CARGO_DENY_VERSION" ]] ||
+    die "staged policy tools differ from their release versions"
+  for policy_tool in cargo-audit cargo-deny; do
+    /bin/chmod 0700 "$policy_install_root/bin/$policy_tool"
+    /bin/mv -f "$policy_install_root/bin/$policy_tool" "$CFW_RELEASE_POLICY_TOOL_ROOT/bin/$policy_tool"
+  done
   /bin/chmod 0700 \
     "$CFW_RELEASE_POLICY_TOOL_ROOT" \
     "$CFW_RELEASE_POLICY_TOOL_ROOT/bin" \

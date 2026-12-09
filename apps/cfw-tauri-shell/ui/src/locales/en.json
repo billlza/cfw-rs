@@ -1,4 +1,12 @@
 {
+  "Closed existing connections after {reason} switch": "Closed existing connections after {reason} switch",
+  "Saving appearance…": "Saving appearance…",
+  "Reset appearance, silent start and update preferences to their defaults? Imported profiles, the selected profile and the system startup registration are all kept.": "Reset appearance, silent start and update preferences to their defaults? Imported profiles, the selected profile and the system startup registration are all kept.",
+  "Proxy request path": "Proxy request path",
+  "Through the running proxy": "Through the running proxy",
+  "Sort connections by transfer speed": "Sort connections by transfer speed",
+  "The engine is changing state. Wait for it to finish before querying DNS.": "The engine is changing state. Wait for it to finish before querying DNS.",
+  "The controller is using {proxyName} for {groupName}. The saved selection could not be confirmed: {error}": "The controller is using {proxyName} for {groupName}. The saved selection could not be confirmed: {error}",
   " Cleanup: {error}": " Cleanup: {error}",
   " after {context}": " after {context}",
   " {untested} not tested: the two-minute test limit was reached.": " {untested} not tested: the two-minute test limit was reached.",

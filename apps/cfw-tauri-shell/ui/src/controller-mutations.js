@@ -3,6 +3,7 @@
 import { state, runtime } from "./state.js";
 import { errorText } from "./text-format.js";
 import { t } from "./i18n.js";
+import { invoke } from "./ipc.js";
 import { appendLog } from "./app-log.js";
 import { captureEngineIdentityToken, engineIdentityTokenIsCurrent } from "./engine-identity.js";
 import { closeConnectionsAfterProxyChange, loadControllerSnapshot } from "./controller-reads.js";
@@ -35,13 +36,37 @@ export function createControllerMutations({ renderPage }) {
           continue;
         }
 
+        // Pending intents are already displayed optimistically. Compare live
+        // controller values on both sides of the write before closing sockets.
+        const shouldBreak = state.toggles.breakOnProxyChange;
+        let before = null;
+        if (shouldBreak) {
+          try {
+            const snapshot = await invoke("controller_snapshot");
+            if (snapshot) before = entry.readObserved(snapshot);
+          } catch { /* The post-write read cannot establish the previous value. */ }
+          if (!controllerMutationIsCurrent(entry)) {
+            entry.resolve(false);
+            continue;
+          }
+          if (before == null) {
+            runtime.controllerMutationPendingByLane.delete(entry.lane);
+            await loadControllerSnapshot(false, entry.token, () => controllerMutationIsCurrent(entry));
+            if (controllerMutationIsCurrent(entry)) {
+              appendLog("error", entry.source, t("{failureLabel}: controller readback was unavailable", { failureLabel: entry.failureLabel }));
+            }
+            finishControllerMutationEntry(entry, false);
+            continue;
+          }
+        }
+
         let mutationError = null;
         try {
           await entry.invokeMutation();
         } catch (error) {
           mutationError = error;
         }
-        if (!controllerMutationIsCurrent(entry)) {
+        if (!engineIdentityTokenIsCurrent(entry.token) || (!shouldBreak && !controllerMutationIsCurrent(entry))) {
           entry.resolve(false);
           continue;
         }
@@ -50,16 +75,18 @@ export function createControllerMutations({ renderPage }) {
         const controllerReadable = await loadControllerSnapshot(
           false,
           entry.token,
-          () => controllerMutationIsCurrent(entry),
+          () => engineIdentityTokenIsCurrent(entry.token),
           (snapshot) => { observedSnapshot = snapshot; },
         );
+        const observed = controllerReadable ? entry.readObserved(observedSnapshot) : null;
+        const confirmed = controllerReadable && observed === entry.target;
+        if (shouldBreak && before !== observed && confirmed && state.toggles.breakOnProxyChange) {
+          await closeConnectionsAfterProxyChange(entry.breakConnectionsReason, entry.token);
+        }
         if (!controllerMutationIsCurrent(entry)) {
           entry.resolve(false);
           continue;
         }
-
-        const observed = controllerReadable ? entry.readObserved(observedSnapshot) : null;
-        const confirmed = controllerReadable && observed === entry.target;
         if (runtime.controllerMutationPendingByLane.get(entry.lane)?.epoch === entry.epoch) {
           runtime.controllerMutationPendingByLane.delete(entry.lane);
         }
@@ -70,7 +97,12 @@ export function createControllerMutations({ renderPage }) {
           const readback = controllerReadable
             ? t("controller readback reports {value1}", { value1: observed ?? t("unavailable") })
             : t("controller readback was unavailable");
-          appendLog("error", entry.source, `${entry.failureLabel}: ${errorText(mutationError)}; ${readback}`);
+          const message = confirmed && entry.kind === "selector"
+            ? t("The controller is using {proxyName} for {groupName}. The saved selection could not be confirmed: {error}", {
+              groupName: entry.groupName, proxyName: observed, error: errorText(mutationError),
+            })
+            : `${entry.failureLabel}: ${errorText(mutationError)}; ${readback}`;
+          appendLog("error", entry.source, message);
           finishControllerMutationEntry(entry, false);
           continue;
         }
@@ -85,17 +117,6 @@ export function createControllerMutations({ renderPage }) {
           continue;
         }
 
-        if (state.toggles.breakOnProxyChange) {
-          await closeConnectionsAfterProxyChange(
-            entry.breakConnectionsReason,
-            entry.token,
-            () => controllerMutationIsCurrent(entry),
-          );
-        }
-        if (!controllerMutationIsCurrent(entry)) {
-          entry.resolve(false);
-          continue;
-        }
         appendLog("info", entry.source, entry.successMessage);
         finishControllerMutationEntry(entry, true);
       }

@@ -5,6 +5,7 @@ import { diagnosticFailure, expectsStunRefusal, httpVerdict, udpComparison } fro
 
 export function createConnectionDiagnostics({ state, runtime, invoke, renderPage, webRtc = probeWebRtc, requestId = () => crypto.randomUUID() }) {
   const model = { active: null, hidden: true, report: null, dns: null, udp: null, information: null, error: null, binding: null };
+  let lastRun = null;
   let routingChanges = 0;
   let networkRevision = null;
   const binding = () => JSON.stringify([
@@ -35,6 +36,7 @@ export function createConnectionDiagnostics({ state, runtime, invoke, renderPage
     const abort = new AbortController();
     const active = { id, kind, abort };
     model.active = active;
+    lastRun = active;
     try {
       const observeNetwork = state.payload?.product?.operating_system === "macos";
       const observedStart = !observeNetwork || await observeMacNetwork();
@@ -101,7 +103,7 @@ export function createConnectionDiagnostics({ state, runtime, invoke, renderPage
   function lookupAddresses() {
     if (!model.report || stale()) return [];
     return [
-      [t("CFM request path"), model.report.routed_egress],
+      [t("Proxy request path"), model.report.routed_egress],
       ...model.report.services.filter((service) => service.egress).map((service) => [service.name, service.egress]),
     ].filter(([, item]) => item.status === "observed").map(([label, item]) => ({ label, ip: item.value.ip }));
   }
@@ -165,7 +167,7 @@ export function createConnectionDiagnostics({ state, runtime, invoke, renderPage
   function render() {
     const report = model.report;
     const showStaleNotice = stale() && (report || model.dns || model.information || !model.udp?.routeChanged);
-    const route = report?.route.kind === "engine_proxy" ? t("Through the running CFM proxy") : report?.route.kind === "tunnel" ? t("System sockets under the active TUN") : t("System sockets; no explicit proxy");
+    const route = report?.route.kind === "engine_proxy" ? t("Through the running proxy") : report?.route.kind === "tunnel" ? t("System sockets under the active TUN") : t("System sockets; no explicit proxy");
     return `<div class="connection-diagnostics" data-diagnostics-root aria-busy="${Boolean(model.active)}">
       <div class="diagnostic-heading"><div><h1>${html(t("Connection diagnostics"))}</h1><p>${html(t("Check exit addresses and connectivity on demand."))}</p></div><div class="diagnostic-actions">
         <button data-action="diagnostic-hide">${html(t(model.hidden ? "Show IP addresses" : "Hide IP addresses"))}</button>
@@ -175,7 +177,7 @@ export function createConnectionDiagnostics({ state, runtime, invoke, renderPage
       ${model.error ? `<p role="alert" class="diagnostic-attention">${html(model.error)}</p>` : ""}
       ${showStaleNotice ? `<p role="status" class="diagnostic-attention">${html(t("These results predate a network change. Run the checks again."))}</p>` : ""}
       ${report ? `<small>${html(route)} · ${html(formatDate(new Date(report.observed_at_ms), { hour: "2-digit", minute: "2-digit", second: "2-digit" }))}</small>` : ""}
-      <div class="diagnostic-egresses">${egress(t("System request path"), report?.system_egress)}${egress(t("CFM request path"), report?.routed_egress)}</div>
+      <div class="diagnostic-egresses">${egress(t("System request path"), report?.system_egress)}${egress(t("Proxy request path"), report?.routed_egress)}</div>
       <p class="diagnostic-muted">${html(t("System sockets can still traverse a VPN or TUN. Different destination rules may use different exits."))}</p>
       <div class="diagnostic-families">${["ipv4", "ipv6"].map((family) => `<div><b>${family === "ipv4" ? "IPv4" : "IPv6"}</b>${observed(report?.[family], (value) => `<span>${html(ip(value))}</span>`)}</div>`).join("")}</div>
       ${renderServices()}${renderInformation()}${renderDns()}${renderUdp()}
@@ -193,7 +195,11 @@ export function createConnectionDiagnostics({ state, runtime, invoke, renderPage
       active.abort.abort();
       if (active.kind !== "udp") {
         try { await invoke("cancel_connection_diagnostics", { requestId: active.id }); }
-        catch (error) { model.error = diagnosticFailure(typeof error === "string" ? error : error?.message); renderPage(); }
+        catch (error) {
+          if (lastRun !== active) return;
+          model.error = diagnosticFailure(typeof error === "string" ? error : error?.message);
+          renderPage();
+        }
       }
     },
   };

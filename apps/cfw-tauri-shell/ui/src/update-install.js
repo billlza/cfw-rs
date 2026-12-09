@@ -252,12 +252,26 @@ export function createUpdateInstall({ state, invoke, appendLog, errorText, sleep
     try {
       cancelled = readCancellation(await invoke("cancel_update_install"));
     } catch (error) {
-      // A refusal changes nothing on the host, and a reply outside the
-      // contract says nothing about it: the phase stays what the other
-      // replies made it.
       const { failure, text } = describe(error);
       appendLog("error", "updater", t("Update not cancelled: {reason}", { reason: text }));
-      set({ failure });
+      if (state.updateInstall.phase === "ready" && failure.code === "staging_io") {
+        // Windows releases the staged slot before deleting its files.
+        // Only offer installation again if the host still holds the release.
+        set({ ...IDLE_UPDATE_INSTALL, version: state.updateInstall.version, failure });
+        const checking = state.updateInstall;
+        try {
+          const resolution = readResolution(await invoke("resolve_update_install"));
+          report(resolution.outcome);
+          if (checking === state.updateInstall && resolution.pending) {
+            attach(resolution.pending);
+            set({ failure });
+          }
+        } catch (readError) {
+          appendLog("error", "updater", t("The state of the update installation could not be read: {reason}", { reason: describe(readError).text }));
+        }
+      } else {
+        set({ failure });
+      }
       return;
     }
     // A preparation this page started ends through its own rejection. One it

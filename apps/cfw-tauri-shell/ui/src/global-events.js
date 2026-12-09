@@ -8,7 +8,7 @@ import { appendLog } from "./app-log.js";
 
 export function createGlobalEvents({
   editingRender, followWindowResize, overlayOpen, closeGlassOverlays, handleAction, applyProxyMode, applyToggle, renderPage,
-  patchLogStream,
+  patchLogStream, openPage,
 }) {
   function bindGlobalEvents() {
     if (runtime.globalEventsBound) return;
@@ -69,9 +69,10 @@ export function createGlobalEvents({
       };
       if (!isEditable && pageShortcuts[key]) {
         event.preventDefault();
-        state.activePage = pageShortcuts[key];
-        appendLog("info", "shortcut", t("Opened {value1}", { value1: pageById(state.activePage).title }));
-        renderPage();
+        const page = pageShortcuts[key];
+        openPage(page).then(() => {
+          appendLog("info", "shortcut", t("Opened {value1}", { value1: pageById(page).title }));
+        }).catch((error) => appendLog("error", "shortcut", errorText(error)));
         return;
       }
       if (isEditable) return;

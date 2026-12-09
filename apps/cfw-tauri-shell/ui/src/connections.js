@@ -117,8 +117,7 @@ function renderConnections() {
         ${[
           ["upload", "↥ ◒", t("Sort connections by uploaded data")],
           ["download", "↧ ◒", t("Sort connections by downloaded data")],
-          ["upload", "↥ ▥", t("Sort connections by uploaded data")],
-          ["download", "↧ ▥", t("Sort connections by downloaded data")],
+          ["speed", "↕", t("Sort connections by transfer speed")],
           ["age", "◷", t("Sort connections by start time")],
           ["host", "▭", t("Sort connections by host")],
         ].map(([sort, label, purpose]) => `

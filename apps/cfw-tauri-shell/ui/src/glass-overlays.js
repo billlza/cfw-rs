@@ -116,17 +116,22 @@ export function createGlassOverlays({
       if (!dialogTrigger) return;
       for (const element of inertBackground) element.inert = false;
       inertBackground = [];
-      const { node, action, visit } = dialogTrigger;
+      const { node, action, invalidAction, profileId, visit } = dialogTrigger;
       dialogTrigger = null;
       if (state.pageVisit === visit) {
-        const target = node?.isConnected ? node : action && document.querySelector(`[data-action="${CSS.escape(action)}"]`);
+        let target = node?.isConnected ? node : null;
+        if (!target && invalidAction && profileId) {
+          target = document.querySelector(`[data-invalid-profile-action="${CSS.escape(invalidAction)}"][data-profile-id="${CSS.escape(profileId)}"]`);
+        }
+        if (!target && action) target = document.querySelector(`[data-action="${CSS.escape(action)}"]`);
         target?.focus();
       }
       return;
     }
 
     if (!dialogTrigger) {
-      dialogTrigger = { node: previousFocus, action: previousFocus?.dataset?.action, visit: state.pageVisit };
+      const { action, invalidProfileAction, profileId } = previousFocus?.dataset ?? {};
+      dialogTrigger = { node: previousFocus, action, invalidAction: invalidProfileAction, profileId, visit: state.pageVisit };
       inertBackground = [...document.querySelectorAll(".app-shell, .status-bar")].filter((element) => !element.inert);
       for (const element of inertBackground) element.inert = true;
     }

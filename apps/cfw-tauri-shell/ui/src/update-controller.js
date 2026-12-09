@@ -77,6 +77,7 @@ export function createUpdateController({ renderPage, renderGlassOverlays, overla
   let begun = 0;
   let asked = 0;
   let sharedCheck = null;
+  const openingVersions = new Set();
 
   /// Begins a check or an opening of the download page. Answers what began
   /// since: "nothing", "announcements" where the host announced updates and
@@ -258,7 +259,7 @@ export function createUpdateController({ renderPage, renderGlassOverlays, overla
           ${notes}
           <div class="glass-dialog-actions column">
             ${installAction ? `<button type="button" class="glass-btn" data-glass-update-${installAction.action}>${escapeHtml(installAction.label)}</button>` : ""}
-            ${canOpen ? `<button type="button" class="glass-btn${installAction ? " ghost" : ""}" data-glass-open-update>${primaryLabel}</button>` : ""}
+            ${canOpen ? `<button type="button" class="glass-btn${installAction ? " ghost" : ""}" data-glass-open-update${openingVersions.has(update.version) ? " disabled" : ""}>${primaryLabel}</button>` : ""}
             ${phase === "checking" ? `<button type="button" class="glass-btn" disabled>${primaryLabel}</button>` : ""}
             ${installView.cancel ? `<button type="button" class="glass-btn ghost" data-glass-update-cancel>${escapeHtml(t("Cancel"))}</button>` : ""}
             <button type="button" class="glass-btn ghost" data-glass-check-update ${busy ? "disabled" : ""}>${t(phase === "checking" ? "Checking…" : "Check for Update")}</button>
@@ -288,6 +289,9 @@ export function createUpdateController({ renderPage, renderGlassOverlays, overla
       button.addEventListener("click", async () => {
         const dialog = state.glassDialog;
         const targetVersion = state.updateInfo?.version;
+        if (openingVersions.has(targetVersion)) return;
+        openingVersions.add(targetVersion);
+        button.disabled = true;
         const since = beginUpdateOperation();
         let opened = false;
         let failure;
@@ -300,6 +304,8 @@ export function createUpdateController({ renderPage, renderGlassOverlays, overla
         } catch (error) {
           failure = error;
           appendLog("error", "updater", t("Could not open update: {error}", { error: errorText(error) }));
+        } finally {
+          openingVersions.delete(targetVersion);
         }
         const later = since();
         if (opened) {

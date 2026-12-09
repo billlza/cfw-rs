@@ -262,7 +262,7 @@ function renderProxies() {
                   <i></i>
                   <span>
                     <strong>${nodePrefix(node.label ?? node.name)}${escapeHtml(node.label ?? node.name)}</strong>
-                    <small>${escapeHtml(node.kind ?? "Proxy")} ${node.udp === false ? "" : "<em>UDP</em>"}</small>
+                    <small>${escapeHtml(node.kind ?? "Proxy")} ${node.udp === true ? "<em>UDP</em>" : ""}</small>
                   </span>
                   <b class="${delayClass(node.delay, node.delayFailure)}" data-proxy-delay="${escapeHtml(node.name)}">${delayLabel(node.delay, node.delayFailure)}</b>
                 </button>

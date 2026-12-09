@@ -102,6 +102,10 @@ export function createDiagnosticsDialogs({ renderPage, renderGlassOverlays, runt
         const name = document.querySelector("[data-glass-dns-name]")?.value?.trim() ?? "";
         const type = document.querySelector("[data-glass-dns-type]")?.value?.trim() || "A";
         const answer = answerOf(++queriesAsked);
+        if (/Starting$|Stopping$|Installing$|^AwaitingApproval$/u.test(state.engine.state)) {
+          answer(t("The engine is changing state. Wait for it to finish before querying DNS."));
+          return;
+        }
         if (!controllerActionAllowed(t("DNS query"), "dns")) {
           answer(t("Engine is Off; start the engine before querying DNS."));
           return;

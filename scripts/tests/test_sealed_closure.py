@@ -45,7 +45,7 @@ EXPECTED_RAW_PACKET_PATCH_SHA256 = (
 # shutdown lifecycle, with the probe's question captured before goroutine launch.
 # Independently recomputed from the canonical materialized patched source.
 EXPECTED_COMBINED_DIFF_SHA256 = (
-    "2c9714697fd7b03d1d067fc87c4b7104d01a1851ddd3e8b8ff0908942d2f5da5"
+    "adca12efe3ca0d6edc4bed9f4089bba5ea3c58f2b5178622d2d37bec03a45ce1"
 )
 
 
@@ -150,7 +150,7 @@ class DeriveSupplyChainTests(unittest.TestCase):
     def test_binds_repository_toolchain_and_patched_source(self) -> None:
         supply_chain = derive_supply_chain(REPOSITORY)
         self.assertEqual(supply_chain["toolchain_versions"]["rust"], "1.98.1")
-        self.assertEqual(supply_chain["toolchain_versions"]["go"], "1.27.1")
+        self.assertEqual(supply_chain["toolchain_versions"]["go"], "1.27.4")
         self.assertEqual(
             supply_chain["patched_source"]["upstream_commit"],
             "af6e64c3b69e6132ebaee0e1a3d24e93903f6709",

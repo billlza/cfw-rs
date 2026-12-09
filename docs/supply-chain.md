@@ -14,7 +14,8 @@ The machine-readable values live in
 |---|---|---|
 | Rust | `1.98.1` | `rust-toolchain.toml`, exact six-component `rustup-component-file-tree-v2` surface, and compiler/version identity |
 | Node.js | `26.8.2` | official darwin-arm64 archive SHA-256 |
-| Go | `1.27.1` | official darwin-arm64 archive SHA-256 |
+| Go (libbox and release tools) | `1.27.4` | official darwin-arm64 archive SHA-256 |
+| Go (historical physical evidence tools) | `1.27.1` | separately pinned darwin-arm64 archive SHA-256 |
 | XcodeGen | `2.46.0` (`8445e778451c7e44237b90281bde622d764b0084`) | official source and `Package.resolved` SHA-256 values, digest-pinned installed-resource patch, isolated resolved-only SwiftPM build, resource-generation probe, temporary-path rejection, and complete installed-tree manifest |
 | Tauri CLI | `2.12.0` | official crate SHA-256, unchanged published lock digest, isolated dependency fetch, offline locked install, and complete clean-payload manifest |
 | gomobile/gobind | `v0.1.13` (`9f03b8f25789099c5c8abef4a02085da783ba923`) | embedded Go module identity, module checksum, source tag commit, patched sing-box module graph, and source helper-install pins |

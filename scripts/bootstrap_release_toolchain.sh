@@ -35,7 +35,6 @@ fi
 
 toolchain_root="${CFW_TOOLCHAIN_ROOT:-$repo_root/target/toolchains}"
 go_root="$toolchain_root/go-$GO_VERSION"
-go_manifest="$toolchain_root/go-$GO_VERSION.manifest.json"
 node_root="$toolchain_root/node-$NODE_VERSION"
 node_manifest="$toolchain_root/node-$NODE_VERSION.manifest.json"
 npm_root="$toolchain_root/npm-$NPM_VERSION"
@@ -82,7 +81,11 @@ install_archive() {
   /bin/rm -rf -- "$staging"
 }
 
-if [[ "$bootstrap_scope" == full ]]; then
+install_go_toolchain() {
+  local version="$1"
+  local archive_sha256="$2"
+  local go_root="$toolchain_root/go-$version"
+  local go_manifest="$toolchain_root/go-$version.manifest.json"
   if [[ -e "$go_root" || -L "$go_root" || -e "$go_manifest" || -L "$go_manifest" ]]; then
     [[ -d "$go_root" && ! -L "$go_root" && -f "$go_manifest" && ! -L "$go_manifest" ]] || {
       echo "error: refusing to reuse incomplete Go toolchain evidence" >&2
@@ -90,17 +93,22 @@ if [[ "$bootstrap_scope" == full ]]; then
     }
   else
     install_archive \
-      "https://go.dev/dl/go$GO_VERSION.darwin-arm64.tar.gz" \
-      "$GO_DARWIN_ARM64_SHA256" \
-      "go$GO_VERSION.darwin-arm64.tar.gz" \
+      "https://go.dev/dl/go$version.darwin-arm64.tar.gz" \
+      "$archive_sha256" \
+      "go$version.darwin-arm64.tar.gz" \
       go \
       "$go_root" \
       "$go_manifest" \
       --metadata "artifactKind=pinned-go-toolchain-v1" \
       --metadata "platform=darwin-arm64" \
-      --metadata "sourceArchiveSha256=$GO_DARWIN_ARM64_SHA256" \
-      --metadata "version=$GO_VERSION"
+      --metadata "sourceArchiveSha256=$archive_sha256" \
+      --metadata "version=$version"
   fi
+}
+
+if [[ "$bootstrap_scope" == full ]]; then
+  install_go_toolchain "$GO_VERSION" "$GO_DARWIN_ARM64_SHA256"
+  install_go_toolchain "$EVIDENCE_GO_VERSION" "$EVIDENCE_GO_DARWIN_ARM64_SHA256"
 fi
 
 if [[ -e "$node_root" || -L "$node_root" || -e "$node_manifest" || -L "$node_manifest" ]]; then
@@ -479,6 +487,7 @@ else
 fi
 
 cfw_verify_go_toolchain_tree "$repo_root" "$toolchain_root"
+cfw_verify_evidence_go_toolchain_tree "$repo_root" "$toolchain_root"
 cfw_verify_node_toolchain_tree "$repo_root" "$toolchain_root"
 cfw_verify_xcodegen_toolchain_tree "$repo_root" "$toolchain_root"
 

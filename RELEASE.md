@@ -234,7 +234,7 @@ fallbacks.
 
 The compatible dependency refresh pins `golang.org/x/mod v0.41.0` and
 `golang.org/x/crypto v0.57.0`; both the module's minimum Go version and the
-compiler are `1.27.1`. The SOCKS correction materializes a checksum-bound
+compiler are `1.27.4`. The SOCKS correction materializes a checksum-bound
 private build workspace containing the corrected `sing v0.9.4` source while
 preserving the original module cache. The release vulnerability scan checks
 both the original versioned dependency graph and the corrected workspace,

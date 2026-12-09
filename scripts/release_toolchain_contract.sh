@@ -43,17 +43,27 @@ cfw_verify_release_toolchain_manifest() {
     "${contract_metadata_arguments[@]}"
 }
 
-cfw_verify_go_toolchain_tree() {
+cfw_verify_pinned_go_toolchain_tree() {
   local contract_repository="$1"
   local contract_toolchain_root="$2"
+  local version="$3"
+  local archive_sha256="$4"
   cfw_verify_release_toolchain_manifest \
     "$contract_repository" \
-    "$contract_toolchain_root/go-$GO_VERSION" \
-    "$contract_toolchain_root/go-$GO_VERSION.manifest.json" \
+    "$contract_toolchain_root/go-$version" \
+    "$contract_toolchain_root/go-$version.manifest.json" \
     "artifactKind=pinned-go-toolchain-v1" \
     "platform=darwin-arm64" \
-    "sourceArchiveSha256=$GO_DARWIN_ARM64_SHA256" \
-    "version=$GO_VERSION"
+    "sourceArchiveSha256=$archive_sha256" \
+    "version=$version"
+}
+
+cfw_verify_go_toolchain_tree() {
+  cfw_verify_pinned_go_toolchain_tree "$1" "$2" "$GO_VERSION" "$GO_DARWIN_ARM64_SHA256"
+}
+
+cfw_verify_evidence_go_toolchain_tree() {
+  cfw_verify_pinned_go_toolchain_tree "$1" "$2" "$EVIDENCE_GO_VERSION" "$EVIDENCE_GO_DARWIN_ARM64_SHA256"
 }
 
 cfw_verify_node_toolchain_tree() {

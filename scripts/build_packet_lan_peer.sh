@@ -19,7 +19,7 @@ if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
 fi
 
 toolchain_root="$repo_root/target/toolchains"
-go_root="$toolchain_root/go-$GO_VERSION"
+go_root="$toolchain_root/go-$EVIDENCE_GO_VERSION"
 go_bin="$go_root/bin/go"
 source_root="$repo_root/tools/packet-lan-peer"
 artifact="$repo_root/target/packet-lan-peer-linux-arm64"
@@ -29,8 +29,8 @@ if [[ ! -x "$go_bin" || -L "$go_bin" ]]; then
   echo "error: the pinned Go executable is unavailable" >&2
   exit 1
 fi
-cfw_verify_go_toolchain_tree "$repo_root" "$toolchain_root" >/dev/null
-if [[ "$("$go_bin" version)" != "go version go$GO_VERSION darwin/arm64" ]]; then
+cfw_verify_evidence_go_toolchain_tree "$repo_root" "$toolchain_root" >/dev/null
+if [[ "$("$go_bin" version)" != "go version go$EVIDENCE_GO_VERSION darwin/arm64" ]]; then
   echo "error: pinned Go toolchain identity mismatch" >&2
   exit 1
 fi

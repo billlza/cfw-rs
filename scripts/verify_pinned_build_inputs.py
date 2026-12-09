@@ -109,7 +109,7 @@ PINNED_MANIFEST_FIELDS = frozenset(
 # complete path-to-fragment mapping. It is an exact policy checksum, not an
 # authentication mechanism or a claim that the repository resists its owner.
 REQUIRED_ARTIFACT_BINDINGS_SHA256 = (
-    "c61b00a492cfbd9fe3030172759428150d19e4ccfb209a863a3a30c647f0865a"
+    "d6faf838e343c300388944bd7c7bb633261dee33380daeae67f0bb26a0d56c96"
 )
 # Level 1 identity of the complete path-to-source-digest release-freeze map.
 # It detects accidental or unreviewed drift; it is not authentication and does
@@ -117,7 +117,7 @@ REQUIRED_ARTIFACT_BINDINGS_SHA256 = (
 # excluded to avoid a recursive self-hash.
 ARTIFACT_SOURCE_DIGEST_SELF_EXCLUSION = "scripts/verify_pinned_build_inputs.py"
 REQUIRED_ARTIFACT_SOURCE_DIGESTS_SHA256 = (
-    "172e3821f368a35c3eaed68e1645610892b148becdce0484b8a6318c9bb33469"
+    "427bc102e8a4d50300e6f2822fe64a32dada4313aec9497d314eb3f38e1ce9d4"
 )
 # Level 1 structural identities for the fixed release-policy functions.  AST
 # identities deliberately omit source locations so formatting cannot alter the
@@ -164,7 +164,7 @@ PINNED_VERIFIER_GUARD_FUNCTION_AST_SHA256 = {
     "_verify_pinned_verifier_structure": "3ad60e2d9ef3f43529da3b95b1401fb209502f700ba4c35267d54c43689426da"
 }
 PINNED_VERIFIER_MODULE_AST_SHA256 = (
-    "217e5d20cdc13ae6caadf7c17605cb02f0fc4e5108ce380b0cf649a8d8833355"
+    "2636d02768c686c3bb20593b7ddec24a31ff6452a5197db3662087f7dc305987"
 )
 NATIVE_LOCK_FIELDS = frozenset(
     {"go", "gomobile", "singBox", "singBoxForAppleReference"}
@@ -226,6 +226,8 @@ REQUIRED_TOOL_PIN_KEYS = frozenset(
         "XCODEGEN_AEXML_PATCHED_MANIFEST_SHA256",
         "NODE_VERSION",
         "GO_VERSION",
+        "EVIDENCE_GO_VERSION",
+        "EVIDENCE_GO_DARWIN_ARM64_SHA256",
         "GOMOBILE_VERSION",
         "GOVULNCHECK_VERSION",
         "TAURI_CLI_VERSION",
@@ -402,10 +404,10 @@ _PACKET_LAN_PEER_SOURCE_TREE_SHA256 = (
     "c40181aa8a78325877bf2b091a5be9a091f223be09f443297bcf8e052df7abb9"
 )
 _PACKET_LAN_PEER_BUILD_SCRIPT_SHA256 = (
-    "c3fb49c83d98a710a15874afe83a3606b3f50f1f65b01c76dbb03edfcc9b43d8"
+    "9d736fc33a0fda85492d0e529d66e47859239fbc276ba8aa4bf3274aedca2629"
 )
 _PACKET_LAN_PEER_VERIFY_SCRIPT_SHA256 = (
-    "d8bb6f9a057764a87949bedbd805ee662b89179085c0e88e54007e24c286a1b9"
+    "87d97eb48f23d4982d168e72cc499d0fb29973e8fd3f19507c11c9ae78cb05ae"
 )
 _PACKET_LAN_PEER_SOURCE_FILES = (
     (
@@ -436,7 +438,7 @@ _PACKET_LAN_PEER_SOURCE_FILES = (
 _PACKET_LAN_PEER_BUILD_FRAGMENTS = (
     'source "$repo_root/scripts/dependency_pins.env"',
     'source "$repo_root/scripts/release_toolchain_contract.sh"',
-    'cfw_verify_go_toolchain_tree "$repo_root" "$toolchain_root"',
+    'cfw_verify_evidence_go_toolchain_tree "$repo_root" "$toolchain_root"',
     'source_root="$repo_root/tools/packet-lan-peer"',
     'artifact="$repo_root/target/packet-lan-peer-linux-arm64"',
     "GOTOOLCHAIN=local",
@@ -457,7 +459,7 @@ _PACKET_LAN_PEER_BUILD_FRAGMENTS = (
 _PACKET_LAN_PEER_VERIFY_FRAGMENTS = (
     'source "$repo_root/scripts/dependency_pins.env"',
     'source "$repo_root/scripts/release_toolchain_contract.sh"',
-    'cfw_verify_go_toolchain_tree "$repo_root" "$toolchain_root"',
+    'cfw_verify_evidence_go_toolchain_tree "$repo_root" "$toolchain_root"',
     'source_root="$repo_root/tools/packet-lan-peer"',
     'artifact="$repo_root/target/packet-lan-peer-linux-arm64"',
     "expected_artifact_sha256=d92043b65456bb63e40663d98eb7081701ab02c78d964f9cf9ae4e170a974a90",
@@ -2748,8 +2750,8 @@ def _verify_packet_evidence_endpoint(
             "packet evidence endpoint pinned-input contract is missing or has unknown fields"
         )
     if (
-        spec["goVersionKey"] != "GO_VERSION"
-        or spec["goVersion"] != _require_env(env, "GO_VERSION")
+        spec["goVersionKey"] != "EVIDENCE_GO_VERSION"
+        or spec["goVersion"] != _require_env(env, "EVIDENCE_GO_VERSION")
         or spec["goos"] != "linux"
         or spec["goarch"] != "amd64"
         or spec["cgoEnabled"] != "0"
@@ -2923,8 +2925,8 @@ def _verify_packet_lan_peer_source_contract(
     expected = {
         "schema": "cfw-packet-lan-peer-build-input-v1",
         "goToolchain": {
-            "versionKey": "GO_VERSION",
-            "version": _require_env(env, "GO_VERSION"),
+            "versionKey": "EVIDENCE_GO_VERSION",
+            "version": _require_env(env, "EVIDENCE_GO_VERSION"),
             "goos": "linux",
             "goarch": "arm64",
             "cgoEnabled": "0",
@@ -2968,13 +2970,13 @@ def _verify_packet_lan_peer_source_contract(
         "buildScript": _packet_lan_peer_script_contract(
             "scripts/build_packet_lan_peer.sh",
             _PACKET_LAN_PEER_BUILD_SCRIPT_SHA256,
-            4933,
+            4960,
             _PACKET_LAN_PEER_BUILD_FRAGMENTS,
         ),
         "verifyScript": _packet_lan_peer_script_contract(
             "scripts/verify_packet_lan_peer.sh",
             _PACKET_LAN_PEER_VERIFY_SCRIPT_SHA256,
-            7357,
+            7393,
             _PACKET_LAN_PEER_VERIFY_FRAGMENTS,
         ),
     }
@@ -3072,8 +3074,8 @@ def _verify_physical_collector_module(
             "pinned-input manifest has no exact physical-collector module binding"
         )
     if (
-        spec["goVersionKey"] != "GO_VERSION"
-        or spec["goVersion"] != env.get("GO_VERSION")
+        spec["goVersionKey"] != "EVIDENCE_GO_VERSION"
+        or spec["goVersion"] != env.get("EVIDENCE_GO_VERSION")
         or spec["goModPath"] != "tools/physical-collector/go.mod"
         or spec["goSumPath"] != "tools/physical-collector/go.sum"
         or spec["goModSha256"] != _PHYSICAL_COLLECTOR_GO_MOD_SHA256

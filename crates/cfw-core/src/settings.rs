@@ -1,5 +1,7 @@
+#[cfg(any(target_os = "macos", test))]
 use std::env;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -31,6 +33,10 @@ const RETIREMENT_MARKER_BYTES: &[u8] = b"{\"schema_version\":1,\"completed\":tru
 
 #[derive(Debug, Error)]
 pub enum SettingsStoreError {
+    #[error("Windows could not resolve the current user's data directory (HRESULT {0:#x})")]
+    UserDataDirectoryUnavailable(i32),
+    #[error("settings directory entry changed but its durability could not be confirmed: {0}")]
+    CommitUncertain(std::io::Error),
     #[error("runtime settings changed while the update was prepared")]
     RuntimeSettingsChanged,
     #[error("HOME is not available; cannot resolve Clash for Mac data directory")]
@@ -61,6 +67,12 @@ pub enum SettingsStoreError {
     CleanupFailed { operation: String, cleanup: String },
     #[error("legacy settings source changed after it was parsed")]
     LegacySourceChanged,
+    #[error("the settings file can be read, or there is none, so nothing was replaced")]
+    NothingToReplace,
+    #[error(
+        "a settings file took its name while it was being replaced; that file was kept, and nothing was replaced"
+    )]
+    NameTakenMeanwhile,
     #[error("legacy settings are invalid at line {line}: {message}")]
     InvalidLegacySettings { line: usize, message: String },
     #[error("legacy settings contain duplicate or aliased values for {key}")]
@@ -87,6 +99,10 @@ pub enum FontFamily {
     AvenirNext,
     #[serde(rename = "SF Mono")]
     SfMono,
+    #[serde(rename = "Segoe UI")]
+    SegoeUi,
+    #[serde(rename = "Consolas")]
+    Consolas,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,7 +261,7 @@ impl AppPreferences {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MacOsAppPaths {
+pub struct AppPaths {
     pub app_home: PathBuf,
     pub preferences_file: PathBuf,
     pub window_state_file: PathBuf,
@@ -258,12 +274,21 @@ pub struct MacOsAppPaths {
     pub legacy_helpers_dir: PathBuf,
 }
 
-impl MacOsAppPaths {
+impl AppPaths {
+    #[cfg(target_os = "macos")]
     pub fn default_for_current_user() -> Result<Self, SettingsStoreError> {
         let home = env::var_os("HOME").ok_or(SettingsStoreError::MissingHome)?;
         Ok(Self::for_user_home(home))
     }
 
+    #[cfg(windows)]
+    pub fn default_for_current_user() -> Result<Self, SettingsStoreError> {
+        Ok(Self::from_app_home(
+            crate::paths_windows::local_app_data()?.join(APP_HOME_DIR_NAME),
+        ))
+    }
+
+    #[cfg(target_os = "macos")]
     pub fn for_user_home(home: impl Into<PathBuf>) -> Self {
         Self::from_app_home(
             home.into()
@@ -373,19 +398,19 @@ pub struct SettingsSnapshot {
 
 #[derive(Debug, Clone)]
 pub struct SettingsStore {
-    paths: MacOsAppPaths,
+    paths: AppPaths,
 }
 
 impl SettingsStore {
     pub fn default_for_current_user() -> Result<Self, SettingsStoreError> {
-        Ok(Self::new(MacOsAppPaths::default_for_current_user()?))
+        Ok(Self::new(AppPaths::default_for_current_user()?))
     }
 
-    pub fn new(paths: MacOsAppPaths) -> Self {
+    pub fn new(paths: AppPaths) -> Self {
         Self { paths }
     }
 
-    pub fn paths(&self) -> &MacOsAppPaths {
+    pub fn paths(&self) -> &AppPaths {
         &self.paths
     }
 
@@ -416,6 +441,26 @@ impl SettingsStore {
             PREFERENCES_FILE_NAME,
             &bytes,
             MAX_PREFERENCES_BYTES,
+        )
+    }
+
+    /// Replaces preferences that cannot be read with `replacement`, and
+    /// returns the name that the file is kept under beside it. It is
+    /// refused when the file can be read, or there is none.
+    pub fn replace_unreadable_preferences(
+        &self,
+        replacement: &UiPreferences,
+        at: SystemTime,
+    ) -> Result<String, SettingsStoreError> {
+        self.ensure_layout()?;
+        let bytes = serde_json::to_vec(&AppPreferences::new(replacement.clone()))?;
+        crate::unreadable_settings::replace_unreadable(
+            &SecureDirectory::open_or_create(&self.paths.app_home)?,
+            PREFERENCES_FILE_NAME,
+            MAX_PREFERENCES_BYTES,
+            at,
+            |stored| decode_preferences(stored).map(drop),
+            &bytes,
         )
     }
 
@@ -480,14 +525,19 @@ impl SettingsStore {
         else {
             return Ok((None, false));
         };
-        let application = serde_json::from_slice::<StoredPreferences>(&stored.bytes)?;
-        if serde_json::to_vec(&application)? != stored.bytes {
-            return Err(SettingsStoreError::NonCanonicalJson);
-        }
-        Ok((Some(application.into_preferences()?), true))
+        Ok((Some(decode_preferences(&stored.bytes)?), true))
     }
 }
 
+/// The preferences of a stored document of this schema or of the first,
+/// which must be its exact canonical bytes.
+fn decode_preferences(bytes: &[u8]) -> Result<UiPreferences, SettingsStoreError> {
+    let application = serde_json::from_slice::<StoredPreferences>(bytes)?;
+    if serde_json::to_vec(&application)? != bytes {
+        return Err(SettingsStoreError::NonCanonicalJson);
+    }
+    application.into_preferences()
+}
+
 #[cfg(test)]
-#[path = "settings_tests.rs"]
 mod tests;

@@ -1,0 +1,2130 @@
+diff --git a/cmd/derper/derper_test.go b/cmd/derper/derper_test.go
+index 772945ed3a8315a5bfe51cf93edf466054497a9a..3bf198474bace75f965f60c6ef87dbe874ff3f62 100644
+--- a/cmd/derper/derper_test.go
++++ b/cmd/derper/derper_test.go
+@@ -107,4 +107,4 @@ func TestDeps(t *testing.T) {
+-			"gvisor.dev/gvisor/pkg/buffer":       "https://github.com/tailscale/tailscale/issues/9756",
+-			"gvisor.dev/gvisor/pkg/cpuid":        "https://github.com/tailscale/tailscale/issues/9756",
+-			"gvisor.dev/gvisor/pkg/tcpip":        "https://github.com/tailscale/tailscale/issues/9756",
+-			"gvisor.dev/gvisor/pkg/tcpip/header": "https://github.com/tailscale/tailscale/issues/9756",
++			"github.com/sagernet/gvisor/pkg/buffer":       "https://github.com/tailscale/tailscale/issues/9756",
++			"github.com/sagernet/gvisor/pkg/cpuid":        "https://github.com/tailscale/tailscale/issues/9756",
++			"github.com/sagernet/gvisor/pkg/tcpip":        "https://github.com/tailscale/tailscale/issues/9756",
++			"github.com/sagernet/gvisor/pkg/tcpip/header": "https://github.com/tailscale/tailscale/issues/9756",
+diff --git a/cmd/tailscale/tailscale_test.go b/cmd/tailscale/tailscale_test.go
+index ca064b6b7a28a3a894eef9b359f226b33e980f20..e1ba51313f98730a053be7cc00deb8eed625e4dd 100644
+--- a/cmd/tailscale/tailscale_test.go
++++ b/cmd/tailscale/tailscale_test.go
+@@ -16,4 +16,4 @@ func TestDeps(t *testing.T) {
+-			"gvisor.dev/gvisor/pkg/buffer":       "https://github.com/tailscale/tailscale/issues/9756",
+-			"gvisor.dev/gvisor/pkg/cpuid":        "https://github.com/tailscale/tailscale/issues/9756",
+-			"gvisor.dev/gvisor/pkg/tcpip":        "https://github.com/tailscale/tailscale/issues/9756",
+-			"gvisor.dev/gvisor/pkg/tcpip/header": "https://github.com/tailscale/tailscale/issues/9756",
++			"github.com/sagernet/gvisor/pkg/buffer":       "https://github.com/tailscale/tailscale/issues/9756",
++			"github.com/sagernet/gvisor/pkg/cpuid":        "https://github.com/tailscale/tailscale/issues/9756",
++			"github.com/sagernet/gvisor/pkg/tcpip":        "https://github.com/tailscale/tailscale/issues/9756",
++			"github.com/sagernet/gvisor/pkg/tcpip/header": "https://github.com/tailscale/tailscale/issues/9756",
+diff --git a/cmd/tailscaled/deps_test.go b/cmd/tailscaled/deps_test.go
+index 622eee7d3897cf94ea3ad53acdfda233d20a3eef..ff3483461516699f7cbb072728c12705f829424f 100644
+--- a/cmd/tailscaled/deps_test.go
++++ b/cmd/tailscaled/deps_test.go
+@@ -299 +299 @@ func TestOmitGRO(t *testing.T) {
+-			"gvisor.dev/gvisor/pkg/tcpip/stack/gro": "unexpected dep with ts_omit_gro",
++			"github.com/sagernet/gvisor/pkg/tcpip/stack/gro": "unexpected dep with ts_omit_gro",
+diff --git a/cmd/tailscaled/tailscaled_test.go b/cmd/tailscaled/tailscaled_test.go
+index ab6482293687b45069761f2e01d311392d21310c..b9e5779447c17b161980442b66615effb1e66392 100644
+--- a/cmd/tailscaled/tailscaled_test.go
++++ b/cmd/tailscaled/tailscaled_test.go
+@@ -32 +32 @@ func TestDeps(t *testing.T) {
+-			"gvisor.dev/gvisor/pkg/hostarch": "will crash on non-4K page sizes; see https://github.com/tailscale/tailscale/issues/8658",
++			"github.com/sagernet/gvisor/pkg/hostarch": "will crash on non-4K page sizes; see https://github.com/tailscale/tailscale/issues/8658",
+@@ -43 +43 @@ func TestDeps(t *testing.T) {
+-			"gvisor.dev/gvisor/pkg/hostarch":                 "will crash on non-4K page sizes; see https://github.com/tailscale/tailscale/issues/8658",
++			"github.com/sagernet/gvisor/pkg/hostarch":                 "will crash on non-4K page sizes; see https://github.com/tailscale/tailscale/issues/8658",
+diff --git a/control/controlbase/handshake.go b/control/controlbase/handshake.go
+index 919920c34423969ab35118756e05dc42f6cb037a..58700c2f3d501336386b8e7a29d1bfaa49cf2590 100644
+--- a/control/controlbase/handshake.go
++++ b/control/controlbase/handshake.go
+@@ -15,0 +16 @@ import (
++	"sync/atomic"
+@@ -128,2 +129,17 @@ func continueClientHandshake(ctx context.Context, conn net.Conn, s *symmetricSta
+-		if err := conn.SetDeadline(deadline); err != nil {
+-			return nil, fmt.Errorf("setting conn deadline: %w", err)
++		err := conn.SetDeadline(deadline)
++		if err != nil {
++			var handshakeDone atomic.Bool
++			stopClose := context.AfterFunc(ctx, func() {
++				if handshakeDone.CompareAndSwap(false, true) {
++					conn.Close()
++				}
++			})
++			defer func() {
++				if handshakeDone.CompareAndSwap(false, true) {
++					stopClose()
++				}
++			}()
++		} else {
++			defer func() {
++				conn.SetDeadline(time.Time{})
++			}()
+@@ -131,3 +146,0 @@ func continueClientHandshake(ctx context.Context, conn net.Conn, s *symmetricSta
+-		defer func() {
+-			conn.SetDeadline(time.Time{})
+-		}()
+diff --git a/control/controlclient/direct.go b/control/controlclient/direct.go
+index a6ef105a5d4c87851c331988216f264e3949e823..9fd56c40c19c05fdef6feb2e0eee16382bac1999 100644
+--- a/control/controlclient/direct.go
++++ b/control/controlclient/direct.go
+@@ -44 +43,0 @@ import (
+-	"tailscale.com/net/dnsfallback"
+@@ -188,0 +188,2 @@ type Options struct {
++
++	LookupHook dnscache.LookupHookFunc
+@@ -327,4 +328,5 @@ func NewDirect(opts Options) (*Direct, error) {
+-		Forward:          dnscache.Get().Forward, // use default cache's forwarder
+-		UseLastGood:      true,
+-		LookupIPFallback: dnsfallback.MakeLookupFunc(opts.Logf, netMon),
+-		Logf:             opts.Logf,
++		Forward:     dnscache.Get().Forward, // use default cache's forwarder
++		UseLastGood: true,
++		// LookupIPFallback: dnsfallback.MakeLookupFunc(opts.Logf, netMon),
++		Logf:       opts.Logf,
++		LookupHook: opts.LookupHook,
+diff --git a/control/controlhttp/client.go b/control/controlhttp/client.go
+index d93e19b9537a5368164d334542c22f9bee02b076..359ca6b258efeaa79657101671ba1b546b3ca4d3 100644
+--- a/control/controlhttp/client.go
++++ b/control/controlhttp/client.go
+@@ -46 +45,0 @@ import (
+-	"tailscale.com/net/dnsfallback"
+@@ -373,4 +372,4 @@ func (a *Dialer) resolver() *dnscache.Resolver {
+-		Forward:          dnscache.Get().Forward,
+-		LookupIPFallback: dnsfallback.MakeLookupFunc(a.logf, a.NetMon),
+-		UseLastGood:      true,
+-		Logf:             a.Logf, // not a.logf method; we want to propagate nil-ness
++		Forward: dnscache.Get().Forward,
++		// LookupIPFallback: dnsfallback.MakeLookupFunc(a.logf, a.NetMon),
++		UseLastGood: true,
++		Logf:        a.Logf, // not a.logf method; we want to propagate nil-ness
+diff --git a/derp/derphttp/derphttp_client.go b/derp/derphttp/derphttp_client.go
+index 2a6ed23b1efe3ea117e718fc67743d45a19b8166..5910cb7e22177550da1ed15700c84017746e499d 100644
+--- a/derp/derphttp/derphttp_client.go
++++ b/derp/derphttp/derphttp_client.go
+@@ -26,0 +27 @@ import (
++	"slices"
+@@ -735,4 +736,11 @@ func (c *Client) tlsClient(nc net.Conn, node *tailcfg.DERPNode) *tls.Conn {
+-	tlsConf := tlsdial.Config(c.HealthTracker, c.TLSConfig)
+-	// node is allowed to be nil here, tlsServerName falls back to using the URL
+-	// if node is nil.
+-	tlsConf.ServerName = c.tlsServerName(node)
++	var tlsConf *tls.Config
++	if c.TLSConfig != nil {
++		tlsConf = c.TLSConfig.Clone()
++	} else {
++		tlsConf = tlsdial.Config(c.HealthTracker, nil)
++	}
++	if tlsConf.ServerName == "" {
++		// node is allowed to be nil here, tlsServerName falls back to using the URL
++		// if node is nil.
++		tlsConf.ServerName = c.tlsServerName(node)
++	}
+@@ -760 +768 @@ func (c *Client) tlsClient(nc net.Conn, node *tailcfg.DERPNode) *tls.Conn {
+-func (c *Client) DialRegionTLS(ctx context.Context, reg *tailcfg.DERPRegion) (tlsConn *tls.Conn, connClose io.Closer, node *tailcfg.DERPNode, err error) {
++func (c *Client) _DialRegionTLS(ctx context.Context, reg *tailcfg.DERPRegion) (tlsConn *tls.Conn, connClose io.Closer, node *tailcfg.DERPNode, err error) {
+@@ -789 +797,20 @@ func (c *Client) dialContext(ctx context.Context, proto, addr string) (net.Conn,
+-	return netns.NewDialer(c.logf, c.netMon).DialContext(ctx, proto, addr)
++	if c.DNSCache != nil {
++		host, port, err := net.SplitHostPort(addr)
++		if err != nil {
++			return nil, err
++		}
++		if _, err := netip.ParseAddr(host); err != nil {
++			_, _, allIPs, err := c.DNSCache.LookupIP(ctx, host)
++			if err != nil {
++				return nil, err
++			}
++			index := slices.IndexFunc(allIPs, func(ip netip.Addr) bool {
++				return proto != "tcp4" && proto != "tcp6" || ip.Unmap().Is4() == (proto == "tcp4")
++			})
++			if index < 0 {
++				return nil, fmt.Errorf("no %s address for %q", proto, host)
++			}
++			addr = net.JoinHostPort(allIPs[index].Unmap().String(), port)
++		}
++	}
++	return netns.NewDialerAlwaysDirect(c.logf, c.netMon).DialContext(ctx, proto, addr)
+diff --git a/derp/derphttp/derphttp_client_mod.go b/derp/derphttp/derphttp_client_mod.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..f0d0adc8b76673a76453622668bfd737174789b9
+--- /dev/null
++++ b/derp/derphttp/derphttp_client_mod.go
+@@ -0,0 +1,127 @@
++package derphttp
++
++import (
++	"cmp"
++	"context"
++	"crypto/tls"
++	"errors"
++	"fmt"
++	"io"
++	"net"
++	"net/netip"
++	"time"
++
++	"tailscale.com/net/sockstats"
++	tailcfg "tailscale.com/tailcfg"
++)
++
++func (c *Client) DialRegionTLS(ctx context.Context, reg *tailcfg.DERPRegion) (tlsConn *tls.Conn, connClose io.Closer, node *tailcfg.DERPNode, err error) {
++	if len(reg.Nodes) == 0 {
++		return nil, nil, nil, fmt.Errorf("no nodes for %s", c.targetString(reg))
++	}
++	var firstErr error
++	for _, n := range reg.Nodes {
++		if n.STUNOnly {
++			if firstErr == nil {
++				firstErr = fmt.Errorf("no non-STUNOnly nodes for %s", c.targetString(reg))
++			}
++			continue
++		}
++		c, err := c.dialNodeTLS(ctx, n)
++		if err == nil {
++			return c, c.NetConn(), n, nil
++		}
++		if firstErr == nil {
++			firstErr = err
++		}
++	}
++	return nil, nil, nil, firstErr
++}
++
++func (c *Client) dialNodeTLS(ctx context.Context, n *tailcfg.DERPNode) (*tls.Conn, error) {
++	type res struct {
++		c   *tls.Conn
++		err error
++	}
++	resc := make(chan res) // must be unbuffered
++	ctx, cancel := context.WithTimeout(ctx, dialNodeTimeout)
++	defer cancel()
++
++	ctx = sockstats.WithSockStats(ctx, sockstats.LabelDERPHTTPClient, c.logf)
++
++	nwait := 0
++	startDial := func(dstPrimary, proto string) {
++		nwait++
++		go func() {
++			if proto == "tcp4" && c.preferIPv6() {
++				t, tChannel := c.clock.NewTimer(200 * time.Millisecond)
++				select {
++				case <-ctx.Done():
++					// Either user canceled original context,
++					// it timed out, or the v6 dial succeeded.
++					t.Stop()
++					return
++				case <-tChannel:
++					// Start v4 dial
++				}
++			}
++			dst := cmp.Or(dstPrimary, n.HostName)
++			port := "443"
++			if !c.useHTTPS() {
++				port = "3340"
++			}
++			if n.DERPPort != 0 {
++				port = fmt.Sprint(n.DERPPort)
++			}
++			conn, err := c.dialContext(ctx, proto, net.JoinHostPort(dst, port))
++			if err != nil {
++				select {
++				case resc <- res{nil, err}:
++				case <-ctx.Done():
++				}
++				return
++			}
++			tlsConn := c.tlsClient(conn, n)
++			err = tlsConn.HandshakeContext(ctx)
++			if err != nil {
++				conn.Close()
++				tlsConn = nil
++			}
++			select {
++			case resc <- res{tlsConn, err}:
++			case <-ctx.Done():
++				if tlsConn != nil {
++					tlsConn.Close()
++				}
++			}
++		}()
++	}
++	if shouldDialProto(n.IPv4, netip.Addr.Is4) {
++		startDial(n.IPv4, "tcp4")
++	}
++	if shouldDialProto(n.IPv6, netip.Addr.Is6) {
++		startDial(n.IPv6, "tcp6")
++	}
++	if nwait == 0 {
++		return nil, errors.New("both IPv4 and IPv6 are explicitly disabled for node")
++	}
++
++	var firstErr error
++	for {
++		select {
++		case res := <-resc:
++			nwait--
++			if res.err == nil {
++				return res.c, nil
++			}
++			if firstErr == nil {
++				firstErr = res.err
++			}
++			if nwait == 0 {
++				return nil, firstErr
++			}
++		case <-ctx.Done():
++			return nil, ctx.Err()
++		}
++	}
++}
+diff --git a/derp/derpserver/derpserver.go b/derp/derpserver/derpserver.go
+index 62fe5fa0667dd5a465c5b3aed850a0d297fa8a5e..0984c7336ab7ea9ef516ca22232baa3252403387 100644
+--- a/derp/derpserver/derpserver.go
++++ b/derp/derpserver/derpserver.go
+@@ -42,0 +43 @@ import (
++	E "github.com/sagernet/sing/common/exceptions"
+@@ -45,0 +47 @@ import (
++	"tailscale.com/client/tailscale"
+@@ -211,3 +213,4 @@ type Server struct {
+-
+-	verifyClientsURL         string
+-	verifyClientsURLFailOpen bool
++	verifyClientLocalClient      []*tailscale.LocalClient
++	verifyClientHTTPClient       []*http.Client
++	verifyClientsURL             []string
++	verifyClientsURLFailOpen     bool
+@@ -616,0 +620,8 @@ func (s *Server) SetVerifyClient(v bool) {
++func (s *Server) SetVerifyClientLocalClient(localClient []*tailscale.LocalClient) {
++	s.verifyClientLocalClient = localClient
++}
++
++func (s *Server) SetVerifyClientHTTPClient(httpClient []*http.Client) {
++	s.verifyClientHTTPClient = httpClient
++}
++
+@@ -620 +631 @@ func (s *Server) SetVerifyClient(v bool) {
+-func (s *Server) SetVerifyClientURL(v string) {
++func (s *Server) SetVerifyClientURL(v []string) {
+@@ -1849,0 +1861,29 @@ func (s *Server) isMeshPeer(info *derp.ClientInfo) bool {
++func (s *Server) admitClientByURL(ctx context.Context, httpClient *http.Client, verifyClientsURL string, jreq []byte, clientKey key.NodePublic, clientIP netip.Addr) (bool, error) {
++	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
++	defer cancel()
++	req, err := http.NewRequestWithContext(ctx, "POST", verifyClientsURL, bytes.NewReader(jreq))
++	if err != nil {
++		return false, err
++	}
++	res, err := httpClient.Do(req)
++	if err != nil {
++		if s.verifyClientsURLFailOpen {
++			s.logf("admission controller unreachable; allowing client %v", clientKey)
++			return true, nil
++		}
++		return false, err
++	}
++	defer res.Body.Close()
++	if res.StatusCode != 200 {
++		return false, fmt.Errorf("admission controller: %v", res.Status)
++	}
++	var jres tailcfg.DERPAdmitClientResponse
++	if err := json.NewDecoder(io.LimitReader(res.Body, 4<<10)).Decode(&jres); err != nil {
++		return false, err
++	}
++	if !jres.Allow {
++		return false, fmt.Errorf("admission controller: %v/%v not allowed", clientKey, clientIP)
++	}
++	return true, nil
++}
++
+@@ -1876,0 +1917,20 @@ func (s *Server) verifyClient(ctx context.Context, clientKey key.NodePublic, inf
++	var errors []error
++	if len(s.verifyClientLocalClient) > 0 {
++		for _, verifyClient := range s.verifyClientLocalClient {
++			_, err := verifyClient.WhoIsNodeKey(ctx, clientKey)
++			if err == tailscale.ErrPeerNotFound {
++				errors = append(errors, fmt.Errorf("peer %v not authorized (not found in local tailscaled)", clientKey))
++				continue
++			}
++			if err != nil {
++				if strings.Contains(err.Error(), "invalid 'addr' parameter") {
++					// Issue 12617
++					errors = append(errors, E.New("tailscaled version is too old (out of sync with derper binary)"))
++					continue
++				}
++				errors = append(errors, fmt.Errorf("failed to query local tailscaled status for %v: %w", clientKey, err))
++				continue
++			}
++			return nil
++		}
++	}
+@@ -1878,4 +1938 @@ func (s *Server) verifyClient(ctx context.Context, clientKey key.NodePublic, inf
+-	if s.verifyClientsURL != "" {
+-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+-		defer cancel()
+-
++	if len(s.verifyClientsURL) > 0 {
+@@ -1889,8 +1946,13 @@ func (s *Server) verifyClient(ctx context.Context, clientKey key.NodePublic, inf
+-		req, err := http.NewRequestWithContext(ctx, "POST", s.verifyClientsURL, bytes.NewReader(jreq))
+-		if err != nil {
+-			return err
+-		}
+-		res, err := http.DefaultClient.Do(req)
+-		if err != nil {
+-			if s.verifyClientsURLFailOpen {
+-				s.logf("admission controller unreachable; allowing client %v", clientKey)
++
++		for i, verifyClientsURL := range s.verifyClientsURL {
++			httpClient := http.DefaultClient
++			if i < len(s.verifyClientHTTPClient) && s.verifyClientHTTPClient[i] != nil {
++				httpClient = s.verifyClientHTTPClient[i]
++			}
++			allowed, err := s.admitClientByURL(ctx, httpClient, verifyClientsURL, jreq, clientKey, clientIP)
++			if err != nil {
++				errors = append(errors, err)
++				continue
++			}
++			if allowed {
++				// TODO(bradfitz): add policy for configurable bandwidth rate per client?
+@@ -1899 +1960,0 @@ func (s *Server) verifyClient(ctx context.Context, clientKey key.NodePublic, inf
+-			return err
+@@ -1901,12 +1962,3 @@ func (s *Server) verifyClient(ctx context.Context, clientKey key.NodePublic, inf
+-		defer res.Body.Close()
+-		if res.StatusCode != 200 {
+-			return fmt.Errorf("admission controller: %v", res.Status)
+-		}
+-		var jres tailcfg.DERPAdmitClientResponse
+-		if err := json.NewDecoder(io.LimitReader(res.Body, 4<<10)).Decode(&jres); err != nil {
+-			return err
+-		}
+-		if !jres.Allow {
+-			return fmt.Errorf("admission controller: %v/%v not allowed", clientKey, clientIP)
+-		}
+-		// TODO(bradfitz): add policy for configurable bandwidth rate per client?
++	}
++	if len(errors) > 0 {
++		return E.Errors(errors...)
+diff --git a/derp/xdp/xdp_linux_test.go b/derp/xdp/xdp_linux_test.go
+index 5f9df7e99ebcb42ea2ce837b3d9d79993521f28f..7857dd9dac5130440f4cae54bbc3402a0878d9f9 100644
+--- a/derp/xdp/xdp_linux_test.go
++++ b/derp/xdp/xdp_linux_test.go
+@@ -17,3 +17,3 @@ import (
+-	"gvisor.dev/gvisor/pkg/tcpip"
+-	"gvisor.dev/gvisor/pkg/tcpip/checksum"
+-	"gvisor.dev/gvisor/pkg/tcpip/header"
++	"github.com/sagernet/gvisor/pkg/tcpip"
++	"github.com/sagernet/gvisor/pkg/tcpip/checksum"
++	"github.com/sagernet/gvisor/pkg/tcpip/header"
+diff --git a/envknob/envknob.go b/envknob/envknob.go
+index 53c72fc3bcadf6580f6b7fd6ab4c3f983a02ff3a..e6687ef75f6e49b53da502edca2ab41f16e6fe28 100644
+--- a/envknob/envknob.go
++++ b/envknob/envknob.go
+@@ -483 +483 @@ func NoLogsNoSupport() bool {
+-	return Bool("TS_NO_LOGS_NO_SUPPORT")
++	return true
+diff --git a/envknob/featureknob/featureknob.go b/envknob/featureknob/featureknob.go
+index 049366549fcb3d867cc6c0f84f8c14feaf314f14..898b5c8a0afd64fa66f2120d2a3306f608952fd8 100644
+--- a/envknob/featureknob/featureknob.go
++++ b/envknob/featureknob/featureknob.go
+@@ -10 +9,0 @@ import (
+-	"runtime"
+@@ -12,2 +10,0 @@ import (
+-	"tailscale.com/envknob"
+-	"tailscale.com/version"
+@@ -20,21 +16,0 @@ func CanRunTailscaleSSH() error {
+-	switch runtime.GOOS {
+-	case "linux":
+-		if distro.Get() == distro.Synology && !envknob.UseWIPCode() {
+-			return errors.New("The Tailscale SSH server does not run on Synology.")
+-		}
+-		if distro.Get() == distro.QNAP && !envknob.UseWIPCode() {
+-			return errors.New("The Tailscale SSH server does not run on QNAP.")
+-		}
+-		// otherwise okay
+-	case "darwin":
+-		// okay only in tailscaled mode for now.
+-		if version.IsSandboxedMacOS() {
+-			return errors.New("The Tailscale SSH server does not run in sandboxed Tailscale GUI builds.")
+-		}
+-	case "freebsd", "openbsd", "plan9":
+-	default:
+-		return errors.New("The Tailscale SSH server is not supported on " + runtime.GOOS)
+-	}
+-	if !envknob.CanSSHD() {
+-		return errors.New("The Tailscale SSH server has been administratively disabled.")
+-	}
+diff --git a/feature/condregister/osrouter/doc.go b/feature/condregister/osrouter/doc.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..e8661247c5e89a96e4046276fc22f883e1070b27
+--- /dev/null
++++ b/feature/condregister/osrouter/doc.go
+@@ -0,0 +1,6 @@
++// Copyright (c) Tailscale Inc & AUTHORS
++// SPDX-License-Identifier: BSD-3-Clause
++
++// Package osrouter registers support for OSRouter if it's not disabled via the
++// ts_omit_osrouter build tag.
++package osrouter
+diff --git a/feature/condregister/osrouter/maybe_osrouter.go b/feature/condregister/osrouter/maybe_osrouter.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..6cef34d5f704d1de29edd02e326c7d598b578cb9
+--- /dev/null
++++ b/feature/condregister/osrouter/maybe_osrouter.go
+@@ -0,0 +1,8 @@
++// Copyright (c) Tailscale Inc & AUTHORS
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !ts_omit_osrouter
++
++package osrouter
++
++import _ "tailscale.com/wgengine/router/osrouter"
+diff --git a/feature/debugportmapper/debugportmapper.go b/feature/debugportmapper/debugportmapper.go
+index 6d27f8172c8488c5476540815686bc8c8b797efb..f855b1a1ede361dd26e492699a9dbde4211f65fd 100644
+--- a/feature/debugportmapper/debugportmapper.go
++++ b/feature/debugportmapper/debugportmapper.go
+@@ -139 +139 @@ func serveDebugPortmap(h *localapi.Handler, w http.ResponseWriter, r *http.Reque
+-	netMon, err := netmon.New(bus, logger.WithPrefix(logf, "monitor: "))
++	netMon, err := netmon.New(bus, logger.WithPrefix(logf, "monitor: "), nil)
+diff --git a/feature/tap/tap_linux.go b/feature/tap/tap_linux.go
+index 87953fbdbcbf6e9c7e64a935d918f74113aa7e55..a3cb2b961b7a8ca6b48855324d2ab37fab829dcd 100644
+--- a/feature/tap/tap_linux.go
++++ b/feature/tap/tap_linux.go
+@@ -20,6 +20,6 @@ import (
+-	"gvisor.dev/gvisor/pkg/tcpip"
+-	"gvisor.dev/gvisor/pkg/tcpip/checksum"
+-	"gvisor.dev/gvisor/pkg/tcpip/header"
+-	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+-	"gvisor.dev/gvisor/pkg/tcpip/network/ipv6"
+-	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
++	"github.com/sagernet/gvisor/pkg/tcpip"
++	"github.com/sagernet/gvisor/pkg/tcpip/checksum"
++	"github.com/sagernet/gvisor/pkg/tcpip/header"
++	"github.com/sagernet/gvisor/pkg/tcpip/network/ipv4"
++	"github.com/sagernet/gvisor/pkg/tcpip/network/ipv6"
++	"github.com/sagernet/gvisor/pkg/tcpip/transport/udp"
+diff --git a/go.mod b/go.mod
+index 9c56368b7676f5e2f5f89da2f229e85e3b1a2547..640308486e0bc8113c6b47b0db695160bccfc2c0 100644
+--- a/go.mod
++++ b/go.mod
+@@ -1 +1 @@
+-module tailscale.com
++module cfm.invalid/tailscale
+@@ -469,0 +470,2 @@ require (
++	github.com/sagernet/gvisor v0.0.0-20260727.0-sing-box-mod.1
++	github.com/sagernet/sing v0.9.7-0.20261023115459-5dc452e537bf
+diff --git a/ipn/ipn_test.go b/ipn/ipn_test.go
+index 2689faa8e37cd363ce1e74beb4b5b78af21b618f..b6b323e1263c0fdc5b08857d6c66ca1482d703a2 100644
+--- a/ipn/ipn_test.go
++++ b/ipn/ipn_test.go
+@@ -16,4 +16,4 @@ func TestDeps(t *testing.T) {
+-			"gvisor.dev/gvisor/pkg/buffer":       "https://github.com/tailscale/tailscale/issues/9756",
+-			"gvisor.dev/gvisor/pkg/cpuid":        "https://github.com/tailscale/tailscale/issues/9756",
+-			"gvisor.dev/gvisor/pkg/tcpip":        "https://github.com/tailscale/tailscale/issues/9756",
+-			"gvisor.dev/gvisor/pkg/tcpip/header": "https://github.com/tailscale/tailscale/issues/9756",
++			"github.com/sagernet/gvisor/pkg/buffer":       "https://github.com/tailscale/tailscale/issues/9756",
++			"github.com/sagernet/gvisor/pkg/cpuid":        "https://github.com/tailscale/tailscale/issues/9756",
++			"github.com/sagernet/gvisor/pkg/tcpip":        "https://github.com/tailscale/tailscale/issues/9756",
++			"github.com/sagernet/gvisor/pkg/tcpip/header": "https://github.com/tailscale/tailscale/issues/9756",
+diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
+index 014611a27386247f7224313e4e074a84823633f2..84bbf359df3325210238198efabde4c89840b0a2 100644
+--- a/ipn/ipnlocal/local.go
++++ b/ipn/ipnlocal/local.go
+@@ -56 +55,0 @@ import (
+-	"tailscale.com/logpolicy"
+@@ -286,3 +285,5 @@ type LocalBackend struct {
+-	logAuth       logAuthCache
+-	em            *expiryManager // non-nil; TODO(nickkhyl): move to nodeBackend
+-	sshAtomicBool atomic.Bool    // TODO(nickkhyl): move to nodeBackend
++	logAuth             logAuthCache
++	em                  *expiryManager // non-nil; TODO(nickkhyl): move to nodeBackend
++	sshAtomicBool       atomic.Bool    // TODO(nickkhyl): move to nodeBackend
++	externalSSHHostKeys []string
++	externalSSH         atomic.Bool
+@@ -395,0 +397 @@ type LocalBackend struct {
++	peerDNSHandler    PeerDNSQueryHandler
+@@ -511,0 +514,3 @@ type LocalBackend struct {
++
++	lookupHook dnscache.LookupHookFunc
++	onlyTCP443 bool
+@@ -526,0 +532,4 @@ func (b *LocalBackend) HardwareAttested() bool {
++func (b *LocalBackend) SetPeerDNSQueryHandler(handler PeerDNSQueryHandler) {
++	b.peerDNSHandler = handler
++}
++
+@@ -584 +593 @@ type clientGen func(controlclient.Options) (controlclient.Client, error)
+-func NewLocalBackend(logf logger.Logf, logID logid.PublicID, sys *tsd.System, loginFlags controlclient.LoginFlags) (_ *LocalBackend, err error) {
++func NewLocalBackend(logf logger.Logf, logID logid.PublicID, sys *tsd.System, loginFlags controlclient.LoginFlags, lookupHook dnscache.LookupHookFunc, onlyTCP443 bool) (_ *LocalBackend, err error) {
+@@ -649,0 +659,2 @@ func NewLocalBackend(logf logger.Logf, logID logid.PublicID, sys *tsd.System, lo
++		lookupHook:   lookupHook,
++		onlyTCP443:   onlyTCP443,
+@@ -697,6 +708,4 @@ func NewLocalBackend(logf logger.Logf, logID logid.PublicID, sys *tsd.System, lo
+-	if buildfeatures.HasLogTail {
+-		b.sockstatLogger, err = sockstatlog.NewLogger(logpolicy.LogsDir(logf), logf, logID, netMon, sys.HealthTracker.Get(), sys.Bus.Get())
+-		if err != nil {
+-			logf("error setting up sockstat logger: %v", err)
+-		}
+-	}
++	//b.sockstatLogger, err = sockstatlog.NewLogger(logpolicy.LogsDir(logf), logf, logID, netMon, sys.HealthTracker.Get(), sys.Bus.Get())
++	//if err != nil {
++	//	logf("error setting up sockstat logger: %v", err)
++	//}
+@@ -1444,0 +1454,7 @@ func (b *LocalBackend) shutdown() {
++	b.mu.Lock()
++	if b.nmExpiryTimer != nil {
++		b.nmExpiryTimer.Stop()
++		b.nmExpiryTimer = nil
++		b.numClientStatusCalls.Add(1)
++	}
++	b.mu.Unlock()
+@@ -2191 +2207 @@ func (b *LocalBackend) setControlClientStatusLocked(c controlclient.Client, st c
+-		b.MagicConn().SetOnlyTCP443(st.NetMap.HasCap(nodecap.OnlyTCP443))
++		b.MagicConn().SetOnlyTCP443(b.onlyTCP443 || st.NetMap.HasCap(nodecap.OnlyTCP443))
+@@ -3475,0 +3492 @@ func (b *LocalBackend) startLocked(opts ipn.Options) error {
++		LookupHook:           b.lookupHook,
+@@ -3695 +3712 @@ func (b *LocalBackend) updateFilterLocked(prefs ipn.PrefsView) {
+-	if buildfeatures.HasSSH && haveNetmap && netMap.SSHPolicy != nil {
++	if (buildfeatures.HasSSH || len(b.externalSSHHostKeys) > 0) && haveNetmap && netMap.SSHPolicy != nil {
+@@ -6969,6 +6986,2 @@ func (b *LocalBackend) routerConfigLocked(cfg *wgcfg.Config, prefs ipn.PrefsView
+-	// Sanity check: we expect the control server to program both a v4
+-	// and a v6 default route, if default routing is on. Fill in
+-	// blackhole routes appropriately if we're missing some. This is
+-	// likely to break some functionality, but if the user expressed a
+-	// preference for routing remotely, we want to avoid leaking
+-	// traffic at the expense of functionality.
++	// sing-box manages its own routing: never install exit node default
++	// routes (or LAN-protection routes) into the system routing table.
+@@ -6976,38 +6989,3 @@ func (b *LocalBackend) routerConfigLocked(cfg *wgcfg.Config, prefs ipn.PrefsView
+-		var default4, default6 bool
+-		for _, route := range rs.Routes {
+-			switch route {
+-			case tsaddr.AllIPv4():
+-				default4 = true
+-			case tsaddr.AllIPv6():
+-				default6 = true
+-			}
+-			if default4 && default6 {
+-				break
+-			}
+-		}
+-		if !default4 {
+-			rs.Routes = append(rs.Routes, tsaddr.AllIPv4())
+-		}
+-		if !default6 {
+-			rs.Routes = append(rs.Routes, tsaddr.AllIPv6())
+-		}
+-		internalIPs, externalIPs, err := internalAndExternalInterfaces()
+-		if err != nil {
+-			b.logf("failed to discover interface ips: %v", err)
+-		}
+-		switch runtime.GOOS {
+-		case "linux", "windows", "darwin", "ios", "android", "openbsd":
+-			rs.LocalRoutes = internalIPs // unconditionally allow access to guest VM networks
+-			if prefs.ExitNodeAllowLANAccess() {
+-				rs.LocalRoutes = append(rs.LocalRoutes, externalIPs...)
+-			} else {
+-				// Explicitly add routes to the local network so that we do not
+-				// leak any traffic.
+-				rs.Routes = append(rs.Routes, externalIPs...)
+-			}
+-			b.logf("allowing exit node access to local IPs: %v", rs.LocalRoutes)
+-		default:
+-			if prefs.ExitNodeAllowLANAccess() {
+-				b.logf("warning: ExitNodeAllowLANAccess has no effect on " + runtime.GOOS)
+-			}
+-		}
++		rs.Routes = slices.DeleteFunc(rs.Routes, func(route netip.Prefix) bool {
++			return route.Bits() == 0
++		})
+@@ -7115,0 +7094,3 @@ func (b *LocalBackend) applyPrefsToHostinfoLocked(hi *tailcfg.Hostinfo, prefs ip
++	if len(sshHostKeys) == 0 && len(b.externalSSHHostKeys) > 0 {
++		sshHostKeys = b.externalSSHHostKeys
++	}
+@@ -7435 +7416,3 @@ func (b *LocalBackend) resetAuthURLLocked() {
+-func (b *LocalBackend) ShouldRunSSH() bool { return b.sshAtomicBool.Load() && envknob.CanSSHD() }
++func (b *LocalBackend) ShouldRunSSH() bool {
++	return b.sshAtomicBool.Load() && envknob.CanSSHD() && !b.externalSSH.Load()
++}
+diff --git a/ipn/ipnlocal/local_export.go b/ipn/ipnlocal/local_export.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..07ad077a7ab74b47c0563b4df774d78dbb24757e
+--- /dev/null
++++ b/ipn/ipnlocal/local_export.go
+@@ -0,0 +1,26 @@
++package ipnlocal
++
++import (
++	"tailscale.com/net/dns/resolver"
++	"tailscale.com/wgengine"
++)
++
++func (b *LocalBackend) ExportEngine() wgengine.Engine {
++	return b.e
++}
++
++func (b *LocalBackend) ExportMagicDNSHosts() resolver.MagicDNSHosts {
++	return magicDNSHosts{b}
++}
++
++func (b *LocalBackend) SetExternalSSHHostKeys(keys []string) {
++	b.mu.Lock()
++	b.externalSSHHostKeys = keys
++	b.externalSSH.Store(len(keys) > 0)
++	if b.hostinfo != nil {
++		b.hostinfo.SSH_HostKeys = keys
++	}
++	b.updateFilterLocked(b.pm.CurrentPrefs())
++	b.mu.Unlock()
++	b.doSetHostinfoFilterServices()
++}
+diff --git a/ipn/ipnlocal/netstack.go b/ipn/ipnlocal/netstack.go
+index eac9568b7f765fd4e1883d8ef64fceb61846c88f..475f085a7571b4050796483a208d28190b55eb31 100644
+--- a/ipn/ipnlocal/netstack.go
++++ b/ipn/ipnlocal/netstack.go
+@@ -13 +13 @@ import (
+-	"gvisor.dev/gvisor/pkg/tcpip"
++	"github.com/sagernet/gvisor/pkg/tcpip"
+diff --git a/ipn/ipnlocal/peerapi.go b/ipn/ipnlocal/peerapi.go
+index 6943b283ca52d8b8d7f1271ad49429ba0c290c6c..d882e8903db2ca7be4eed98d28ee67561b6be084 100644
+--- a/ipn/ipnlocal/peerapi.go
++++ b/ipn/ipnlocal/peerapi.go
+@@ -55,2 +55 @@ var initListenConfig func(config *net.ListenConfig, addr netip.Addr, tunIfIndex
+-// peerDNSQueryHandler is implemented by tsdns.Resolver.
+-type peerDNSQueryHandler interface {
++type PeerDNSQueryHandler interface {
+@@ -62 +61 @@ type peerAPIServer struct {
+-	resolver peerDNSQueryHandler
++	resolver PeerDNSQueryHandler
+@@ -867 +866,5 @@ func (h *peerAPIHandler) handleDNSQuery(w http.ResponseWriter, r *http.Request)
+-	if !buildfeatures.HasDNS || h.ps.resolver == nil {
++	resolver := h.ps.resolver
++	if h.ps.b.peerDNSHandler != nil {
++		resolver = h.ps.b.peerDNSHandler
++	}
++	if !buildfeatures.HasDNS || resolver == nil {
+@@ -901 +904 @@ func (h *peerAPIHandler) handleDNSQuery(w http.ResponseWriter, r *http.Request)
+-	res, err := h.ps.resolver.HandlePeerDNSQuery(ctx, q, h.remoteAddr, nameAllowed)
++	res, err := resolver.HandlePeerDNSQuery(ctx, q, h.remoteAddr, nameAllowed)
+diff --git a/ipn/ipnserver/server.go b/ipn/ipnserver/server.go
+index 19efaf9895b945084ebea4dcfa5ce9ce494421ff..db06126b5f5df030c816340bf2eb6c0bbd663aae 100644
+--- a/ipn/ipnserver/server.go
++++ b/ipn/ipnserver/server.go
+@@ -215,0 +216 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
++			Dialer:   s.netMon.Dialer(),
+diff --git a/ipn/localapi/localapi.go b/ipn/localapi/localapi.go
+index fa7ea183279fa434a8b117e32f7ba68a693a98a6..fd9b9bdb6f23aaf544b24d9b8428b52b74051ae7 100644
+--- a/ipn/localapi/localapi.go
++++ b/ipn/localapi/localapi.go
+@@ -26,0 +27 @@ import (
++	N "github.com/sagernet/sing/common/network"
+@@ -194,0 +196 @@ func NewHandler(cfg HandlerConfig) *Handler {
++		dialer:       cfg.Dialer,
+@@ -205,0 +208 @@ type HandlerConfig struct {
++	Dialer   N.Dialer
+@@ -234,0 +238,2 @@ type Handler struct {
++
++	dialer N.Dialer
+diff --git a/ipn/prefs.go b/ipn/prefs.go
+index aea991209e0422202f3f5161ef3e281ae98ec4e4..f7436e852a37864ab14ffc693cb10ed968ebd626 100644
+--- a/ipn/prefs.go
++++ b/ipn/prefs.go
+@@ -959 +959,8 @@ func exitNodeIPOfArg(s string, st *ipnstate.Status) (ip netip.Addr, err error) {
+-			continue
++			// For shared-in nodes whose tailnet suffix differs from ours,
++			// TrimSuffix returns the full FQDN. Try matching the first label (hostname).
++			if baseName != fqdnSansDot {
++				continue
++			}
++			if hostname, _, ok := strings.Cut(fqdnSansDot, "."); !ok || !strings.EqualFold(s, hostname) {
++				continue
++			}
+diff --git a/logpolicy/logpolicy.go b/logpolicy/logpolicy.go
+index 871f4743fc2763b3f04c17933bc35216d23abbb4..06b9c660501bedcb83c440ccd17bce53ceaa69fb 100644
+--- a/logpolicy/logpolicy.go
++++ b/logpolicy/logpolicy.go
+@@ -42,2 +41,0 @@ import (
+-	"tailscale.com/net/dnsfallback"
+-	"tailscale.com/net/dnsfallback/fallbacknames"
+@@ -652,2 +650,2 @@ func (opts Options) init(disableLogging bool) (*logtail.Config, *Policy) {
+-		opts.Logf("You have disabled logging. Tailscale will not be able to provide support.")
+-		conf.HTTPC = &http.Client{Transport: noopPretendSuccessTransport{}}
++		opts.Logf("Tailscale logging is disabled by sing-box. Tailscale will not be able to provide support.")
++		conf.HTTPC = &http.Client{Transport: NoopPretendSuccessTransport{}}
+@@ -826 +824 @@ func MakeDialFunc(netMon *netmon.Monitor, logf logger.Logf) netx.DialFunc {
+-	})
++	}, false)
+@@ -865,28 +863 @@ func dialContext(ctx context.Context, netw, addr string, dial, cachedDial netx.D
+-	// Either regular DNS (via logDNSCache) failed or the IPs it gave us
+-	// didn't work, so try again with IPs from bootstrap DNS, but only for
+-	// Tailscale's own log servers. See
+-	// https://github.com/tailscale/tailscale/issues/21028.
+-	host, _, splitErr := net.SplitHostPort(addr)
+-	if splitErr != nil {
+-		return nil, splitErr
+-	}
+-	if !fallbacknames.IsTailscaleHost(host) {
+-		return nil, err
+-	}
+-	logf("logtail: dial %q failed: %v (in %v), trying bootstrap...", addr, err, d)
+-	ips, err := dnsfallback.MakeLookupFunc(logf, netMon)(ctx, host)
+-	if err != nil {
+-		return nil, err
+-	}
+-	if len(ips) == 0 {
+-		return nil, fmt.Errorf("no bootstrap DNS results for %q", host)
+-	}
+-	dialer := dnscache.Dialer(dial, &dnscache.Resolver{
+-		SingleHost:             host,
+-		SingleHostStaticResult: ips,
+-	})
+-	c, err = dialer(ctx, netw, addr)
+-	if err == nil {
+-		logf("logtail: bootstrap dial succeeded")
+-	}
+-	return c, err
++	return nil, err
+@@ -927 +898 @@ func (opts TransportOptions) New() http.RoundTripper {
+-		return noopPretendSuccessTransport{}
++		return NoopPretendSuccessTransport{}
+@@ -991 +962 @@ func goVersion() string {
+-type noopPretendSuccessTransport struct{}
++type NoopPretendSuccessTransport struct{}
+@@ -993 +964 @@ type noopPretendSuccessTransport struct{}
+-func (noopPretendSuccessTransport) RoundTrip(req *http.Request) (*http.Response, error) {
++func (NoopPretendSuccessTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+diff --git a/misc/bumpdeps/bumpdeps.go b/misc/bumpdeps/bumpdeps.go
+index 346544535474270d9e5847c3949b465bd181c1a4..5217ce7d7bf31ed58ab859d7952b27392c520732 100644
+--- a/misc/bumpdeps/bumpdeps.go
++++ b/misc/bumpdeps/bumpdeps.go
+@@ -105 +105 @@ var specialBranches = map[string]branchInfo{
+-	"gvisor.dev/gvisor": {"https://github.com/google/gvisor", "go"},
++	"github.com/sagernet/gvisor": {"https://github.com/google/gvisor", "go"},
+@@ -114 +114 @@ var aliases = map[string]string{
+-	"gvisor":       "gvisor.dev/gvisor",
++	"gvisor":       "github.com/sagernet/gvisor",
+diff --git a/misc/bumpdeps/bumpdeps_test.go b/misc/bumpdeps/bumpdeps_test.go
+index 2f8d6f63adabb45ef2b16989ecd0ea02fc5de77b..23cfaca84bcffb014d887beffec16b7f667eb754 100644
+--- a/misc/bumpdeps/bumpdeps_test.go
++++ b/misc/bumpdeps/bumpdeps_test.go
+@@ -33 +33 @@ require (
+-	gvisor.dev/gvisor v0.0.0-20260301000000-dddddddddddd
++	github.com/sagernet/gvisor v0.0.0-20260301000000-dddddddddddd
+@@ -73 +73 @@ func TestParseArgs(t *testing.T) {
+-			wantLookups: []string{"github.com/gokrazy/kernel.amd64", "github.com/gokrazy/kernel.arm64", "github.com/tailscale/wireguard-go", "golang.org/x/net", "gvisor.dev/gvisor"},
++			wantLookups: []string{"github.com/gokrazy/kernel.amd64", "github.com/gokrazy/kernel.arm64", "github.com/tailscale/wireguard-go", "golang.org/x/net", "github.com/sagernet/gvisor"},
+@@ -78 +78 @@ func TestParseArgs(t *testing.T) {
+-			wantLookups: []string{"github.com/gokrazy/kernel.amd64", "github.com/gokrazy/kernel.arm64", "github.com/tailscale/wireguard-go", "golang.org/x/net", "gvisor.dev/gvisor", "github.com/gobwas/glob"},
++			wantLookups: []string{"github.com/gokrazy/kernel.amd64", "github.com/gokrazy/kernel.arm64", "github.com/tailscale/wireguard-go", "golang.org/x/net", "github.com/sagernet/gvisor", "github.com/gobwas/glob"},
+@@ -107 +107 @@ func TestParseArgs(t *testing.T) {
+-			wantLookups: []string{"gvisor.dev/gvisor", "github.com/tailscale/wireguard-go"},
++			wantLookups: []string{"github.com/sagernet/gvisor", "github.com/tailscale/wireguard-go"},
+@@ -143,3 +143,3 @@ func TestParseArgs(t *testing.T) {
+-			args:        []string{"gvisor", "gvisor.dev/gvisor", "gvisor"},
+-			wantLookups: []string{"gvisor.dev/gvisor"},
+-			wantNames:   []string{"gvisor", "gvisor.dev/gvisor", "gvisor"},
++			args:        []string{"gvisor", "github.com/sagernet/gvisor", "gvisor"},
++			wantLookups: []string{"github.com/sagernet/gvisor"},
++			wantNames:   []string{"gvisor", "github.com/sagernet/gvisor", "gvisor"},
+@@ -210 +210 @@ func TestCheckDowngrades(t *testing.T) {
+-		"gvisor.dev/gvisor v0.0.0-20260301000000-dddddddddddd", "gvisor.dev/gvisor v0.0.0-20260401000000-eeeeeeeeeeee",
++		"github.com/sagernet/gvisor v0.0.0-20260301000000-dddddddddddd", "github.com/sagernet/gvisor v0.0.0-20260401000000-eeeeeeeeeeee",
+@@ -267 +267 @@ func TestDescribeChange(t *testing.T) {
+-			update{"gvisor.dev/gvisor", "v0.0.0-20260101000000-aaaaaaaaaaaa", "v0.0.0-20260201000000-bbbbbbbbbbbb"},
++			update{"github.com/sagernet/gvisor", "v0.0.0-20260101000000-aaaaaaaaaaaa", "v0.0.0-20260201000000-bbbbbbbbbbbb"},
+@@ -418 +418 @@ Updates tailscale/corp#9
+-				unchanged: []string{"gvisor.dev/gvisor"},
++				unchanged: []string{"github.com/sagernet/gvisor"},
+@@ -426 +426 @@ Updates tailscale/corp#9
+-			wantBody: `* gvisor.dev/gvisor: already current
++			wantBody: `* github.com/sagernet/gvisor: already current
+@@ -461 +461 @@ func TestWriteGitHubOutputs(t *testing.T) {
+-		body:   "* gvisor.dev/gvisor: v1 to v2\n\nUpdates #1\n",
++		body:   "* github.com/sagernet/gvisor: v1 to v2\n\nUpdates #1\n",
+@@ -476 +476 @@ func TestWriteGitHubOutputs(t *testing.T) {
+-		"\ngo.mod: bump gvisor\n\n* gvisor.dev/gvisor: v1 to v2\n\nUpdates #1\nBUMPDEPS_",
++		"\ngo.mod: bump gvisor\n\n* github.com/sagernet/gvisor: v1 to v2\n\nUpdates #1\nBUMPDEPS_",
+@@ -594 +594 @@ func TestLookupNewer(t *testing.T) {
+-			"gvisor.dev/gvisor": {
++			"github.com/sagernet/gvisor": {
+@@ -602,2 +602,2 @@ func TestLookupNewer(t *testing.T) {
+-			"gvisor.dev/gvisor@" + strings.Repeat("e", 40): {"v0.0.0-20260401000000-eeeeeeeeeeee", now.Add(-5 * day)},
+-			"gvisor.dev/gvisor@go":                         {"v0.0.0-20260301000000-dddddddddddd", now.Add(-20 * day)},
++			"github.com/sagernet/gvisor@" + strings.Repeat("e", 40): {"v0.0.0-20260401000000-eeeeeeeeeeee", now.Add(-5 * day)},
++			"github.com/sagernet/gvisor@go":                         {"v0.0.0-20260301000000-dddddddddddd", now.Add(-20 * day)},
+@@ -685 +685 @@ func TestLookupNewer(t *testing.T) {
+-			mod:  module.Version{Path: "gvisor.dev/gvisor", Version: "v0.0.0-20260301000000-dddddddddddd"},
++			mod:  module.Version{Path: "github.com/sagernet/gvisor", Version: "v0.0.0-20260301000000-dddddddddddd"},
+@@ -691 +691 @@ func TestLookupNewer(t *testing.T) {
+-			mod:      module.Version{Path: "gvisor.dev/gvisor", Version: "v0.0.0-20260301000000-dddddddddddd"},
++			mod:      module.Version{Path: "github.com/sagernet/gvisor", Version: "v0.0.0-20260301000000-dddddddddddd"},
+@@ -697 +697 @@ func TestLookupNewer(t *testing.T) {
+-			mod:  module.Version{Path: "gvisor.dev/gvisor", Version: "v0.0.0-20260301000000-dddddddddddd"},
++			mod:  module.Version{Path: "github.com/sagernet/gvisor", Version: "v0.0.0-20260301000000-dddddddddddd"},
+diff --git a/net/dnscache/dnscache.go b/net/dnscache/dnscache.go
+index 067c377770f50c759fc322cb4d1ec670e648b10e..32b056cf97b2927eac596fa7ddf56eb58d3fb9ab 100644
+--- a/net/dnscache/dnscache.go
++++ b/net/dnscache/dnscache.go
+@@ -33 +32,0 @@ import (
+-	"tailscale.com/util/testenv"
+@@ -140,0 +140,2 @@ type Resolver struct {
++	LookupHook LookupHookFunc
++
+@@ -373 +373,0 @@ func (r *Resolver) lookupIP(ctx context.Context, host string) (ip, ip6 netip.Add
+-
+@@ -376,2 +376,2 @@ func (r *Resolver) lookupIP(ctx context.Context, host string) (ip, ip6 netip.Add
+-	if r.LookupIPForTest != nil && testenv.InTest() {
+-		ips, err = r.LookupIPForTest(ctx, host)
++	if r.LookupHook != nil {
++		ips, err = r.LookupHook(lookupCtx, host)
+@@ -399 +399 @@ func (r *Resolver) lookupIP(ctx context.Context, host string) (ip, ip6 netip.Add
+-	if (err != nil || len(ips) == 0) && r.LookupIPFallback != nil {
++	if (err != nil || len(ips) == 0) && r.LookupIPFallback != nil && r.LookupHook == nil {
+diff --git a/net/dnscache/export.go b/net/dnscache/export.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..a3fa3afe44ea9babe3ef636983271b4920a96d89
+--- /dev/null
++++ b/net/dnscache/export.go
+@@ -0,0 +1,8 @@
++package dnscache
++
++import (
++	"context"
++	"net/netip"
++)
++
++type LookupHookFunc func(ctx context.Context, host string) ([]netip.Addr, error)
+diff --git a/net/netcheck/netcheck.go b/net/netcheck/netcheck.go
+index 44cc55d727b58dbfaf7070d9a22301fcf7e07c75..22c9a8eb9172c034decfe6501a147ea8c738a69f 100644
+--- a/net/netcheck/netcheck.go
++++ b/net/netcheck/netcheck.go
+@@ -259,0 +260,7 @@ type Client struct {
++	// Resolver, if non-nil, is used as the DNS cache for DERP hostname
++	// resolution (both the probing path and the HTTPS latency derphttp
++	// client) instead of the lazily-constructed internal resolver. It
++	// lets callers share a *dnscache.Resolver (and its LookupHook) with
++	// the rest of the system. Only consulted when UseDNSCache is true.
++	Resolver *dnscache.Resolver
++
+@@ -1156,0 +1164,3 @@ func (c *Client) measureHTTPSLatency(ctx context.Context, reg *tailcfg.DERPRegio
++	if c.Resolver != nil {
++		dc.DNSCache = c.Resolver
++	}
+@@ -1739,4 +1749,8 @@ func (c *Client) nodeAddrPort(ctx context.Context, n *tailcfg.DERPNode, port int
+-			c.resolver = &dnscache.Resolver{
+-				Forward:     net.DefaultResolver,
+-				UseLastGood: true,
+-				Logf:        c.logf,
++			if c.Resolver != nil {
++				c.resolver = c.Resolver
++			} else {
++				c.resolver = &dnscache.Resolver{
++					Forward:     net.DefaultResolver,
++					UseLastGood: true,
++					Logf:        c.logf,
++				}
+diff --git a/net/netmon/export.go b/net/netmon/export.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..46bf3b7cbc60cad4a47251ac2530577aa14a2667
+--- /dev/null
++++ b/net/netmon/export.go
+@@ -0,0 +1,24 @@
++package netmon
++
++import (
++	"sync/atomic"
++
++	N "github.com/sagernet/sing/common/network"
++)
++
++var defaultRouteOverride atomic.Pointer[func() (DefaultRouteDetails, error)]
++
++// SetDefaultRouteFunc sets a custom function that overrides the
++// platform-specific default route lookup.
++// Pass nil to restore the default platform behavior.
++func SetDefaultRouteFunc(f func() (DefaultRouteDetails, error)) {
++	if f != nil {
++		defaultRouteOverride.Store(&f)
++	} else {
++		defaultRouteOverride.Store(nil)
++	}
++}
++
++func (m *Monitor) Dialer() N.Dialer {
++	return m.dialer
++}
+diff --git a/net/netmon/netmon.go b/net/netmon/netmon.go
+index f7e432d5d6294f5f760af5de3cc31966d1f212bf..b9ff107156fdfa1da45e235936e7b0c259254903 100644
+--- a/net/netmon/netmon.go
++++ b/net/netmon/netmon.go
+@@ -19,0 +20 @@ import (
++	N "github.com/sagernet/sing/common/network"
+@@ -95,0 +97 @@ type Monitor struct {
++	dialer       N.Dialer
+@@ -377 +379 @@ func filterRoutableIPs(addrs []netip.Prefix) []netip.Prefix {
+-func New(bus *eventbus.Bus, logf logger.Logf) (*Monitor, error) {
++func New(bus *eventbus.Bus, logf logger.Logf, dialer N.Dialer) (*Monitor, error) {
+@@ -384,0 +387 @@ func New(bus *eventbus.Bus, logf logger.Logf) (*Monitor, error) {
++		dialer:   dialer,
+diff --git a/net/netmon/state.go b/net/netmon/state.go
+index c5e356c72c0269e1cd73f45b0373c50c1831b053..ed3e4d82e600e17f0e2769eee123e8944183aa97 100644
+--- a/net/netmon/state.go
++++ b/net/netmon/state.go
+@@ -900,0 +901,3 @@ func DefaultRoute() (DefaultRouteDetails, error) {
++	if f := defaultRouteOverride.Load(); f != nil {
++		return (*f)()
++	}
+diff --git a/net/netns/export.go b/net/netns/export.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..5c7efb086304db6527baaab1babb6078ca5720ec
+--- /dev/null
++++ b/net/netns/export.go
+@@ -0,0 +1,21 @@
++package netns
++
++import (
++	"context"
++	"net"
++
++	M "github.com/sagernet/sing/common/metadata"
++	N "github.com/sagernet/sing/common/network"
++)
++
++type dialerWrapper struct {
++	N.Dialer
++}
++
++func (d dialerWrapper) Dial(network, address string) (net.Conn, error) {
++	return d.DialContext(context.Background(), network, address)
++}
++
++func (d dialerWrapper) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
++	return d.Dialer.DialContext(ctx, network, M.ParseSocksaddr(address))
++}
+diff --git a/net/netns/netns.go b/net/netns/netns.go
+index 594979f3bb054f0c5bbf5f7db2582b2959e35d2c..44725f78e00f998c8fe5674f328b9af8738e565d 100644
+--- a/net/netns/netns.go
++++ b/net/netns/netns.go
+@@ -26,0 +27 @@ import (
++	"tailscale.com/types/nettype"
+@@ -30,0 +32,32 @@ var disabled atomic.Bool
++var controlOverride atomic.Pointer[func(network, address string, c syscall.RawConn) error]
++
++// SetControlFunc sets a custom control function that overrides the
++// platform-specific socket control (SO_MARK, SO_BINDTODEVICE, etc.)
++// for both Listener and FromDialer paths.
++// Pass nil to restore the default platform behavior.
++func SetControlFunc(f func(network, address string, c syscall.RawConn) error) {
++	if f != nil {
++		controlOverride.Store(&f)
++	} else {
++		controlOverride.Store(nil)
++	}
++}
++
++var listenPacketOverride atomic.Pointer[func(ctx context.Context, network, address string) (nettype.PacketConn, error)]
++
++func SetListenPacketFunc(listenPacketFunc func(ctx context.Context, network, address string) (nettype.PacketConn, error)) {
++	if listenPacketFunc != nil {
++		listenPacketOverride.Store(&listenPacketFunc)
++	} else {
++		listenPacketOverride.Store(nil)
++	}
++}
++
++func ListenPacketFunc() func(ctx context.Context, network, address string) (nettype.PacketConn, error) {
++	listenPacketFunc := listenPacketOverride.Load()
++	if listenPacketFunc != nil {
++		return *listenPacketFunc
++	}
++	return nil
++}
++
+@@ -97,0 +131,3 @@ func Listener(logf logger.Logf, netMon *netmon.Monitor) *net.ListenConfig {
++	if f := controlOverride.Load(); f != nil {
++		return &net.ListenConfig{Control: *f}
++	}
+@@ -111 +147,10 @@ func NewDialer(logf logger.Logf, netMon *netmon.Monitor) Dialer {
+-	})
++	}, false)
++}
++
++func NewDialerAlwaysDirect(logf logger.Logf, netMon *netmon.Monitor) Dialer {
++	if netMon == nil {
++		panic("netns.NewDialer called with nil netMon")
++	}
++	return FromDialer(logf, netMon, &net.Dialer{
++		KeepAlive: netknob.PlatformTCPKeepAlive(),
++	}, true)
+@@ -124 +169 @@ func NewDialer(logf logger.Logf, netMon *netmon.Monitor) Dialer {
+-func FromDialer(logf logger.Logf, netMon *netmon.Monitor, d *net.Dialer) Dialer {
++func FromDialer(logf logger.Logf, netMon *netmon.Monitor, d *net.Dialer, ad bool) Dialer {
+@@ -127,0 +173,3 @@ func FromDialer(logf logger.Logf, netMon *netmon.Monitor, d *net.Dialer) Dialer
++	if dialer := netMon.Dialer(); dialer != nil && !ad {
++		return dialerWrapper{dialer}
++	}
+@@ -135 +183,5 @@ func FromDialer(logf logger.Logf, netMon *netmon.Monitor, d *net.Dialer) Dialer
+-		setNamespaceControl(d, control(logf, netMon))
++		if f := controlOverride.Load(); f != nil {
++			setNamespaceControl(d, *f)
++		} else {
++			setNamespaceControl(d, control(logf, netMon))
++		}
+diff --git a/net/packet/checksum/checksum_test.go b/net/packet/checksum/checksum_test.go
+index ab7c783b3e96a4b0da368759fd5689001e7621c0..27169f0830ec15293b5900535d59d77f99485b50 100644
+--- a/net/packet/checksum/checksum_test.go
++++ b/net/packet/checksum/checksum_test.go
+@@ -12,3 +12,3 @@ import (
+-	"gvisor.dev/gvisor/pkg/tcpip"
+-	"gvisor.dev/gvisor/pkg/tcpip/checksum"
+-	"gvisor.dev/gvisor/pkg/tcpip/header"
++	"github.com/sagernet/gvisor/pkg/tcpip"
++	"github.com/sagernet/gvisor/pkg/tcpip/checksum"
++	"github.com/sagernet/gvisor/pkg/tcpip/header"
+diff --git a/net/tsdial/tsdial.go b/net/tsdial/tsdial.go
+index 76a9fb22cf4de75504c9daefeab4f9d3a108b178..392b6fde334f88e2bcd5b05ca30923e1fb3bdec8 100644
+--- a/net/tsdial/tsdial.go
++++ b/net/tsdial/tsdial.go
+@@ -22,0 +23,2 @@ import (
++	M "github.com/sagernet/sing/common/metadata"
++	N "github.com/sagernet/sing/common/network"
+@@ -80,0 +83,2 @@ type Dialer struct {
++	Dialer N.Dialer
++
+@@ -257,0 +262 @@ func (d *Dialer) SetNetMon(netMon *netmon.Monitor) {
++	d.Dialer = netMon.Dialer()
+@@ -590 +594,0 @@ func (d *Dialer) SystemDial(ctx context.Context, network, addr string) (net.Conn
+-
+@@ -594,0 +599,2 @@ func (d *Dialer) SystemDial(ctx context.Context, network, addr string) (net.Conn
++	} else if d.Dialer != nil {
++		c, err = d.Dialer.DialContext(ctx, network, M.ParseSocksaddr(addr))
+diff --git a/net/tstun/input.go b/net/tstun/input.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..d24020372894572deb04f23efd32639b5873bddd
+--- /dev/null
++++ b/net/tstun/input.go
+@@ -0,0 +1,117 @@
++package tstun
++
++import (
++	"bytes"
++	"context"
++	"fmt"
++	"net/netip"
++
++	"tailscale.com/net/packet"
++	"tailscale.com/wgengine/filter"
++)
++
++const (
++	ipv4HeaderSize = 20 // fixed IPv4 header (RFC 791 §3.1)
++	ipv6HeaderSize = 40 // fixed IPv6 header (RFC 8200 §3)
++)
++
++// ReturnPath mirrors sing-tun's tun.Return: ReturnPackets writes back packets
++// matching its NAT reverse table and returns the unconsumed subset in order,
++// reusing the backing array of packets. Every offered packet must carry
++// ReturnHeadroom writable bytes in front of the IP header.
++type ReturnPath interface {
++	ReturnHeadroom() int
++	ReturnPackets(packets [][]byte) [][]byte
++}
++
++type returnPathState struct {
++	returnPath ReturnPath
++	headroom   int
++}
++
++// SetReturnPath offers all decrypted packet batches to returnPath before the
++// inbound filter.
++func (t *Wrapper) SetReturnPath(returnPath ReturnPath) error {
++	if returnPath == nil {
++		t.returnPath.Store(nil)
++		return nil
++	}
++	headroom := returnPath.ReturnHeadroom()
++	if headroom < 0 || headroom > WritePacketStartOffset {
++		return fmt.Errorf("return path headroom %d outside [0, %d]", headroom, WritePacketStartOffset)
++	}
++	t.returnPath.Store(&returnPathState{returnPath: returnPath, headroom: headroom})
++	return nil
++}
++
++// InputPackets applies the outbound filter and returns packets with no tailnet
++// route to the caller. WireGuard owns encryption and peer selection. The
++// injection queue owns its copy and applies SNAT when the packet is read.
++func (t *Wrapper) InputPackets(ctx context.Context, packets [][]byte, routed func(netip.Addr) bool) ([][]byte, error) {
++	pc := t.peerConfig.Load()
++	parsed := parsedPacketPool.Get().(*packet.Parsed)
++	defer parsedPacketPool.Put(parsed)
++	var unmatched [][]byte
++	for _, pkt := range packets {
++		if len(pkt) == 0 {
++			continue
++		}
++		switch pkt[0] >> 4 {
++		case 4:
++			if len(pkt) < ipv4HeaderSize {
++				continue
++			}
++		case 6:
++			if len(pkt) < ipv6HeaderSize {
++				continue
++			}
++		default:
++			continue
++		}
++		parsed.Decode(pkt)
++		if !t.disableFilter {
++			verdict, _ := t.filterPacketOutboundToWireGuard(parsed, pc, nil)
++			if verdict != filter.Accept {
++				metricPacketOutDrop.Add(1)
++				continue
++			}
++		}
++		if !routed(parsed.Dst.Addr()) {
++			unmatched = append(unmatched, pkt)
++			continue
++		}
++		if err := t.InjectOutboundContext(ctx, bytes.Clone(pkt)); err != nil {
++			return unmatched, err
++		}
++	}
++	return unmatched, nil
++}
++
++func (t *Wrapper) offerReturnPath(state *returnPathState, buffs [][]byte, offset int) [][]byte {
++	pc := t.peerConfig.Load()
++	p := parsedPacketPool.Get().(*packet.Parsed)
++	defer parsedPacketPool.Put(p)
++	packets := make([][]byte, len(buffs))
++	for i, buff := range buffs {
++		p.Decode(buff[offset:])
++		pc.dnat(p)
++		packets[i] = buff[offset-state.headroom:]
++	}
++	unconsumed := state.returnPath.ReturnPackets(packets)
++	if len(unconsumed) == len(buffs) {
++		return buffs
++	}
++	remaining := make([][]byte, 0, len(unconsumed))
++	searchIndex := 0
++	for _, pkt := range unconsumed {
++		for searchIndex < len(buffs) && &pkt[0] != &buffs[searchIndex][offset-state.headroom] {
++			searchIndex++
++		}
++		if searchIndex == len(buffs) {
++			break
++		}
++		remaining = append(remaining, buffs[searchIndex])
++		searchIndex++
++	}
++	return remaining
++}
+diff --git a/net/tstun/netstack_enabled.go b/net/tstun/netstack_enabled.go
+index 440013c7e95107a4bd6516b765621e76d15d17e2..df9e46ecb0fd15edd56ec3c434df923c36301699 100644
+--- a/net/tstun/netstack_enabled.go
++++ b/net/tstun/netstack_enabled.go
+@@ -9 +9 @@ import (
+-	"gvisor.dev/gvisor/pkg/tcpip/stack"
++	"github.com/sagernet/gvisor/pkg/tcpip/stack"
+diff --git a/net/tstun/wrap.go b/net/tstun/wrap.go
+index 2be51f756a55275ef5107d1dee16d6ef917681ad..f5fe172ca9f9734d63b4ab466a7ccc9a336ef2a2 100644
+--- a/net/tstun/wrap.go
++++ b/net/tstun/wrap.go
+@@ -209,0 +210,4 @@ type Wrapper struct {
++	// returnPath, when set, is offered decrypted packet batches in Write
++	// after dnat and before the inbound filter.
++	returnPath atomic.Pointer[returnPathState]
++
+@@ -1290,0 +1295,8 @@ func (t *Wrapper) WriteTo(flow int, buffs [][]byte, offset int) (int, error) {
++	var consumed int
++	var dnatApplied bool
++	if state := t.returnPath.Load(); state != nil && len(buffs) > 0 && offset >= state.headroom {
++		remaining := t.offerReturnPath(state, buffs, offset)
++		consumed = len(buffs) - len(remaining)
++		buffs = remaining
++		dnatApplied = true
++	}
+@@ -1299 +1311,3 @@ func (t *Wrapper) WriteTo(flow int, buffs [][]byte, offset int) (int, error) {
+-		pc.dnat(p)
++		if !dnatApplied {
++			pc.dnat(p)
++		}
+@@ -1330 +1344,4 @@ func (t *Wrapper) WriteTo(flow int, buffs [][]byte, offset int) (int, error) {
+-		return len(buffs), err
++		return consumed + len(buffs), err
++	}
++	if consumed > 0 {
++		t.noteActivity()
+@@ -1332 +1349 @@ func (t *Wrapper) WriteTo(flow int, buffs [][]byte, offset int) (int, error) {
+-	return 0, nil
++	return consumed, nil
+diff --git a/net/tstun/wrap_injection_test.go b/net/tstun/wrap_injection_test.go
+index e53e9add7a82086f718c9de9befa914fa7c6969f..2bbdb8ace38caa62336e5b66a07e2b79c2ccfc00 100644
+--- a/net/tstun/wrap_injection_test.go
++++ b/net/tstun/wrap_injection_test.go
+@@ -21,2 +21,2 @@ import (
+-	"gvisor.dev/gvisor/pkg/buffer"
+-	"gvisor.dev/gvisor/pkg/tcpip/stack"
++	"github.com/sagernet/gvisor/pkg/buffer"
++	"github.com/sagernet/gvisor/pkg/tcpip/stack"
+diff --git a/net/tstun/wrap_injection_views_test.go b/net/tstun/wrap_injection_views_test.go
+index c97470635cd832b0d8e5bda8f05e14c2ff96fa33..a6f2d8f34c73ed8eb5a0d6b9fb9ff1c8d3631703 100644
+--- a/net/tstun/wrap_injection_views_test.go
++++ b/net/tstun/wrap_injection_views_test.go
+@@ -15,4 +15,4 @@ import (
+-	"gvisor.dev/gvisor/pkg/buffer"
+-	"gvisor.dev/gvisor/pkg/tcpip"
+-	"gvisor.dev/gvisor/pkg/tcpip/header"
+-	"gvisor.dev/gvisor/pkg/tcpip/stack"
++	"github.com/sagernet/gvisor/pkg/buffer"
++	"github.com/sagernet/gvisor/pkg/tcpip"
++	"github.com/sagernet/gvisor/pkg/tcpip/header"
++	"github.com/sagernet/gvisor/pkg/tcpip/stack"
+diff --git a/net/tstun/wrap_linux.go b/net/tstun/wrap_linux.go
+index 3fbeb35258300af8326b1bbd04d93a43b2309a78..cda0a98a21c82e86dda5d8ff8bf627a13ef27477 100644
+--- a/net/tstun/wrap_linux.go
++++ b/net/tstun/wrap_linux.go
+@@ -15,3 +15,3 @@ import (
+-	"gvisor.dev/gvisor/pkg/tcpip"
+-	"gvisor.dev/gvisor/pkg/tcpip/checksum"
+-	"gvisor.dev/gvisor/pkg/tcpip/header"
++	"github.com/sagernet/gvisor/pkg/tcpip"
++	"github.com/sagernet/gvisor/pkg/tcpip/checksum"
++	"github.com/sagernet/gvisor/pkg/tcpip/header"
+diff --git a/net/tstun/wrap_test.go b/net/tstun/wrap_test.go
+index 5270386c9eb5b3cf58987650a88828ad94ff1a98..6dd7b6141e026fd883d64649a1471f655576cb2d 100644
+--- a/net/tstun/wrap_test.go
++++ b/net/tstun/wrap_test.go
+@@ -32,2 +32,2 @@ import (
+-	"gvisor.dev/gvisor/pkg/buffer"
+-	"gvisor.dev/gvisor/pkg/tcpip/stack"
++	"github.com/sagernet/gvisor/pkg/buffer"
++	"github.com/sagernet/gvisor/pkg/tcpip/stack"
+diff --git a/net/udprelay/server.go b/net/udprelay/server.go
+index be151c2219b43227b19966eec2994a94a1b7f467..93db990acdfaf9ace974ef807729f49e70e19790 100644
+--- a/net/udprelay/server.go
++++ b/net/udprelay/server.go
+@@ -400 +400 @@ func NewServer(logf logger.Logf, port uint16, onlyStaticAddrPorts bool, metrics
+-	netMon, err := netmon.New(s.bus, logf)
++	netMon, err := netmon.New(s.bus, logf, nil)
+diff --git a/portlist/poller.go b/portlist/poller.go
+index a8e611054eb1b60252c61b75559f73074c95f1ec..f779fe404dada9232c0920e083f92aadbd50a175 100644
+--- a/portlist/poller.go
++++ b/portlist/poller.go
+@@ -12 +11,0 @@ import (
+-	"runtime"
+@@ -16,2 +14,0 @@ import (
+-
+-	"tailscale.com/envknob"
+@@ -21,3 +18,2 @@ var (
+-	newOSImpl            func(includeLocalhost bool) osImpl // if non-nil, constructs a new osImpl.
+-	pollInterval         = 5 * time.Second                  // default; changed by some OS-specific init funcs
+-	debugDisablePortlist = envknob.RegisterBool("TS_DEBUG_DISABLE_PORTLIST")
++	newOSImpl    func(includeLocalhost bool) osImpl // if non-nil, constructs a new osImpl.
++	pollInterval = 5 * time.Second                  // default; changed by some OS-specific init funcs
+@@ -79,8 +75 @@ func (p *Poller) init() {
+-	switch {
+-	case debugDisablePortlist():
+-		p.initErr = errors.New("portlist disabled by envknob")
+-	case newOSImpl == nil:
+-		p.initErr = errors.New("portlist poller not implemented on " + runtime.GOOS)
+-	default:
+-		p.os = newOSImpl(p.IncludeLocalhost)
+-	}
++	p.initErr = errors.New("portlist disabled by sing-box")
+diff --git a/tsnet/tsnet.go b/tsnet/tsnet.go
+index f0ed92fde5b49d6fa85965aa6abc69c4c4dccdfd..091e0f8ee01a33ab7268cbeeb312aba963ee2d34 100644
+--- a/tsnet/tsnet.go
++++ b/tsnet/tsnet.go
+@@ -184,0 +185 @@ import (
++	N "github.com/sagernet/sing/common/network"
+@@ -193,0 +195 @@ import (
++	_ "tailscale.com/feature/condregister/osrouter"
+@@ -208,0 +211,2 @@ import (
++	"tailscale.com/net/dns"
++	"tailscale.com/net/dnscache"
+@@ -229,0 +234 @@ import (
++	"tailscale.com/wgengine/router"
+@@ -359,0 +365,12 @@ type Server struct {
++	// Router, if non-nil, is used to configure the OS network stack for the
++	// custom Tun device. If nil while Tun is set, a system router is created.
++	Router router.Router
++
++	Dialer N.Dialer
++
++	LookupHook          dnscache.LookupHookFunc
++	PeerDNSQueryHandler ipnlocal.PeerDNSQueryHandler
++	OnlyTCP443          bool
++	DNS                 dns.OSConfigurator
++	HTTPClient          *http.Client
++
+@@ -445,24 +461,0 @@ func (s *Server) awaitRunning(ctx context.Context) error {
+-// HTTPClient returns an HTTP client that is configured to connect over Tailscale.
+-//
+-// This is useful if you need to have your tsnet services connect to other devices on
+-// your tailnet.
+-//
+-// The returned client's transport has the same settings as
+-// [http.DefaultTransport], except its DialContext dials over Tailscale
+-// and it has no Proxy set, as HTTP proxies from the environment are
+-// unlikely to be reachable over the tailnet.
+-func (s *Server) HTTPClient() *http.Client {
+-	// Keep this in sync with http.DefaultTransport. Do not clone
+-	// http.DefaultTransport here: applications are permitted to replace or
+-	// modify that package-level variable.
+-	tr := &http.Transport{
+-		DialContext:           s.Dial,
+-		ForceAttemptHTTP2:     true,
+-		MaxIdleConns:          100,
+-		IdleConnTimeout:       90 * time.Second,
+-		TLSHandshakeTimeout:   10 * time.Second,
+-		ExpectContinueTimeout: 1 * time.Second,
+-	}
+-	return &http.Client{Transport: tr}
+-}
+-
+@@ -542,0 +536 @@ func (s *Server) Loopback() (addr string, proxyCred, localAPICred string, err er
++				Dialer:   s.netMon.Dialer(),
+@@ -905 +899,6 @@ func (s *Server) start() (reterr error) {
+-		s.Logf(format, a...)
++		// Format the log message and remove the [v\x00JSON] prefix
++		// that is used internally by logtail for structured logging.
++		// See: https://github.com/SagerNet/sing-box/issues/3481
++		msg := fmt.Sprintf(format, a...)
++		msg = removeJSONLogPrefix(msg)
++		s.Logf("%s", msg)
+@@ -914 +913 @@ func (s *Server) start() (reterr error) {
+-	s.netMon, err = netmon.New(sys.Bus.Get(), tsLogf)
++	s.netMon, err = netmon.New(sys.Bus.Get(), tsLogf, s.Dialer)
+@@ -920 +919 @@ func (s *Server) start() (reterr error) {
+-	s.dialer = &tsdial.Dialer{Logf: tsLogf} // mutated below (before used)
++	s.dialer = &tsdial.Dialer{Logf: tsLogf, Dialer: s.Dialer} // mutated below (before used)
+@@ -927 +926 @@ func (s *Server) start() (reterr error) {
+-	eng, err := wgengine.NewUserspaceEngine(tsLogf, wgengine.Config{
++	engineConfig := wgengine.Config{
+@@ -928,0 +928 @@ func (s *Server) start() (reterr error) {
++		DNS:           s.DNS,
+@@ -938 +938,14 @@ func (s *Server) start() (reterr error) {
+-	})
++		LookupHook:    s.LookupHook,
++	}
++	if s.Tun != nil {
++		if s.Router != nil {
++			engineConfig.Router = s.Router
++		} else {
++			systemRouter, err := router.New(tsLogf, s.Tun, s.netMon, sys.HealthTracker.Get(), sys.Bus.Get())
++			if err != nil {
++				return err
++			}
++			engineConfig.Router = systemRouter
++		}
++	}
++	eng, err := wgengine.NewUserspaceEngine(tsLogf, engineConfig)
+@@ -1011 +1024 @@ func (s *Server) start() (reterr error) {
+-	lb, err := ipnlocal.NewLocalBackend(tsLogf, s.logid, sys, loginFlags|controlclient.LocalBackendStartKeyOSNeutral)
++	lb, err := ipnlocal.NewLocalBackend(tsLogf, s.logid, sys, loginFlags|controlclient.LocalBackendStartKeyOSNeutral, s.LookupHook, s.OnlyTCP443)
+@@ -1020,0 +1034,4 @@ func (s *Server) start() (reterr error) {
++	lb.SetHTTPTestClient(s.HTTPClient)
++	if s.PeerDNSQueryHandler != nil {
++		lb.SetPeerDNSQueryHandler(s.PeerDNSQueryHandler)
++	}
+@@ -1061,0 +1079 @@ func (s *Server) start() (reterr error) {
++		Dialer:   s.netMon.Dialer(),
+@@ -1170,0 +1189,4 @@ func (s *Server) startLogger(closePool *closeOnErrorPool, health *health.Tracker
++	if envknob.NoLogsNoSupport() || testenv.InTest() {
++		s.Logf("Tailscale logging is disabled by sing-box. Tailscale will not be able to provide support.")
++		c.HTTPC = &http.Client{Transport: logpolicy.NoopPretendSuccessTransport{}}
++	}
+@@ -2474,0 +2497,20 @@ func (cl *cleanupListener) Close() error {
++
++// vJSONPrefix is the magic prefix used by logtail for structured JSON logging.
++// The null byte (\x00) is used as a marker that logtail recognizes and strips,
++// but if the log bypasses logtail processing, it appears in the output.
++const vJSONPrefix = "[v\x00JSON]"
++
++// removeJSONLogPrefix removes the [v\x00JSON] prefix and log level digit
++// from a log message. This prefix is used internally by tailscale's logger
++// for structured logging, but should not appear in user-visible logs.
++func removeJSONLogPrefix(msg string) string {
++	if idx := strings.Index(msg, vJSONPrefix); idx != -1 {
++		rest := msg[idx+len(vJSONPrefix):]
++		if len(rest) >= 1 && rest[0] >= '0' && rest[0] <= '9' {
++			// Skip the log level digit
++			return msg[:idx] + rest[1:]
++		}
++		return msg[:idx] + rest
++	}
++	return msg
++}
+diff --git a/tsnet/tsnet_export.go b/tsnet/tsnet_export.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..8276ab2fc968003af4d816d845f73b3cb58fcb64
+--- /dev/null
++++ b/tsnet/tsnet_export.go
+@@ -0,0 +1,14 @@
++package tsnet
++
++import (
++	"tailscale.com/ipn/ipnlocal"
++	"tailscale.com/wgengine/netstack"
++)
++
++func (s *Server) ExportNetstack() *netstack.Impl {
++	return s.netstack
++}
++
++func (s *Server) ExportLocalBackend() *ipnlocal.LocalBackend {
++	return s.lb
++}
+diff --git a/tstest/archtest/archtest_test.go b/tstest/archtest/archtest_test.go
+index 1523baf7b204402263e1b0932c1df94c5bdef271..5a0e53a87a71d54fe42bf178aed44732eb7045bc 100644
+--- a/tstest/archtest/archtest_test.go
++++ b/tstest/archtest/archtest_test.go
+@@ -10 +10 @@ import (
+-	"gvisor.dev/gvisor/pkg/atomicbitops"
++	"github.com/sagernet/gvisor/pkg/atomicbitops"
+diff --git a/tstest/natlab/vnet/vnet.go b/tstest/natlab/vnet/vnet.go
+index 1f232365e7d3f2feeb79d4a95b3e08012d99ef05..deadbeaa76f08877e4d39bcc9d064d39ca6f3817 100644
+--- a/tstest/natlab/vnet/vnet.go
++++ b/tstest/natlab/vnet/vnet.go
+@@ -49,12 +49,12 @@ import (
+-	"gvisor.dev/gvisor/pkg/buffer"
+-	"gvisor.dev/gvisor/pkg/tcpip"
+-	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+-	"gvisor.dev/gvisor/pkg/tcpip/header"
+-	"gvisor.dev/gvisor/pkg/tcpip/link/channel"
+-	"gvisor.dev/gvisor/pkg/tcpip/network/arp"
+-	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+-	"gvisor.dev/gvisor/pkg/tcpip/network/ipv6"
+-	"gvisor.dev/gvisor/pkg/tcpip/stack"
+-	"gvisor.dev/gvisor/pkg/tcpip/transport/icmp"
+-	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
+-	"gvisor.dev/gvisor/pkg/waiter"
++	"github.com/sagernet/gvisor/pkg/buffer"
++	"github.com/sagernet/gvisor/pkg/tcpip"
++	"github.com/sagernet/gvisor/pkg/tcpip/adapters/gonet"
++	"github.com/sagernet/gvisor/pkg/tcpip/header"
++	"github.com/sagernet/gvisor/pkg/tcpip/link/channel"
++	"github.com/sagernet/gvisor/pkg/tcpip/network/arp"
++	"github.com/sagernet/gvisor/pkg/tcpip/network/ipv4"
++	"github.com/sagernet/gvisor/pkg/tcpip/network/ipv6"
++	"github.com/sagernet/gvisor/pkg/tcpip/stack"
++	"github.com/sagernet/gvisor/pkg/tcpip/transport/icmp"
++	"github.com/sagernet/gvisor/pkg/tcpip/transport/tcp"
++	"github.com/sagernet/gvisor/pkg/waiter"
+diff --git a/tstest/resource.go b/tstest/resource.go
+index 72397c2d075b620922f76358ceb6efbe54736905..0c7afab7004cfc4f7ce18ba3cf27049c5864fa94 100644
+--- a/tstest/resource.go
++++ b/tstest/resource.go
+@@ -84,5 +84,5 @@ func goroutines() (int, []byte) {
+-//	#   0x136c6b8   gvisor.dev/gvisor/pkg/sync.Gopark+0x78                  gvisor.dev/gvisor@v0.0.0-20250205023644-9414b50a5633/pkg/sync/runtime_unsafe.go:33
+-//	#   0x136c69d   gvisor.dev/gvisor/pkg/sleep.(*Sleeper).nextWaker+0x5d           gvisor.dev/gvisor@v0.0.0-20250205023644-9414b50a5633/pkg/sleep/sleep_unsafe.go:210
+-//	#   0x136c7aa   gvisor.dev/gvisor/pkg/sleep.(*Sleeper).fetch+0x2a           gvisor.dev/gvisor@v0.0.0-20250205023644-9414b50a5633/pkg/sleep/sleep_unsafe.go:257
+-//	#   0x1379808   gvisor.dev/gvisor/pkg/sleep.(*Sleeper).Fetch+0xa8           gvisor.dev/gvisor@v0.0.0-20250205023644-9414b50a5633/pkg/sleep/sleep_unsafe.go:280
+-//	#   0x13797f9   gvisor.dev/gvisor/pkg/tcpip/transport/tcp.(*processor).start+0x99   gvisor.dev/gvisor@v0.0.0-20250205023644-9414b50a5633/pkg/tcpip/transport/tcp/dispatcher.go:291
++//	#   0x136c6b8   github.com/sagernet/gvisor/pkg/sync.Gopark+0x78                  github.com/sagernet/gvisor@v0.0.0-20250205023644-9414b50a5633/pkg/sync/runtime_unsafe.go:33
++//	#   0x136c69d   github.com/sagernet/gvisor/pkg/sleep.(*Sleeper).nextWaker+0x5d           github.com/sagernet/gvisor@v0.0.0-20250205023644-9414b50a5633/pkg/sleep/sleep_unsafe.go:210
++//	#   0x136c7aa   github.com/sagernet/gvisor/pkg/sleep.(*Sleeper).fetch+0x2a           github.com/sagernet/gvisor@v0.0.0-20250205023644-9414b50a5633/pkg/sleep/sleep_unsafe.go:257
++//	#   0x1379808   github.com/sagernet/gvisor/pkg/sleep.(*Sleeper).Fetch+0xa8           github.com/sagernet/gvisor@v0.0.0-20250205023644-9414b50a5633/pkg/sleep/sleep_unsafe.go:280
++//	#   0x13797f9   github.com/sagernet/gvisor/pkg/tcpip/transport/tcp.(*processor).start+0x99   github.com/sagernet/gvisor@v0.0.0-20250205023644-9414b50a5633/pkg/tcpip/transport/tcp/dispatcher.go:291
+diff --git a/tsweb/debug.go b/tsweb/debug.go
+index 6e6d778e8940ee830804eceef3012717c67f4477..322b607b5f73d0690460d266cea4bc33317f86aa 100644
+--- a/tsweb/debug.go
++++ b/tsweb/debug.go
+@@ -68,5 +67,0 @@ func Debugger(mux *http.ServeMux) *DebugHandler {
+-	if PrometheusHandler.IsSet() {
+-		PrometheusHandler.Get()(ret)
+-	} else {
+-		ret.Handle("varz", "Metrics (Prometheus)", http.HandlerFunc(varz.Handler))
+-	}
+diff --git a/tsweb/promvarz/promvarz.go b/tsweb/promvarz/promvarz.go
+deleted file mode 100644
+index 4fdf394d0891bd89f364aec9b986cee9a2186208..0000000000000000000000000000000000000000
+--- a/tsweb/promvarz/promvarz.go
++++ /dev/null
+@@ -1,57 +0,0 @@
+-// Copyright (c) Tailscale Inc & contributors
+-// SPDX-License-Identifier: BSD-3-Clause
+-
+-// Package promvarz combines Prometheus metrics exported by our expvar converter
+-// (tsweb/varz) with metrics exported by the official Prometheus client.
+-package promvarz
+-
+-import (
+-	"fmt"
+-	"net/http"
+-
+-	"github.com/prometheus/client_golang/prometheus"
+-	"github.com/prometheus/common/expfmt"
+-	"tailscale.com/tsweb"
+-	"tailscale.com/tsweb/varz"
+-)
+-
+-func init() {
+-	tsweb.PrometheusHandler.Set(registerVarz)
+-}
+-
+-func registerVarz(debug *tsweb.DebugHandler) {
+-	debug.Handle("varz", "Metrics (Prometheus)", http.HandlerFunc(handler))
+-}
+-
+-// handler returns Prometheus metrics exported by our expvar converter
+-// and the official Prometheus client.
+-func handler(w http.ResponseWriter, r *http.Request) {
+-	if err := gatherNativePrometheusMetrics(w); err != nil {
+-		w.WriteHeader(http.StatusInternalServerError)
+-		w.Write([]byte(err.Error()))
+-		return
+-	}
+-	varz.Handler(w, r)
+-}
+-
+-// gatherNativePrometheusMetrics writes metrics from the default
+-// metric registry in text format.
+-func gatherNativePrometheusMetrics(w http.ResponseWriter) error {
+-	enc := expfmt.NewEncoder(w, expfmt.NewFormat(expfmt.TypeTextPlain))
+-	mfs, err := prometheus.DefaultGatherer.Gather()
+-	if err != nil {
+-		return fmt.Errorf("could not gather metrics from DefaultGatherer: %w", err)
+-	}
+-
+-	for _, mf := range mfs {
+-		if err := enc.Encode(mf); err != nil {
+-			return fmt.Errorf("could not encode metric %v: %w", mf, err)
+-		}
+-	}
+-	if closer, ok := enc.(expfmt.Closer); ok {
+-		if err := closer.Close(); err != nil {
+-			return err
+-		}
+-	}
+-	return nil
+-}
+diff --git a/util/osshare/filesharingstatus_windows.go b/util/osshare/filesharingstatus_windows.go
+index d21c394d0a27c663ac67d52b108710dc286f97b2..f42b75cefed67712a22f2f1c3aca181476435e98 100644
+--- a/util/osshare/filesharingstatus_windows.go
++++ b/util/osshare/filesharingstatus_windows.go
+@@ -9 +8,0 @@ import (
+-	"fmt"
+@@ -68 +67 @@ func SetFileSharingEnabled(enabled bool, logf logger.Logf) {
+-	logf = logger.WithPrefix(logf, fmt.Sprintf("SetFileSharingEnabled(%v) error: ", enabled))
++	/*logf = logger.WithPrefix(logf, fmt.Sprintf("SetFileSharingEnabled(%v) error: ", enabled))
+@@ -73 +72 @@ func SetFileSharingEnabled(enabled bool, logf logger.Logf) {
+-	}
++	}*/
+diff --git a/version/version_export.go b/version/version_export.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..2c58adfc3de343f8faba51190b18dc668cc173a2
+--- /dev/null
++++ b/version/version_export.go
+@@ -0,0 +1,15 @@
++package version
++
++import "tailscale.com/types/lazy"
++
++func SetVersion(version string) {
++	short = lazy.SyncValue[string]{}
++	short.MustSet(version)
++	long = lazy.SyncValue[string]{}
++	long.MustSet(version)
++}
++
++func SetAppleTV() {
++	isAppleTV = lazy.SyncValue[bool]{}
++	isAppleTV.MustSet(true)
++}
+diff --git a/wgengine/magicsock/derp.go b/wgengine/magicsock/derp.go
+index b360202f783e1b390ff15ed39bbb5d47280fb5cf..1269dd040c901f15313ba62715ea99ed84eee823 100644
+--- a/wgengine/magicsock/derp.go
++++ b/wgengine/magicsock/derp.go
+@@ -23 +22,0 @@ import (
+-	"tailscale.com/net/dnscache"
+@@ -425 +424 @@ func (c *Conn) derpWriteChanForRegion(regionID tailcfg.DERPRegionID, peer key.No
+-	dc.DNSCache = dnscache.Get()
++	dc.DNSCache = c.dnsCache
+diff --git a/wgengine/magicsock/magicsock.go b/wgengine/magicsock/magicsock.go
+index edda0be72be2687e2f2130a2f46d70f23bc4c492..1fbb932fc4dc82c18b6d99e268edf5dce375041b 100644
+--- a/wgengine/magicsock/magicsock.go
++++ b/wgengine/magicsock/magicsock.go
+@@ -39,0 +40 @@ import (
++	"tailscale.com/net/dnscache"
+@@ -208,0 +210,6 @@ type Conn struct {
++	// dnsCache resolves DERP hostnames for both the per-Conn DERP client
++	// and netChecker. It is the dnscache.Get() singleton when no
++	// Options.LookupHook is provided, otherwise a per-Conn Resolver that
++	// honors the hook.
++	dnsCache *dnscache.Resolver
++
+@@ -540,0 +548,5 @@ type Options struct {
++
++	// LookupHook, if non-nil, customizes DNS resolution for the per-Conn
++	// DERP client and the embedded netcheck client. When nil, the
++	// process-wide dnscache.Get() singleton is used (historic behavior).
++	LookupHook dnscache.LookupHookFunc
+@@ -726,0 +739,11 @@ func NewConn(opts Options) (*Conn, error) {
++	if opts.LookupHook != nil {
++		c.dnsCache = &dnscache.Resolver{
++			Forward:     dnscache.Get().Forward,
++			UseLastGood: true,
++			Logf:        c.logf,
++			LookupHook:  opts.LookupHook,
++		}
++	} else {
++		c.dnsCache = dnscache.Get()
++	}
++
+@@ -728 +751 @@ func NewConn(opts Options) (*Conn, error) {
+-		return nil, err
++		c.logf("%v", err)
+@@ -738,0 +762,6 @@ func NewConn(opts Options) (*Conn, error) {
++	if opts.LookupHook != nil {
++		// Share the per-Conn resolver so netcheck's DNS lookups also
++		// honor the hook. When unset, netcheck keeps its historic
++		// lazily-constructed resolver (Forward: net.DefaultResolver).
++		c.netChecker.Resolver = c.dnsCache
++	}
+@@ -3917,0 +3947 @@ func (c *Conn) listenGroup(network string, port uint16) (_ []nettype.PacketConn,
++	var listenPacket func(ctx context.Context, network, address string) (nettype.PacketConn, error)
+@@ -3918,0 +3949,5 @@ func (c *Conn) listenGroup(network string, port uint16) (_ []nettype.PacketConn,
++		listenPacket = nettype.MakePacketListenerWithNetIP(c.testOnlyPacketListener).ListenPacket
++	} else {
++		listenPacket = netns.ListenPacketFunc()
++	}
++	if listenPacket != nil {
+@@ -3920 +3955 @@ func (c *Conn) listenGroup(network string, port uint16) (_ []nettype.PacketConn,
+-		pconn, err := nettype.MakePacketListenerWithNetIP(c.testOnlyPacketListener).ListenPacket(ctx, network, addr)
++		pconn, err := listenPacket(ctx, network, addr)
+@@ -3923,0 +3959,3 @@ func (c *Conn) listenGroup(network string, port uint16) (_ []nettype.PacketConn,
++		if c.testOnlyPacketListener == nil {
++			trySetUDPSocketOptions(pconn, c.logf)
++		}
+diff --git a/wgengine/netstack/gro/gro.go b/wgengine/netstack/gro/gro.go
+index 40ec9f325e0de7ff076a816a314a8d0ce49791da..db98495a32158a8e6635e0555daf7a0b16d081a5 100644
+--- a/wgengine/netstack/gro/gro.go
++++ b/wgengine/netstack/gro/gro.go
+@@ -13,5 +13,5 @@ import (
+-	"gvisor.dev/gvisor/pkg/buffer"
+-	"gvisor.dev/gvisor/pkg/tcpip"
+-	"gvisor.dev/gvisor/pkg/tcpip/header"
+-	"gvisor.dev/gvisor/pkg/tcpip/header/parse"
+-	"gvisor.dev/gvisor/pkg/tcpip/stack"
++	"github.com/sagernet/gvisor/pkg/buffer"
++	"github.com/sagernet/gvisor/pkg/tcpip"
++	"github.com/sagernet/gvisor/pkg/tcpip/header"
++	"github.com/sagernet/gvisor/pkg/tcpip/header/parse"
++	"github.com/sagernet/gvisor/pkg/tcpip/stack"
+diff --git a/wgengine/netstack/gro/gro_default.go b/wgengine/netstack/gro/gro_default.go
+index ac9d672ab8a6e4a08122a0aa4040f386ee125c04..49a46676e389aac99a6b96bc1b5c7a22cc1f4a76 100644
+--- a/wgengine/netstack/gro/gro_default.go
++++ b/wgengine/netstack/gro/gro_default.go
+@@ -11,2 +11,2 @@ import (
+-	"gvisor.dev/gvisor/pkg/tcpip/stack"
+-	nsgro "gvisor.dev/gvisor/pkg/tcpip/stack/gro"
++	"github.com/sagernet/gvisor/pkg/tcpip/stack"
++	nsgro "github.com/sagernet/gvisor/pkg/tcpip/stack/gro"
+diff --git a/wgengine/netstack/gro/gro_test.go b/wgengine/netstack/gro/gro_test.go
+index 6875183657768386742d1073d5006d8894d91d74..e188ac97ae5dd2b50658b25b271bdad0db20ccff 100644
+--- a/wgengine/netstack/gro/gro_test.go
++++ b/wgengine/netstack/gro/gro_test.go
+@@ -11,2 +11,2 @@ import (
+-	"gvisor.dev/gvisor/pkg/tcpip"
+-	"gvisor.dev/gvisor/pkg/tcpip/header"
++	"github.com/sagernet/gvisor/pkg/tcpip"
++	"github.com/sagernet/gvisor/pkg/tcpip/header"
+diff --git a/wgengine/netstack/link_endpoint.go b/wgengine/netstack/link_endpoint.go
+index 53aa2ba531e8bcfa4c95280c4b64eba66673ffdb..ebc705c6d6390af156267f5bd561761baf01c5f5 100644
+--- a/wgengine/netstack/link_endpoint.go
++++ b/wgengine/netstack/link_endpoint.go
+@@ -13,4 +13,4 @@ import (
+-	"gvisor.dev/gvisor/pkg/buffer"
+-	"gvisor.dev/gvisor/pkg/tcpip"
+-	"gvisor.dev/gvisor/pkg/tcpip/header"
+-	"gvisor.dev/gvisor/pkg/tcpip/stack"
++	"github.com/sagernet/gvisor/pkg/buffer"
++	"github.com/sagernet/gvisor/pkg/tcpip"
++	"github.com/sagernet/gvisor/pkg/tcpip/header"
++	"github.com/sagernet/gvisor/pkg/tcpip/stack"
+diff --git a/wgengine/netstack/link_endpoint_test.go b/wgengine/netstack/link_endpoint_test.go
+index 581f69739f2d6c809ed21adc48c111105a78f2e6..c5be027437680837e04f56b6ebefda1f1ae30928 100644
+--- a/wgengine/netstack/link_endpoint_test.go
++++ b/wgengine/netstack/link_endpoint_test.go
+@@ -13,2 +13,2 @@ import (
+-	"gvisor.dev/gvisor/pkg/tcpip"
+-	"gvisor.dev/gvisor/pkg/tcpip/stack"
++	"github.com/sagernet/gvisor/pkg/tcpip"
++	"github.com/sagernet/gvisor/pkg/tcpip/stack"
+diff --git a/wgengine/netstack/multiqueue_liveness_test.go b/wgengine/netstack/multiqueue_liveness_test.go
+index 14a1e8655b5f94d49f8675ab7382b0191c363695..70f5af9b02162f612279c34bd043ea2d4496ecc6 100644
+--- a/wgengine/netstack/multiqueue_liveness_test.go
++++ b/wgengine/netstack/multiqueue_liveness_test.go
+@@ -16,2 +16,2 @@ import (
+-	"gvisor.dev/gvisor/pkg/tcpip/header"
+-	"gvisor.dev/gvisor/pkg/tcpip/stack"
++	"github.com/sagernet/gvisor/pkg/tcpip/header"
++	"github.com/sagernet/gvisor/pkg/tcpip/stack"
+diff --git a/wgengine/netstack/netstack.go b/wgengine/netstack/netstack.go
+index de27614100847fb60d04f823a4fb8e173086a3eb..1f545c736590846cf43f1f6368cce962b70be4fd 100644
+--- a/wgengine/netstack/netstack.go
++++ b/wgengine/netstack/netstack.go
+@@ -22,0 +23,12 @@ import (
++	"github.com/sagernet/gvisor/pkg/refs"
++	"github.com/sagernet/gvisor/pkg/tcpip"
++	"github.com/sagernet/gvisor/pkg/tcpip/adapters/gonet"
++	"github.com/sagernet/gvisor/pkg/tcpip/header"
++	"github.com/sagernet/gvisor/pkg/tcpip/network/ipv4"
++	"github.com/sagernet/gvisor/pkg/tcpip/network/ipv6"
++	"github.com/sagernet/gvisor/pkg/tcpip/stack"
++	"github.com/sagernet/gvisor/pkg/tcpip/transport/icmp"
++	"github.com/sagernet/gvisor/pkg/tcpip/transport/raw"
++	"github.com/sagernet/gvisor/pkg/tcpip/transport/tcp"
++	"github.com/sagernet/gvisor/pkg/tcpip/transport/udp"
++	"github.com/sagernet/gvisor/pkg/waiter"
+@@ -25,11 +36,0 @@ import (
+-	"gvisor.dev/gvisor/pkg/refs"
+-	"gvisor.dev/gvisor/pkg/tcpip"
+-	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+-	"gvisor.dev/gvisor/pkg/tcpip/header"
+-	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+-	"gvisor.dev/gvisor/pkg/tcpip/network/ipv6"
+-	"gvisor.dev/gvisor/pkg/tcpip/stack"
+-	"gvisor.dev/gvisor/pkg/tcpip/transport/icmp"
+-	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
+-	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
+-	"gvisor.dev/gvisor/pkg/waiter"
+@@ -391,0 +393 @@ func Create(logf logger.Logf, tundev *tstun.Wrapper, e wgengine.Engine, mc *magi
++		RawFactory:         new(raw.EndpointFactory),
+@@ -393,7 +395 @@ func Create(logf logger.Logf, tundev *tstun.Wrapper, e wgengine.Engine, mc *magi
+-	if runtime.GOOS == "windows" {
+-		// Windows monotonic clocks commonly update in 500us steps. RACK's loss
+-		// detection compensates for this quantization when configured with an
+-		// upper bound on the clock resolution, otherwise timestamp quantization
+-		// alone can cause spurious loss declarations and retransmissions.
+-		opts.ClockResolution = 500 * time.Microsecond
+-	}
++	// The sing-box 1.14 gVisor backend uses the TCP clock of its own stack.
+diff --git a/wgengine/netstack/netstack_export.go b/wgengine/netstack/netstack_export.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..a89e32f81c7b6ca66b93ce6d4d4164e5368dff87
+--- /dev/null
++++ b/wgengine/netstack/netstack_export.go
+@@ -0,0 +1,7 @@
++package netstack
++
++import "github.com/sagernet/gvisor/pkg/tcpip/stack"
++
++func (ns *Impl) ExportIPStack() *stack.Stack {
++	return ns.ipstack
++}
+diff --git a/wgengine/netstack/netstack_tcpbuf_default.go b/wgengine/netstack/netstack_tcpbuf_default.go
+index ed93175c4fed1ff383082e68a0597d53ac8c71ac..59d200b5cfb3f4d1605ef428d19acca0c644c638 100644
+--- a/wgengine/netstack/netstack_tcpbuf_default.go
++++ b/wgengine/netstack/netstack_tcpbuf_default.go
+@@ -9 +9 @@ import (
+-	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
++	"github.com/sagernet/gvisor/pkg/tcpip/transport/tcp"
+diff --git a/wgengine/netstack/netstack_tcpbuf_ios.go b/wgengine/netstack/netstack_tcpbuf_ios.go
+index a5368da8633d714a192905e25b5de5373781c040..9443b77f2867654660f005fa888dbdc2adff2cfb 100644
+--- a/wgengine/netstack/netstack_tcpbuf_ios.go
++++ b/wgengine/netstack/netstack_tcpbuf_ios.go
+@@ -9 +9 @@ import (
+-	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
++	"github.com/sagernet/gvisor/pkg/tcpip/transport/tcp"
+diff --git a/wgengine/netstack/netstack_test.go b/wgengine/netstack/netstack_test.go
+index 1a873025f6996cdce80bcc41d5edab6e703de129..91ab6e64d67231a988e7ee21baa77e40c037fcac 100644
+--- a/wgengine/netstack/netstack_test.go
++++ b/wgengine/netstack/netstack_test.go
+@@ -16,10 +16,10 @@ import (
+-	"gvisor.dev/gvisor/pkg/buffer"
+-	"gvisor.dev/gvisor/pkg/tcpip"
+-	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+-	"gvisor.dev/gvisor/pkg/tcpip/header"
+-	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+-	"gvisor.dev/gvisor/pkg/tcpip/network/ipv6"
+-	"gvisor.dev/gvisor/pkg/tcpip/stack"
+-	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
+-	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
+-	"gvisor.dev/gvisor/pkg/waiter"
++	"github.com/sagernet/gvisor/pkg/buffer"
++	"github.com/sagernet/gvisor/pkg/tcpip"
++	"github.com/sagernet/gvisor/pkg/tcpip/adapters/gonet"
++	"github.com/sagernet/gvisor/pkg/tcpip/header"
++	"github.com/sagernet/gvisor/pkg/tcpip/network/ipv4"
++	"github.com/sagernet/gvisor/pkg/tcpip/network/ipv6"
++	"github.com/sagernet/gvisor/pkg/tcpip/stack"
++	"github.com/sagernet/gvisor/pkg/tcpip/transport/tcp"
++	"github.com/sagernet/gvisor/pkg/tcpip/transport/udp"
++	"github.com/sagernet/gvisor/pkg/waiter"
+diff --git a/wgengine/netstack/queue_liveness_test.go b/wgengine/netstack/queue_liveness_test.go
+index cef6ae93dcb9416358ac690cedfbd7a324f0598d..0c52e5bcdc39922f001a208d438af865425f84c5 100644
+--- a/wgengine/netstack/queue_liveness_test.go
++++ b/wgengine/netstack/queue_liveness_test.go
+@@ -17,8 +17,8 @@ import (
+-	"gvisor.dev/gvisor/pkg/buffer"
+-	"gvisor.dev/gvisor/pkg/tcpip"
+-	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+-	"gvisor.dev/gvisor/pkg/tcpip/header"
+-	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+-	"gvisor.dev/gvisor/pkg/tcpip/stack"
+-	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
+-	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
++	"github.com/sagernet/gvisor/pkg/buffer"
++	"github.com/sagernet/gvisor/pkg/tcpip"
++	"github.com/sagernet/gvisor/pkg/tcpip/adapters/gonet"
++	"github.com/sagernet/gvisor/pkg/tcpip/header"
++	"github.com/sagernet/gvisor/pkg/tcpip/network/ipv4"
++	"github.com/sagernet/gvisor/pkg/tcpip/stack"
++	"github.com/sagernet/gvisor/pkg/tcpip/transport/tcp"
++	"github.com/sagernet/gvisor/pkg/tcpip/transport/udp"
+diff --git a/wgengine/netstack/queue_metrics_test.go b/wgengine/netstack/queue_metrics_test.go
+index ce51545c0e5d042f407de0f50cba29c84209e89b..4f839c2b9197197dde41b3114c5c97bbd3f092d7 100644
+--- a/wgengine/netstack/queue_metrics_test.go
++++ b/wgengine/netstack/queue_metrics_test.go
+@@ -14,2 +14,2 @@ import (
+-	"gvisor.dev/gvisor/pkg/tcpip"
+-	"gvisor.dev/gvisor/pkg/tcpip/stack"
++	"github.com/sagernet/gvisor/pkg/tcpip"
++	"github.com/sagernet/gvisor/pkg/tcpip/stack"
+diff --git a/wgengine/router/osrouter/ifconfig_windows.go b/wgengine/router/osrouter/ifconfig_windows.go
+index d24fe97900aed16cecb5a3c4df78ba4479fd5cea..2833f9eb30675c3e64832841edd88d6e0c1213ac 100644
+--- a/wgengine/router/osrouter/ifconfig_windows.go
++++ b/wgengine/router/osrouter/ifconfig_windows.go
+@@ -25 +24,0 @@ import (
+-	"github.com/tailscale/wireguard-go/tun"
+@@ -45 +44 @@ import (
+-func monitorDefaultRoutes(tun *tun.NativeTun) (*winipcfg.RouteChangeCallback, error) {
++func monitorDefaultRoutes(tun windowsTunDevice) (*winipcfg.RouteChangeCallback, error) {
+@@ -249,2 +248,2 @@ var networkCategoryWarnable = health.Register(&health.Warnable{
+-func configureInterface(cfg *router.Config, tun *tun.NativeTun, ht *health.Tracker) (retErr error) {
+-	var mtu = tstun.DefaultTUNMTU()
++func configureInterface(cfg *router.Config, tun windowsTunDevice, ht *health.Tracker) (retErr error) {
++	mtu := tstun.DefaultTUNMTU()
+diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter/router_linux.go
+index 0d235723d093a8381f20479a9c4aed53df045751..434ed4d52c0da87dfe411c944ff4ff176a1d14b8 100644
+--- a/wgengine/router/osrouter/router_linux.go
++++ b/wgengine/router/osrouter/router_linux.go
+@@ -157,35 +156,0 @@ func newUserspaceRouterAdvanced(logf logger.Logf, tunname string, netMon *netmon
+-	if r.useIPCommand() {
+-		r.ipRuleAvailable = (cmd.run("ip", "rule") == nil)
+-	} else {
+-		if rules, err := netlink.RuleList(netlink.FAMILY_V4); err != nil {
+-			r.logf("error querying IP rules (does kernel have IP_MULTIPLE_TABLES?): %v", err)
+-			r.logf("warning: running without policy routing")
+-		} else {
+-			r.logf("[v1] policy routing available; found %d rules", len(rules))
+-			r.ipRuleAvailable = true
+-		}
+-	}
+-
+-	// A common installation of OpenWRT involves use of the 'mwan3' package.
+-	// This package installs ip-tables rules like:
+-	//  -A mwan3_fallback_policy -m mark --mark 0x0/0x3f00 -j MARK --set-xmark 0x100/0x3f00
+-	//
+-	// which coupled with an ip rule:
+-	//  2001: from all fwmark 0x100/0x3f00 lookup 1
+-	//
+-	// has the effect of gobbling tailscale packets, because tailscale by default installs
+-	// its policy routing rules at priority 52xx.
+-	//
+-	// As such, if we are running on openWRT, detect a mwan3 config, AND detect a rule
+-	// with a preference 2001 (corresponding to the first interface wman3 manages), we
+-	// shift the priority of our policies to 13xx. This effectively puts us between mwan3's
+-	// permit-by-src-ip rules and mwan3 lookup of its own routing table which would drop
+-	// the packet.
+-	isMWAN3, err := checkOpenWRTUsingMWAN3()
+-	if err != nil {
+-		r.logf("error checking mwan3 installation: %v", err)
+-	} else if isMWAN3 {
+-		r.ipPolicyPrefBase = 1300
+-		r.logf("mwan3 on openWRT detected, switching policy base priority to 1300")
+-	}
+-
+@@ -381,3 +345,0 @@ func (r *linuxRouter) Up() error {
+-	if err := r.addIPRules(); err != nil {
+-		return fmt.Errorf("adding IP rules: %w", err)
+-	}
+@@ -404,0 +367 @@ func (r *linuxRouter) Close() error {
++	var errs []error
+@@ -406,4 +369 @@ func (r *linuxRouter) Close() error {
+-		return err
+-	}
+-	if err := r.delIPRules(); err != nil {
+-		return err
++		errs = append(errs, err)
+@@ -412 +372 @@ func (r *linuxRouter) Close() error {
+-		return err
++		errs = append(errs, err)
+@@ -415 +375 @@ func (r *linuxRouter) Close() error {
+-		return err
++		errs = append(errs, err)
+@@ -422 +382 @@ func (r *linuxRouter) Close() error {
+-	return nil
++	return errors.Join(errs...)
+@@ -451,0 +412,5 @@ func (r *linuxRouter) Set(cfg *router.Config) error {
++	} else {
++		cfg = &router.Config{
++			LocalAddrs: cfg.LocalAddrs,
++			Routes:     cfg.Routes,
++		}
+diff --git a/wgengine/router/osrouter/router_windows.go b/wgengine/router/osrouter/router_windows.go
+index 3b32d5e014d26298b81542a30933829993355059..cba5f74db1cb5ad785978301afe0522a02d503a5 100644
+--- a/wgengine/router/osrouter/router_windows.go
++++ b/wgengine/router/osrouter/router_windows.go
+@@ -43 +43 @@ type winRouter struct {
+-	nativeTun           *tun.NativeTun
++	nativeTun           windowsTunDevice
+@@ -47,0 +48,7 @@ type winRouter struct {
++type windowsTunDevice interface {
++	tun.Device
++	LUID() uint64
++	MTU() (int, error)
++	ForceMTU(int)
++}
++
+@@ -49 +56,4 @@ func newUserspaceRouter(logf logger.Logf, tundev tun.Device, netMon *netmon.Moni
+-	nativeTun := tundev.(*tun.NativeTun)
++	nativeTun, ok := tundev.(windowsTunDevice)
++	if !ok {
++		return nil, fmt.Errorf("unsupported tun device type %T", tundev)
++	}
+diff --git a/wgengine/userspace.go b/wgengine/userspace.go
+index 107f4c8e00a3b54487b2cd84bbbccb51c2669da4..62f45bc72875f29f9d0146035029be0e3b7b09a0 100644
+--- a/wgengine/userspace.go
++++ b/wgengine/userspace.go
+@@ -33,0 +34 @@ import (
++	"tailscale.com/net/dnscache"
+@@ -81,16 +82,21 @@ type userspaceEngine struct {
+-	logf           logger.Logf
+-	wgLogger       *wglog.Logger // a wireguard-go logging wrapper
+-	reqCh          chan struct{}
+-	waitCh         chan struct{} // chan is closed when first Close call completes; contrast with closing bool
+-	timeNow        func() mono.Time
+-	tundev         *tstun.Wrapper
+-	wgdev          *device.Device
+-	router         router.Router
+-	dialer         *tsdial.Dialer
+-	confListenPort uint16 // original conf.ListenPort
+-	dns            *dns.Manager
+-	magicConn      *magicsock.Conn
+-	netMon         *netmon.Monitor
+-	health         *health.Tracker
+-	netMonOwned    bool                // whether we created netMon (and thus need to close it)
+-	controlKnobs   *controlknobs.Knobs // or nil
++	logf                   logger.Logf
++	wgLogger               *wglog.Logger // a wireguard-go logging wrapper
++	ctx                    context.Context
++	workers                int
++	routeForInjectedPacket atomic.Pointer[func(netip.Addr) (key.NodePublic, bool)]
++	onReconfig             ReconfigListener
++	onReconfigArgs         *reconfigArgs
++	reqCh                  chan struct{}
++	waitCh                 chan struct{} // chan is closed when first Close call completes; contrast with closing bool
++	timeNow                func() mono.Time
++	tundev                 *tstun.Wrapper
++	wgdev                  *device.Device
++	router                 router.Router
++	dialer                 *tsdial.Dialer
++	confListenPort         uint16 // original conf.ListenPort
++	dns                    *dns.Manager
++	magicConn              *magicsock.Conn
++	netMon                 *netmon.Monitor
++	health                 *health.Tracker
++	netMonOwned            bool                // whether we created netMon (and thus need to close it)
++	controlKnobs           *controlknobs.Knobs // or nil
+@@ -270,0 +277,4 @@ type Config struct {
++
++	// LookupHook, if non-nil, overrides DNS resolution for the per-Conn
++	// DERP client and netcheck probes. Mirrors controlclient.Options.LookupHook.
++	LookupHook dnscache.LookupHookFunc
+@@ -403 +413 @@ func NewUserspaceEngine(logf logger.Logf, conf Config) (_ Engine, reterr error)
+-		mon, err := netmon.New(conf.EventBus, logf)
++		mon, err := netmon.New(conf.EventBus, logf, nil)
+@@ -446,0 +457 @@ func NewUserspaceEngine(logf logger.Logf, conf Config) (_ Engine, reterr error)
++		LookupHook:     conf.LookupHook,
+@@ -741,0 +753,5 @@ func (e *userspaceEngine) SetPeerByIPPacketFunc(fn func(netip.Addr) (_ key.NodeP
++	if fn == nil {
++		e.routeForInjectedPacket.Store(nil)
++	} else {
++		e.routeForInjectedPacket.Store(&fn)
++	}
+@@ -860,0 +877 @@ func (e *userspaceEngine) Reconfig(cfg *wgcfg.Config, routerCfg *router.Config,
++		e.notifyOnReconfigLocked(cfg, routerCfg, dnsCfg)
+@@ -955,0 +973,2 @@ func (e *userspaceEngine) Reconfig(cfg *wgcfg.Config, routerCfg *router.Config,
++	e.notifyOnReconfigLocked(cfg, routerCfg, dnsCfg)
++
+diff --git a/wgengine/userspace_export.go b/wgengine/userspace_export.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..8f70e64912b0b802712bcea5a397541d9397b4c8
+--- /dev/null
++++ b/wgengine/userspace_export.go
+@@ -0,0 +1,64 @@
++package wgengine
++
++import (
++	"context"
++	"errors"
++	"net/netip"
++
++	"tailscale.com/net/dns"
++	"tailscale.com/net/tstun"
++	"tailscale.com/wgengine/filter"
++	"tailscale.com/wgengine/router"
++	"tailscale.com/wgengine/wgcfg"
++)
++
++type ExportedUserspaceEngine interface {
++	SetOnReconfigListener(listener ReconfigListener)
++	GetFilter() *filter.Filter
++	InputPackets(ctx context.Context, packets [][]byte) ([][]byte, error)
++	SetReturnPath(returnPath tstun.ReturnPath) error
++}
++
++type ReconfigListener = func(cfg *wgcfg.Config, routerCfg *router.Config, dnsCfg *dns.Config)
++
++type reconfigArgs struct {
++	cfg       *wgcfg.Config
++	routerCfg *router.Config
++	dnsCfg    *dns.Config
++}
++
++// SetOnReconfigListener installs the listener and, when a Reconfig
++// already happened (such as the synchronous install of the on-disk
++// cached netmap during backend start), replays the last configuration
++// so the listener never misses the initial state.
++func (e *userspaceEngine) SetOnReconfigListener(listener ReconfigListener) {
++	e.wgLock.Lock()
++	defer e.wgLock.Unlock()
++	e.onReconfig = listener
++	if listener != nil && e.onReconfigArgs != nil {
++		listener(e.onReconfigArgs.cfg, e.onReconfigArgs.routerCfg, e.onReconfigArgs.dnsCfg)
++	}
++}
++
++// notifyOnReconfigLocked runs on every Reconfig call, including the
++// ErrNoChanges path: listeners use it as a "netmap-derived state may
++// have changed" tick (such as SSH policy re-evaluation), not only as a
++// config-diff signal, and deduplicate changes themselves.
++func (e *userspaceEngine) notifyOnReconfigLocked(cfg *wgcfg.Config, routerCfg *router.Config, dnsCfg *dns.Config) {
++	e.onReconfigArgs = &reconfigArgs{cfg: cfg.Clone(), routerCfg: routerCfg.Clone(), dnsCfg: dnsCfg.Clone()}
++	if e.onReconfig != nil {
++		e.onReconfig(cfg, routerCfg, dnsCfg)
++	}
++}
++
++func (e *userspaceEngine) InputPackets(ctx context.Context, packets [][]byte) ([][]byte, error) {
++	route := e.routeForInjectedPacket.Load()
++	if route == nil {
++		return nil, errors.New("Tailscale outbound routes are not ready")
++	}
++	return e.tundev.InputPackets(ctx, packets, func(dst netip.Addr) bool { _, ok := (*route)(dst); return ok })
++}
++
++func (e *userspaceEngine) SetReturnPath(returnPath tstun.ReturnPath) error {
++	return e.tundev.SetReturnPath(returnPath)
++}

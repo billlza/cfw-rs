@@ -17,27 +17,53 @@
 //! it.
 
 use std::fmt;
-use std::fs::{File, OpenOptions};
-use std::io::Read as _;
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use cfw_engine_api::CredentialVaultProvisioner;
 use cfw_profiles::{
-    ExactProfileImportOutcome, ProfileImportResult, ProfileRepository, StoredProfile,
+    ExactProfileImportOutcome, ProfileImportResult, ProfileRepository, SavedTime, StoredProfile,
 };
-use cfw_singbox_config::{EngineSettings, ProjectionMode, ValidatedSingBoxProfile};
+use cfw_singbox_config::{AppSelector, EngineSettings, ProjectionMode, ValidatedSingBoxProfile};
 use qrcode::QrCode;
 use qrcode::render::svg;
 use serde::Serialize;
 use tauri::State;
 use uuid::Uuid;
 
+mod auto_update;
 mod fetch;
+mod import_transaction;
+mod local_file;
+mod provisioning;
 #[cfg(test)]
 mod proxy_tests;
+mod update_transaction;
+mod validation;
+pub(crate) use auto_update::{
+    SubscriptionUpdates, UpdateInterval, replace_unreadable_update_settings,
+    set_subscription_update_interval, start_subscription_updates, subscription_updates,
+};
 pub(super) use fetch::{SubscriptionRoute, fetch_provider_resources, validate_subscription_url};
 use fetch::{fetch_subscription_bounded, resolve_provider_documents};
+use import_transaction::{ProfileImportSource, prepare_profile_import};
+#[cfg(test)]
+use import_transaction::{commit_profile_import, profile_import_activation_error};
+use provisioning::{
+    provision_subscription_credentials, provision_subscription_credentials_attempt,
+};
+pub(super) use update_transaction::prepare_subscription_update_attempt;
+use update_transaction::{FetchedUpdate, prepare_update_by_hand};
+#[cfg(test)]
+use update_transaction::{
+    RunningProfile, SubscriptionUpdateCommitError, UpdatePreparationError,
+    commit_subscription_update, commit_subscription_update_attempt,
+    commit_subscription_update_with_rotation, prepare_update,
+};
+pub(super) use validation::validated_subscription_import_with_namespace;
+use validation::{
+    validated_profile, validated_subscription_import,
+    validated_subscription_import_with_reusable_references,
+};
 
 use super::ManagedProfiles;
 use super::imported_credentials::{
@@ -47,7 +73,7 @@ use super::imported_credentials::{
 use super::profiles::read_repository;
 use super::shell_ops::{open_path, owned_profile_path};
 use crate::engine::{ManagedEngine, apply_profile_change};
-use crate::legacy::LegacyRetirementGate;
+use crate::platform_maintenance::PlatformMaintenanceGate;
 use crate::settings_store;
 use crate::subscription_import::{
     ImportedCredential, MAX_SUBSCRIPTION_DOCUMENT_BYTES, import_subscription_document,
@@ -66,10 +92,31 @@ pub(crate) struct UiProfileText {
     name: String,
     body: String,
     proxy_selections: std::collections::BTreeMap<String, String>,
+    app_selector: Option<UiAppSelector>,
     active: bool,
     source_url: Option<String>,
     bytes: usize,
     updated_epoch_secs: u64,
+}
+
+/// The selector the running core puts in front of a profile that names no
+/// final route. The saved profile view offers it like a selector group, so a
+/// node can be chosen while the core is off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct UiAppSelector {
+    tag: String,
+    members: Vec<String>,
+    default: String,
+}
+
+impl From<AppSelector> for UiAppSelector {
+    fn from(selector: AppSelector) -> Self {
+        Self {
+            tag: selector.tag,
+            members: selector.members,
+            default: selector.default,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -96,7 +143,7 @@ pub(crate) struct UiSubscriptionUpdateResult {
 #[tauri::command]
 pub(crate) async fn import_profile_url(
     engine: State<'_, ManagedEngine>,
-    retirement: State<'_, LegacyRetirementGate>,
+    retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     url: String,
     name: Option<String>,
@@ -106,7 +153,7 @@ pub(crate) async fn import_profile_url(
     let body = fetch_subscription_bounded(
         &target,
         MAX_SUBSCRIPTION_DOCUMENT_BYTES,
-        SubscriptionRoute::for_engine(&engine)?,
+        &SubscriptionRoute::for_engine(&engine)?,
     )
     .await?;
     import_online(
@@ -124,7 +171,7 @@ pub(crate) async fn import_profile_url(
 #[tauri::command]
 pub(crate) async fn import_profile_text(
     engine: State<'_, ManagedEngine>,
-    retirement: State<'_, LegacyRetirementGate>,
+    retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     name: Option<String>,
     body: String,
@@ -132,10 +179,29 @@ pub(crate) async fn import_profile_text(
     import_online(&engine, &retirement, &profiles, body, name, None, false).await
 }
 
+/// A copy has its own stable identity for the lifetime of the confirmation.
+/// Retrying a lost reply can replay that copy, without provisioning secrets or
+/// selecting the new local profile.
+#[tauri::command]
+pub(crate) async fn copy_profile(
+    engine: State<'_, ManagedEngine>,
+    retirement: State<'_, PlatformMaintenanceGate>,
+    profiles: State<'_, ManagedProfiles>,
+    id: String,
+    copy_id: Uuid,
+    name: String,
+) -> Result<ProfileImportResult, String> {
+    let repository = profiles.repository().clone();
+    apply_profile_change(&engine, &retirement, move |settings| async move {
+        import_transaction::prepare_profile_copy(&repository, &id, copy_id, name, &settings)
+    })
+    .await
+}
+
 #[tauri::command]
 pub(crate) async fn import_profile_file(
     engine: State<'_, ManagedEngine>,
-    retirement: State<'_, LegacyRetirementGate>,
+    retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     path: String,
     name: Option<String>,
@@ -152,14 +218,14 @@ pub(crate) async fn import_profile_file(
 
 async fn import_online(
     engine: &ManagedEngine,
-    retirement: &LegacyRetirementGate,
+    retirement: &PlatformMaintenanceGate,
     profiles: &ManagedProfiles,
     body: String,
     name: Option<String>,
     source_url: Option<String>,
     activate: bool,
 ) -> Result<ProfileImportResult, String> {
-    let body = resolve_provider_documents(body, SubscriptionRoute::for_engine(engine)?).await?;
+    let body = resolve_provider_documents(body, &SubscriptionRoute::for_engine(engine)?).await?;
     let repository = profiles.repository().clone();
     let vault = profiles.credential_vault().clone();
     apply_profile_change(engine, retirement, move |settings| async move {
@@ -183,74 +249,63 @@ async fn import_online(
     .await
 }
 
-/// Fetch outside the engine queue. At admission, compare the current document,
-/// preserve manual selections, and stage credentials without collecting the
-/// old audience needed for runtime recovery.
-#[tauri::command]
-pub(crate) async fn update_profile(
-    engine: State<'_, ManagedEngine>,
-    retirement: State<'_, LegacyRetirementGate>,
-    profiles: State<'_, ManagedProfiles>,
-    id: String,
-) -> Result<UiSubscriptionUpdateResult, String> {
-    let read_id = id.clone();
+/// Downloads the subscription of profile `id`, outside the engine queue.
+async fn fetch_update(
+    engine: &ManagedEngine,
+    profiles: &ManagedProfiles,
+    id: &str,
+) -> Result<FetchedUpdate, String> {
+    let read_id = id.to_owned();
     let before_fetch = read_repository(profiles.repository(), move |repository| {
         load_profile(repository, &read_id)
     })
     .await?;
-    let source_url = before_fetch
-        .source_url
-        .as_deref()
-        .ok_or_else(|| format!("profile has no subscription URL to update: {id}"))?;
+    let (target, body) = fetch_subscription_of(engine, &before_fetch).await?;
+    Ok(FetchedUpdate {
+        before_fetch,
+        target,
+        body,
+    })
+}
+
+/// Downloads the subscription a stored profile comes from, outside the engine
+/// queue: the address it was fetched from and the document found there.
+async fn fetch_subscription_of(
+    engine: &ManagedEngine,
+    stored: &StoredProfile,
+) -> Result<(reqwest::Url, String), String> {
+    let source_url = stored.source_url.as_deref().ok_or_else(|| {
+        format!(
+            "profile has no subscription URL to update: {}",
+            stored.record.id
+        )
+    })?;
     let target = validate_subscription_url(source_url)?;
-    let route = SubscriptionRoute::for_engine(&engine)?;
-    let body = fetch_subscription_bounded(&target, MAX_SUBSCRIPTION_DOCUMENT_BYTES, route).await?;
-    let body = resolve_provider_documents(body, route).await?;
+    let route = SubscriptionRoute::for_engine(engine)?;
+    let body = fetch_subscription_bounded(&target, MAX_SUBSCRIPTION_DOCUMENT_BYTES, &route).await?;
+    let body = resolve_provider_documents(body, &route).await?;
+    Ok((target, body))
+}
+
+/// Fetch outside the engine queue, then prepare the download at admission; a
+/// running engine is restarted onto a changed document.
+#[tauri::command]
+pub(crate) async fn update_profile(
+    app: tauri::AppHandle,
+    engine: State<'_, ManagedEngine>,
+    retirement: State<'_, PlatformMaintenanceGate>,
+    profiles: State<'_, ManagedProfiles>,
+    id: String,
+) -> Result<UiSubscriptionUpdateResult, String> {
+    let fetched = fetch_update(&engine, &profiles, &id).await?;
     let repository = profiles.repository().clone();
     let vault = profiles.credential_vault().clone();
     let (profile, reset_proxy_groups) =
-        apply_profile_change(&engine, &retirement, move |settings| async move {
-            let stored = load_profile(&repository, &id)?;
-            if stored.profile.as_json() != before_fetch.profile.as_json()
-                || stored.profile.provider_sources() != before_fetch.profile.provider_sources()
-                || stored.source_url != before_fetch.source_url
-                || stored.record.name != before_fetch.record.name
-            {
-                return Err(
-                    "subscription profile changed while downloading; the response was not applied"
-                        .into(),
-                );
-            }
-            let imported = validated_subscription_import_with_reusable_references(
-                &body,
-                &settings,
-                stored.profile.credential_references_in_outbound_order(),
-            )?;
-            let (_, reset_groups) = imported
-                .profile
-                .inherit_proxy_selections(&stored.profile)
-                .map_err(|error| error.to_string())?;
-            let candidate = prepare_subscription_update_with_rotation(
-                &repository,
-                &vault,
-                &stored,
-                target.as_str(),
-                &body,
-                &settings,
-                &imported,
-            )
-            .await?;
-            Ok(cfw_application::ProfileChange {
-                profile_id: candidate.profile_id,
-                profile: candidate.profile,
-                activate: candidate.activate,
-                previous_profile: candidate.previous_profile,
-                commit: Box::new(move || {
-                    (candidate.commit)().map(|profile| (profile, reset_groups))
-                }),
-            })
+        apply_profile_change(&engine, &retirement, move |settings| {
+            prepare_update_by_hand(repository, vault, fetched, settings)
         })
         .await?;
+    auto_update::settled_by_user(&app, &id);
     Ok(UiSubscriptionUpdateResult {
         profile,
         credential_cleanup_removed: 0,
@@ -264,6 +319,7 @@ pub(crate) async fn update_profile(
 /// is untouched, so neither the digest nor the selection changes.
 #[tauri::command]
 pub(crate) async fn update_profile_info(
+    app: tauri::AppHandle,
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
     id: String,
@@ -280,17 +336,21 @@ pub(crate) async fn update_profile_info(
         .reserve_maintenance()
         .map_err(|error| error.to_string())?;
     let repository = profiles.repository().clone();
+    let profile_id = id.clone();
     crate::startup_state::prepare_off_main(move || {
         repository
             .update_metadata(
-                &id,
+                &profile_id,
                 Some(&name),
                 source_url.as_ref().map(|url| url.as_str()),
             )
             .map(|_record| ())
             .map_err(|error| error.to_string())
     })
-    .await
+    .await?;
+    // What a background attempt reported was about the previous address.
+    auto_update::settled_by_user(&app, &id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -299,27 +359,32 @@ pub(crate) async fn read_profile_text(
     id: String,
 ) -> Result<UiProfileText, String> {
     read_repository(profiles.repository(), move |repository| {
-        let stored = load_profile(repository, &id)?;
-        Ok(UiProfileText {
-            digest: stored.record.digest,
-            active: is_selected(repository, &id)?,
-            id: stored.record.id,
-            name: stored.record.name,
-            bytes: stored.record.bytes,
-            updated_epoch_secs: stored.record.created_epoch_secs,
-            source_url: stored.source_url,
-            body: stored.profile.as_json().to_owned(),
-            proxy_selections: stored.profile.proxy_selections().clone(),
-        })
+        profile_text(repository, &id)
     })
     .await
+}
+
+fn profile_text(repository: &ProfileRepository, id: &str) -> Result<UiProfileText, String> {
+    let stored = load_profile(repository, id)?;
+    Ok(UiProfileText {
+        digest: stored.record.digest,
+        active: is_selected(repository, id)?,
+        id: stored.record.id,
+        name: stored.record.name,
+        bytes: stored.record.bytes,
+        updated_epoch_secs: stored.record.created_epoch_secs,
+        source_url: stored.source_url,
+        body: stored.profile.as_json().to_owned(),
+        app_selector: stored.profile.app_selector().map(UiAppSelector::from),
+        proxy_selections: stored.profile.proxy_selections().clone(),
+    })
 }
 
 /// Replaces the document of an existing profile with edited text.
 #[tauri::command]
 pub(crate) async fn save_profile_text(
     engine: State<'_, ManagedEngine>,
-    retirement: State<'_, LegacyRetirementGate>,
+    retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     id: String,
     expected_digest: String,
@@ -343,7 +408,7 @@ pub(crate) async fn save_profile_text(
             .into_valid();
         let active = previous.as_ref().is_some_and(|prior| prior.record.id == id);
         let (profile, reset_proxy_groups) = validated_profile(&body, &settings)?
-            .inherit_proxy_selections(&stored.profile)
+            .inherit_runtime_state(&stored.profile)
             .map_err(|error| error.to_string())?;
         let mut sources = stored.profile.provider_sources();
         sources.extend(profile.provider_sources());
@@ -391,6 +456,7 @@ pub(crate) async fn save_profile_text(
                         None,
                         &commit_profile,
                         stored.source_url.as_deref(),
+                        SavedTime::Renewed,
                     )
                     .map_err(|error| error.to_string())?;
                 Ok(UiProfileSaveResult {
@@ -407,11 +473,18 @@ pub(crate) async fn save_profile_text(
     .await
 }
 
+#[derive(Serialize)]
+pub(crate) struct UiProfileQrCode {
+    name: String,
+    source_url: String,
+    svg: String,
+}
+
 #[tauri::command]
 pub(crate) async fn profile_qrcode_svg(
     profiles: State<'_, ManagedProfiles>,
     id: String,
-) -> Result<String, String> {
+) -> Result<UiProfileQrCode, String> {
     let stored = read_repository(profiles.repository(), move |repository| {
         load_profile(repository, &id)
     })
@@ -420,12 +493,17 @@ pub(crate) async fn profile_qrcode_svg(
         .source_url
         .ok_or_else(|| "local profiles do not have subscription URLs to encode".to_owned())?;
     let code = QrCode::new(source_url.as_bytes()).map_err(|error| error.to_string())?;
-    Ok(code
+    let svg = code
         .render::<svg::Color<'_>>()
         .min_dimensions(190, 190)
         .dark_color(svg::Color("#2c3e50"))
         .light_color(svg::Color("#ffffff"))
-        .build())
+        .build();
+    Ok(UiProfileQrCode {
+        name: stored.record.name,
+        source_url,
+        svg,
+    })
 }
 
 #[tauri::command]
@@ -437,7 +515,7 @@ pub(crate) async fn reveal_profile(
         existing_profile_path(repository, &id)
     })
     .await?;
-    open_path(&path, true)
+    crate::startup_state::prepare_off_main(move || open_path(&path, true)).await
 }
 
 /// Opens the stored profile envelope with the user's default application.
@@ -453,377 +531,7 @@ pub(crate) async fn open_profile_externally(
         existing_profile_path(repository, &id)
     })
     .await?;
-    open_path(&path, false)
-}
-
-/// Parses and validates a document, and proves it projects for both modes before
-/// it can be stored, so an unstartable profile is rejected at import time.
-fn validated_profile(
-    body: &str,
-    settings: &EngineSettings,
-) -> Result<ValidatedSingBoxProfile, String> {
-    let profile = ValidatedSingBoxProfile::parse(body).map_err(|error| error.to_string())?;
-    for mode in [ProjectionMode::SystemProxy, ProjectionMode::Tunnel] {
-        profile
-            .project("00000000-0000-4000-8000-000000000000", mode, settings)
-            .map_err(|error| error.to_string())?;
-    }
-    Ok(profile)
-}
-
-fn validated_subscription_import(
-    body: &str,
-    settings: &EngineSettings,
-) -> Result<crate::subscription_import::ImportedSubscription, String> {
-    let imported = import_subscription_document(body)?;
-    validate_subscription_projection(&imported, settings)?;
-    Ok(imported)
-}
-
-pub(super) fn validated_subscription_import_with_namespace(
-    body: &str,
-    settings: &EngineSettings,
-    credential_namespace: uuid::Uuid,
-) -> Result<crate::subscription_import::ImportedSubscription, String> {
-    let imported =
-        import_subscription_document_with_credential_namespace(body, credential_namespace)?;
-    validate_subscription_projection(&imported, settings)?;
-    Ok(imported)
-}
-
-fn validated_subscription_import_with_reusable_references(
-    body: &str,
-    settings: &EngineSettings,
-    references: Vec<cfw_singbox_config::CredentialRef>,
-) -> Result<crate::subscription_import::ImportedSubscription, String> {
-    let imported = import_subscription_document_with_reusable_references(body, references)?;
-    validate_subscription_projection(&imported, settings)?;
-    Ok(imported)
-}
-
-fn validate_subscription_projection(
-    imported: &crate::subscription_import::ImportedSubscription,
-    settings: &EngineSettings,
-) -> Result<(), String> {
-    for mode in [ProjectionMode::SystemProxy, ProjectionMode::Tunnel] {
-        imported
-            .profile
-            .project("00000000-0000-4000-8000-000000000000", mode, settings)
-            .map_err(|error| error.to_string())?;
-    }
-    Ok(())
-}
-
-/// Local canonical profiles can intentionally omit secret material for later
-/// manual provisioning. Converted sources with extracted credentials, and all
-/// remote subscriptions, must confirm their complete vault audience first.
-#[derive(Clone, Copy)]
-enum ProfileImportSource<'a> {
-    Local,
-    Subscription(&'a str),
-}
-
-async fn prepare_profile_import(
-    repository: &ProfileRepository,
-    vault: &impl CredentialVaultProvisioner,
-    profile_id: &str,
-    name: Option<&str>,
-    source: ProfileImportSource<'_>,
-    imported: &crate::subscription_import::ImportedSubscription,
-    activate: bool,
-) -> Result<cfw_application::ProfileChange<ProfileImportResult>, String> {
-    let mutation = repository
-        .begin_credential_profile_mutation()
-        .map_err(|error| {
-            format!(
-                "profile repository mutation could not begin before credential provisioning: {error}"
-            )
-        })?;
-    if matches!(source, ProfileImportSource::Subscription(_)) || !imported.credentials.is_empty() {
-        provision_subscription_credentials(
-            vault,
-            profile_id,
-            &imported.profile,
-            &imported.credentials,
-        )
-        .await?;
-    }
-    let source_url = match source {
-        ProfileImportSource::Local => None,
-        ProfileImportSource::Subscription(url) => Some(url),
-    };
-    let previous = mutation
-        .selected_profile()
-        .map_err(|error| error.to_string())?
-        .into_valid();
-    let profile_id = profile_id.to_owned();
-    let name = name.map(ToOwned::to_owned);
-    let source_url = source_url.map(ToOwned::to_owned);
-    let profile = imported.profile.clone();
-    let commit_profile = profile.clone();
-    Ok(cfw_application::ProfileChange {
-        profile_id: profile_id.clone(),
-        profile,
-        activate,
-        previous_profile: previous.map(|prior| (prior.record.id, prior.profile)),
-        commit: Box::new(move || {
-            let ExactProfileImportOutcome { profile, created } = mutation
-        .commit_exact_import_and_select(&profile_id, name.as_deref(), &commit_profile, source_url.as_deref(), activate)
-        .map_err(|error| {
-            format!(
-                "profile repository import failed; any unreferenced vault audience is eligible for credential garbage collection: {error}"
-            )
-        })?;
-            if !created {
-                return Err(
-                    "profile repository import rejected an unexpected exact-ID replay".into(),
-                );
-            }
-            Ok(profile)
-        }),
-    })
-}
-
-#[cfg(test)]
-async fn commit_profile_import(
-    repository: &ProfileRepository,
-    vault: &impl CredentialVaultProvisioner,
-    profile_id: &str,
-    name: Option<&str>,
-    source: ProfileImportSource<'_>,
-    imported: &crate::subscription_import::ImportedSubscription,
-    activate: bool,
-) -> Result<ProfileImportResult, String> {
-    let candidate = prepare_profile_import(
-        repository, vault, profile_id, name, source, imported, activate,
-    )
-    .await?;
-    (candidate.commit)()
-}
-
-#[cfg(test)]
-fn profile_import_activation_error(error: impl fmt::Display) -> String {
-    format!("profile import committed, but selection failed: {error}")
-}
-
-#[derive(Debug)]
-pub(super) enum SubscriptionUpdateCommitError {
-    Mutation(String),
-    Credential(ImportedCredentialProvisionError),
-    Repository(String),
-}
-
-impl SubscriptionUpdateCommitError {
-    pub(super) fn is_immutable_conflict(&self) -> bool {
-        matches!(
-            self,
-            Self::Credential(ImportedCredentialProvisionError::Rejected(
-                ImportedCredentialProvisionAttemptError::Vault(
-                    cfw_engine_api::CredentialVaultError::ImmutableConflict
-                )
-            ))
-        )
-    }
-}
-
-impl fmt::Display for SubscriptionUpdateCommitError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Mutation(error) => write!(
-                formatter,
-                "subscription repository mutation could not begin before credential provisioning: {error}"
-            ),
-            Self::Credential(error) => write!(
-                formatter,
-                "subscription credential provisioning failed before repository commit: {error}"
-            ),
-            Self::Repository(error) => write!(
-                formatter,
-                "subscription repository update failed after credential provisioning; the unreferenced vault audience is eligible for credential garbage collection: {error}"
-            ),
-        }
-    }
-}
-
-pub(super) async fn prepare_subscription_update_attempt(
-    repository: &ProfileRepository,
-    vault: &impl CredentialVaultProvisioner,
-    expected: &StoredProfile,
-    source_url: Option<&str>,
-    imported: &crate::subscription_import::ImportedSubscription,
-    rebind_settings: Option<&EngineSettings>,
-) -> Result<cfw_application::ProfileChange<ProfileImportResult>, SubscriptionUpdateCommitError> {
-    let profile_id = &expected.record.id;
-    let mutation = repository
-        .begin_credential_profile_mutation_if_unchanged(expected)
-        .map_err(|error| SubscriptionUpdateCommitError::Mutation(error.to_string()))?;
-    if let Some(settings) = rebind_settings
-        && imported.profile.digest() != expected.profile.digest()
-        && let Some(request) = cfw_engine_api::CredentialRebindRequest::for_retained_credentials(
-            profile_id,
-            &expected.profile,
-            &imported.profile,
-            settings,
-        )
-        .map_err(SubscriptionUpdateCommitError::Mutation)?
-    {
-        super::imported_credentials::rebind_with_exact_replay(vault, request)
-            .await
-            .map_err(SubscriptionUpdateCommitError::Mutation)?;
-    }
-    provision_subscription_credentials_attempt(
-        vault,
-        profile_id,
-        &imported.profile,
-        &imported.credentials,
-    )
-    .await
-    .map_err(SubscriptionUpdateCommitError::Credential)?;
-    let previous = mutation
-        .selected_profile()
-        .map_err(|error| SubscriptionUpdateCommitError::Mutation(error.to_string()))?
-        .into_valid();
-    let activate = previous
-        .as_ref()
-        .is_some_and(|prior| prior.record.id == *profile_id);
-    let expected = expected.clone();
-    let source_url = source_url.map(str::to_owned);
-    let (profile, _) = imported
-        .profile
-        .inherit_proxy_selections(&expected.profile)
-        .map_err(|error| SubscriptionUpdateCommitError::Mutation(error.to_string()))?;
-    let commit_profile = profile.clone();
-    Ok(cfw_application::ProfileChange {
-        profile_id: profile_id.clone(),
-        profile,
-        activate,
-        previous_profile: previous.map(|prior| (prior.record.id, prior.profile)),
-        commit: Box::new(move || {
-            mutation
-                .commit_replace_if_unchanged(
-                    &expected,
-                    None,
-                    &commit_profile,
-                    source_url.as_deref(),
-                )
-                .map(|(updated, _committed)| updated)
-                .map_err(|error| {
-                    SubscriptionUpdateCommitError::Repository(error.to_string()).to_string()
-                })
-        }),
-    })
-}
-
-async fn prepare_subscription_update_with_rotation(
-    repository: &ProfileRepository,
-    vault: &impl CredentialVaultProvisioner,
-    expected: &StoredProfile,
-    source_url: &str,
-    body: &str,
-    settings: &EngineSettings,
-    imported: &crate::subscription_import::ImportedSubscription,
-) -> Result<cfw_application::ProfileChange<ProfileImportResult>, String> {
-    match prepare_subscription_update_attempt(
-        repository,
-        vault,
-        expected,
-        Some(source_url),
-        imported,
-        None,
-    )
-    .await
-    {
-        Ok(profile) => Ok(profile),
-        Err(error) if error.is_immutable_conflict() => {
-            let rotated = validated_subscription_import(body, settings)?;
-            prepare_subscription_update_attempt(
-                repository,
-                vault,
-                expected,
-                Some(source_url),
-                &rotated,
-                None,
-            )
-            .await
-            .map_err(|error| error.to_string())
-        }
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-#[cfg(test)]
-async fn commit_subscription_update_attempt(
-    repository: &ProfileRepository,
-    vault: &impl CredentialVaultProvisioner,
-    expected: &StoredProfile,
-    source_url: &str,
-    imported: &crate::subscription_import::ImportedSubscription,
-) -> Result<ProfileImportResult, SubscriptionUpdateCommitError> {
-    let candidate = prepare_subscription_update_attempt(
-        repository,
-        vault,
-        expected,
-        Some(source_url),
-        imported,
-        None,
-    )
-    .await?;
-    (candidate.commit)().map_err(SubscriptionUpdateCommitError::Repository)
-}
-
-#[cfg(test)]
-async fn commit_subscription_update_with_rotation(
-    repository: &ProfileRepository,
-    vault: &impl CredentialVaultProvisioner,
-    expected: &StoredProfile,
-    source_url: &str,
-    body: &str,
-    settings: &EngineSettings,
-    imported: &crate::subscription_import::ImportedSubscription,
-) -> Result<ProfileImportResult, String> {
-    let candidate = prepare_subscription_update_with_rotation(
-        repository, vault, expected, source_url, body, settings, imported,
-    )
-    .await?;
-    (candidate.commit)()
-}
-
-#[cfg(test)]
-async fn commit_subscription_update(
-    repository: &ProfileRepository,
-    vault: &impl CredentialVaultProvisioner,
-    expected: &StoredProfile,
-    source_url: &str,
-    imported: &crate::subscription_import::ImportedSubscription,
-) -> Result<ProfileImportResult, String> {
-    commit_subscription_update_attempt(repository, vault, expected, source_url, imported)
-        .await
-        .map_err(|error| error.to_string())
-}
-
-async fn provision_subscription_credentials(
-    vault: &impl CredentialVaultProvisioner,
-    profile_id: &str,
-    profile: &ValidatedSingBoxProfile,
-    credentials: &[ImportedCredential],
-) -> Result<(), String> {
-    provision_subscription_credentials_attempt(vault, profile_id, profile, credentials)
-        .await
-        .map_err(|error| {
-            format!("imported credential provisioning failed before repository commit: {error}")
-        })
-}
-
-async fn provision_subscription_credentials_attempt(
-    vault: &impl CredentialVaultProvisioner,
-    profile_id: &str,
-    profile: &ValidatedSingBoxProfile,
-    credentials: &[ImportedCredential],
-) -> Result<(), ImportedCredentialProvisionError> {
-    if credentials.is_empty() && profile.credential_references().is_empty() {
-        return Ok(());
-    }
-    provision_imported_credentials_with_exact_replay(vault, profile_id, profile, credentials).await
+    crate::startup_state::prepare_off_main(move || open_path(&path, false)).await
 }
 
 fn load_profile(repository: &ProfileRepository, id: &str) -> Result<StoredProfile, String> {
@@ -852,40 +560,7 @@ fn existing_profile_path(repository: &ProfileRepository, id: &str) -> Result<Pat
 }
 
 fn read_local_profile(path: &Path) -> Result<String, String> {
-    read_opened_local_profile(open_local_profile(path)?)
-}
-
-fn open_local_profile(path: &Path) -> Result<File, String> {
-    if !path.is_absolute() {
-        return Err("profile path must be absolute".into());
-    }
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(path)
-        .map_err(|error| error.to_string())
-}
-
-fn read_opened_local_profile(file: File) -> Result<String, String> {
-    let metadata = file.metadata().map_err(|error| error.to_string())?;
-    if !metadata.file_type().is_file() {
-        return Err("profile path is not a regular file".into());
-    }
-    if metadata.len() > MAX_SUBSCRIPTION_DOCUMENT_BYTES as u64 {
-        return Err(format!(
-            "profile file exceeds the {MAX_SUBSCRIPTION_DOCUMENT_BYTES}-byte limit"
-        ));
-    }
-    let mut body = Vec::with_capacity(metadata.len() as usize);
-    file.take(MAX_SUBSCRIPTION_DOCUMENT_BYTES as u64 + 1)
-        .read_to_end(&mut body)
-        .map_err(|error| error.to_string())?;
-    if body.len() > MAX_SUBSCRIPTION_DOCUMENT_BYTES {
-        return Err(format!(
-            "profile file exceeds the {MAX_SUBSCRIPTION_DOCUMENT_BYTES}-byte limit"
-        ));
-    }
-    String::from_utf8(body).map_err(|_| "profile document is not UTF-8".to_owned())
+    local_file::read(path, MAX_SUBSCRIPTION_DOCUMENT_BYTES)
 }
 
 #[cfg(test)]

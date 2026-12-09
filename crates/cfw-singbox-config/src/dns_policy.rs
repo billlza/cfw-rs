@@ -403,10 +403,16 @@ pub(crate) fn augment_dns(
             exclusions.push(rule);
         }
         let query_types = if ipv6 { vec!["A", "AAAA"] } else { vec!["A"] };
+        // Fake addresses answer only lookups that arrive through the tunnel,
+        // whose connections come back through it. A lookup that arrives
+        // through no inbound, such as the controller's DNS query that the app
+        // resolves its downloads with, gets the real answer, which the app can
+        // judge before it connects.
+        let condition = json!({"inbound":[crate::TUNNEL_INBOUND_TAG],"query_type":query_types});
         let mut rule = if exclusions.is_empty() {
-            json!({"query_type":query_types})
+            condition
         } else {
-            json!({"type":"logical","mode":"and","rules":[{"query_type":query_types},
+            json!({"type":"logical","mode":"and","rules":[condition,
                 {"type":"logical","mode":"or","rules":exclusions,"invert":true}]})
         };
         rule["action"] = json!("route");

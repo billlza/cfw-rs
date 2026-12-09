@@ -44,4 +44,3 @@ jobs:
             --manifest docs/planning/control-plane-branch-map.json \
             --remote origin --strict > "$RUNNER_TEMP/control-branch-audit.json"
           python -c 'import json,os,pathlib; x=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"control-branch-audit.json").read_text()); print("Audit:",x["audit_conclusion"],"tracked:",len(x["records"]),"canonical_windows:",x["windows_integration_sha"]); assert x["audit_conclusion"]=="expected_history"'
-

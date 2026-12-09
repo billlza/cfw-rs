@@ -1,5 +1,28 @@
 use super::*;
 
+/// The startup applies the language of the preferences, or the system's
+/// while they cannot be read, and tells why.
+#[test]
+fn preferences_that_cannot_be_read_start_in_the_system_language() {
+    use cfw_core::{AppPaths, SettingsStore, UiLanguage, UiPreferences};
+    let root = tempfile::tempdir().unwrap();
+    let store = SettingsStore::new(AppPaths::from_app_home(root.path().join("app")));
+    let untold = |reason: &str| panic!("told {reason}");
+    assert_eq!(startup_language(&store, untold), UiLanguage::System);
+    store
+        .write(&UiPreferences {
+            language: UiLanguage::Japanese,
+            ..UiPreferences::default()
+        })
+        .unwrap();
+    assert_eq!(startup_language(&store, untold), UiLanguage::Japanese);
+    std::fs::write(&store.paths().preferences_file, b"{broken}").unwrap();
+    let mut told = None;
+    let language = startup_language(&store, |reason| told = Some(reason.to_owned()));
+    assert_eq!(language, UiLanguage::System);
+    assert!(told.unwrap().starts_with("settings JSON is invalid"));
+}
+
 #[tokio::test]
 async fn cancelled_preparation_can_never_install_or_become_ready() {
     let startup = NativeStartup::default();

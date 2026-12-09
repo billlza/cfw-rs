@@ -221,7 +221,7 @@ async fn execute_control(
     let requested_retry = enabled && retry_target(&observed, control).is_some();
     let result = crate::engine_controls::apply_observed_control(
         &app.state::<crate::engine::ManagedEngine>(),
-        &app.state::<crate::legacy::LegacyRetirementGate>(),
+        &app.state::<crate::platform_maintenance::PlatformMaintenanceGate>(),
         &app.state::<crate::commands::ManagedProfiles>(),
         control,
         enabled,
@@ -245,7 +245,7 @@ async fn execute_control(
 
 fn controls_for(app: &AppHandle, snapshot: &EngineSnapshot) -> Controls {
     let engine = app.state::<crate::engine::ManagedEngine>();
-    let retirement = app.state::<crate::legacy::LegacyRetirementGate>();
+    let retirement = app.state::<crate::platform_maintenance::PlatformMaintenanceGate>();
     let lifecycle_ok = app
         .state::<crate::lifecycle::AppLifecycle>()
         .startup_work_allowed()
@@ -253,7 +253,7 @@ fn controls_for(app: &AppHandle, snapshot: &EngineSnapshot) -> Controls {
     // The process/journal observation can perform I/O. Sample it once per
     // projected frame on this worker; execution still rechecks under its lease.
     let start_admission = if lifecycle_ok {
-        crate::legacy::require_network_start_allowed(&retirement)
+        crate::platform_maintenance::require_start_allowed(&retirement)
     } else {
         Err("network changes are unavailable while the application is exiting or migrating".into())
     };
@@ -465,151 +465,11 @@ async fn observe(app: &AppHandle, session: u64, permit: OpenPermit) -> Result<()
 
 fn next_sequence() -> Result<u64, String> {
     SEQUENCE
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
             value.checked_add(1)
         })
         .map_err(|_| "native overview sequence exhausted".into())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use cfw_engine_api::{EngineCommandContext, EngineMode, EngineOwner, RuntimeIdentity};
-
-    #[test]
-    fn swift_fixture_matches_actual_rust_serialization() {
-        let snapshot = EngineSnapshot::default();
-        let actual: serde_json::Value =
-            serde_json::from_slice(&Frame::from_snapshot(&snapshot, "en", 1).encode().unwrap())
-                .unwrap();
-        let expected: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../native/dashboard/Tests/CFMNativeDashboardTests/Fixtures/off.json"
-        ))
-        .unwrap();
-        assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn failed_observation_is_unknown_and_preserves_the_failure() {
-        let snapshot = EngineSnapshot {
-            state: EngineState::Failed {
-                generation: 1,
-                target: EngineMode::Off,
-                error: "Unavailable".into(),
-                recheck_pending: false,
-            },
-            ..EngineSnapshot::default()
-        };
-        let frame = Frame::from_snapshot(&snapshot, "en", 1);
-        assert_eq!(frame.core, Status::Unknown);
-        assert_eq!(frame.system_proxy, Status::Unknown);
-        assert_eq!(frame.tunnel, Status::Unknown);
-        assert_eq!(frame.failure, Some("Unavailable"));
-    }
-
-    #[test]
-    fn active_modes_project_each_integration_separately() {
-        let runtime = RuntimeIdentity {
-            owner: EngineOwner::ProxyAgent,
-            context: EngineCommandContext {
-                installation_id: "test".into(),
-                config_epoch: 1,
-                generation: 1,
-            },
-            config_digest: "ab".repeat(32),
-            ready: true,
-        };
-        for (state, proxy, tunnel) in [
-            (
-                EngineState::LocalProxyActive {
-                    runtime: runtime.clone(),
-                },
-                Status::Inactive,
-                Status::Inactive,
-            ),
-            (
-                EngineState::ProxyActive {
-                    runtime: runtime.clone(),
-                },
-                Status::Active,
-                Status::Inactive,
-            ),
-            (
-                EngineState::TunnelActive {
-                    runtime: runtime.clone(),
-                },
-                Status::Inactive,
-                Status::Active,
-            ),
-            (
-                EngineState::TunnelSystemProxyActive { runtime },
-                Status::Active,
-                Status::Active,
-            ),
-        ] {
-            let snapshot = EngineSnapshot {
-                state,
-                ..EngineSnapshot::default()
-            };
-            let frame = Frame::from_snapshot(&snapshot, "en", 1);
-            assert_eq!(frame.core, Status::Active);
-            assert_eq!((frame.system_proxy, frame.tunnel), (proxy, tunnel));
-        }
-    }
-
-    #[test]
-    fn a_nonready_runtime_never_projects_a_connected_state() {
-        let runtime = RuntimeIdentity {
-            owner: EngineOwner::PacketTunnelSystemExtension,
-            context: EngineCommandContext {
-                installation_id: "test".into(),
-                config_epoch: 1,
-                generation: 1,
-            },
-            config_digest: "ab".repeat(32),
-            ready: false,
-        };
-        for state in [
-            EngineState::LocalProxyActive {
-                runtime: runtime.clone(),
-            },
-            EngineState::ProxyActive {
-                runtime: runtime.clone(),
-            },
-            EngineState::TunnelActive {
-                runtime: runtime.clone(),
-            },
-            EngineState::TunnelSystemProxyActive { runtime },
-        ] {
-            let snapshot = EngineSnapshot {
-                state,
-                desired_mode: EngineMode::TunnelSystemProxy,
-                ..EngineSnapshot::default()
-            };
-            let frame = Frame::from_snapshot(&snapshot, "en", 1);
-            assert_eq!(frame.phase, "changing");
-            assert_eq!(
-                (frame.core, frame.system_proxy, frame.tunnel),
-                (Status::Pending, Status::Pending, Status::Pending)
-            );
-            assert_eq!(
-                retry_target(&snapshot, EngineControl::Core),
-                Some(EngineMode::TunnelSystemProxy)
-            );
-        }
-    }
-
-    #[test]
-    fn oversized_error_is_rejected_without_a_truncated_success() {
-        let snapshot = EngineSnapshot {
-            state: EngineState::Failed {
-                generation: 1,
-                target: EngineMode::Off,
-                error: "x".repeat(MAX_FRAME_BYTES),
-                recheck_pending: false,
-            },
-            ..EngineSnapshot::default()
-        };
-        assert!(Frame::from_snapshot(&snapshot, "en", 1).encode().is_err());
-    }
-}
+mod tests;

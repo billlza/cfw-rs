@@ -23,7 +23,7 @@ from scripts.tests.test_release_artifact_transaction import (
     verified_cargo_fixture,
 )
 from scripts import updater_key_possession_proof as possession
-from scripts.release_build_identity import ACTIVE_RELEASE_IDENTITY
+from scripts.release_build_identity import ACTIVE_RELEASE_IDENTITY, PRODUCT_VERSION
 
 
 GA_BUILD = ACTIVE_RELEASE_IDENTITY.ga_build
@@ -37,6 +37,8 @@ EMBEDDED_PUBLIC_KEY_SHA256 = "3" * 64
 TAURI_CONFIG_DATA = b'{"plugins":{"updater":{"pubkey":"fixture"}}}\n'
 TAURI_CONFIG_SHA256 = hashlib.sha256(TAURI_CONFIG_DATA).hexdigest()
 SIGNATURE_PREFIX = b"fixture-updater-signature:"
+# The release shell exports the Developer directory of the Xcode it validated.
+DEVELOPER_DIRECTORY = "/fixture/Xcode.app/Contents/Developer"
 
 
 class ControlledReplayLock:
@@ -86,6 +88,10 @@ class ControlledReplayLock:
 
 class PossessionFixture:
     def __init__(self) -> None:
+        self.release_environment = patch.dict(
+            os.environ, {"DEVELOPER_DIR": DEVELOPER_DIRECTORY}
+        )
+        self.release_environment.start()
         self.temporary = tempfile.TemporaryDirectory()
         temporary_root = Path(self.temporary.name).resolve(strict=True)
         self.repository = temporary_root / "repository"
@@ -95,7 +101,7 @@ class PossessionFixture:
         tauri_config.write_bytes(TAURI_CONFIG_DATA)
         tauri_config.chmod(0o644)
         self.preflight_root = (
-            self.repository / f"target/candidates/0.5.0/ga-preflight/{GA_BUILD}"
+            self.repository / f"target/candidates/{PRODUCT_VERSION}/ga-preflight/{GA_BUILD}"
         )
         self.preflight_root.mkdir(parents=True, mode=0o700)
         self.preflight_root.chmod(0o700)
@@ -119,6 +125,7 @@ class PossessionFixture:
 
     def cleanup(self) -> None:
         self.temporary.cleanup()
+        self.release_environment.stop()
 
     @staticmethod
     def source_reader(repository: Path) -> dict[str, str]:
@@ -246,45 +253,23 @@ class UpdaterKeyPossessionTests(unittest.TestCase):
         signature.write_bytes(b"fixture-signature\n")
         return build, challenge, signature
 
-    def test_create_uses_fixed_production_launcher_boundary_and_reopens(self) -> None:
+    def test_create_signs_with_both_production_keys_and_reopens(self) -> None:
         result = self.fixture.create()
 
         self.assertEqual(result.root, self.fixture.proof_root)
         self.assertEqual(result.proof_path, self.fixture.proof_root / "proof.json")
         self.assertEqual(result.embedded_public_key_sha256, EMBEDDED_PUBLIC_KEY_SHA256)
         self.assertEqual(result.tauri_config_sha256, TAURI_CONFIG_SHA256)
-        self.assertEqual(len(self.fixture.signer_calls), 1)
-        command, cwd, environment, timeout, output_limit = self.fixture.signer_calls[0]
+        # Both production signers ran, in order, over the one private challenge;
+        # test_updater_production_signers.py pins the boundary of each.
+        self.assertEqual(len(self.fixture.signer_calls), 2)
+        launcher, ml_dsa_signer = (call[0] for call in self.fixture.signer_calls)
+        self.assertEqual(Path(launcher[-2]).name, "updater_signing_launcher.py")
+        self.assertEqual(Path(ml_dsa_signer[2]).name, "updater_ml_dsa_sign.swift")
+        self.assertEqual(launcher[-1], ml_dsa_signer[-1])
         self.assertEqual(
-            command,
-            [
-                possession.sys.executable,
-                "-I",
-                "-S",
-                "-B",
-                "-W",
-                "error",
-                str(
-                    self.fixture.repository
-                    / "scripts/updater_signing_launcher.py"
-                ),
-                str(command[-1]),
-            ],
-        )
-        self.assertEqual(cwd, self.fixture.repository)
-        self.assertEqual(
-            environment,
-            {
-                "LANG": "C",
-                "LC_ALL": "C",
-                "PATH": possession.SYSTEM_PATH,
-                "PYTHONDONTWRITEBYTECODE": "1",
-            },
-        )
-        self.assertEqual(timeout, possession.SIGNER_TIMEOUT_SECONDS)
-        self.assertEqual(output_limit, possession.MAX_SIGNER_OUTPUT_BYTES)
-        self.assertFalse(
-            any("KEY" in name or "PASSWORD" in name for name in environment)
+            {call[1] for call in self.fixture.signer_calls},
+            {self.fixture.repository},
         )
 
         self.assertEqual(
@@ -1216,7 +1201,7 @@ class UpdaterKeyPossessionTests(unittest.TestCase):
 
     def test_frozen_root_verification_uses_the_same_proof(self) -> None:
         created = self.fixture.create()
-        frozen_root = self.fixture.repository / f"target/candidates/0.5.0/ga/{GA_BUILD}"
+        frozen_root = self.fixture.repository / f"target/candidates/{PRODUCT_VERSION}/ga/{GA_BUILD}"
         frozen_root.parent.mkdir(parents=True)
         self.fixture.preflight_root.rename(frozen_root)
 
@@ -1234,7 +1219,7 @@ class UpdaterKeyPossessionTests(unittest.TestCase):
         for build_number in ("40037", "40038"):
             retired_root = (
                 self.fixture.repository
-                / f"target/candidates/0.5.0/ga/{build_number}"
+                / f"target/candidates/{PRODUCT_VERSION}/ga/{build_number}"
             )
 
             with self.subTest(build_number=build_number), self.assertRaisesRegex(

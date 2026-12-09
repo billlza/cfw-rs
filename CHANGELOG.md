@@ -1,5 +1,713 @@
 # Changelog
 
+## 0.5.2 — 2026-12-03
+
+### Interface
+
+- Translate the interface text that never reached the language catalogs:
+  more than sixty labels, notes and messages now follow the display language
+  in Simplified Chinese, Traditional Chinese and Japanese. Among them are the
+  version line of the About dialog, which read `版本` in every language, and
+  its `Checking…` buttons; the notes under Start at Login on macOS, and the
+  message when its state cannot be read; the busy buttons and the unavailable
+  state of the Providers page; the latency test's tooltips and the empty
+  states of the Proxies page; a profile's source and state on the Profiles
+  page and the title of its inspector, which reads `QR code` where it read
+  `qrcode`; the legacy maintenance banner; what a credential dialog answers
+  to an empty or malformed secret; and the words that log lines put into an
+  otherwise translated sentence, such as `on`, `started` and `recovered`.
+- Show a profile without groups under `Configured nodes` in the display
+  language. The group keeps one name inside the app, so a chosen group stays
+  chosen when the language changes.
+- Write `Updating…` and `Checking…` on the Providers page with an ellipsis
+  character in English too, where they had three full stops.
+- Show a node chosen while the core runs as the saved choice once the core
+  stops. The choice was saved with the profile, but the Proxies page kept
+  showing the node saved before the start until the profile was read again.
+- Disable Delete in the context menu of the selected profile and say why.
+  The selected profile cannot be deleted, so confirming its deletion kept the
+  dialog open and reported the refusal only in the log.
+- Read a profile's subscription URL again after its Settings have changed
+  it. The Profiles page kept the URL it had read before: the dialog showed
+  that URL when it was opened again, so saving it once more, even only to
+  rename the profile, wrote the old URL back; and Update in the context menu
+  stayed disabled for a profile that had just been given a URL. While the
+  change is being saved, the items of the context menu that need the URL
+  wait for it, and then for the URL to be read again.
+- Offer a profile's Settings only once its subscription URL has been read.
+  Settings opened before the read had finished, or after it had failed,
+  showed an empty URL field, and saving it, even only to rename the profile,
+  removed the subscription URL and made the profile a local one. While the
+  URL is being read, or when it could not be read, Settings is disabled with
+  the reason, as Update is.
+- Keep a profile's subscription URL that was read while the list of profiles
+  was read again. Opening the context menu reads the URL, and a refresh of
+  the list during that read left the items that need it disabled with
+  "Reading this profile…" until the menu was opened again.
+- Open the Network settings, turn Allow LAN off and change the log level
+  while the page refreshes the saved settings too. Each of the three read
+  the settings first and gave up when a refresh began before that read was
+  answered, as one does whenever the core changes state: the dialog did not
+  open, and the switch and the log level went back to what they were, with
+  `null` as the only message in the log.
+- Hold the switches of Settings › Engine until the network settings have
+  been read. For a moment after the window opened, Allow LAN, Mainland China
+  direct, DNS leak protection and WebRTC leak protection were offered and
+  drawn off whatever the setting was. They and the Configure button of the
+  local proxy port are now disabled with the reason until the settings are
+  read and in the window of a legacy maintenance session, as the controls of
+  the General page are. A switch held in that window keeps showing a setting
+  that was read, where the General page drew IPv6 DNS off; when the settings
+  could not be read it is off and says that instead, and the General page
+  shows the bind address and the IPv6 DNS state beside it as unavailable, no
+  longer as they last were. The same now follows a switch whose own read of
+  the settings fails when it is clicked, which used to leave the page showing
+  the values it had. The TUN MTU button of the General page shows the reason
+  too. Reload From Disk now reads the network settings and the interval of
+  automatic subscription updates again as well as the preferences, so
+  controls that a failed read holds can be tried again without reloading the
+  dashboard.
+- Show Allow LAN as it is saved while the core is off. The switch on the
+  General and Settings pages went back to off whenever the page found the
+  core stopped or could not read its controller, although LAN sharing stayed
+  saved and the General page named its address beside the switch. A click
+  on it then opened the dialog that turns LAN sharing on, not off.
+- Keep a click on one network setting from changing another. The switches of
+  Settings › Engine and of the General page show what the core runs with, and
+  a click wrote all of the saved settings back with its one change. Once
+  anything else had changed `cfw-runtime-settings.json` while the app ran, a
+  file that was restored or removed for one, the two were no longer the same:
+  a page could show DNS leak protection on, and turning on Mainland China
+  direct then turned the protection off, unasked. The app now tells whether
+  the saved settings are the ones the core runs with. While they are not,
+  both pages hold these controls with the reason and keep showing what the
+  core runs with, Allow LAN and its address included, and a click made before
+  the page has read the changed file is refused and writes nothing, as is one
+  whose read ends once the page holds the controls. Reload
+  From Disk shows the saved settings in the network settings form, where
+  they are applied as they are or corrected first, and the controls are free
+  again once they are in use. The switches that the form does not show stay
+  as the core runs them.
+- Send a change of one network setting as it is clicked: a switch, the log
+  level, or Allow LAN turned off. The page read the settings before it sent
+  the change: while an update of a subscription held the profiles, that read
+  waited and the click was refused after three seconds, and a start that was
+  retrying meanwhile lost its retries to the change. The change is now counted
+  as it is clicked, and the settings are read for it once it is counted. While
+  the page holds these controls, a click is refused with the reason they are
+  held for and changes nothing.
+- Close only the dialog an action was confirmed in when that action succeeds:
+  the copy of a profile, its name and URL, the credentials it is missing, the
+  cleanup of unused credentials, the migration of a legacy profile and the
+  opening of the download page of an update. Each closed every dialog, form
+  and menu that was open as it ended, so one the user had opened while it ran
+  closed with what had been entered in it: another dialog, the network
+  settings form, or the shortcuts and network rules. A deletion and a reset of
+  the preferences already closed only theirs.
+- Keep what was typed in the DNS query when an answer arrives, and show the
+  answer of the query asked last. An answer wrote the name and type it was
+  asked for back over what had been typed since, and a query that answered
+  after a later one replaced that one's answer.
+- Keep what is typed on Profiles as the page draws itself again: a link in
+  the import box and the edits in the editor of a profile. Both were kept
+  only in the page, so each draw of it, at a change of the engine or after an
+  import or a save was refused, put back an empty box and the stored profile,
+  and Paste URL showed nothing: the page was drawn again as soon as the link
+  was pasted. An import empties the box of the link it imported and keeps a
+  link typed while it ran. The link is kept out of the page's state and
+  markup, as the secrets typed for a profile's credentials are.
+- Go to the section of Edit outbounds section or Edit route section only as
+  the editor opens. Each draw of the page went to it again and selected its
+  name, wherever the user was in the editor.
+- Keep the focus and the caret in the field being typed in as a dialog shows
+  what it read for itself, such as the answer of a DNS query, and as the page
+  is drawn again just after a dialog opened or closed. A dialog that drew
+  itself again replaced its fields without their focus and caret, and broke an
+  input method's composition in one; the render of the page that followed took
+  it for a dialog just opened or closed, so the field being typed in lost the
+  focus. A dialog now waits for a composition in its field to end, as the page
+  does.
+- Open the profile inspector for the profile asked for last, and show what a
+  save or an update stored only in the inspector it was pressed in. Each
+  inspector opened when its own read ended, so one asked for earlier took the
+  place of one asked for later, and a save or an update that ended after its
+  inspector was closed, or another was opened, opened it again: in place of
+  the one opened since, with what had been typed there. What is typed in the
+  editor while a save runs now stays in it, on the profile as that save
+  stored it: when an automatic update replaces the profile after the save,
+  the next save is refused as a conflict instead of written over the update.
+- Draw General and the About page again as the offer of an update is
+  withdrawn by an opening of its download page, opened or not, or by an
+  automatic check at startup that fails. Each withdrew the offer and drew
+  neither page, so General kept the badge of an update no longer offered
+  until it was drawn again for something else.
+- Join a check for updates from the app menu and one from the page while the
+  other is under way. The later one was refused as one already in progress:
+  the About dialog said that its check had failed and withdrew the offer of an
+  update until the check of the app menu ended, or the app menu reported that
+  its check had failed. An opening of the download page of an update and the
+  start of its installation now wait for a check under way before they check
+  the update again, and a check asked for meanwhile waits for them and is then
+  made anew, where either was refused as well.
+- Open the credentials of a profile that an import, a save of its editor or a
+  drop brought only where they take the place of no other dialog. They opened
+  as the import or the save ended, over a settings form open then and in place
+  of a dialog opened meanwhile, with what was typed there, and a dialog asked
+  for meanwhile then did not open; a drop of several profiles opened them for
+  each in turn, each in place of the last. They now open only while no dialog
+  was asked for since and none is open, and the log otherwise says how to open
+  them from the profile's context menu.
+- Open the dialog that was asked for last when several are asked for while one
+  still reads. The network settings form, the shortcuts and network rules, the
+  review of unused credentials, the network interfaces, the configuration
+  preview, the migration of a legacy profile and the subscription URL of an
+  invalid profile read before they open, and each opened when its own answer
+  came: a late answer took the place of a dialog opened since, with what had
+  been entered in it, or opened beside it. A second press of the button of the
+  network settings form replaced the form that the first press had opened. A
+  dialog that opens at once, the DNS query for one, keeps its place while it
+  is open, and dismissing one no longer keeps the shortcuts and network rules
+  from opening once their read ends. Connection Info counts among the dialogs
+  opened since, also when its page shows it again, and a second press of the
+  review of unused credentials while
+  it reads joins that read. The app makes one observation of the network
+  settings at a time and refused a second meanwhile: the network interfaces
+  pressed while one was under way opened nothing, and Settings showed the
+  network settings unavailable when its own read came then. Each now waits for
+  the next observation, which every read asked for meanwhile shares, and one
+  that runs out of time keeps the next waiting until it ends, five seconds at
+  most, where the next was refused. Settings shows what the last one found,
+  and that the network settings could not be read when that one failed, also
+  when only the network interfaces asked for it. A change of System Proxy
+  observes them again once it has ended and does not wait for that
+  observation, so the switches of the modes, the native switches of General
+  on macOS among them, are free while it waits, where they were held until it
+  ended.
+- Keep what is typed in the DNS query, in the copy and the information of a
+  profile and in the dialog of credentials when the page is drawn again while
+  they are open. Each render of the page drew them again from what they were
+  opened with: what was being typed was lost when the core changed state, for
+  one, and the name and URL of a profile when their save failed. The secrets
+  typed in the dialog of credentials are put back each into the field of its
+  own reference, of the profile it was typed for, and are still kept out of
+  the state of the page; they are let go once the dialog is closed or another
+  takes its place. A read of the network interfaces or of the configuration
+  preview draws only the pages that show what it came to, and no longer takes
+  what was typed in the editor of a profile.
+- Show what an open dialog reads for itself only in that dialog, while it is
+  open. The answer of a DNS query, a check for updates and the failure of a
+  migration of a legacy profile opened their dialog again when they came once
+  it was closed, over what the user had opened since, and what the vault said
+  a profile was missing was shown in the dialog of credentials of another
+  profile opened meanwhile.
+- Join a check for updates that is asked for on the page while one is under
+  way, the automatic check at startup included. The app makes one check at a
+  time, and the About dialog asked for meanwhile said that its check had
+  failed, as one was already in progress, until the first one ended. An
+  opening of the download page that ends once a later check has begun no
+  longer withdraws the update that check found, whose download could not be
+  opened then. One that ends once a check of the app menu has ended checks
+  again, and the app offers what that finds: the app hears of that check only
+  as it ends, and cannot tell whether the opening took the update it found.
+- Start the core, and apply a change, with a LAN listener at a port the core
+  would take otherwise. A start checked the LAN listener against the first
+  ports the core tries, 7890 for the proxy and 9090 for the controller, before
+  it selected them, and refused saved settings that share at 9090, or at 7890
+  with an automatic proxy port, which a change saves while the core listens on
+  other ports. A change that leaves the proxy port to the core where the saved
+  settings named one was refused for the port it gives up, and one that names
+  another proxy port for the port of the controller, which it moves. Both now
+  select the ports clear of the LAN listener, and check the listener against
+  the ports the core will use.
+- Keep the macOS switches of the General page when a reason is long. A
+  switch that is held hands its reason to the macOS switch as help text,
+  and the app refused the switches when one of those texts was longer than
+  1,024 characters, as the message about a settings file that cannot be
+  read can be. General then reported `General failed: invalid native
+  General switches frame` and drew all six switches itself for as long as
+  the window stayed open, also after the settings had been read again. The
+  macOS switch now gets the beginning of such a text, and the tooltips of
+  the notes on the page still show all of it.
+- Keep the macOS switches of the General page when a reason is cut in the
+  middle of a character. The page keeps 512 code units of a reason of the
+  core, and an emoji, or another character outside the basic plane, takes
+  two of them: one that the bound cut in two left its first half at the
+  end, which the app cannot read as text. It refused the switches then, and
+  General drew all six itself for as long as the window stayed open. The
+  page now leaves such a character out whole wherever it bounds a text: the
+  reasons of the core, the messages of a refused switch and of a refused
+  recovery of the background services, the rows of the log and their
+  fields, the summary of an event of the core, the short names of groups on
+  the Proxies page and the release notes in the About dialog.
+- Show the connections and the lines of a core that already runs when the
+  dashboard loads without waiting for the automatic check for updates. After
+  a reload of the dashboard with the core running, the Connections page and
+  the core's lines on the Logs page stayed empty, and the runtime in the
+  status bar stood still, until that check had ended, which takes up to a
+  minute when the update server is slow to answer. They now start first.
+- Show what the last read found when two reads of the same state answer
+  out of order: of the configuration of the selected profile, of the list of
+  profiles and of the cleanup of the legacy app. The page reads each again
+  when it may have changed, and took the answers as they came, so an earlier
+  answer that came last put back what was before: the port General copies
+  proxy commands for, the profiles before an import or a removal, or a
+  cleanup that had ended, with the controls it holds. An earlier failure
+  that came last reported the configuration unreadable or emptied the list
+  of profiles. The page now takes the answer to the read it asked last, as
+  it does for the state of the core and the network settings.
+- Give a notice on the General page the whole row. The notices of the
+  background services, while the core is being checked again, while they
+  restart and when they need the user, and the reason under a row whose
+  control is refused kept their text in the 190-pixel column of the rows'
+  names beside an empty one, so a few sentences made a tall, narrow column.
+  Every row with nothing beside its text now spans the row, as the notice of
+  settings files that cannot be read already did.
+- Draw a button that cannot be used as disabled: dimmed, with the cursor
+  that says so. Reset Preferences and Save Preferences while the preferences
+  cannot be read, Update All and Health Check All on the Providers page, the
+  buttons of a dialog while it is busy, those of the migration banner and
+  Close All while connections close looked as they do when they can be used.
+  The buttons of the pages and the items of a menu also changed under the
+  pointer while disabled; they no longer do, and a usable button looks as
+  before. Previous and Next on the Proxies and Rules pages at the first or
+  last page, and nodes that cannot be chosen, were dimmed already and now
+  show that cursor too.
+- Describe DNS leak protection in Settings › Engine as refusing the
+  connections to port 853 that reach the core in TUN Mode. It said every
+  connection, while a query that leaves outside the tunnel, such as one
+  scoped to a LAN interface, is not covered.
+
+### Network
+
+- Embed Tailscale 1.106.4 in the engine used by the proxy and Packet Tunnel.
+  Compatible peers can negotiate hybrid post-quantum WireGuard handshakes.
+  The adapter forwards tunnel packet batches to the selected peer and clears
+  the return path when an interface detaches.
+
+- Allow 3000 ms per node in a manual latency test on the Proxies page,
+  including for a saved profile while the core is off.
+- Report a saved node as unavailable for offline testing when its selected
+  route depends on Tailscale. The test keeps the saved selection even when a
+  direct route is also available.
+- Keep observed WebRTC addresses and the timeout result when running the
+  HTTPS checks. An incomplete check qualifies a match as covering only the
+  addresses already gathered. On macOS, a network change between or during
+  checks marks the UDP result as belonging to an earlier or uncertain route.
+- Add Settings › Engine › TCP concurrency, on by default. When a name has
+  several addresses, the core connects to them at once and keeps the first
+  connection that opens. It used to try one address after another and move
+  on only when an address had failed, which for an address that never
+  answers took the whole connection timeout. It applies to the TCP
+  connections the core opens itself, in every mode, such as those to a proxy
+  server named by a domain and to a destination that goes direct. IPv4 and
+  IPv6 still start one after the other, at most eight addresses of a family
+  are dialled at a time, the attempts that lose are cancelled and a
+  connection one of them still completes is closed. A connection carried
+  through a proxy and UDP are unchanged, and a Clash profile's own
+  `tcp-concurrent` key is not read. A latency test connects to a server as a
+  connection does, whether the core runs or not. Release evidence
+  projections carry the switch like any other projection. Earlier builds
+  refuse a settings file saved with the switch off, so turn it on again
+  before installing one.
+- Let a start keep its retries when a change other than one of the mode
+  comes after it. A start whose first attempt fails in a way it may retry,
+  such as a local port that is still taken, tries again. A change of the
+  network settings, an edit, import, update, selection or application of a
+  profile, an update of a provider's resources, or a choice of a proxy or of
+  the proxy mode that came after the start ended that retry: the start failed
+  with "a newer network operation superseded this automatic request", and a
+  change that had to be applied to the engine was then refused with "the
+  current runtime is not ready for an online change". Each now waits for the
+  start's outcome and is applied to what the start runs. A stop, a start or a
+  switch of the mode asked for meanwhile still ends the retry at once.
+
+### Profiles
+
+- Add Settings › Background controls › Automatic subscription updates, off by
+  default: every 6 or 12 hours, every day or every week. While the app runs,
+  a subscription is due one interval after its profile was imported, updated
+  or saved in the editor, however often a node is chosen or its providers
+  refresh meanwhile, and is then downloaded and validated like an update by
+  hand. A profile the core is not running is replaced directly. A change to
+  the running profile is never applied by itself, nor one to the selected
+  profile while a stop of the core has not proven the network Off: the
+  profile, the Keychain and the core stay as they are, the profile's card on
+  the Profiles page says that new content is available, and Apply update
+  restarts the core onto it.
+  A background update never starts, stops or restarts the core and never asks
+  macOS for authorization. A failed attempt shows its reason on the card and
+  is repeated after half an hour. After the computer wakes from sleep, the
+  next look waits a minute for the network, and nothing is downloaded while
+  the core is held for maintenance. The interval lives in a settings file of
+  its own, which earlier builds do not read.
+- Keep the time a profile's card shows when a node is chosen in the profile
+  or its providers refresh. The card gave the time of the last choice or
+  refresh as the time the document was saved; importing, updating and saving
+  the profile in the editor still renew it. After a restart the providers of
+  the selected profile count from that time too, so one whose interval has
+  passed since is downloaded once the core runs.
+- Download subscriptions and providers while a Tunnel mode runs a profile
+  with fake-IP DNS. The tunnel answers the app's own lookups from its fake-IP
+  pool, and the download refused such an answer as not a public address, so
+  updating by hand, importing from a URL, refreshing providers and the
+  automatic updates all failed, reported as `secure connection failed (TLS
+  1.2 or newer is required)`. Fake addresses now answer only lookups that
+  arrive through the tunnel, and while a tunnel runs a download asks the
+  core's own resolver for the real addresses and, as in every mode, connects
+  only to globally reachable ones. It asks the core it started with, and only
+  while that core runs: once the core stops or restarts, the download fails
+  with `DNS query was not sent: the engine stopped or restarted` rather than
+  send its lookups, which carry the controller's secret, to a port the core
+  no longer holds. Such a download's connection gets the time the core's
+  lookups may take, up to 12 seconds, on top of its own 10, so a slow answer
+  no longer ends it as a timeout. The DNS query tool, and lookups through
+  the proxy listeners, now get real answers in a fake-IP profile too. A DNS
+  lookup that fails or is refused now says so instead of naming TLS.
+- Keep the selected profile and the network settings while a stop of the
+  core has not proven the network Off. Such a stop left the app asking for
+  Off while the ProxyAgent or the tunnel extension might still run the
+  profile, and the app then saved changes as though nothing ran: selecting
+  another profile, updating, editing or refreshing the providers of the
+  selected one, importing a profile to use it, and saving network settings.
+  The saved profile and settings then differed from what the engine still
+  ran. These changes are now refused with the reason until turning the mode
+  off proves the network Off.
+- Report a profile change that leaves the core as it is as saved while the
+  core's last start has failed. Importing or updating a profile the core
+  does not run then ended with `profile committed, but controller identity
+  refresh failed`, although the profile had been saved.
+- Refuse a Clash subscription that contains a NUL character. The YAML parser
+  read the NUL as the end of the document, so the import took what came
+  before it and dropped the rest without a word.
+- Read a flow sequence that holds a `key: {…}` pair whose mapping has more
+  than one entry, as in `[a: {b: c, d: e}, f]`. The import refused such a
+  document, saying its mapping keys must be scalars.
+- Fail the import when a byte order mark appears anywhere but at the start of
+  a Clash subscription. It used to become an invisible part of a key or a
+  value.
+- Read a block scalar without content lines (`key: |`) as the empty string
+  instead of a line break.
+- Let a latency test of a stopped core run on a profile whose DNS policy
+  names a rule provider, as `rule-set:` does in a Clash `nameserver-policy`.
+  Since 0.5.1 the test declares the provider's rules as an inline rule set,
+  but the test's engine admitted no rule-set declaration, so every node of
+  such a profile still failed its test, on macOS and on Windows. The engine
+  now admits the inline sets a test declares and still refuses a set it would
+  have to read from a file or fetch.
+
+### Reliability
+
+- Refuse a named pipe or a device found in the place of one of the app's
+  files instead of waiting on it. The app opened such a file before it
+  looked at what it was, and opening a named pipe waits until another
+  program opens it too. A pipe left where the app keeps its settings, by
+  another program or by mistake, kept the app from finishing its startup,
+  and one where it keeps its profiles, the records of an update or what it
+  takes over from the earlier app held whatever needed that file for as
+  long as the app ran. The same held for a pipe chosen or dropped as a
+  profile to import, and for one in the place of the log of the installer of
+  an update. On macOS a pipe in the place of the folder where the core keeps
+  its working files in System Proxy or Tunnel mode held the start of the
+  core, and one in the place of a file of the earlier app's background
+  services held the check made before taking over from them. Such a file is
+  now refused at once, as a symbolic link already is.
+- Open the dashboard when a settings file of the app cannot be read, and
+  offer to replace it with its defaults. The preferences, the network
+  settings, the shortcuts and network rules, and the interval of automatic
+  subscription updates are read strictly, so a file that a later build saved,
+  or that was edited by hand or restored from elsewhere, can be refused whole.
+  So can network settings that the app could not start the core with, such as
+  a TUN MTU outside 1280–9000, and shortcuts and network rules that it would
+  not save, such as network rules turned on with none listed.
+  Preferences or network settings that could not be read kept the app from
+  finishing its startup; shortcuts and network rules that could not be read
+  did not start, and an interval that could not be read kept background
+  updates off. Nothing in the app could repair any of them. Now the app starts
+  in the language of the system while its preferences cannot be read, without
+  restoring or keeping the size and place of its window; General and Settings
+  name each file that cannot be read and why, and its settings stay held; no
+  mode of the core starts while the network settings cannot be read, nor
+  after a repair by hand until the network settings form applies them.
+  Replace…, once confirmed, renames such a file in its folder to
+  `<name>.unreadable-<UTC time>` and saves the defaults in its place; network
+  settings the core already uses stay in use until the defaults are applied.
+  A replacement of the preferences keeps the Start at Login registration that
+  the system reports. A file that is refused for what it is rather than for
+  what it holds, such as one with a second link, is not replaced. Shortcuts
+  and network rules repaired by hand start once their dialog saves them.
+
+### Security
+
+- Add Settings › Engine › WebRTC leak protection, off by default. In TUN Mode
+  the core refuses the STUN the tunnel captures outside Direct mode, so a
+  page cannot ask a STUN server through it which address this Mac's traffic
+  comes from: neither the real address, through a server that is routed
+  directly, nor the proxy's exit,
+  through a proxied one. It also refuses UDP to the seven mail ports the core
+  never inspects, where a STUN server would go unrecognised. Calls and other
+  peer-to-peer connections that rely on STUN go through a relay over TCP or
+  TLS instead, or fail. The switch changes nothing in System Proxy mode,
+  where a browser's WebRTC traffic never passes through the app, and nothing
+  in release evidence projections. It does not hide an address a browser
+  reads from the Mac's own interfaces once a page has camera or microphone
+  permission. Connection diagnostics preserves UDP exits observed before a
+  timeout and reports incomplete verification. If CFM changes routes during
+  the check, collected addresses stay visible on request and the route must
+  be checked again. An observed exit under
+  protection raises a warning even if gathering later times out. Earlier
+  builds refuse a settings file saved with it on, so
+  turn it off before installing one.
+- Refuse a node, a DNS server or a WireGuard address written as an
+  IPv4-mapped IPv6 address, such as `::ffff:127.0.0.1`, when the IPv4
+  address it carries is one the app already refuses: loopback, link-local,
+  multicast, broadcast, a documentation range or the range the tunnel
+  reserves. The core dials such an address as that IPv4 address, so a
+  profile could still point a node at this Mac's loopback. A mapped public
+  address is admitted as before. A stored profile with such an address is
+  now listed as invalid: it can no longer be selected or updated, only
+  deleted. A subscription's card also offers Show subscription URL, so its
+  address can be kept to import it again once its provider has corrected it.
+- Require a second signature on every update. Besides its minisign
+  (Ed25519) signature, an update archive now carries an ML-DSA-65
+  signature (FIPS 204, a post-quantum scheme) over its name and SHA-512
+  digest, and the app installs an update only when both verify against the
+  two public keys built into it. Neither signature admits an archive
+  alone, so a forged update has to break both schemes. The second
+  signature travels in the comment line of the signature file, which
+  versions up to 0.5.1 do not read, so build 51006 of 0.5.1 updates to this
+  version as before. Build 51005 follows an update feed that stays on 0.5.1,
+  so on that build install this version from the DMG once.
+  An update refused for its second signature says so with a code of its
+  own, `ml_dsa_signature_invalid` or `ml_dsa_signature_mismatch`, and like
+  every update that fails authentication it is not offered again until the
+  app restarts or the published signature changes.
+- Check the signature file of an update before its archive is requested. A
+  file that is not one, names another archive, lacks its ML-DSA-65 signature
+  or was made with another minisign key now refuses the update at once, for
+  its authentication. While the archive could not be reached, such an update
+  failed as a network failure instead, and was offered again.
+
+### Supply chain
+
+- Move the Rust crates to the newest releases their requirements allow,
+  among them wry 0.57.2, rustls-webpki 0.103.17 with webpki-root-certs
+  1.0.12, mio 1.2.5 and uuid 1.29.2. wry 0.57.2 cancels a file upload on
+  macOS instead of panicking when the open panel cannot be created.
+- Move the crates pinned to an exact version that have a newer release: the
+  single-instance plugin 2.5.5 and cc 1.11.2. Tauri stays at 2.12.3 with
+  tauri-build 2.7.2, because `static_vcruntime` 3.0.0 still ships both
+  `README.md` and `Readme.md`.
+- Read Clash subscriptions with saphyr-parser 0.3.4 instead of 0.1.2.
+- Build the interface with Node 26.13.1 and npm 12.2.2, run the release tools
+  on Python 3.14.10, and audit the Rust graph with cargo-audit 0.23.0.
+- Audit only the Rust packages that a build can include. The audit of each
+  program covers every crate of the workspace, with all features, built for
+  that program's target. Cargo keeps an optional dependency that only a weak
+  feature names, such as chrono through serde_with, in Cargo.lock without
+  building it, and the target audit failed on `RUSTSEC-2026-0543` (chrono is
+  unmaintained) although neither program includes chrono.
+- Update `url` to 2.5.9, with `form_urlencoded` 1.2.3, which it requires,
+  for RUSTSEC-2026-0592. In `url` 2.5.8 and earlier, `Url::origin()` called
+  itself once for every `blob:` prefix of a URL, so a URL with thousands of
+  them could overflow the stack and abort the process. Neither program calls
+  `Url::origin()`, directly or through a dependency, but the audits of both
+  programs fail on the advisory. `url` 2.5.9 also writes a `^` in a path as
+  `%5E`, as the URL Standard asks, and no longer takes quadratic time to
+  parse a path of many `..` segments.
+- Update `cookie` to 0.18.3 for RUSTSEC-2026-0594. `cookie` 0.18.2 took the
+  nonce of a private (encrypted) cookie from a random generator that a
+  forked process continues from the same buffered bytes, so the first
+  private cookies of a parent and of its child could repeat a nonce, which
+  breaks their encryption. Neither program builds that code: Tauri and wry
+  use `cookie` for its cookie types, without the `private` feature. The
+  audits of both programs fail on the advisory all the same.
+- Verify the second update signature with `fips204` 0.5.0, built for
+  ML-DSA-65 alone, in the app and in the release verifier. It brings
+  `sha3` 0.10.9, `keccak` 0.1.6, `rand_core` 0.6.4 and `zeroize_derive`
+  1.5.0. Releases are signed with Apple CryptoKit, so the signer and the
+  verifiers are separate implementations. The key seed stays in the
+  release Mac's login Keychain, in an item that trusts no application.
+  Updater packaging and the key possession proof each add the second
+  signature and check both with the source-pinned verifier before
+  anything is sealed.
+
+## 0.5.1 — 2026-11-11
+
+### Build 51006
+
+- Add Settings → Installation identity → Recover and restart for a new macOS
+  account or a lost local Keychain identity. Recovery requires system user
+  authentication and proven network Off, advances the account's lineage above
+  the Authority's replay cursor, and restarts before networking can resume.
+  Other accounts' credentials and the root replay history remain intact.
+- Mark connection diagnostics stale when the routing mode changes. A new UDP
+  check does not compare with HTTPS results from the previous mode.
+- Retry one refused GlobalAuthority registration after a completed service
+  unregister during upgrade, after proving that the Tunnel and both services
+  are still Off.
+- Keep the product version at 0.5.1. Install this build from the DMG when
+  replacing build 51005. From this build onward the updater can offer newer
+  builds of the same product version.
+- Match the running executable's build when admitting an update and reporting
+  its result after relaunch. An interrupted same-version update reports its
+  failure even when the old and new product versions match.
+- Build with Go 1.27.4 and rustix 1.1.6 to address GO-2026-6859 and
+  RUSTSEC-2026-0486.
+
+### Build 51005 — 2026-11-07
+
+### Interface
+
+- Add an on-demand Connection diagnostics tab beside the live connection list:
+  system/CFM exit addresses, IPv4/IPv6, service HTTP responses, optional IP
+  information and attributed network risk indicators, authoritative DNS resolver
+  observations and WebRTC UDP exits.
+  Addresses start hidden; failures and unavailable data remain explicit. These
+  observations do not claim account eligibility or a service's own trust score.
+  Correct the IP visibility control for screen readers.
+
+- Continue a TUN Mode start by itself once the extension is allowed. The row
+  showed `Needs approval` with the `Approve…` button, and after the extension
+  was allowed under System Settings › General › Login Items & Extensions
+  nothing happened until `Approve…` was clicked again: macOS reports the
+  approval only to the activation request, which the start had already left.
+  The app now waits for that request's answer and repeats the start when the
+  extension is allowed, unless TUN Mode was turned off or the engine changed
+  in between. The wait lasts up to about an hour; `Approve…` still repeats the
+  start at once, and the row's note says so.
+- Keep a page where it was scrolled when it refreshes. Every refresh rebuilt
+  the page together with the list that scrolls inside it, so switching a
+  setting, a status update or opening a dialog sent Settings, Profiles, Rules
+  and the other long pages back to the top. A page now keeps its scroll
+  position across refreshes and dialogs, and an open dialog keeps its own
+  while it stays open; another page, or a dialog opened again, still starts at
+  the top.
+- Let the node of a profile that declares no selector group be chosen while
+  the core is off. Such a profile runs behind the app's own selector,
+  `cfw-proxy-selector`, but until the core ran the Proxies page listed its
+  nodes without a group to choose from. The page now shows that selector with
+  the saved choice, and a node chosen there is saved with the profile and used
+  at the next start.
+
+### Profiles
+
+- Add the `tailscale` node. The Mac joins a tailnet with an auth key kept in
+  the credential vault and sends the traffic routed to the node through one
+  exit node (`exit_node`), with optional `control_server` (an https URL, for
+  Headscale), `hostname`, `accept_routes` and `exit_node_allow_lan_access`.
+  The node never advertises routes or an exit node, runs no Tailscale SSH
+  server and takes no Taildrop, in the profile and at import; a sing-box node
+  list's `endpoints` entry imports with its `auth_key` moved into the vault.
+  Each runtime keeps the node's state under its own working directory, so use
+  a reusable auth key, and the latency test measures the node only while the
+  core runs its profile. Earlier releases reject profiles that carry the node.
+
+### Reliability
+
+- Recognize retained signed background services after a manual app replacement.
+  Previously the new app could fail at startup with `IdentityRejected` while old
+  services remained alive at the replaced pathname. Original sealed metadata is
+  checked against the running code before the existing Off proof and ordered
+  service handoff. Unknown identities, equal-build re-signs and downgrades remain
+  rejected.
+- Validate macOS TUN MTU against the native 1280–1500 range before saving or
+  switching modes. Previously the settings editor accepted values up to 9000,
+  which could fail only after stopping the existing proxy. Old saved values
+  remain visible for correction; proxy-only operation and stopping stay available.
+- Give every node of a latency test its whole timeout. The engine a test
+  starts was held to the same deadline, so a large profile tested at a short
+  timeout on a busy Mac could fail as a whole while that engine was still
+  starting. The timeout now runs from when the engine has started.
+- Let a latency test run on a profile whose DNS rules or DNS policies name a
+  rule set. The test's engine keeps no rule-set cache, and declaring the
+  remote sets would fetch them through the node under test before every
+  measurement, so the test now leaves out the DNS rules that name any rule set
+  other than an inline one, together with a response rule that depended on one
+  of them, and declares the inline sets the remaining rules name; the queries
+  those rules matched fall through to the rules after them. The profile the
+  core runs is unchanged. Before this, every node of such a profile failed its
+  test with `rule-set not found`.
+- Start a profile whose DNS policy names a rule set declared after an inline
+  one. The engine registers rule sets one by one and checked every DNS policy
+  while an inline set registered, before the sets declared after it existed,
+  so such a profile was refused with `rule-set not found` for a set it does
+  declare. The policies are now checked once every rule set is registered, and
+  a policy that names an undeclared set is still refused.
+- Refuse a runtime settings change while a legacy cleanup is pending, and say
+  to finish the cleanup first. Until the cleanup completes, the cutover
+  journal's replacement settings govern every start, so a change made in that
+  phase was saved and shown but ignored at the next launch, and recovery then
+  stopped because the engine's settings differed from the journal's.
+  Appearance, language and Login Item are not engine settings and can still be
+  changed.
+- Keep the node chosen on a profile that declares no selector group. The app
+  runs such a profile behind a selector of its own, but a choice made there
+  was refused with `selection requires a saved selector group` before it
+  reached the core, so an outbounds-only profile could only use its first
+  node. The choice is now applied to the running core, saved with the
+  profile, and used as that selector's default at every later start; a saved
+  choice that names a node the profile no longer declares is reset and
+  reported, as for a saved group.
+
+### Security
+
+- Add Settings › Engine › DNS leak protection, off by default. In TUN Mode
+  the core refuses every connection to port 853, so DNS over TLS or DNS over
+  QUIC that an app or a system setting carries itself cannot pass names
+  around the core's DNS and falls back to plain DNS, which TUN Mode always
+  hands to the core: the app's encrypted DNS through the selected route, or
+  the profile's own DNS policy when it declares one. DNS over HTTPS shares
+  port 443 and is not covered. The switch changes nothing in System Proxy
+  mode, where the app never writes the system DNS, nothing in release
+  evidence projections, and nothing about Mainland China direct, whose
+  mainland names are still resolved by encrypted DNS in mainland China
+  dialled directly. Earlier builds refuse a settings file saved with it on,
+  so turn it off before installing one.
+
+### Supply chain
+
+- Build the network engine from sing-box 1.14.4 instead of 1.14.2. The Go
+  modules it requires directly move to their newest releases, among them
+  `golang.org/x/crypto` 0.58.1-0.20261009181718-2f1f834330b2,
+  `golang.org/x/net` 0.62.0, gRPC 1.84.0 and
+  uTLS 1.8.8; sing-box's own modules stay at the versions released with it.
+- Resolve GO-2026-6860 and GO-2026-6866 with `x/net` 0.62.0. The affected
+  `x/net/html` package was absent from the macOS libbox compilation graph.
+  The selected `x/crypto` revision moves the retired OpenPGP package out of
+  that module; it does not repair OpenPGP, which remains unused by the engine.
+- Update Brotli to 1.2.7 and klauspost/compress to 1.20.2 for GO-2026-6888
+  and GO-2026-6865. These fix malformed compressed streams that could cause
+  excessive allocations or a decoder panic; both affected libraries were
+  reached by the macOS and Windows engine vulnerability scans.
+- Build with Rust 1.99.1 instead of 1.98.1. Release builds accept only that
+  exact toolchain.
+- Build the app, and the release copies of XcodeGen and the Tauri CLI, with
+  Xcode 27.2 (27B52) instead of Xcode 27.1 (27A9275). Release builds accept
+  only that exact Xcode.
+- Move the Rust crates to the newest releases their requirements allow,
+  among them tokio 1.54.1, hyper 1.12.0, uuid 1.29.0, and the Tauri runtime
+  2.12.2 with wry 0.57.1.
+- Move the crates pinned to an exact version to their newest admissible
+  releases: Tauri 2.12.3 with tauri-build 2.7.2, the single-instance plugin
+  2.5.4, the global-shortcut plugin 2.4.1 and cc 1.10.0, with the Tauri
+  JavaScript API 2.12.4. The pinned Tauri CLI that builds and signs the
+  release moves to 2.12.4. Tauri 2.12.4 and 2.12.5 require tauri-build 2.7.3
+  or later, which depends on `static_vcruntime` 3.0.0; that crate ships both
+  `README.md` and `Readme.md`, which cannot be vendored byte for byte on the
+  case-insensitive release volume, so those releases stay out until the crate
+  is republished.
+- Build the interface with Node 26.12.1 and npm 12.2.1, run the release tools
+  on Python 3.14.9, and scan the engine's Go graph with govulncheck 1.9.0.
+- Build the packet-evidence endpoint with Go 1.27.3, the release that fixes
+  GO-2026-6809 in `crypto/x509`, instead of 1.27.2. The endpoint keeps its
+  own toolchain pin; the rebuilt binary rebinds the installer, the three GCE
+  instance identities and the endpoint policy, and the instances run the
+  earlier binary until the installation transaction is rerun on each of them.
+- Build the network engine with `with_tailscale` and the `ts_omit_*` tags of
+  the upstream Apple client, which leave out the Tailscale log upload, SSH
+  server, Taildrive, Taildrop, web client and platform integrations the Mac
+  never uses.
+
 ## 0.5.0 — 2026-10-17
 
 ### Interface

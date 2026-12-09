@@ -224,10 +224,11 @@ the earlier missing-link placeholders:
   requirement before exporting its typed protocol.
 
 The libbox input is upstream sing-box `SING_BOX_VERSION` at commit
-`SING_BOX_COMMIT` plus six digest-pinned repository
+`SING_BOX_COMMIT` plus seven digest-pinned repository
 patches: security dependency updates, the public raw-packet adapter, bounded
 DNS failover, structured loopback endpoint-conflict reporting, isolated profile
-probes, and SOCKS lifecycle/concurrency corrections. Each patch path and
+probes, SOCKS lifecycle/concurrency corrections, and the embedded Tailscale
+adapter. Each patch path and
 digest, the exact combined diff (`SING_BOX_COMBINED_DIFF_SHA256`), and the
 patched `go.mod`/`go.sum` digests are release inputs in
 `scripts/dependency_pins.env`, the authoritative store of pinned values;
@@ -243,7 +244,10 @@ compiler (`GO_VERSION`) and the module's minimum Go version past `1.27.1` and
 `golang.org/x/net` to `v0.60.0`; the scan had reported reachable standard
 library and `x/net` HTTP/2, HTTP/1, MIME header and `crypto/tls` findings in
 `1.27.1` and `v0.59.0`, and `html/template` findings in an imported package
-whose affected code the engine does not call. The SOCKS correction
+whose affected code the engine does not call. The 2026-10-21 `GO-2026-6809`
+release (a `crypto/x509` denylist of distrusted intermediates) moved both again,
+and `RUSTSEC-2026-0382` for the same intermediates moved `rustls-webpki` to
+`0.103.16`. The SOCKS correction
 materializes a checksum-bound
 private build workspace containing the corrected `sing v0.9.4` source while
 preserving the original module cache. The release vulnerability scan checks
@@ -311,6 +315,9 @@ The release operator must have:
 - the validated `clashformac-notary` notarytool Keychain profile;
 - the encrypted Tauri updater signing key outside the repository and its
   non-synchronizing Keychain-held password;
+- the ML-DSA-65 update key seed in the login Keychain, a tested offline copy
+  of it, and its public key in `plugins.updater.mlDsa65Pubkey`
+  ([Update signatures and the ML-DSA-65 key](#update-signatures-and-the-ml-dsa-65-key));
 - one physical Apple Silicon test Mac with a fixed supported macOS environment
   for ordinary GA; a second clean-OS environment belongs to assurance-only
   qualification.
@@ -355,9 +362,9 @@ suffix (for example `400491`); nothing depends on that suffix.
 This is another preparation attempt using the same active GA build, not
 candidate retirement or a new build allocation.
 These reversible checkout, input-copy and environment-preflight
-steps, followed by the candidate build, may run in parallel with hosted CI for
-the same source commit. Required local source/build admission checks still run
-before candidate freeze and signing. The successful exact-source hosted receipt
+steps may run while hosted CI runs for the same source commit; the candidate
+build starts only after that run has passed (step 1 below). Required local
+source/build admission checks still run before candidate freeze and signing. The successful exact-source hosted receipt
 is required where publication preparation and prepackage consume that evidence.
 
 ## 1. Prepare and seal networked release inputs
@@ -389,6 +396,11 @@ TMPDIR="$tauri_install_tmp" ./scripts/run_release_ci_gate.sh install-tauri-cli
 ./scripts/run_release_ci_gate.sh prepare-libbox-modules \
   /absolute/path/to/patched-sing-box
 ```
+
+The cargo-audit and Tauri CLI installers verify their official crates and
+upstream lockfiles, then apply the checked-in patch for pin-project-lite
+0.2.19. Each verifies the entire resulting lockfile before invoking Cargo.
+The private policy tool directory includes the cargo-audit build lock digest.
 
 `CFW_RELEASE_RUST_TOOLCHAIN=global` retains the existing CI SDK location,
 `~/.rustup/toolchains/$RUST_VERSION-aarch64-apple-darwin`. Only an unset bootstrap
@@ -520,8 +532,15 @@ advisories without a safe compatible release remain release blockers unless the
 dependency is proven unreachable in the shipped target and the project owner
 accepts the exact documented boundary; advisory IDs are never silently ignored.
 `rust-target-audit` derives the exact `aarch64-apple-darwin` all-features resolve
-graph before running `cargo-audit` with vulnerability and warning advisories
-denied. It disables only cargo-audit's duplicate per-package yanked query.
+graph of the whole workspace before running `cargo-audit` with vulnerability
+and warning advisories denied. It disables only cargo-audit's duplicate
+per-package yanked query. The
+graph follows a resolved dependency only when one of its declarations is
+required or a resolved feature of the dependent enables it (`dep:name` or
+`name/feature`). Cargo also keeps an optional dependency that only a weak
+feature (`name?/feature`) names in Cargo.lock and in its resolve graph, but no
+build of the program includes it, so it is outside the shipped target; this is
+the documented boundary for `RUSTSEC-2026-0543` (chrono, through serde_with).
 `cargo-deny` is the sole owner of current yanked status and consumes that same
 closed target metadata: bans, licenses and sources are evaluated against the
 verified offline Cargo inputs, while advisories and yanked status use a fresh
@@ -769,8 +788,8 @@ the sealed publication evidence but remains fail closed until that evidence has
 been prepared, legally reviewed, and finalized for the exact signed app. It has
 no success override and accepts only:
 
-- `target/candidates/0.5.0/ga/$CFW_GA_BUILD/signed/Clash for Mac.app` as the signed binary root;
-- `target/candidates/0.5.0/ga/$CFW_GA_BUILD/stage-inputs/publication` as the final evidence root.
+- `target/candidates/$CFW_PRODUCT_VERSION/ga/$CFW_GA_BUILD/signed/Clash for Mac.app` as the signed binary root;
+- `target/candidates/$CFW_PRODUCT_VERSION/ga/$CFW_GA_BUILD/stage-inputs/publication` as the final evidence root.
 
 The gate sources `scripts/release_identity.env` and passes `CFW_GA_BUILD` to the
 pure path contract; no packaging script names a build.
@@ -821,7 +840,7 @@ all product inputs and outputs:
 source scripts/release_identity.env
 source scripts/dependency_pins.env
 publication_artifact_repository="$PWD/target/release-worktrees/$CFW_GA_BUILD"
-publication_ga="$publication_artifact_repository/target/candidates/0.5.0/ga/$CFW_GA_BUILD"
+publication_ga="$publication_artifact_repository/target/candidates/$CFW_PRODUCT_VERSION/ga/$CFW_GA_BUILD"
 publication_inputs="$publication_ga/stage-inputs"
 publication_libbox="$publication_artifact_repository/target/sources/sing-box-$SING_BOX_VERSION-patched"
 
@@ -855,27 +874,32 @@ the old approval and record the comparison separately. The current closure
 record must name its own digest and current release authorization; it must not
 pretend that the earlier reviewer saw a subsequently rebuilt source archive.
 
-### Single-GA release sequence
+### GA release sequence
 
-The canonical allocation ledger is
-[`docs/release/build-allocations-v050.json`](docs/release/build-allocations-v050.json);
-the closed v0.4.0 ledger
-[`docs/release/build-allocations-v040.json`](docs/release/build-allocations-v040.json)
-retains the earlier history and is only read. The build-boundary gate rejects
-any active validation/final pair or any change to an immutable retired prefix.
-Builds 40021 through 40029 retain their historical retirement records and
-artifacts; none may be relabelled, rebuilt, resubmitted, installed, or reused.
-Build 40030 is retired unbuilt by policy. The consumed 0.5.0 preview
-validation lineages 50001–50025 form the fixed prefix of the v0.5.0 ledger.
-Every retired GA build, in either ledger, keeps its cause, consumed lineage and
+Every product version has one allocation ledger,
+`docs/release/build-allocations-v<version>.json` with the dots of the version
+removed. The ledger of `CFW_PRODUCT_VERSION` is the active one. The ledgers of
+earlier product versions are closed: they retain the earlier history and are
+only read. `scripts/verify_release_build_allocations.py` fixes where each
+ledger starts and, for a closed product version, every record. The
+build-boundary gate rejects any active validation/final pair or any change to
+an immutable retired prefix. Builds 40021 through 40029 retain their
+historical retirement records and artifacts; none may be relabelled, rebuilt,
+resubmitted, installed, or reused. Build 40030 is retired unbuilt by policy.
+The consumed 0.5.0 preview validation lineages 50001–50025 form the fixed
+prefix of the v0.5.0 ledger, which closed with its published GA build 50030
+(status `published`). The v0.5.1 ledger starts at its first GA build, 51001,
+and closed with its two published GA builds, 51005 and the maintenance build
+51006. The v0.5.2 ledger starts at its first GA build, 52001.
+Every retired GA build, in any ledger, keeps its cause, consumed lineage and
 retained evidence in its own `docs/release/ga-build-<build>-retirement.md`;
 those notes, not this guide, are the per-build history. The original v0.5.0
 identity plan is recorded in
 [`docs/release/ga-identity-plan-v050.md`](docs/release/ga-identity-plan-v050.md).
 
-The sole `active_ga` identity is 0.5.0 build `CFW_GA_BUILD` of
-[`scripts/release_identity.env`](scripts/release_identity.env). Release tools
-read it from there: Python through the byte-strict loader in
+The sole `active_ga` identity is product version `CFW_PRODUCT_VERSION` build
+`CFW_GA_BUILD` of [`scripts/release_identity.env`](scripts/release_identity.env).
+Release tools read both values from there and nowhere else: Python through the byte-strict loader in
 `scripts/release_build_identity.py`, release shell entry points by sourcing the
 file next to `scripts/dependency_pins.env`. Load it into the operator shell
 before the commands below:
@@ -886,8 +910,11 @@ source scripts/release_identity.env
 
 The migration predecessor is the active predecessor: the newest
 `SUPPORTED_PREDECESSORS` profile in `scripts/dormant_app_install.py` whose
-build is below `CFW_GA_BUILD`. Install admission accepts only that profile,
-verified by product version, build number and installed signed-tree digest.
+build is below `CFW_GA_BUILD`, of any product version. Builds increase across
+product versions, so until one of its own GA builds has been installed, a
+product version's GA replaces the release the previous version published.
+Install admission accepts only that profile, verified by product version,
+build number and installed signed-tree digest.
 The SwiftUI dashboard library is signed as one more nested component. Local
 installation and smoke testing do not require the public-release evidence or
 claim GA acceptance.
@@ -900,9 +927,9 @@ table in
 and needs the release owner's approval. These are the allocation files:
 
 1. `scripts/release_identity.env`: `CFW_GA_BUILD=N+1`;
-2. `docs/release/build-allocations-v050.json`: give `N`'s record its exact
-   retired status, append `{"build":"N+1","role":"ga","status":"active_ga"}`
-   and set `active_ga` to `N+1`, keeping canonical JSON;
+2. the ledger of `CFW_PRODUCT_VERSION`: give `N`'s record its exact retired
+   status, append `{"build":"N+1","role":"ga","status":"active_ga"}` and set
+   `active_ga` to `N+1`, keeping canonical JSON;
 3. `docs/release/ga-build-N-retirement.md`: a new note whose classification
    sentence opens a line as ``GA build N is permanently classified as
    `<status>`.`` with that exact ledger status;
@@ -920,18 +947,209 @@ observations accept any canonical build of the product version and are bound
 to the frozen candidate by their consumers.
 
 `./scripts/run_release_ci_gate.sh build-script-boundary` then verifies the
-allocation: the ledger must end with the identity file's build as its one
-`active_ga`; every record between the fixed prefix and that tail must be a
-retired GA with its exact retirement note; no retirement note may exist for a
-build at or above the active GA; every installed retired GA must have a
-registry profile; and every 0.5.0 registry profile must be an allocated build
-below the active GA. Candidate
-freeze applies the same rules to the artifact repository, so a missing
-predecessor profile fails before signing. The release-tool tests derive every
-build from the identity file and the ledger, and an allocation audit rejects
-any other tracked file of the release source closure, apart from `docs/` and
-the top-level guides, that names a GA-role ledger build outside a digest or
-object-ID token, and any installed tree digest outside the registry.
+allocation: the ledger must start at its policy's first build, stay gap-free
+and end with the identity file's build as its one `active_ga`; every record
+between the fixed prefix and that tail must be a retired GA with its exact
+retirement note; no retirement note may exist for a build at or above the
+active GA; every installed retired GA, and the GA each closed product version
+published, must have a registry profile; and every registry profile of the
+active product version must be an allocated build below the active GA.
+Candidate freeze applies the same rules to the artifact repository, so a
+missing predecessor profile fails before signing. The release-tool tests
+derive every build from the identity file and the ledger, and an allocation
+audit rejects any other tracked file of the release source closure, apart
+from `docs/`, the top-level guides and the first build the ledger policy
+fixes, that names a GA-role ledger build outside a digest or object-ID token,
+and any installed tree digest outside the registry.
+
+#### Allocating a successor to a published build
+
+A maintenance release may keep its product version and allocate the next
+monotonic build. Mark the shipped GA as `published`, fix its ledger history
+in the version policy, and register its signed installed tree as the
+predecessor. Append the new active GA and retain the published tag and assets
+at their original URLs. When another GA ships under that product version,
+preserve the earlier published records in the policy's immutable prefix.
+
+Publish each new build at `v<VERSION>-build.<BUILD>` and mark it Latest.
+The signed archive and `latest-macos.json` name that exact version and build.
+The macOS updater requires the staged App to match both fields, refuses
+version or build rollback, and can offer a newer build of the same version.
+Publish the sealed copy of the legacy `latest.json` alongside the new feed.
+It continues to point at the original 0.5.1 release for older clients. Users
+on build 51005 install the next build from its DMG once to join the new feed.
+
+#### Opening a product version
+
+The next product version opens after the active one is published, and its
+first GA build needs the release owner's approval. One commit changes:
+
+1. the ledger of the published version: its published GA record takes the
+   status `published` and `active_ga` becomes `null`, keeping canonical JSON;
+   the ledger is closed from then on;
+2. `scripts/verify_release_build_allocations.py`: the published version's
+   policy becomes closed and fixes its retired GA allocations and its
+   published GA, which is the last one when the version published more than
+   one: the history up to the earlier ones is its immutable prefix. A new
+   policy names the new version's ledger and first build;
+3. `docs/release/build-allocations-v<version>.json` for the new version, with
+   the first GA build as its one `active_ga` record;
+4. `scripts/release_identity.env`: the new `CFW_PRODUCT_VERSION` and its first
+   `CFW_GA_BUILD`;
+5. `scripts/dormant_app_install.py`: the published GA's `PredecessorProfile`
+   with the installed tree SHA-256 that its signed-app manifest, package seals
+   and completed install journals bind;
+6. the surfaces `scripts/verify_version_contract.py` checks: the fourteen
+   product package versions in their `Cargo.toml` files and `Cargo.lock`
+   (the three Windows crates among them: the Windows runtime reads the
+   product version from its own crate),
+   `PRODUCT_VERSION` in `cfw-core`, `tauri.conf.json`, `MARKETING_VERSION` in
+   `native/macos/project.yml` and the project it generates, the runtime
+   admission `RELEASE_VERSION`, the native observation version with the
+   published version added to its `historicalProductVersions`, and a new first
+   changelog heading `## <version> - Unreleased`.
+
+No release tool names the active product version: a version audit in the
+release-tool tests rejects any tracked file under `scripts/` or `.github/`,
+apart from the identity file, the ledger policies, the predecessor registry
+and third-party fixtures and patches, that does. The new `Cargo.lock` needs
+its own `prepare-cargo-workspace-inputs` before the sealed gates; then
+`version-contract`, `verify-xcode-project`, `build-script-boundary` and
+`release-tool-tests` check the new identity.
+
+#### Update signatures and the ML-DSA-65 key
+
+An update is accepted only with two signatures over the same archive: the
+minisign (Ed25519) signature that the Tauri signer makes, and an ML-DSA-65
+(FIPS 204) signature. Both are published in one file, `<archive>.sig`, which
+stays a valid minisign signature file: base64 of four text lines. Minisign
+does not authenticate the first of them, the untrusted comment, and clients up
+to 0.5.1 do not read it. In a release that line is
+
+```text
+untrusted comment: cfw-rs ml-dsa-65 v1 <base64 of the 3309-byte signature>
+```
+
+The ML-DSA-65 signature is the pure, not pre-hashed, signature under the
+context `cfw-rs update archive v1` of a two-line statement, each line ended by
+a line feed:
+
+```text
+file=<archive name>
+sha512=<128 lowercase hexadecimal digits>
+```
+
+The archive name already carries the product, the version with its build and
+the target, as the minisign trusted comment does. The application
+(`apps/cfw-tauri-shell/src/updater/download/ml_dsa.rs`) and the release
+verifier (`crates/cfw-release-verifier`) verify with the `fips204` crate
+against `plugins.updater.mlDsa65Pubkey` of
+`apps/cfw-tauri-shell/tauri.conf.json`, the standard base64 of the raw
+1952-byte public key. `scripts/updater_ml_dsa_sign.swift` signs with Apple
+CryptoKit, so signer and verifiers are separate implementations. The three
+must agree byte for byte: their tests pin the statement, the context and the
+comment line, and the release-tool tests sign with the real tool and verify
+with the real verifier.
+
+Windows CI also runs the native release verifier on its public fixture and
+cross-checks the archive statement with Q-Periapt 0.2.1 in both directions.
+The interoperability tests have their own Cargo lock and use public test keys.
+On macOS, run the following commands from the repository root.
+
+```sh
+cargo build --locked -p cfw-release-verifier
+CFW_RELEASE_VERIFIER="$PWD/target/debug/cfw-release-verifier" \
+  cargo test --locked --manifest-path tools/update-signature-interop/Cargo.toml
+(cd tools/update-signature-interop && cargo deny --locked check -D warnings)
+```
+
+Create the key once, on the release Mac, in the release user's own login
+session:
+
+```bash
+xcrun swift scripts/updater_ml_dsa_keygen.swift
+```
+
+The tool writes the 32-byte key seed, as 64 lowercase hexadecimal characters,
+straight into the login Keychain as a generic password with service
+`com.bill.clashformac.release.updater` and account `updater-mldsa65-v1`. The
+seed reaches `/usr/bin/security` through a pipe: it is never printed, written
+to a file or put on a command line. The item trusts no application, so every
+read, by `/usr/bin/security` included, asks the release user at a prompt.
+Answer Allow, never Always Allow, which would let every later `security` call
+read the seed without asking. The tool refuses to run as root, leaves an
+existing item alone, and prints only the public key and its SHA-256. Commit
+the printed key as `plugins.updater.mlDsa65Pubkey` before the first release
+that uses it.
+
+Keep a tested offline copy of the seed. Every client from 0.5.2 on refuses an
+update that this key did not sign, and nothing replaces the key in an
+installed client: once the seed is lost, those clients can only move on
+through a manual DMG installation, as 0.3.5 did. Take the copy from Keychain
+Access, not from a command whose output or history would keep the seed. A
+restored item must be a generic password with the same service and account in
+the login Keychain, not synchronized, holding the same 64 characters; the
+signing tool refuses anything else, and refuses a seed that does not derive
+the embedded public key.
+
+The signing preflight manifest does not record this Keychain item. Its
+presence and its match with the embedded key are established by the key
+possession proof, which signs with both keys.
+
+#### Running a release with the driver
+
+`scripts/cfm_release.sh` is the only operator entry point of a release. It
+reads the active identity, keeps everything of one GA build under
+`~/.cfm-release-tooling/releases/<version>/` (the operator checkout
+`operator-<build>` with its artifact worktree, numbered logs, driver records,
+the private review files and the retained history), and recognises each stage
+as complete from the artifacts the release tools publish:
+
+```bash
+scripts/cfm_release.sh status
+scripts/cfm_release.sh next
+scripts/cfm_release.sh run STAGE
+```
+
+`next` names the one stage the recorded state allows, who runs it and what it
+needs. `run` refuses a stage that is complete or out of order, then checks both
+checkouts, other running release commands, the pinned Xcode and free space, and
+runs the stage's fixed entry point in the closed release environment. Only one
+`run` of a release proceeds at a time. A partly complete stage, such as a
+frozen but unsigned candidate or an unfinished runtime collection, is explained
+by `next` instead of being offered again; only its documented recovery runs.
+Instructions therefore always come from the artifact state, never from an
+earlier message, log or runbook. A refusal is one `refusing:` line whose exit
+status names its cause (2 usage, 94 network, 95 another release command or
+machine state, 96 a missing prerequisite, 97 a checkout); a release tool's own
+failure keeps its exit status. Before pushing a release commit,
+`scripts/cfm_release.sh preflight` runs the CI workflow's inline content checks
+(shell syntax and the pinned ShellCheck), which no gate lane covers.
+
+| Stage | What it runs |
+| --- | --- |
+| `enroll` | the operator clone and artifact worktree at the release commit, and APFS clones of the managed inputs of a development worktree whose gates passed on that commit |
+| `prepare` | `verify_release_environment.sh`, the preparation lanes and the libbox vulnerability scan in the artifact checkout |
+| `ci` | `run_hosted_ci_preflight.sh` (step 1): the newest hosted run of the exact release commit must have passed every check of the receipt |
+| `build` | `build_signed_candidate.sh --ga` (step 2; the owner answers the Keychain prompts), and afterwards only the recoveries of step 4 |
+| `receipt` | `release_publication_gate.sh --capture-hosted-ci` with the run that `ci` selected (step 3) |
+| `review-template`, `review` | the component review template; the approved decisions of the last shipped release carry forward (`scripts/publication/review_carryover.py`) and the owner decides every new or changed manual item |
+| `publication-prepare`, `draft`, `legal-review`, `finalize`, `preserve` | the publication evidence of step 5; the owner approves the exact closure |
+| `seal-prepackage`, `dmg`, `updater` | the prepackage seal and both package sets of step 5 |
+| `install`, `export` | the transactions of step 6 in order, resumed after the last recorded one |
+| `acceptance`, `seal-ga-acceptance` | the runtime collector of step 7 and its seal; the driver asks for `COLLECT` before any cloud operation, then freshly checks the machine preconditions, starts the evidence instances and always stops them again |
+| `seal-publication`, `publish`, `verify-remote` | steps 9 and 10 and the remote verification below; the owner uploads the allowlisted files |
+
+Hosted CI runs before freeze: `build` refuses until `ci` has recorded the
+passed run of the release commit, so a CI failure is fixed in a new release
+commit before any build number is consumed, and the receipt never needs a
+separate test-only commit. After `verify-remote` the driver registers the build
+in `~/.cfm-release-tooling/releases/shipped.json`, the ledger from which the
+next release carries the approved component decisions forward; a release that
+shipped before the driver is registered once with
+`scripts/cfm_release.sh shipped --add VERSION BUILD ARTIFACT REVIEW`. The
+sections below describe what each stage's entry point does and stay the
+reference for its recovery rules.
 
 Run the sequence below from one clean release commit. Its `CHANGELOG.md`
 heading for the product version reads `## <version> — <freeze date>`: the
@@ -976,11 +1194,15 @@ the 0.4.0 predecessor profiles; a journal or marker in that form is rejected,
 never adopted.
 
 1. run the required source gates and start the three jobs in the `CI` GitHub
-   Actions workflow for the exact clean release commit. Hosted CI and the
-   candidate build may proceed in parallel; publication preparation and
-   prepackage require the successful hosted receipt. Retain the numeric GitHub
-   run ID; no local result, older SHA, foreign repository/workflow, or superseded
-   run attempt can satisfy the hosted gate;
+   Actions workflow for the exact clean release commit, then wait until that
+   run has passed before step 2. The driver's `ci` stage
+   (`scripts/run_hosted_ci_preflight.sh`) selects the newest run of the commit
+   and verifies it as completely as the receipt will, and `build` refuses until
+   it has; a CI failure is therefore fixed in a new release commit before any
+   candidate is frozen. Publication preparation and prepackage require the
+   successful hosted receipt. Retain the numeric GitHub run ID; no local
+   result, older SHA, foreign repository/workflow, or superseded run attempt
+   can satisfy the hosted gate;
 2. run the fixed builder with the live Developer ID profiles, notary Keychain
    profile, and updater-key custody configured on the release Mac:
 
@@ -1000,8 +1222,8 @@ never adopted.
    GA build is refused before any candidate directory is created.
 
    The builder first creates a pre-sign app and native graph, proves current
-   updater-key possession against the embedded public key, and freezes the
-   complete candidate. Signing then runs in append-only private attempts and
+   possession of both update keys against the embedded public keys, and
+   freezes the complete candidate. Signing then runs in append-only private attempts and
    atomically publishes one `signing-output` container. The notarization
    transaction reopens that transformation before Apple submission and binds
    it through stapling, Gatekeeper, and the final app manifest.
@@ -1032,7 +1254,9 @@ never adopted.
    One complete successful hosted run for the frozen product commit, or for an
    immutable commit differing only in the reviewed validation/provenance
    adapters and `scripts/tests/`, satisfies ordinary GA's deterministic CI
-   requirement. Receipt v5 binds both source identities and the actual hosted
+   requirement. The driver's `ci` stage selects a run of the frozen commit
+   itself, and its `receipt` stage refuses a receipt whose tested source is
+   another commit. Receipt v5 binds both source identities and the actual hosted
    Xcode version; runtime, dependency-lock and signing inputs must remain equal.
    The reviewed Rust build adapter accepts a hosted selection only for the
    unsigned validation builds 40000 and 50000 (the unsigned preview). GA
@@ -1080,7 +1304,7 @@ never adopted.
    ```bash
    scripts/run_sealed_evidence_manifest.sh collect-ci-lanes \
      --artifact-repository "/absolute/operator/target/release-worktrees/$CFW_GA_BUILD" \
-     --output "/absolute/operator/target/release-worktrees/$CFW_GA_BUILD/target/candidates/0.5.0/ga/$CFW_GA_BUILD/stage-inputs/local-ci-lanes.json" \
+     --output "/absolute/operator/target/release-worktrees/$CFW_GA_BUILD/target/candidates/$CFW_PRODUCT_VERSION/ga/$CFW_GA_BUILD/stage-inputs/local-ci-lanes.json" \
      --journal "/absolute/private/history/local-ci-$CFW_GA_BUILD"
    ```
 
@@ -1128,7 +1352,7 @@ never adopted.
    `--sealed-notarization` instead: the deep code-signature check still runs
    and `Contents/CodeResources` must exist, but stapler and Gatekeeper are
    skipped. That flag is accepted only for the fixed signed app
-   `target/candidates/0.5.0/ga/$CFW_GA_BUILD/signed/Clash for Mac.app` in the
+   `target/candidates/$CFW_PRODUCT_VERSION/ga/$CFW_GA_BUILD/signed/Clash for Mac.app` in the
    canonical native-content context, and every reopen, live or sealed, hashes
    that app tree, stapled ticket included, against its sealed manifest before
    the check and again after it; a change made and undone entirely between
@@ -1199,6 +1423,49 @@ never adopted.
    followed by normal stapling, Gatekeeper and application verification.
    Import the observation only once; subsequent recovery uses its bound ID
    without the adoption flag and never uploads again.
+
+   When the original submit returned no identifier at all, do not invent a
+   missing ID or assign an unrelated one. A v4 upload observation instead
+   retains the full successful Apple history response obtained after the
+   original unknown outcome and before the separate same-archive upload.
+   That response must cover the original submit window and contain no entry
+   with this archive name. Absence is an observation, not a claim that the
+   original request could never have reached Apple. The observation also binds
+   the actual successful retry command, complete stdout/stderr, exit status,
+   and start/completion times to the unchanged archive digest. Adoption makes
+   a fresh history request and requires this retry to be the only named entry,
+   with its ID and creation time in the retry's own window. A late original
+   entry, failed history lookup, truncated window, rejected retry, or uncertain
+   upload remains a failure. The original four events are never rewritten.
+
+   If a separately captured retry itself fails during S3 upload, v5 extends
+   that same absent-original history with at most three explicit interrupted
+   uploads. Each retains the exact archive command, real nonzero exit and
+   complete stdout/stderr, a connection-timeout diagnostic containing its
+   Apple submission ID, and a subsequent In Progress info response. Every
+   creation time must fall within that command's own interval; attempts cannot
+   overlap or reuse IDs. Fresh Apple history must contain exactly the retained
+   interrupted IDs and the successful retry, with unchanged creation times.
+   Missing, additional, Invalid or Rejected entries stop adoption. These
+   records preserve failed uploads; they do not classify them as successful or
+   permit automatic retry loops. The final successful upload, Accepted log,
+   archive hash, stapling and Gatekeeper requirements are unchanged.
+
+   A clean evidence executor may differ from the enrolled product commit only
+   after the driver verifies the fixed artifact checkout, its Git object
+   identities, and consumed freeze/product-input bindings. The driver prints
+   both source identities and keeps the enrolled product's exact hosted CI.
+   Recovery uses the operator's executor and the original frozen artifact;
+   it never invokes the compiler or signer. With the actual observation ready:
+
+   ```bash
+   scripts/cfm_release.sh run build --recover-notarization-id UUID \
+     --adopt-upload-observation /absolute/private/observation.json
+   ```
+
+   The recovery executor's own source and verification evidence are retained
+   separately; changing it does not relabel the signed product or authorize
+   changing any frozen application, archive, or signature bytes.
 5. regenerate and legally review the fixed publication source/SBOM closure,
    then seal `prepackage`. Only that immutable stage may authorize DMG and
    updater package creation:
@@ -1554,16 +1821,17 @@ never adopted.
    Before collection, the evidence VMs `packet-dns-primary-v040` (DNS
    resolver) and `packet-transport-v040` (TCP/UDP endpoint) must be running
    and reachable from this Mac's current public address. Keep the Mac awake
-   and on mains power for the whole collection, for example under
-   `caffeinate -i`: the collector's timeouts use a clock that stops while the
-   Mac sleeps, but its receipts record wall-clock times, so a step that spans
-   a sleep fails its duration check.
+   for the whole collection, for example under `caffeinate -i`: the
+   collector's timeouts use a clock that stops while the Mac sleeps, but its
+   receipts record wall-clock times, so a step that spans a sleep fails its
+   duration check. The power source is not checked; on battery, the charge
+   has to last the collection.
 
    When the collector waits for macOS approval and Tunnel mode, approve the
    System Extension and select Tunnel mode with IPv6 enabled in the installed
    active GA dashboard; the Packet Host baseline accepts only a ready Tunnel
    with IPv6 enabled. The system-extension check requires exactly one
-   `com.bill.clashformac.packet-tunnel (0.5.0/$CFW_GA_BUILD)` row in
+   `com.bill.clashformac.packet-tunnel ($CFW_PRODUCT_VERSION/$CFW_GA_BUILD)` row in
    `[activated enabled]`. macOS keeps each replaced version listed until the
    next reboot as `[terminated waiting to uninstall on reboot]`, with its
    enabled and active columns empty. Every other row for that bundle must be
@@ -1692,7 +1960,7 @@ never adopted.
 
    ```bash
    scripts/release_publication_gate.sh --seal-publication
-   scripts/release_publication_gate.sh --upload-assets 0.5.0
+   scripts/release_publication_gate.sh --upload-assets "$CFW_PRODUCT_VERSION"
    ```
 
    `--seal-publication` reopens prepackage and GA acceptance before sealing the
@@ -1743,7 +2011,10 @@ reported only after the session's final input checks and cleanup complete; a
 failure after publication retains outcome-unknown semantics. The
 packaging verifier requires the authenticated minisign trusted comment to name
 that exact versioned archive; an older valid signature cannot be replayed under
-a newer manifest version or GitHub release path.
+a newer manifest version or GitHub release path. It also requires the
+ML-DSA-65 signature in the first line of the signature file to verify under
+`plugins.updater.mlDsa65Pubkey` over that archive's name and SHA-512 digest;
+`result=verified` in its receipt means both signatures.
 
 Keep DMG and updater packaging sequential. Their outputs and compiler scratch
 directories are separate, but both reopen the same candidate through existing
@@ -1763,8 +2034,11 @@ read-only `--service-maintenance-v2 status` mode; an installation whose
 services could not be unregistered later is refused here, while nothing has
 changed. With the core still running, the dashboard then downloads the release
 archive within the packaging size bound and keeps it only if the complete
-stream matches the embedded minisign key and the signature's trusted comment
-names exactly that archive. It extracts the archive into a private staging
+stream verifies under both embedded update keys, minisign and ML-DSA-65, and
+the minisign trusted comment names exactly that archive. A signature file
+that names another archive, lacks the ML-DSA-65 signature or was made with
+another minisign key refuses the release before the archive is requested.
+It extracts the archive into a private staging
 directory on the application volume and requires the staged bundle to be this
 product, the announced version, a strictly greater `CFBundleVersion`,
 compatible with the running macOS, and valid under the release Developer ID
@@ -1844,6 +2118,14 @@ with both services NotRegistered and should resolve an
 `update-install-v1.json` record left by its predecessor. Changing any of these
 strands the clients already installed.
 
+From 0.5.2 an installed client also requires the second signature described
+under [Update signatures and the ML-DSA-65 key](#update-signatures-and-the-ml-dsa-65-key):
+the same ML-DSA-65 key, comment line, statement and context. A release
+without it, or signed with another ML-DSA-65 key, strands every client from
+0.5.2 on, as a changed minisign key would. Clients up to 0.5.1 do not read
+that line and accept a signature file of at most 16 KiB; the file with both
+signatures is about 6.3 KB.
+
 The ordering and the failure paths of this transaction are unit-tested against
 a simulated machine and file-system fixtures. Nothing in that says how a
 signed installation behaves: `SMAppService` registration after the exchange,
@@ -1900,13 +2182,32 @@ from the explicit login Keychain under service
 signer receives the password, in the one environment variable required by
 Tauri; neither the password nor a caller-selected key/signer path enters argv.
 
+The entrypoint then runs `scripts/updater_ml_dsa_sign.swift` from the frozen
+artifact source with the Swift of the Xcode the publication gate validated,
+in an empty environment that names only that Xcode. The tool reads
+`plugins.updater.mlDsa65Pubkey` of the frozen source, requires
+`<archive>.sig` to be the Tauri signer's four-line signature naming that
+archive, and asks the login Keychain for the one non-synchronized item under
+service `com.bill.clashformac.release.updater`, account `updater-mldsa65-v1`.
+macOS shows its prompt, and the seed is read through a pipe. Signing fails
+unless the seed derives the embedded public key. The tool verifies the new
+signature with that key, checks that the signature file is still the one it
+read, and replaces it through a private file beside it, leaving the three
+minisign lines byte for byte as they were. `latest-macos.json` is written from
+the file as this step left it, and the sealer's verifier then requires both
+signatures. The key possession proof of the signed-candidate build signs its
+challenge with both signers in the same order
+(`scripts/updater_production_signers.py`) and checks it with the same
+verifier, so a missing, refused or mismatched ML-DSA-65 key stops a release
+before its candidate is frozen.
+
 Release assets do not become uploadable as independent files. The updater
 archive, signature, `latest.json`, and the verifier's embedded-public-key
 receipt are sealed and atomically published as
-`target/candidates/0.5.0/ga/$CFW_GA_BUILD/packages/updater/vVERSION/`. The DMG, accepted result,
+`target/candidates/$CFW_PRODUCT_VERSION/ga/$CFW_GA_BUILD/packages/updater/vVERSION/`. The DMG, accepted result,
 normalized log, private Gatekeeper evidence, submission receipt, and artifact
 manifest are sealed and atomically published for release operations as
-`target/candidates/0.5.0/ga/$CFW_GA_BUILD/packages/dmg/vVERSION/`. The canonical seals bind exact
+`target/candidates/$CFW_PRODUCT_VERSION/ga/$CFW_GA_BUILD/packages/dmg/vVERSION/`. The canonical seals bind exact
 names, sizes, SHA-256 values, version/build/source identity, official URL, and
 verification result. Each component seal also binds the exact
 `Clash for Mac.app.manifest.json` digest and signed-app tree SHA-256. The
@@ -1927,7 +2228,7 @@ distribution seal, then run the read-only upload-asset gate:
 
 ```bash
 scripts/release_publication_gate.sh --seal-publication
-scripts/release_publication_gate.sh --upload-assets 0.5.0
+scripts/release_publication_gate.sh --upload-assets "$CFW_PRODUCT_VERSION"
 ```
 
 The atomic
@@ -1953,7 +2254,7 @@ publication bundle, its canonical sidecar manifest, and the standalone public
 Gatekeeper projection. The bundle also contains that exact projection together
 with the corresponding-source archive and manifest, SPDX and CycloneDX SBOMs,
 publication inventory and evidence manifest, machine closure, the project GPL
-license, the 0.5.0 changelog as `MODIFICATIONS.md`, and every reviewed
+license, the changelog as `MODIFICATIONS.md`, and every reviewed
 third-party license/NOTICE file. The upload gate reopens every tar member and
 recomputes its path, mode, size, and digest before printing the bundle. The
 human `legal-review.json`, raw Gatekeeper evidence, final-candidate evidence,
@@ -1980,7 +2281,7 @@ assets have been uploaded to the public `vVERSION` GitHub release, run:
 
 ```bash
 ./scripts/run_verify_remote_release.sh \
-  --version 0.5.0 \
+  --version "$CFW_PRODUCT_VERSION" \
   --trusted-distribution-seal /path/on/offline-media/distribution-set.seal.json \
   --trusted-distribution-seal-sha256 '<64-lowercase-hex>'
 ```
@@ -2001,7 +2302,7 @@ through the retained directory descriptor with exclusive, no-follow flags and
 is removed after the final second hash pass. The verifier derives the exact
 12 release-asset names and size limits from `release_artifact_set`, adds the two
 component seals and the trusted distribution seal, and refuses anything other
-than exactly 15 unique files. Any redirect drift, partial response, transform,
+than exactly 16 unique files. Any redirect drift, partial response, transform,
 extra suffix, size mismatch, hash mismatch, symlink/hard-link, or concurrent
 mutation fails closed.
 

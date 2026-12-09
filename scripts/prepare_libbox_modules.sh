@@ -54,6 +54,9 @@ fi
 
 (
   cd "$source_root"
+  local_patch="$(libbox_repository_relative_path "$repo_root" "$TAILSCALE_EMBEDDING_PATCH_PATH" "Tailscale embedding patch")"
+  cfw_run_release_python_script "$repo_root" "$repo_root/scripts/embedded_tailscale.py" \
+    prepare "$go_bin" "$source_root" "$local_patch" "$TAILSCALE_EMBEDDING_PATCH_SHA256" "$LIBBOX_BUILD_TAGS"
   # Populate the exact graph-selected binder module before checking its sealed-cache
   # location. This is the explicit networked preparation phase; release builds
   # remain offline and cannot perform this download.

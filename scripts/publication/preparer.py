@@ -17,12 +17,13 @@ from .common import (
     write_new,
 )
 from .graph_collectors import collect_all
-from .graph_model import CollectedGraphs, ComponentSeed, RELEASE_VERSION, load_pins, run
+from .graph_model import CollectedGraphs, ComponentSeed, load_pins, run
 from .license_resolution import resolve_license
 from .release_app_verifier import NotarizationCheck, verify_release_app
 from .release_environment import release_tool_environment
 from .release_contract import (
     PRODUCT_NAME,
+    RELEASE_VERSION,
     blocker_report,
     ensure_private_stage_inputs,
     evidence_root,
@@ -67,7 +68,7 @@ def expected_blocker_report(repository: Path) -> Path:
 def require_fixed_signed_app(repository: Path, app: Path) -> Path:
     expected = signed_app(repository)
     if app.is_symlink() or not app.is_dir():
-        raise PublicationError("0.5.0 signed app is absent or is a symlink")
+        raise PublicationError(f"{RELEASE_VERSION} signed app is absent or is a symlink")
     require_fixed_path(app, expected, "signed app", repository=repository)
     return app.resolve(strict=True)
 
@@ -185,7 +186,7 @@ def _review_records(path: Path, seeds: dict[str, ComponentSeed]) -> dict[str, di
             "version": RELEASE_VERSION,
         }
     ):
-        raise PublicationError("reviewed component input is not for the fixed 0.5.0 product")
+        raise PublicationError(f"reviewed component input is not for the fixed {RELEASE_VERSION} product")
     raw_records = document["components"]
     if not isinstance(raw_records, list):
         raise PublicationError("reviewed component input is not an array")
@@ -316,8 +317,8 @@ def _license_closure(record: dict[str, Any]) -> dict[str, Any]:
                 else "the installed Xcode license is a non-SPDX Apple EULA"
             ),
             "closure_action": (
-                "review the exact hashed Xcode 27.1 License.rtf/PDF once for build and "
-                "application-distribution rights; record LicenseRef-Apple-Xcode-27.1 "
+                "review the exact hashed Xcode 27.2 License.rtf/PDF once for build and "
+                "application-distribution rights; record LicenseRef-Apple-Xcode-27.2 "
                 "with a human-legal-review rationale bound to those files"
             ),
             "legal_question": (
@@ -371,8 +372,8 @@ _SOURCE_CLOSURE_PLANS = {
     },
     "node": {
         "classification": "official-release-source-archive",
-        "upstream": "https://nodejs.org/dist/v26.8.2/",
-        "reference": "node-v26.8.2.tar.gz",
+        "upstream": "https://nodejs.org/dist/v26.13.1/",
+        "reference": "node-v26.13.1.tar.gz",
         "closure_action": (
             "bind the signed SHASUMS256.txt entry, executable SHA-256, and version output as "
             "external build-tool provenance"
@@ -381,8 +382,8 @@ _SOURCE_CLOSURE_PLANS = {
     },
     "npm": {
         "classification": "official-registry-source-archive",
-        "upstream": "https://registry.npmjs.org/npm/-/npm-12.0.2.tgz",
-        "reference": "npm-12.0.2.tgz",
+        "upstream": "https://registry.npmjs.org/npm/-/npm-12.2.2.tgz",
+        "reference": "npm-12.2.2.tgz",
         "closure_action": (
             "bind the npm registry integrity, official archive SHA-256, sealed tree digest, "
             "and version as external build-tool provenance"
@@ -412,13 +413,13 @@ _SOURCE_CLOSURE_PLANS = {
     "rust": {
         "classification": "official-release-source-archive",
         "upstream": "https://static.rust-lang.org/dist/",
-        "reference": "rustc-1.98.1-src.tar.xz",
+        "reference": "rustc-1.99.1-src.tar.xz",
         "closure_action": (
-            "bind signed Rust 1.98.1 channel metadata, rustc executable SHA-256, verbose version, "
+            "bind signed Rust 1.99.1 channel metadata, rustc executable SHA-256, verbose version, "
             "and source commit as external build-tool provenance"
         ),
         "acceptance": (
-            "bind archive SHA-256 and source commit 48a229ceaefd4985c50990b14116b6d856af0985"
+            "bind archive SHA-256 and source commit 58cf8f9c35b355199727627d07ae34a4e2846d67"
         ),
     },
     "swift": {
@@ -436,8 +437,8 @@ _SOURCE_CLOSURE_PLANS = {
     },
     "tauri-cli": {
         "classification": "official-registry-source-archive",
-        "upstream": "https://crates.io/crates/tauri-cli/2.12.0",
-        "reference": "tauri-cli-2.12.0.crate",
+        "upstream": "https://crates.io/crates/tauri-cli/2.12.4",
+        "reference": "tauri-cli-2.12.4.crate",
         "closure_action": (
             "bind the crates.io checksum, unchanged published Cargo.lock checksum, "
             "cargo-install record, executable SHA-256, and "

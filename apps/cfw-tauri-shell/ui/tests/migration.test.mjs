@@ -1,3 +1,4 @@
+import { testInEnglish } from "./support/english-messages.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -18,6 +19,7 @@ import {
   normalizeRetirementStatus,
   unverifiableRetirementStatus,
 } from "../src/migration.js";
+import { declarations, readStylesheet } from "./support/stylesheet.mjs";
 
 const RECEIPT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const PROFILE = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -30,7 +32,8 @@ function bootPayload({ handoff = false, rendererReady = null } = {}) {
       name: "Clash for Mac",
       version: "0.4.0",
       license: "GPL-3.0-or-later",
-      minimum_macos: "15.0",
+      operating_system: "macos",
+      minimum_os_version: "15.0",
       architecture: "arm64",
     },
     migration_handoff: handoff,
@@ -75,6 +78,78 @@ test("boot payload strictly separates dashboard, challenge and published rendere
     bootPayload({ handoff: true, rendererReady: { state: "unknown" } }),
   ]) {
     assert.throws(() => normalizeBootPayload(invalid), /invalid|requires|cannot/u);
+  }
+});
+
+test("boot identity requires an explicit supported operating system without Apple-only metadata", () => {
+  for (const [operatingSystem, name, minimum, architecture] of [
+    ["macos", "Clash for Mac", "15.0", "arm64"],
+    ["windows", "Clash for Windows", "10.0.26100", "x64"],
+  ]) {
+    const payload = bootPayload();
+    payload.product = {
+      name, version: "0.5.0", license: "GPL-3.0-or-later",
+      operating_system: operatingSystem, minimum_os_version: minimum, architecture,
+    };
+    assert.deepEqual(normalizeBootPayload(payload).product, payload.product);
+    for (const invalid of [undefined, null, "", "linux", "Windows", "macos\n", 1]) {
+      assert.throws(() => normalizeBootPayload({
+        ...payload, product: { ...payload.product, operating_system: invalid },
+      }), /invalid/u);
+    }
+    assert.throws(() => normalizeBootPayload({
+      ...payload, product: { ...payload.product, minimum_macos: "15.0" },
+    }), /invalid/u);
+  }
+});
+
+test("unqualified Windows minimum version is explicit and never substitutes for malformed identity", () => {
+  const payload = bootPayload();
+  payload.product = {
+    ...payload.product, name: "Clash for Windows", operating_system: "windows",
+    architecture: "x64", minimum_os_version: null,
+  };
+  assert.deepEqual(normalizeBootPayload(payload).product, payload.product);
+  for (const invalid of [undefined, "", false, 0, {}, []]) {
+    assert.throws(() => normalizeBootPayload({
+      ...payload, product: { ...payload.product, minimum_os_version: invalid },
+    }), /invalid/u);
+  }
+  for (const field of ["name", "version", "license", "operating_system", "architecture"]) {
+    assert.throws(() => normalizeBootPayload({
+      ...payload, product: { ...payload.product, [field]: null },
+    }), /invalid/u);
+  }
+  assert.throws(() => normalizeBootPayload({
+    ...payload, product: { ...payload.product, operating_system: "macos" },
+  }), /invalid/u);
+});
+
+test("Windows historical maintenance is inapplicable, never cleared or handoff authority", () => {
+  const status = { state: "not_applicable" };
+  assert.deepEqual(normalizeRetirementStatus(status, "windows"), status);
+  assert.equal(migrationRoute(status, false), "none");
+  assert.equal(legacyMaintenanceRoute(status, false, true), "none");
+  assert.throws(() => migrationRoute(status, true), /cannot own/u);
+  assert.throws(() => normalizeRetirementStatus(status, "macos"), /unknown/u);
+  for (const value of [
+    { state: "cleared" }, { state: "awaiting_confirmation" }, { state: "cleaning" },
+    { state: "not_applicable", ready: true }, null, {},
+  ]) {
+    assert.throws(() => normalizeRetirementStatus(value, "windows"), /invalid/u);
+  }
+  assert.throws(() => normalizeRetirementStatus(status), /invalid/u);
+  const payload = bootPayload();
+  payload.product = {
+    ...payload.product, name: "Clash for Windows", operating_system: "windows",
+    architecture: "x64", minimum_os_version: null,
+  };
+  assert.deepEqual(normalizeBootPayload(payload).product, payload.product);
+  for (const invalid of [
+    { ...payload, migration_handoff_status: { state: "in_progress" } },
+    { ...payload, migration_handoff: true, migration_handoff_renderer_ready: { state: "published" } },
+  ]) {
+    assert.throws(() => normalizeBootPayload(invalid), /cannot grant/u);
   }
 });
 
@@ -233,7 +308,7 @@ test("every durable retirement status has one explicit migration route", () => {
     [{ state: "cleared" }, "none", "none"],
   ];
   for (const [raw, dashboard, handoff] of cases) {
-    const normalized = normalizeRetirementStatus(raw);
+    const normalized = normalizeRetirementStatus(raw, "macos");
     assert.equal(migrationRoute(normalized, false), dashboard);
     assert.equal(migrationRoute(normalized, true), handoff);
   }
@@ -274,7 +349,7 @@ test("unknown or structurally ambiguous status fails instead of routing to Prepa
     { state: "manual_cleanup_required", action: "unknown", message: "x" },
     { state: "recovery_start_required", target: "off", message: "x" },
   ]) {
-    assert.throws(() => normalizeRetirementStatus(value), /invalid|unknown/u);
+    assert.throws(() => normalizeRetirementStatus(value, "macos"), /invalid|unknown/u);
   }
 });
 
@@ -309,7 +384,7 @@ test("prepare accepts only exact ready or approval responses bound to the target
   }
 });
 
-test("receipt expiry and checkboxes are bound to the current preparation", () => {
+testInEnglish("receipt expiry and checkboxes are bound to the current preparation", () => {
   const cutover = {
     ...newCutoverState("system_proxy"),
     receiptId: RECEIPT,
@@ -336,7 +411,7 @@ test("receipt expiry and checkboxes are bound to the current preparation", () =>
   assert.equal(next.message, "retry approval");
 });
 
-test("confirmation never accepts a checkbox from another receipt", () => {
+testInEnglish("confirmation never accepts a checkbox from another receipt", () => {
   const cutover = {
     ...newCutoverState("tunnel"),
     receiptId: RECEIPT,
@@ -347,19 +422,6 @@ test("confirmation never accepts a checkbox from another receipt", () => {
   };
   assert.throws(() => cutoverConfirmArguments(cutover, 2000), /confirmation/u);
 });
-
-function declarations(body) {
-  return Object.fromEntries(
-    body
-      .split(";")
-      .map((entry) => entry.trim())
-      .filter(Boolean)
-      .map((entry) => {
-        const separator = entry.indexOf(":");
-        return [entry.slice(0, separator).trim(), entry.slice(separator + 1).trim()];
-      }),
-  );
-}
 
 function compactMigrationButtonStyle(styles) {
   const matching = new Set([
@@ -384,7 +446,7 @@ function compactMigrationButtonStyle(styles) {
 }
 
 test("migration CSS computes a non-clipping long action at the compact 850x603 breakpoint", async () => {
-  const styles = await readFile(new URL("../styles.css", import.meta.url), "utf8");
+  const styles = await readStylesheet();
   const computed = compactMigrationButtonStyle(styles);
   assert.equal(computed.width, "100%", "compact migration action overrides the global 84px width");
   assert.equal(computed.height, "auto", "long migration copy can grow beyond the global 45px height");
@@ -412,7 +474,7 @@ test("migration CSS computes a non-clipping long action at the compact 850x603 b
 test("renderer ACK remains after first render and every critical migration listener", async () => {
   const source = await readFile(new URL("../src/app.js", import.meta.url), "utf8");
   const start = source.indexOf("async function bootstrap()");
-  const end = source.indexOf("\nasync function importProfileFromPath", start);
+  const end = source.indexOf("\n}\n", start);
   assert.ok(start >= 0 && end > start, "bootstrap source boundary exists");
   const bootstrap = source.slice(start, end);
   const ordered = [
@@ -421,7 +483,7 @@ test("renderer ACK remains after first render and every critical migration liste
     "renderPage();",
     'await listen("cfw://engine-event"',
     'await listen("tauri://drag-drop"',
-    "criticalMigrationListenersBound = true;",
+    "markCriticalListenersBound();",
     "await loadRetirementStatus();",
     "renderPage();",
     "await acknowledgeMigrationHandoffRendererReady();",
@@ -433,8 +495,13 @@ test("renderer ACK remains after first render and every critical migration liste
     assert.ok(next > cursor, `${marker} stays after the prior readiness boundary`);
     cursor = next;
   }
+  const events = await readFile(new URL("../src/host-events.js", import.meta.url), "utf8");
+  const handlerStart = events.indexOf("const onEngineEvent = ");
+  const handler = events.slice(handlerStart, events.indexOf("\n  };\n", handlerStart));
+  assert.ok(handlerStart >= 0 && bootstrap.includes('await listen("cfw://engine-event", onEngineEvent);'),
+    "the engine event listener is the host event handler");
   assert.match(
-    bootstrap,
+    handler,
     /if \(!state\.migrationHandoff\) \{\s*try \{\s*await loadBootPayload\(\);/su,
     "handoff events never rotate the renderer challenge inside one JS lifetime",
   );

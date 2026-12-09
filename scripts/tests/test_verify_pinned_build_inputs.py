@@ -47,10 +47,27 @@ def _sha(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
 
 
+def _next_go_release(version: str, *, other: str) -> str:
+    """The next Go patch release after `version` that is not `other`.
+
+    The product and the packet-evidence endpoint pin Go independently, so the
+    two pins may sit one patch release apart. A pin moved by a synthetic test
+    must not land on the other pin's release with a synthetic archive digest:
+    one release has one archive, which
+    `test_endpoint_and_product_go_pins_agree_on_one_release` covers.
+    """
+    major, minor, patch = version.split(".")
+    candidate = int(patch) + 1
+    while f"{major}.{minor}.{candidate}" == other:
+        candidate += 1
+    return f"{major}.{minor}.{candidate}"
+
+
 # Synthetic, self-consistent patch bodies. Their real SHA-256 digests replace the
 # shipped patch path and digest pins so the verifier logic can be exercised
 # without needing SHA-256 preimages of the shipped patches.
 PATCH_BODIES = {
+    "tailscale": b"Tailscale embedding fixture\n",
     "socks": b"synthetic SOCKS lifecycle patch body\n",
     "security": b"synthetic security dependencies patch body\n",
     "raw": b"synthetic raw packet tun patch body\n",
@@ -80,6 +97,7 @@ XCODEGEN_PATCH_PATH = "scripts/xcodegen-installed-resources.patch"
 
 PATCH_PATHS = {
     "socks": "native/macos/patches/socks-lifecycle.patch",
+    "tailscale": "native/macos/patches/tailscale.patch",
     "probe": "native/macos/patches/profile-probe.patch",
     "security": "native/macos/patches/security.patch",
     "raw": "native/macos/patches/raw-packet.patch",
@@ -88,6 +106,7 @@ PATCH_PATHS = {
 }
 PATCH_PIN_PREFIXES = {
     "socks": "SING_BOX_SOCKS_LIFECYCLE_PATCH",
+    "tailscale": "TAILSCALE_EMBEDDING_PATCH",
     "probe": "SING_BOX_PROFILE_PROBE_PATCH",
     "security": "SING_BOX_SECURITY_PATCH",
     "raw": "SING_BOX_RAW_PACKET_PATCH",
@@ -121,11 +140,16 @@ CONTROLLER_SOURCE = (
     "    })\n"
     "}\n"
 )
-PROJECTION_RELATIVE_PATH = "crates/cfw-singbox-config/src/projection.rs"
+PROJECTION_RELATIVE_PATH = "crates/cfw-singbox-config/src/projection/projector.rs"
 PROJECTION_TRIGGER = (
     'root.insert("experimental".into(), clash_api.experimental_value());'
 )
 PROJECTION_SOURCE = f"fn project() {{\n    {PROJECTION_TRIGGER}\n}}\n"
+PROFILE_PROJECTION_RELATIVE_PATH = "crates/cfw-singbox-config/src/profile_projection.rs"
+PROFILE_PROJECTION_TRIGGER = 'base_outbound("tailscale", tag)'
+PROFILE_PROJECTION_SOURCE = (
+    f"fn runtime_projection() {{\n    let mut object = {PROFILE_PROJECTION_TRIGGER};\n}}\n"
+)
 TAURI_INSTALLER = """\
 #!/usr/bin/env bash
 echo "https://static.crates.io/crates/tauri-cli/tauri-cli-$TAURI_CLI_VERSION.crate"
@@ -149,7 +173,7 @@ verify_tauri_payload_source() {
   for required in Cargo.toml Cargo.lock LICENSE-APACHE-2.0 LICENSE-MIT; do
     test -f "$payload/source/$required"
   done
-  printf '%s  %s\\n' "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$source/Cargo.lock" |
+  printf '%s  %s\\n' "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$source/Cargo.lock" |
     shasum -a 256 --check >/dev/null
   "$python_bin" - <<'PY'
 root = None
@@ -187,10 +211,10 @@ verify_tauri_workspace_boundary() {
     "$staging_workspace_manifest_sha256" "$staging_workspace_manifest" |
     shasum -a 256 --check >/dev/null
   printf '%s  %s\\n' \
-    "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$cargo_lock" |
+    "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$cargo_lock" |
     shasum -a 256 --check >/dev/null
   printf '%s  %s\\n' \
-    "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$staging_workspace_lock" |
+    "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$staging_workspace_lock" |
     shasum -a 256 --check >/dev/null
   /usr/bin/cmp -s "$cargo_lock" "$staging_workspace_lock" ||
     die "Tauri source and workspace locks differ"
@@ -214,6 +238,9 @@ readonly cargo_lock="$source_root/Cargo.lock"
 verify_cargo_preparation_cache "$prepared_cargo_home"
 printf '%s  %s\\n' "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$cargo_lock" |
   shasum -a 256 --check
+cfw_patch_tool_cargo_lock "$source_root" "$repo_root/$TAURI_CLI_LOCK_PATCH_PATH" \\
+  "$TAURI_CLI_LOCK_PATCH_SHA256" "$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" \\
+  "$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256"
 PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B -W error - \\
   "$cargo_manifest" \\
   "$cargo_lock" \\
@@ -221,7 +248,7 @@ PYTHONDONTWRITEBYTECODE=1 "$python_bin" -I -S -B -W error - \\
   "$TAURI_CLI_SPIN_VERSION" \\
   "$TAURI_CLI_SPIN_CRATE_SHA256" <<'PY'
 PY
-echo "official Tauri CLI lock has unexpected spin records"
+echo "reviewed Tauri CLI lock has unexpected spin records"
 [[ ! -e "$staging_workspace_manifest" && ! -L "$staging_workspace_manifest" && \
   ! -e "$staging_workspace_lock" && ! -L "$staging_workspace_lock" ]] ||
   die "temporary Tauri workspace inputs already exist"
@@ -386,6 +413,7 @@ class Fixture:
         }
         self.controller_source = CONTROLLER_SOURCE
         self.projection_source = PROJECTION_SOURCE
+        self.profile_projection_source = PROFILE_PROJECTION_SOURCE
         shipped = copy.deepcopy(SHIPPED_PINNED_MANIFEST)
         self.manifest = {
             "schema": shipped["schema"],
@@ -530,6 +558,9 @@ class Fixture:
         projection = root / PROJECTION_RELATIVE_PATH
         projection.parent.mkdir(parents=True, exist_ok=True)
         projection.write_text(self.projection_source, encoding="utf-8")
+        profile_projection = root / PROFILE_PROJECTION_RELATIVE_PATH
+        profile_projection.parent.mkdir(parents=True, exist_ok=True)
+        profile_projection.write_text(self.profile_projection_source, encoding="utf-8")
         (root / MANIFEST_RELATIVE_PATH).write_text(json.dumps(self.manifest), encoding="utf-8")
         (root / "scripts/dependency_pins.env").write_text(self.env_text(), encoding="utf-8")
         for key, body in self.patch_bodies.items():
@@ -556,6 +587,9 @@ class Fixture:
         )
         (root / ".github/workflows").mkdir(parents=True, exist_ok=True)
         (root / ".github/workflows/ci.yml").write_text(self.ci_workflow, encoding="utf-8")
+        for prefix in ("CARGO_AUDIT", "TAURI_CLI"):
+            relative = SHIPPED_PINS[f"{prefix}_LOCK_PATCH_PATH"]
+            (root / relative).write_bytes((REPO_ROOT / relative).read_bytes())
         for relative, contents in self.extra_files.items():
             path = root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -638,8 +672,10 @@ class PinnedBuildInputsTests(unittest.TestCase):
         # own Go identities, so a product Go bump leaves their policy, sources
         # and recorded digests untouched.
         fixture = Fixture()
-        major, minor, patch = fixture.env["GO_VERSION"].split(".")
-        next_go = f"{major}.{minor}.{int(patch) + 1}"
+        next_go = _next_go_release(
+            fixture.env["GO_VERSION"],
+            other=fixture.env["PACKET_EVIDENCE_ENDPOINT_GO_VERSION"],
+        )
         fixture.env["GO_VERSION"] = next_go
         fixture.env["GO_DARWIN_ARM64_SHA256"] = _sha(b"next go archive")
         with tempfile.TemporaryDirectory() as temporary:
@@ -673,8 +709,10 @@ class PinnedBuildInputsTests(unittest.TestCase):
         # so moving it edits only its pins (and, once rebuilt, the binary pin
         # with the installer and identities that carry it).
         fixture = Fixture()
-        major, minor, patch = fixture.env["PACKET_EVIDENCE_ENDPOINT_GO_VERSION"].split(".")
-        next_go = f"{major}.{minor}.{int(patch) + 1}"
+        next_go = _next_go_release(
+            fixture.env["PACKET_EVIDENCE_ENDPOINT_GO_VERSION"],
+            other=fixture.env["GO_VERSION"],
+        )
         fixture.env["PACKET_EVIDENCE_ENDPOINT_GO_VERSION"] = next_go
         fixture.env["PACKET_EVIDENCE_ENDPOINT_GO_DARWIN_ARM64_SHA256"] = _sha(
             b"next endpoint go archive"
@@ -972,7 +1010,11 @@ class PinnedBuildInputsTests(unittest.TestCase):
         # Removing a pin from both the pin file and the policy cannot pass: the
         # fixed key set still requires it (build_native_products.sh, for one,
         # skips its Xcode identity check when XCODE_VERSION is unset).
-        for key in ("XCODE_VERSION", "GOVULNCHECK_MODULE_SUM", "NPM_ARCHIVE_SHA256"):
+        for key in (
+            "XCODE_VERSION", "GOVULNCHECK_MODULE_SUM", "NPM_ARCHIVE_SHA256",
+            "GO_WINDOWS_AMD64_SHA256", "WINTUN_WINDOWS_AMD64_SHA256",
+            "WINTUN_BINARY_LICENSE_PATH",
+        ):
             with self.subTest(key=key):
                 fixture = Fixture()
                 del fixture.env[key]
@@ -1013,6 +1055,54 @@ class PinnedBuildInputsTests(unittest.TestCase):
             fixture, "pins the policy does not declare: UNDECLARED_TOOL_VERSION"
         )
 
+    def test_windows_go_archive_digest_is_required_and_validated(self) -> None:
+        fixture = Fixture()
+        del fixture.env["GO_WINDOWS_AMD64_SHA256"]
+        self._assert_fails(fixture, "missing required pins: GO_WINDOWS_AMD64_SHA256")
+        for malformed in ("A" * 64, "0" * 63, "windows-go-archive"):
+            with self.subTest(digest=malformed):
+                fixture = Fixture()
+                fixture.env["GO_WINDOWS_AMD64_SHA256"] = malformed
+                self._assert_fails(fixture, "GO_WINDOWS_AMD64_SHA256 is not a sha256 value")
+
+    def test_windows_wintun_pins_are_required_and_validated(self) -> None:
+        # The Windows engine package admits the official Wintun archive, DLL
+        # and binary licence by these pins; each is a declared release pin.
+        keys = (
+            "WINTUN_VERSION", "WINTUN_ARCHIVE_SHA256", "WINTUN_WINDOWS_AMD64_SHA256",
+            "WINTUN_BINARY_LICENSE_PATH", "WINTUN_BINARY_LICENSE_SHA256",
+        )
+        for key in keys:
+            with self.subTest(missing=key):
+                fixture = Fixture()
+                del fixture.env[key]
+                self._assert_fails(fixture, f"missing required pins: {key}$")
+        malformed = (
+            ("WINTUN_VERSION", "0.14", "WINTUN_VERSION is not a version value"),
+            ("WINTUN_ARCHIVE_SHA256", "A" * 64, "WINTUN_ARCHIVE_SHA256 is not a sha256 value"),
+            (
+                "WINTUN_WINDOWS_AMD64_SHA256", "0" * 63,
+                "WINTUN_WINDOWS_AMD64_SHA256 is not a sha256 value",
+            ),
+            (
+                "WINTUN_BINARY_LICENSE_SHA256", "wintun-license",
+                "WINTUN_BINARY_LICENSE_SHA256 is not a sha256 value",
+            ),
+            (
+                "WINTUN_BINARY_LICENSE_PATH", "native/windows/wintun LICENSE.txt",
+                "WINTUN_BINARY_LICENSE_PATH is not a repository-path value",
+            ),
+            (
+                "WINTUN_BINARY_LICENSE_PATH", "native/../LICENSE.txt",
+                "WINTUN_BINARY_LICENSE_PATH path has an unsafe component",
+            ),
+        )
+        for key, value, pattern in malformed:
+            with self.subTest(key=key, value=value):
+                fixture = Fixture()
+                fixture.env[key] = value
+                self._assert_fails(fixture, pattern)
+
     def test_every_pin_format_rejects_a_malformed_value(self) -> None:
         malformed = {
             "apple-build": ("XCODE_BUILD_VERSION", "27a266a"),
@@ -1022,7 +1112,7 @@ class PinnedBuildInputsTests(unittest.TestCase):
             "go-module-sum": ("GOVULNCHECK_MODULE_SUM", "not-an-h1-sum"),
             "go-module-version": ("SING_BOX_VERSION", "1.14.2"),
             "gomobile-target": ("LIBBOX_APPLE_PLATFORM", "macos"),
-            "repository-path": ("XCODEGEN_AEXML_PATCH_PATH", "scripts/a b.patch"),
+            "repository-path": ("XCODEGEN_DEPENDENCY_PATCH_PATH", "scripts/a b.patch"),
             "sha256": ("GO_DARWIN_ARM64_SHA256", "A" * 64),
             "version": ("GO_VERSION", "1.27"),
         }
@@ -1038,10 +1128,10 @@ class PinnedBuildInputsTests(unittest.TestCase):
         for value in ("../scripts/a.patch", "scripts/./a.patch", "/scripts/a.patch"):
             with self.subTest(value=value):
                 fixture = Fixture()
-                fixture.env["XCODEGEN_AEXML_PATCH_PATH"] = value
+                fixture.env["XCODEGEN_DEPENDENCY_PATCH_PATH"] = value
                 self._assert_fails(
                     fixture,
-                    "XCODEGEN_AEXML_PATCH_PATH (path has an unsafe component|path is "
+                    "XCODEGEN_DEPENDENCY_PATCH_PATH (path has an unsafe component|path is "
                     "not repository-relative|is not a repository-path value)",
                 )
 
@@ -1163,7 +1253,7 @@ class PinnedBuildInputsTests(unittest.TestCase):
         fixture = Fixture()
         original = fixture.tauri_installer
         fixture.tauri_installer = original.replace(
-            '"$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$source/Cargo.lock" |',
+            '"$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$source/Cargo.lock" |',
             '"unbound" "$source/Cargo.lock" |',
             1,
         )
@@ -1219,8 +1309,8 @@ class PinnedBuildInputsTests(unittest.TestCase):
             1,
         )
         fixture.tauri_installer = fixture.tauri_installer.replace(
-            'echo "official Tauri CLI lock has unexpected spin records"',
-            'echo "official Tauri CLI lock has unexpected spin records"' + "\n" + colon_check.rstrip(),
+            'echo "reviewed Tauri CLI lock has unexpected spin records"',
+            'echo "reviewed Tauri CLI lock has unexpected spin records"' + "\n" + colon_check.rstrip(),
             1,
         )
         self._assert_fails(
@@ -1512,7 +1602,7 @@ class PinnedBuildInputsTests(unittest.TestCase):
         fixture = Fixture()
         original = fixture.tauri_installer
         fixture.tauri_installer = original.replace(
-            '"$TAURI_CLI_UPSTREAM_CARGO_LOCK_SHA256" "$staging_workspace_lock" |',
+            '"$TAURI_CLI_PATCHED_CARGO_LOCK_SHA256" "$staging_workspace_lock" |',
             '"unbound" "$staging_workspace_lock" |',
             1,
         )
@@ -1544,6 +1634,14 @@ class PinnedBuildInputsTests(unittest.TestCase):
         fixture = Fixture()
         fixture.extra_files[TAURI_CACHE_CONTRACT_PATH] = "tampered contract\n"
         self._assert_fails(fixture, "cache contract file digest")
+
+    def test_tool_lock_patch_bytes_are_bound_for_both_installers(self) -> None:
+        for prefix in ("CARGO_AUDIT", "TAURI_CLI"):
+            with self.subTest(tool=prefix):
+                fixture = Fixture()
+                path = fixture.env[f"{prefix}_LOCK_PATCH_PATH"]
+                fixture.extra_files[path] = "unreviewed lock patch\n"
+                self._assert_fails(fixture, f"{prefix} lock patch differs from its pinned digest")
 
     def test_tauri_cache_contract_env_digest_drift_fails(self) -> None:
         fixture = Fixture()

@@ -7,7 +7,7 @@ extension NativeBridgeCoordinator {
   private static let maintenanceLog = Logger(
     subsystem: "com.bill.clashformac", category: "service-maintenance")
   func maintainCurrentServices(
-    _ action: NativeServiceMaintenanceAction
+    _ action: NativeServiceMaintenanceAction, authorityWasUnregistered: Bool = false
   ) async throws -> NativeServiceMaintenanceResult {
     let before = servicePair()
     switch action {
@@ -127,7 +127,9 @@ extension NativeBridgeCoordinator {
       if before.authority == .notRegistered {
         try await requireCurrentMaintenanceOwnersOff(
           for: before, requireAuthorityProof: false)
-        try await perform(.register, on: .globalAuthority)
+        try await perform(
+          .register, on: .globalAuthority,
+          retryAuthorityRegistrationFrom: authorityWasUnregistered ? before : nil)
       }
       try await requireMaintenanceTunnelOff()
       try requireServiceProcessAbsent(.proxyAgent)
@@ -241,260 +243,7 @@ extension NativeBridgeCoordinator {
       operation: "Automatic orphaned service retirement completion")
   }
 
-  private func requireOrphanedUpgradeIdentities() throws {
-    let inspection: CurrentAppServiceBuildInspection
-    do {
-      inspection = try serviceBuildObserver.inspect()
-      try inspection.proxy.requireNonConflictingVersion()
-      try inspection.authority.requireNonConflictingVersion()
-    } catch {
-      throw NativeBridgeExecutionError.failure(
-        .identityRejected, "Orphaned service identities changed before retirement.")
-    }
-    guard inspection.proxy.registration == .enabled, inspection.proxy.runningCode != nil,
-      inspection.authority.registration == .notRegistered, inspection.authority.runningCode == nil
-    else {
-      throw NativeBridgeExecutionError.failure(
-        .cleanupUnproven, "Orphaned service registrations changed before retirement.")
-    }
-  }
-
-  private func requireOrphanedServiceRetirementBoundary() async throws {
-    try await requireMaintenanceTunnelOff()
-    let before = servicePair()
-    let authorityProcess = serviceRuntimeObserver.status(of: .globalAuthority)
-    try requireUnchangedServicePair(before)
-    switch authorityProcess {
-    case .absent:
-      break
-    case .present:
-      throw NativeBridgeExecutionError.failure(
-        .busy, "A running Authority cannot be retired as orphaned.")
-    case .unobservable:
-      throw NativeBridgeExecutionError.failure(
-        .cleanupUnproven, "Authority process absence cannot be observed.")
-    }
-    switch systemProxySwitchObserver.status() {
-    case .disabled:
-      return
-    case .enabled:
-      throw NativeBridgeExecutionError.failure(
-        .busy, "System proxy switches must be disabled before orphaned service retirement.")
-    case .unobservable:
-      throw NativeBridgeExecutionError.failure(
-        .cleanupUnproven, "System proxy settings cannot be observed for service retirement.")
-    }
-  }
-
-  private func requireAuthorityReadyForServiceRegistration() async throws {
-    let observation = try await engineLease.authorityOwnership()
-    guard observation.lease == nil else {
-      throw NativeBridgeExecutionError.failure(
-        .busy, "An engine lease blocks service registration.")
-    }
-    switch observation.state {
-    case .off, .recovering:
-      return
-    default:
-      try Self.requireGlobalOff(observation)
-    }
-  }
-
-  /// Proves every available owner Off without implicitly registering a service.
-  /// A registered endpoint must answer with a stable snapshot. An unregistered
-  /// endpoint must instead have a stable, exact process-absence observation.
-  private func requireCurrentMaintenanceOwnersOff(
-    for pair: (proxy: CurrentAppServiceStatus, authority: CurrentAppServiceStatus),
-    requireAuthorityProof: Bool
-  ) async throws {
-    try await requireMaintenanceTunnelOff()
-
-    switch pair.proxy {
-    case .enabled:
-      let proxySnapshot = try Self.requireObservation(
-        await Self.observe { try await self.proxy.snapshot() },
-        component: "ProxyAgent"
-      )
-      guard Self.isStableOff(proxySnapshot) else {
-        throw NativeBridgeExecutionError.failure(
-          .busy, "ProxyAgent is not at the stable Off barrier."
-        )
-      }
-    case .notRegistered:
-      try requireServiceProcessAbsent(.proxyAgent)
-    case .requiresApproval, .notFound, .unknown:
-      throw NativeBridgeExecutionError.failure(
-        .cleanupUnproven,
-        "ProxyAgent registration state cannot prove the maintenance Off barrier."
-      )
-    }
-
-    if requireAuthorityProof {
-      guard pair.authority == .enabled else {
-        throw NativeBridgeExecutionError.failure(
-          .cleanupUnproven,
-          "GlobalAuthority must be registered before its Off state can be observed."
-        )
-      }
-      do {
-        try Self.requireGlobalOff(try await engineLease.authorityOwnership())
-      } catch {
-        throw Self.map(error)
-      }
-    } else {
-      guard pair.authority == .notRegistered else {
-        throw NativeBridgeExecutionError.failure(
-          .cleanupUnproven,
-          "GlobalAuthority registration state differs from the absence boundary."
-        )
-      }
-      try requireServiceProcessAbsent(.globalAuthority)
-    }
-    try requireUnchangedServicePair(pair)
-  }
-
-  private func requireInstalled40019MaintenanceOwnersOff(
-    for pair: (proxy: CurrentAppServiceStatus, authority: CurrentAppServiceStatus),
-    requireAuthorityProof: Bool
-  ) async throws {
-    try await requireMaintenanceTunnelOff()
-
-    switch pair.proxy {
-    case .enabled:
-      let proxySnapshot = try Self.requireObservation(
-        await Self.observe {
-          try await self.installed40019Proxy.snapshotInstalled40019ForMigration()
-        },
-        component: "installed 40019 ProxyAgent"
-      )
-      guard Self.isStableOff(proxySnapshot) else {
-        throw NativeBridgeExecutionError.failure(
-          .busy, "Installed 40019 ProxyAgent is not at the stable Off barrier."
-        )
-      }
-    case .notRegistered:
-      try requireServiceProcessAbsent(.proxyAgent)
-    case .requiresApproval, .notFound, .unknown:
-      throw NativeBridgeExecutionError.failure(
-        .cleanupUnproven,
-        "Installed 40019 ProxyAgent registration cannot prove the Off barrier."
-      )
-    }
-
-    if requireAuthorityProof {
-      guard pair.authority == .enabled else {
-        throw NativeBridgeExecutionError.failure(
-          .cleanupUnproven,
-          "Installed 40019 GlobalAuthority must remain registered for Off proof."
-        )
-      }
-      do {
-        try await installed40019Authority.proveOff()
-      } catch {
-        throw Self.map(error)
-      }
-    } else {
-      guard pair.authority == .notRegistered else {
-        throw NativeBridgeExecutionError.failure(
-          .cleanupUnproven,
-          "Installed 40019 GlobalAuthority differs from the absence boundary."
-        )
-      }
-      try requireServiceProcessAbsent(.globalAuthority)
-    }
-    try requireUnchangedServicePair(pair)
-  }
-
-  private func requireMaintenanceTunnelOff() async throws {
-    do {
-      if try await tunnel.pendingPreferenceMutationConfiguration() != nil {
-        throw NativeBridgeExecutionError.failure(
-          .cleanupUnproven,
-          "A durable Tunnel preference mutation blocks service maintenance."
-        )
-      }
-    } catch {
-      throw Self.map(error)
-    }
-
-    let tunnelSnapshot = try Self.requireObservation(
-      await Self.observe { try await self.tunnel.snapshot() },
-      component: "Packet Tunnel"
-    )
-    guard Self.isStableOff(tunnelSnapshot) else {
-      throw NativeBridgeExecutionError.failure(
-        .busy, "Packet Tunnel is not at the stable Off barrier."
-      )
-    }
-  }
-
-  private func requireUnchangedServicePair(
-    _ expected: (proxy: CurrentAppServiceStatus, authority: CurrentAppServiceStatus)
-  ) throws {
-    let actual = servicePair()
-    guard actual.proxy == expected.proxy, actual.authority == expected.authority else {
-      throw NativeBridgeExecutionError.failure(
-        .cleanupUnproven,
-        "A current service registration changed during maintenance Off proof."
-      )
-    }
-  }
-
-  private func requireServiceProcessAbsent(_ service: CurrentAppService) throws {
-    switch try serviceProcessStatusWhileUnregistered(service) {
-    case .absent:
-      return
-    case .present:
-      throw NativeBridgeExecutionError.failure(
-        .busy, "A current service process is still present."
-      )
-    case .unobservable:
-      throw NativeBridgeExecutionError.failure(
-        .cleanupUnproven, "A current service process absence could not be proven."
-      )
-    }
-  }
-
-  private func serviceProcessStatusWhileUnregistered(
-    _ service: CurrentAppService
-  ) throws -> CurrentAppServiceRuntimeStatus {
-    guard serviceMaintainer.status(of: service) == .notRegistered else {
-      throw NativeBridgeExecutionError.failure(
-        .cleanupUnproven,
-        "A current service registration changed before process absence observation."
-      )
-    }
-    let processStatus = serviceRuntimeObserver.status(of: service)
-    guard serviceMaintainer.status(of: service) == .notRegistered else {
-      throw NativeBridgeExecutionError.failure(
-        .cleanupUnproven,
-        "A current service registration changed during process absence observation."
-      )
-    }
-    return processStatus
-  }
-
-  private func waitForServiceProcessAbsence(
-    _ service: CurrentAppService
-  ) async throws {
-    let clock = ContinuousClock()
-    let deadline = clock.now.advanced(by: .seconds(5))
-    while true {
-      switch try serviceProcessStatusWhileUnregistered(service) {
-      case .absent:
-        return
-      case .unobservable:
-        try requireServiceProcessAbsent(service)
-      case .present:
-        if clock.now >= deadline {
-          try requireServiceProcessAbsent(service)
-        }
-        try await Task.sleep(for: .milliseconds(100))
-      }
-    }
-  }
-
-  private func servicePair() -> (
+  func servicePair() -> (
     proxy: CurrentAppServiceStatus, authority: CurrentAppServiceStatus
   ) {
     (
@@ -505,10 +254,28 @@ extension NativeBridgeCoordinator {
 
   private func perform(
     _ mutation: CurrentAppServiceMutation,
-    on service: CurrentAppService
+    on service: CurrentAppService,
+    retryAuthorityRegistrationFrom pair: (
+      proxy: CurrentAppServiceStatus, authority: CurrentAppServiceStatus
+    )? = nil
   ) async throws {
     do {
-      _ = try await serviceMaintainer.perform(mutation, on: service)
+      do {
+        _ = try await serviceMaintainer.perform(mutation, on: service)
+      } catch CurrentAppServiceMaintenanceError.registrationOperationNotPermitted(.globalAuthority)
+        where pair != nil
+      {
+        // On an installed upgrade the OS can still refuse the first register
+        // after unregister has completed. Keep the same Host operation lease
+        // and prove that both jobs and the Tunnel are still Off before retrying.
+        Self.maintenanceLog.notice(
+          "GlobalAuthority register was refused after unregister. Rechecking Off before one retry.")
+        try await Task.sleep(for: .seconds(4))
+        if let pair {
+          try await requireCurrentMaintenanceOwnersOff(for: pair, requireAuthorityProof: false)
+        }
+        _ = try await serviceMaintainer.perform(mutation, on: service)
+      }
       try Task.checkCancellation()
     } catch let error as CurrentAppServiceMaintenanceError {
       Self.maintenanceLog.error(
@@ -524,7 +291,7 @@ extension NativeBridgeCoordinator {
       case .statusUnknown:
         throw NativeBridgeExecutionError.failure(
           .cleanupUnproven, "A fixed service registration status is unknown.")
-      case .mutationFailed, .postconditionFailed:
+      case .mutationFailed, .registrationOperationNotPermitted, .postconditionFailed:
         throw NativeBridgeExecutionError.failure(
           .cleanupUnproven, "A fixed service mutation did not prove its postcondition.")
       case .unregistrationPending:
@@ -539,6 +306,8 @@ extension NativeBridgeCoordinator {
         "Service maintenance wait cancelled: service=\(service.rawValue) mutation=\(mutation.rawValue)"
       )
       throw CancellationError()
+    } catch let error as NativeBridgeExecutionError {
+      throw error
     } catch {
       throw NativeBridgeExecutionError.failure(
         .internal, "A fixed service mutation failed at its native boundary.")

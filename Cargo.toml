@@ -3,6 +3,9 @@ members = [
   "apps/cfw-tauri-shell",
   "crates/cfw-controller",
   "crates/cfw-core",
+  "crates/cfw-windows-storage",
+  "crates/cfw-windows-credentials",
+  "crates/cfw-windows-engine",
   "crates/cfw-engine-api",
   "crates/cfw-singbox-config",
   "crates/cfw-application",
@@ -18,7 +21,7 @@ resolver = "2"
 edition = "2024"
 license = "GPL-3.0-or-later"
 authors = ["bill"]
-rust-version = "1.98"
+rust-version = "1.99"
 
 # Release profile tuned for aarch64-apple-darwin: maximum optimization, whole-
 # program LTO and a single codegen unit for the best runtime performance, with
@@ -33,6 +36,10 @@ strip = true
 [workspace.dependencies]
 anyhow = "1.0.104"
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
+# ML-DSA-65 (FIPS 204) verification of the second update signature. Only
+# that parameter set is compiled, and the application never signs, so the
+# OS random number generator feature stays off.
+fips204 = { version = "0.5.0", default-features = false, features = ["ml-dsa-65"] }
 futures-util = "0.3.34"
 libc = "0.2.189"
 minisign-verify = "0.3.0"
@@ -45,10 +52,10 @@ qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
 # Pure-Rust event-level YAML parser for Clash subscription conversion. The
 # event API is used deliberately: the importer owns its own alias, depth, and
 # event budgets instead of trusting a document-level loader.
-saphyr-parser = "0.1.0"
+saphyr-parser = "0.3.4"
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
+serde_json = "1.0.157"
 sha2 = "0.11.0"
 thiserror = "2.0.21"
 tempfile = "3.27.0"
@@ -57,6 +64,6 @@ tokio = { version = "1.53.1", features = ["macros", "sync", "time"] }
 # No TLS feature is enabled: the controller is reachable at ws://127.0.0.1 only.
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }
 urlencoding = "2.1.3"
-url = "2.5.8"
+url = "2.5.9"
 uuid = { version = "1.26.1", features = ["serde", "v4"] }
 zeroize = "1.9.0"

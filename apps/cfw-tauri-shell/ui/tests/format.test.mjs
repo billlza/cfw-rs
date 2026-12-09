@@ -1,27 +1,15 @@
+import { testInEnglish } from "./support/english-messages.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  delayFailureLabel,
-  errorText,
-  formatBytes,
-  formatGeoipLabel,
-  formatRate,
-  formatRelativeUpdated,
-  formatRuntime,
-  invoke,
-  latestDelay,
-  listen,
-  logEntry,
-  normalizeLevel,
-  pageById,
-  providerBatchSummary,
-  providerBatchSucceeded,
-  redactDiagnosticText,
-  safeRegex,
-  withLogRow,
-  withLogRows,
-} from "../src/format.js";
+import { delayFailureLabel, latestDelay } from "../src/proxy-delay.js";
+import { boundedText, errorText, formatBytes, formatRate, formatRelativeUpdated, formatRuntime, redactDiagnosticText, safeRegex } from "../src/text-format.js";
+import { formatGeoipLabel } from "../src/engine-status-model.js";
+import { invoke, listen } from "../src/ipc.js";
+import { logEntry, normalizeLevel, withLogRow, withLogRows } from "../src/app-log.js";
+import { pageById } from "../src/state.js";
+import { providerBatchSummary, providerBatchSucceeded } from "../src/provider-results.js";
+import { getLocale, setLocale } from "../src/i18n.js";
 import { MAX_LOG_ROWS } from "../src/state.js";
 
 test("page lookup accepts declared ids and rejects unknown ids", () => {
@@ -42,7 +30,7 @@ test("keeps the 0.3.5 traffic and runtime formats", () => {
   assert.equal(formatRate(2), "2.0 MB/s");
 });
 
-test("reports a missing GeoIP database instead of inventing one", () => {
+testInEnglish("reports a missing GeoIP database instead of inventing one", () => {
   assert.equal(formatGeoipLabel(null), "Unavailable");
   assert.equal(formatGeoipLabel({ present: false }), "Not present");
   assert.equal(
@@ -67,17 +55,27 @@ test("normalizes controller log levels and delay history", () => {
 
 test("summarizes provider batches without hiding failures", () => {
   const result = { requested: 3, succeeded: ["a"], failed: [{ name: "b", error: "boom" }] };
-  assert.equal(
-    providerBatchSummary("Proxy providers", result),
-    "Proxy providers: 1/3 succeeded, 1 failed (b: boom)",
-  );
+  const previous = getLocale();
+  try {
+    for (const [locale, expected] of [
+      ["en", "Proxy providers: 1/3 succeeded, 1 failed (b: boom)"],
+      ["zh-Hans", "Proxy providers：1/3 项成功，1 项失败 (b: boom)"],
+      ["zh-Hant", "Proxy providers：1/3 項成功，1 項失敗 (b: boom)"],
+      ["ja", "Proxy providers：3 件中 1 件成功、失敗 1 (b: boom)"],
+    ]) {
+      setLocale(locale);
+      assert.equal(providerBatchSummary("Proxy providers", result), expected);
+    }
+  } finally {
+    setLocale(previous);
+  }
   assert.equal(providerBatchSucceeded(result), false);
   assert.equal(providerBatchSucceeded({ requested: 1, succeeded: ["a"], failed: [] }), true);
   assert.equal(providerBatchSucceeded({ requested: 2, succeeded: ["a"], failed: [] }), false);
   assert.equal(providerBatchSucceeded({ succeeded: [], failed: [] }), false);
 });
 
-test("keeps delay probe failure types distinct", () => {
+testInEnglish("keeps delay probe failure types distinct", () => {
   assert.equal(delayFailureLabel("timeout"), "Timeout");
   assert.equal(delayFailureLabel("not_found"), "Not found");
   assert.equal(delayFailureLabel("transport"), "Network error");
@@ -85,7 +83,7 @@ test("keeps delay probe failure types distinct", () => {
   assert.equal(delayFailureLabel("unexpected"), "Probe failed");
 });
 
-test("relative profile timestamps never claim a time they do not have", () => {
+testInEnglish("relative profile timestamps never claim a time they do not have", () => {
   assert.equal(formatRelativeUpdated(0), "unknown");
   assert.equal(formatRelativeUpdated(Number.NaN), "unknown");
   assert.equal(formatRelativeUpdated(Math.floor(Date.now() / 1000) - 120), "2 minutes");
@@ -119,10 +117,19 @@ test("redacts GitHub, AWS, and Azure signed URL credentials", () => {
   assert.equal(diagnostic.match(/\[redacted\]/gu)?.length, secrets.length);
 });
 
-test("error text is redacted and never empty", () => {
+testInEnglish("error text is redacted and never empty", () => {
   assert.equal(errorText(new Error("failed: token=abc123")), "failed: token=[redacted]");
   assert.equal(errorText(""), "An unknown error occurred.");
   assert.equal(errorText(undefined), "An unknown error occurred.");
+});
+
+test("a bounded text leaves out whole a character that its bound would cut in two", () => {
+  // U+1F600 takes two code units, and a bound of three ends between them.
+  assert.equal(boundedText("ab\u{1F600}", 3), "ab");
+  assert.equal(boundedText("ab\u{1F600}", 4), "ab\u{1F600}");
+  assert.equal(boundedText("a\u{1F600}b", 3), "a\u{1F600}");
+  assert.equal(boundedText("abc", 2), "ab");
+  assert.equal(boundedText("abc", 3), "abc");
 });
 
 test("log rows are bounded, levelled and redacted before display", () => {
@@ -134,6 +141,12 @@ test("log rows are bounded, levelled and redacted before display", () => {
   assert.equal(entry.message.includes("abc123"), false);
   assert.equal(entry.fields[0].value.includes("abc123"), false);
   assert.equal(logEntry("info", "s", "m".repeat(5000)).message.length, 4096);
+  // A character outside the basic plane that a bound would cut in two is left out.
+  const wide = "\u{1F600}";
+  const cut = logEntry("info", `${"s".repeat(63)}${wide}`, `${"m".repeat(4095)}${wide}`, `${"t".repeat(63)}${wide}`,
+    [{ key: `${"k".repeat(63)}${wide}`, value: `${"v".repeat(511)}${wide}` }]);
+  assert.deepEqual([cut.source, cut.message, cut.time, cut.fields[0].key, cut.fields[0].value]
+    .map((text) => [text.length, text.isWellFormed()]), [[63, true], [4095, true], [63, true], [63, true], [511, true]]);
 
   let logs = [];
   for (let index = 0; index < MAX_LOG_ROWS + 50; index += 1) {

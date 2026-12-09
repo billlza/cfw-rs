@@ -40,6 +40,7 @@ export function createProxyDelayTest({ state, runtime, view, invoke, activeProfi
         && (offline ? engineIsOff() && policyEpoch === runtime.savedProfilePolicyEpoch
           && profileId === state.savedProfilePolicy?.profileId : engineIdentityTokenIsCurrent(engineToken));
       state.toggles.testingDelays = true;
+      state.proxyDelayGroup = activeGroup.name;
       state.proxyDelayMessage = t("Testing latency…");
       state.toggles.showProxiesList = true;
       if (activeGroup) {
@@ -57,8 +58,7 @@ export function createProxyDelayTest({ state, runtime, view, invoke, activeProfi
       let offset = 0;
       const startedAt = now();
       try {
-        // No delay-test URL preference exists in 0.4.0; the command supplies
-        // the pinned engine's fixed HTTPS connectivity target.
+        // The native command supplies the per-node timeout and HTTPS target.
         const delayByName = new Map();
         const failureByName = new Map();
         while (offset < names.length) {
@@ -72,7 +72,6 @@ export function createProxyDelayTest({ state, runtime, view, invoke, activeProfi
             results = await invoke("test_proxy_delays", {
               profileId,
               proxies: chunk,
-              timeoutMs: 5000,
               concurrency,
             });
           } finally {
@@ -119,7 +118,7 @@ export function createProxyDelayTest({ state, runtime, view, invoke, activeProfi
           appendLog(
             failed ? "error" : "info",
             "proxy",
-            t("Delay test ({value1}): {ok} ok{value3} · concurrency {value4}", { value1: activeGroup?.name ?? "group", ok: ok, value3: failed ? t(", {count} failed", { count: failed }) + (failureSummary ? ` (${failureSummary})` : "") : "", value4: delayConcurrency() }),
+            t("Delay test ({value1}): {ok} ok{value3} · concurrency {value4}", { value1: activeGroup.name, ok: ok, value3: failed ? t(", {count} failed", { count: failed }) + (failureSummary ? ` (${failureSummary})` : "") : "", value4: delayConcurrency() }),
           );
         }
       } catch (error) {
@@ -131,9 +130,10 @@ export function createProxyDelayTest({ state, runtime, view, invoke, activeProfi
       } finally {
         if ((runtime.delayTestGeneration ?? 0) === generation) {
           state.toggles.testingDelays = false;
-        } else if (!state.toggles.testingDelays && state.proxyDelayMessage?.startsWith(t("Stopping latency"))) {
+        } else if (runtime.delayStopping && state.proxyDelayGroup === activeGroup.name) {
           state.proxyDelayMessage = t("Latency test cancelled.");
         }
+        runtime.delayStopping = false;
         if (state.activePage === "proxies") renderPage();
       }
     }

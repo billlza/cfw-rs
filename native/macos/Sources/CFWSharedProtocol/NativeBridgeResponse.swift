@@ -116,6 +116,13 @@ public enum NativeTunnelInstallOutcome: String, Codable, Sendable {
   case awaitingApproval = "awaiting_approval"
 }
 
+/// What a wait for the approval of a pending Tunnel installation found.
+public enum NativeTunnelApprovalWait: String, Codable, Sendable {
+  case resolved
+  case stillAwaiting = "still_awaiting"
+  case noPendingRequest = "no_pending_request"
+}
+
 public enum NativeBridgeErrorCode: String, Codable, CaseIterable, Sendable {
   case busy
   case resourceExhausted = "resource_exhausted"
@@ -284,8 +291,10 @@ public struct NativeBridgeFailure: Codable, Equatable, Sendable {
 
 public enum NativeBridgeResult: Equatable, Sendable {
   case status(NativeEngineStatus)
+  case installationRecovery(InstallationRecoveryState)
   case runtime(NativeRuntimeIdentity)
   case tunnelInstall(NativeTunnelInstallOutcome)
+  case tunnelApproval(NativeTunnelApprovalWait)
   case acknowledged
   case credentialReceipt(NativeCredentialReceipt)
   case credentialPresence([NativeCredentialPresence])
@@ -304,8 +313,10 @@ extension NativeBridgeResult: Codable {
 
   private enum Kind: String, Codable {
     case status
+    case installationRecovery = "installation_recovery"
     case runtime
     case tunnelInstall = "tunnel_install"
+    case tunnelApproval = "tunnel_approval"
     case acknowledged
     case credentialReceipt = "credential_receipt"
     case credentialPresence = "credential_presence"
@@ -319,12 +330,20 @@ extension NativeBridgeResult: Codable {
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     switch try container.decode(Kind.self, forKey: .kind) {
+    case .installationRecovery:
+      let identity = try container.decode(InstallationRecoveryState.self, forKey: .value)
+      try identity.validateAuthorityV1()
+      self = .installationRecovery(identity)
     case .status: self = .status(try container.decode(NativeEngineStatus.self, forKey: .value))
     case .runtime:
       self = .runtime(try container.decode(NativeRuntimeIdentity.self, forKey: .value))
     case .tunnelInstall:
       self = .tunnelInstall(
         try container.decode(NativeTunnelInstallOutcome.self, forKey: .value)
+      )
+    case .tunnelApproval:
+      self = .tunnelApproval(
+        try container.decode(NativeTunnelApprovalWait.self, forKey: .value)
       )
     case .acknowledged: self = .acknowledged
     case .credentialReceipt:
@@ -359,6 +378,10 @@ extension NativeBridgeResult: Codable {
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     switch self {
+    case .installationRecovery(let identity):
+      try identity.validateAuthorityV1()
+      try container.encode(Kind.installationRecovery, forKey: .kind)
+      try container.encode(identity, forKey: .value)
     case .status(let status):
       try container.encode(Kind.status, forKey: .kind)
       try container.encode(status, forKey: .value)
@@ -368,6 +391,9 @@ extension NativeBridgeResult: Codable {
     case .tunnelInstall(let outcome):
       try container.encode(Kind.tunnelInstall, forKey: .kind)
       try container.encode(outcome, forKey: .value)
+    case .tunnelApproval(let wait):
+      try container.encode(Kind.tunnelApproval, forKey: .kind)
+      try container.encode(wait, forKey: .value)
     case .acknowledged:
       try container.encode(Kind.acknowledged, forKey: .kind)
     case .credentialReceipt(let receipt):

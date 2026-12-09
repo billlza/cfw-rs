@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use cfw_engine_api::{
-    CutoverPreflightRequest, EngineBackend, EngineGenerationStore, EngineMode,
-    EngineSessionIdentity, EngineSnapshot,
+    CutoverPreflightRequest, EngineBackend, EngineCommandContext, EngineGenerationStore,
+    EngineMode, EngineRuntimePlatform, EngineSessionIdentity, EngineSnapshot,
 };
 use cfw_singbox_config::{EngineSettings, ValidatedSingBoxProfile};
 use tokio::{
@@ -17,7 +17,9 @@ use crate::{
         reconcile_initial_state,
     },
     cutover::prepare_cutover_request,
-    runtime::{CoordinatorState, reconcile_active_runtime, set_failed, set_off},
+    runtime::{
+        CoordinatorState, pending_tunnel_approval, reconcile_active_runtime, set_failed, set_off,
+    },
     transition::{transition, transition_to_off},
 };
 
@@ -29,6 +31,7 @@ pub(crate) enum StartupReconciliation {
 
 pub(crate) struct CoordinatorRuntime {
     pub(crate) backend: Arc<dyn EngineBackend>,
+    pub(crate) runtime_platform: EngineRuntimePlatform,
     pub(crate) session: EngineSessionIdentity,
     pub(crate) generation_store: Option<Arc<dyn EngineGenerationStore>>,
     pub(crate) options: CoordinatorOptions,
@@ -54,6 +57,7 @@ pub(crate) struct PrepareCutoverCommand {
 
 pub(crate) struct ChangeProfileCommand {
     pub(crate) settings: EngineSettings,
+    pub(crate) running: crate::RunningEngine,
     pub(crate) prepare: crate::profile_change::Preparation,
     pub(crate) response: oneshot::Sender<Result<EngineSnapshot, EngineCoordinatorError>>,
 }
@@ -69,12 +73,41 @@ pub(crate) enum Command {
     RestartSpec {
         response: oneshot::Sender<Result<Option<EngineRestartSpec>, EngineCoordinatorError>>,
     },
+    PendingTunnelApproval {
+        observed: EngineSnapshot,
+        response: oneshot::Sender<Option<EngineCommandContext>>,
+    },
     QuarantineReleaseEvidenceRestore {
         response: oneshot::Sender<Result<EngineSnapshot, EngineCoordinatorError>>,
     },
     Shutdown {
         response: oneshot::Sender<Result<EngineSnapshot, EngineCoordinatorError>>,
     },
+}
+
+impl Command {
+    /// Whether this command observes the services again after a startup
+    /// failure that allows it, which may stop a recovered runtime. A restart
+    /// spec is read by the snapshot forwarder, so retrying for it would
+    /// publish another failure snapshot and feed an unbounded
+    /// read/retry/event loop. Shutdown must reach its existing
+    /// ownership-aware exit boundary without opening a new status observation
+    /// against an unavailable service first. A profile change that keeps the
+    /// engine is background work, not a request of the user's, and never
+    /// stops a runtime. A startup reconciliation request is answered before,
+    /// on its own terms.
+    fn retries_failed_startup(&self) -> bool {
+        match self {
+            Self::ReconcileStartup { .. } | Self::RestartSpec { .. } | Self::Shutdown { .. } => {
+                false
+            }
+            Self::ChangeProfile(change) => change.running == crate::RunningEngine::Replace,
+            Self::SetMode(_)
+            | Self::PrepareCutover(_)
+            | Self::PendingTunnelApproval { .. }
+            | Self::QuarantineReleaseEvidenceRestore { .. } => true,
+        }
+    }
 }
 
 pub(crate) async fn run_coordinator(
@@ -86,12 +119,15 @@ pub(crate) async fn run_coordinator(
 ) {
     let CoordinatorRuntime {
         backend,
+        runtime_platform,
         session,
         generation_store,
         options,
         startup_reconciliation,
     } = runtime;
     let mut state = CoordinatorState {
+        // Use the same pinned backend selection as controller consumers.
+        runtime_platform,
         snapshot: initial_snapshot,
         native_lease: None,
         quarantine: None,
@@ -165,12 +201,7 @@ pub(crate) async fn run_coordinator(
                     }
                     command => command,
                 };
-                // RestartSpec is also read by the snapshot forwarder. Retrying
-                // startup here would publish another failure snapshot and feed
-                // an unbounded read/retry/event loop. Shutdown must reach its
-                // existing ownership-aware exit boundary without opening a new
-                // status observation against an unavailable service first.
-                if !matches!(&command, Command::RestartSpec { .. } | Command::Shutdown { .. })
+                if command.retries_failed_startup()
                     && startup_failure
                     .as_ref()
                     .is_some_and(|failure| failure.allows_explicit_retry())
@@ -213,6 +244,10 @@ pub(crate) async fn run_coordinator(
                         }
                         Command::RestartSpec { response } => {
                             let _response_dropped = response.send(Ok(state.restart_spec.clone()));
+                        }
+                        Command::PendingTunnelApproval { observed, response } => {
+                            let _response_dropped =
+                                response.send(pending_tunnel_approval(&state, &observed));
                         }
                         Command::QuarantineReleaseEvidenceRestore { response } => {
                             let _response_dropped = response.send(Err(failure.error.clone()));
@@ -297,7 +332,7 @@ pub(crate) async fn run_coordinator(
                         let _response_dropped = response.send(result);
                     }
                     Command::ChangeProfile(command) => {
-                        let ChangeProfileCommand { settings, prepare, response } = *command;
+                        let ChangeProfileCommand { settings, running, prepare, response } = *command;
                         let context = crate::runtime::TransitionContext {
                             backend: backend.as_ref(),
                             snapshots: &snapshots,
@@ -307,7 +342,7 @@ pub(crate) async fn run_coordinator(
                             authorization_timeout: options.authorization_timeout,
                             status_query_timeout: options.status_query_timeout,
                         };
-                        let result = crate::profile_change::apply(context, &mut state, settings, prepare).await;
+                        let result = crate::profile_change::apply(context, &mut state, settings, running, prepare).await;
                         let _response_dropped = response.send(result);
                     }
                     Command::PrepareCutover(command) => {
@@ -330,6 +365,10 @@ pub(crate) async fn run_coordinator(
                     }
                     Command::RestartSpec { response } => {
                         let _response_dropped = response.send(Ok(state.restart_spec.clone()));
+                    }
+                    Command::PendingTunnelApproval { observed, response } => {
+                        let _response_dropped =
+                            response.send(pending_tunnel_approval(&state, &observed));
                     }
                     Command::QuarantineReleaseEvidenceRestore { response } => {
                         let error = state

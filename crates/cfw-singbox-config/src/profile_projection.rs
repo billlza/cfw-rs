@@ -1,12 +1,16 @@
-use std::collections::BTreeSet;
 use std::net::IpAddr;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use crate::profile::{
-    OutboundTls, ProfileDocument, ProfileOutbound, V2RayPacketEncoding, V2RayTransport,
-};
+use crate::profile::ProfileOutbound;
 use crate::{ConfigError, CredentialSlot, CredentialTarget};
+use fields::{base_outbound, insert_packet_encoding, insert_tls_transport, remote_outbound};
+
+mod document;
+mod fields;
+
+pub use document::AppSelector;
+pub(crate) use fields::project_tls;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DomainResolverTags<'a> {
@@ -34,191 +38,13 @@ pub(crate) struct RuntimeOutboundProjection {
     pub(crate) injected_route_final: Option<String>,
 }
 
-const APP_SELECTOR_TAG: &str = "cfw-proxy-selector";
-
-impl ProfileDocument {
-    pub(crate) fn runtime_outbounds(
-        &self,
-        bootstrap_resolver: DomainResolverTags<'_>,
-    ) -> Result<RuntimeOutboundProjection, ConfigError> {
-        let proxy_tags = self
-            .dns
-            .as_ref()
-            .and_then(|dns| dns.proxy_servers.as_ref())
-            .map(|pool| crate::dns_policy::resolver_tags("cfw-proxy-server-dns", pool.len()));
-        let bootstrap_resolver =
-            proxy_tags
-                .as_ref()
-                .map_or(bootstrap_resolver, |tags| DomainResolverTags {
-                    server: &tags[0],
-                    fallback_servers: &tags[1..],
-                });
-        let direct_resolver = self.dns.as_ref().map(|dns| match &dns.direct_servers {
-            Some(_) if dns.direct_follow_policy && !dns.nameserver_policy.is_empty() => {
-                json!({"policy":"cfw-direct"})
-            }
-            Some(pool) => crate::dns_policy::resolver_value(&crate::dns_policy::resolver_tags(
-                "cfw-direct-dns",
-                pool.len(),
-            )),
-            None => json!({"policy":"default"}),
-        });
-        let mut outbounds = Vec::with_capacity(self.outbounds.len() + 1);
-        let mut endpoints = Vec::new();
-        let mut slots = Vec::new();
-        for outbound in &self.outbounds {
-            let endpoint = matches!(outbound, ProfileOutbound::WireGuard { .. });
-            let index = if endpoint {
-                endpoints.len()
-            } else {
-                outbounds.len()
-            };
-            let (mut projected, mut outbound_slots) =
-                outbound.runtime_projection(index, bootstrap_resolver)?;
-            if let Some(detour) = self.detours.get(outbound.tag()) {
-                let object = projected
-                    .as_object_mut()
-                    .expect("outbound projection is an object");
-                object.insert("detour".into(), json!(detour));
-                object.remove("domain_resolver");
-            } else if outbound
-                .server()
-                .is_some_and(|server| self.hosts.contains_key(&server.to_ascii_lowercase()))
-            {
-                projected["domain_resolver"] = json!({"server": crate::dns_policy::HOSTS_DNS_TAG});
-            } else if self
-                .dns
-                .as_ref()
-                .is_some_and(|dns| !dns.proxy_server_policy.is_empty())
-                && outbound
-                    .server()
-                    .is_some_and(|server| server.parse::<IpAddr>().is_err())
-            {
-                projected["domain_resolver"] = json!({"policy":"cfw-proxy-endpoint"});
-            } else if let (Some(dns), Some(server)) = (&self.dns, outbound.server())
-                && server.parse::<IpAddr>().is_err()
-                && let Some(resolver) = dns.implicit_endpoint_resolver(server)?
-            {
-                projected["domain_resolver"] = resolver;
-            }
-            if endpoint {
-                endpoints.push(projected);
-            } else {
-                outbounds.push(projected);
-            }
-            slots.append(&mut outbound_slots);
-        }
-
-        let profile_final = self.effective_final_outbound_tag().to_owned();
-        if let Some(providers) = &self.providers {
-            for (index, provider) in providers.proxies.iter().enumerate() {
-                if let Some(health) = &provider.health_check {
-                    let tag = self.unused_tag(&format!("cfw-provider-health-{index}"));
-                    outbounds.push(json!({"type":"urltest", "tag":tag, "outbounds":provider.members.iter().map(|member|&member.tag).collect::<Vec<_>>(),
-                        "url":health.url, "interval":format!("{}s",health.interval_seconds), "idle_timeout":format!("{}s",health.interval_seconds.max(1800)),
-                        "lazy":health.lazy, "hidden":true, "timeout":format!("{}ms",health.timeout_ms), "expected_status":health.expected_status.as_deref().unwrap_or_default(), "tolerance":0, "interrupt_exist_connections":false}));
-                }
-            }
-        }
-        let remote_tags = self
-            .outbounds
-            .iter()
-            .filter(|outbound| outbound.is_remote())
-            .map(|outbound| outbound.tag().to_owned())
-            .collect::<Vec<_>>();
-        let has_explicit_final = self
-            .route
-            .as_ref()
-            .and_then(|route| route.final_tag.as_ref())
-            .is_some();
-        let inject_selector =
-            !has_explicit_final && self.outbounds[0].is_remote() && remote_tags.len() >= 2;
-        let injected_route_final = inject_selector.then(|| self.unused_tag(APP_SELECTOR_TAG));
-        if let Some(selector_tag) = injected_route_final.as_ref() {
-            outbounds.push(json!({
-                "type": "selector",
-                "tag": selector_tag,
-                "outbounds": remote_tags,
-                "default": profile_final,
-                "interrupt_exist_connections": false,
-            }));
-        }
-        let selected_outbound = injected_route_final
-            .clone()
-            .unwrap_or_else(|| profile_final.clone());
-        let direct_outbound = self
-            .outbounds
-            .iter()
-            .find_map(|outbound| match outbound {
-                ProfileOutbound::Direct { tag } => Some(tag.clone()),
-                _ => None,
-            })
-            .unwrap_or_else(|| {
-                let tag = self.unused_tag("cfw-direct");
-                outbounds.push(json!({"type": "direct", "tag": tag}));
-                tag
-            });
-        let global_outbound = injected_route_final
-            .clone()
-            .or_else(|| {
-                self.outbounds.iter().find_map(|outbound| match outbound {
-                    ProfileOutbound::Selector { tag, .. }
-                    | ProfileOutbound::UrlTest { tag, .. }
-                    | ProfileOutbound::Fallback { tag, .. }
-                    | ProfileOutbound::LoadBalance { tag, .. } => Some(tag.clone()),
-                    _ => None,
-                })
-            })
-            .or_else(|| remote_tags.first().cloned())
-            .unwrap_or_else(|| selected_outbound.clone());
-        // Endpoint-backed policies must not fall through to the synthesized
-        // DIRECT outbound simply because endpoints use a separate array.
-        let injected_route_final = injected_route_final.or_else(|| {
-            (!has_explicit_final && matches!(self.outbounds[0], ProfileOutbound::WireGuard { .. }))
-                .then(|| profile_final.clone())
-        });
-        if let Some(resolver) = direct_resolver {
-            for outbound in &mut outbounds {
-                if outbound["type"] == "direct" {
-                    outbound["domain_resolver"] = resolver.clone();
-                }
-            }
-        }
-        Ok(RuntimeOutboundProjection {
-            outbounds,
-            endpoints,
-            credential_slots: slots,
-            selected_outbound,
-            direct_outbound,
-            global_outbound,
-            injected_route_final,
-        })
-    }
-
-    fn unused_tag(&self, prefix: &str) -> String {
-        let profile_tags = self
-            .outbounds
-            .iter()
-            .map(ProfileOutbound::tag)
-            .collect::<BTreeSet<_>>();
-        if !profile_tags.contains(prefix) {
-            return prefix.to_owned();
-        }
-        for suffix in 2..=self.outbounds.len() + 1 {
-            let candidate = format!("{prefix}-{suffix}");
-            if !profile_tags.contains(candidate.as_str()) {
-                return candidate;
-            }
-        }
-        unreachable!("a bounded selector tag search must find a free tag")
-    }
-}
-
 impl ProfileOutbound {
     fn runtime_projection(
         &self,
         index: usize,
+        profile_id: &str,
         bootstrap_resolver: DomainResolverTags<'_>,
+        legacy_tailscale_owner: Option<&str>,
     ) -> Result<(Value, Vec<CredentialSlot>), ConfigError> {
         let (mut object, slots) = match self {
             Self::WireGuard {
@@ -257,6 +83,54 @@ impl ProfileOutbound {
                 if server.parse::<IpAddr>().is_err() {
                     object.insert("domain_resolver".into(), bootstrap_resolver.value());
                 }
+                (object, slots)
+            }
+            Self::Tailscale {
+                tag,
+                auth_key_credential_ref,
+                exit_node,
+                control_server,
+                hostname,
+                accept_routes,
+                exit_node_allow_lan_access,
+            } => {
+                let mut object = base_outbound("tailscale", tag);
+                let key = crate::tailscale_state::endpoint_key(
+                    tag,
+                    auth_key_credential_ref,
+                    control_server.as_deref(),
+                );
+                let directory = if cfg!(target_os = "macos") && legacy_tailscale_owner == Some(&key)
+                {
+                    // Only Mac shipped the old directory. A stored profile can
+                    // assign it to its one known original registration.
+                    format!("tailscale/{profile_id}")
+                } else {
+                    crate::tailscale_state::scoped_directory(profile_id, &key)
+                };
+                object.insert("state_directory".into(), json!(directory));
+                object.insert("auth_key".into(), json!(""));
+                if let Some(server) = control_server {
+                    object.insert("control_url".into(), json!(server));
+                }
+                if let Some(hostname) = hostname {
+                    object.insert("hostname".into(), json!(hostname));
+                }
+                if *accept_routes {
+                    object.insert("accept_routes".into(), json!(true));
+                }
+                object.insert("exit_node".into(), json!(exit_node));
+                if *exit_node_allow_lan_access {
+                    object.insert("exit_node_allow_lan_access".into(), json!(true));
+                }
+                // The coordination server and the DERP relays are domain names
+                // the endpoint dials itself.
+                object.insert("domain_resolver".into(), bootstrap_resolver.value());
+                let slots = vec![CredentialSlot::new(
+                    auth_key_credential_ref.clone(),
+                    CredentialTarget::TailscaleAuthKey,
+                    index,
+                )?];
                 (object, slots)
             }
             Self::Direct { tag } => (base_outbound("direct", tag), Vec::new()),
@@ -623,145 +497,5 @@ impl ProfileOutbound {
             }
         };
         Ok((Value::Object(std::mem::take(&mut object)), slots))
-    }
-}
-
-fn base_outbound(kind: &str, tag: &str) -> Map<String, Value> {
-    Map::from_iter([
-        ("type".to_owned(), Value::String(kind.to_owned())),
-        ("tag".to_owned(), Value::String(tag.to_owned())),
-    ])
-}
-
-fn remote_outbound(
-    kind: &str,
-    tag: &str,
-    server: &str,
-    port: u16,
-    bootstrap_resolver: DomainResolverTags<'_>,
-) -> Map<String, Value> {
-    let mut object = base_outbound(kind, tag);
-    object.insert("server".into(), Value::String(server.to_owned()));
-    object.insert("server_port".into(), json!(port));
-    if server.parse::<IpAddr>().is_err() {
-        object.insert("domain_resolver".into(), bootstrap_resolver.value());
-    }
-    object
-}
-
-fn insert_tls_transport(
-    object: &mut Map<String, Value>,
-    tls: Option<&OutboundTls>,
-    transport: Option<&V2RayTransport>,
-) -> Result<(), ConfigError> {
-    if let Some(tls) = tls {
-        object.insert("tls".into(), project_tls(tls)?);
-    }
-    if let Some(transport) = transport {
-        object.insert("transport".into(), project_transport(transport));
-    }
-    Ok(())
-}
-
-fn insert_packet_encoding(
-    object: &mut Map<String, Value>,
-    packet_encoding: Option<&V2RayPacketEncoding>,
-) {
-    if let Some(packet_encoding) = packet_encoding {
-        let value = match packet_encoding {
-            V2RayPacketEncoding::Raw => "",
-            V2RayPacketEncoding::PacketAddr => "packetaddr",
-            V2RayPacketEncoding::Xudp => "xudp",
-        };
-        object.insert("packet_encoding".into(), Value::String(value.into()));
-    }
-}
-
-pub(crate) fn project_tls(tls: &OutboundTls) -> Result<Value, ConfigError> {
-    let mut object = Map::new();
-    object.insert("enabled".into(), Value::Bool(tls.enabled));
-    object.insert("server_name".into(), Value::String(tls.server_name.clone()));
-    if !tls.certificate_sha256.is_empty() {
-        object.insert("certificate_sha256".into(), json!(tls.certificate_sha256));
-    }
-    if !tls.certificate_public_key_sha256.is_empty() {
-        object.insert(
-            "certificate_public_key_sha256".into(),
-            json!(tls.certificate_public_key_sha256),
-        );
-    }
-    if tls.enabled {
-        object.insert("min_version".into(), serde_json::to_value(tls.min_version)?);
-    }
-    if !tls.alpn.is_empty() {
-        object.insert("alpn".into(), serde_json::to_value(&tls.alpn)?);
-    }
-    if !tls.curve_preferences.is_empty() {
-        object.insert(
-            "curve_preferences".into(),
-            serde_json::to_value(&tls.curve_preferences)?,
-        );
-    }
-    if let Some(ech) = &tls.ech {
-        object.insert("ech".into(), serde_json::to_value(ech)?);
-    }
-    if let Some(utls) = &tls.utls {
-        object.insert(
-            "utls".into(),
-            json!({ "enabled": utls.enabled, "fingerprint": utls.fingerprint }),
-        );
-    }
-    if let Some(reality) = &tls.reality {
-        let mut projected = json!({
-            "enabled": reality.enabled,
-            "public_key": reality.public_key,
-            "short_id": reality.short_id,
-        });
-        if reality.support_x25519mlkem768 {
-            projected["support_x25519mlkem768"] = Value::Bool(true);
-        }
-        object.insert("reality".into(), projected);
-    }
-    Ok(Value::Object(object))
-}
-
-fn project_transport(transport: &V2RayTransport) -> Value {
-    match transport {
-        V2RayTransport::Http { method, path, host } => {
-            let mut object = Map::from_iter([
-                ("type".into(), Value::String("http".into())),
-                ("path".into(), Value::String(path.clone())),
-                ("host".into(), json!(host)),
-            ]);
-            if let Some(method) = method {
-                object.insert("method".into(), Value::String(method.as_str().into()));
-            }
-            Value::Object(object)
-        }
-        V2RayTransport::Websocket { path, headers } => {
-            let mut object = Map::from_iter([
-                ("type".into(), Value::String("ws".into())),
-                ("path".into(), Value::String(path.clone())),
-            ]);
-            if let Some(headers) = headers {
-                object.insert("headers".into(), json!({ "Host": headers.host }));
-            }
-            Value::Object(object)
-        }
-        V2RayTransport::Grpc { service_name } => json!({
-            "type": "grpc",
-            "service_name": service_name,
-        }),
-        V2RayTransport::Quic => json!({ "type": "quic" }),
-        V2RayTransport::HttpUpgrade { path, host } => {
-            let mut object = Map::from_iter([
-                ("type".into(), Value::String("httpupgrade".into())),
-                ("path".into(), Value::String(path.clone())),
-            ]);
-            if let Some(host) = host {
-                object.insert("host".into(), Value::String(host.clone()));
-            }
-            Value::Object(object)
-        }
     }
 }

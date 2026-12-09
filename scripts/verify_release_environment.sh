@@ -132,6 +132,8 @@ fi
   "$SING_BOX_PROFILE_PROBE_PATCH_SHA256" \
   "$SING_BOX_SOCKS_LIFECYCLE_PATCH_PATH" \
   "$SING_BOX_SOCKS_LIFECYCLE_PATCH_SHA256" \
+  "$TAILSCALE_EMBEDDING_PATCH_PATH" \
+  "$TAILSCALE_EMBEDDING_PATCH_SHA256" \
   "$NODE_VERSION" \
   "$MACOS_DEPLOYMENT_TARGET" <<'PY'
 import hashlib
@@ -153,6 +155,8 @@ from pathlib import Path
     profile_probe_patch_sha256,
     socks_lifecycle_patch_path,
     socks_lifecycle_patch_sha256,
+    tailscale_embedding_patch_path,
+    tailscale_embedding_patch_sha256,
     node_version,
     deployment_target,
 ) = sys.argv[1:]
@@ -189,6 +193,7 @@ verify_repository_patch(
 )
 verify_repository_patch(profile_probe_patch_path, profile_probe_patch_sha256, "profile probe patch")
 verify_repository_patch(socks_lifecycle_patch_path, socks_lifecycle_patch_sha256, "SOCKS lifecycle patch")
+verify_repository_patch(tailscale_embedding_patch_path, tailscale_embedding_patch_sha256, "Tailscale embedding patch")
 verify_repository_patch(
     raw_packet_patch_path,
     raw_packet_patch_sha256,

@@ -19,10 +19,15 @@ private final class ABIResponseRecorder: @unchecked Sendable {
 private func waitForResponses(
   _ recorder: ABIResponseRecorder,
   count: Int
-) async -> Bool {
-  for _ in 0..<10_000 {
-    if recorder.values.count == count { return true }
-    await Task.yield()
+) async throws -> Bool {
+  // Yield counts are not elapsed time: the loop can finish before a real
+  // watchdog timer is scheduled. Keep a bounded wall-clock wait and reject
+  // duplicate callbacks without changing the registry's operation budget.
+  let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+  while ContinuousClock.now < deadline {
+    let observed = recorder.values.count
+    if observed >= count { return observed == count }
+    try await Task<Never, Never>.sleep(for: .milliseconds(1))
   }
   return false
 }
@@ -49,6 +54,41 @@ struct NativeBridgeABIRequestRegistryTests {
       #expect(throws: NativeBridgeProtocolError.invalidCommand) {
         _ = try JSONDecoder().decode(NativeBridgeCommand.self, from: invalid)
       }
+    }
+  }
+
+  @Test func tunnelApprovalWaitKeepsTheRustWireShapeAndWaitsForAPerson() throws {
+    let contextObject: [String: Any] = [
+      "installation_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "config_epoch": 2,
+      "generation": 7,
+    ]
+    let context = try JSONDecoder().decode(
+      EngineCommandContext.self, from: JSONSerialization.data(withJSONObject: contextObject))
+    let wire = try JSONSerialization.data(withJSONObject: [
+      "opcode": "await_tunnel_approval", "payload": ["context": contextObject],
+    ])
+    let command = try JSONDecoder().decode(NativeBridgeCommand.self, from: wire)
+    #expect(command == .awaitTunnelApproval(context))
+    #expect(
+      try JSONSerialization.jsonObject(with: JSONEncoder().encode(command)) as? NSDictionary
+        == JSONSerialization.jsonObject(with: wire) as? NSDictionary)
+    #expect(NativeBridgeABITiming.waitsForPerson(command))
+    #expect(NativeBridgeABITiming.waitsForPerson(.authorizeSystemProxy))
+    #expect(!NativeBridgeABITiming.waitsForPerson(.installTunnel(context)))
+    #expect(!NativeBridgeABITiming.waitsForPerson(.cancelTunnelInstall(context)))
+    for (wait, value) in [
+      (NativeTunnelApprovalWait.resolved, "resolved"), (.stillAwaiting, "still_awaiting"),
+      (.noPendingRequest, "no_pending_request"),
+    ] {
+      let result = try JSONSerialization.data(withJSONObject: [
+        "kind": "tunnel_approval", "value": value,
+      ])
+      #expect(
+        try JSONDecoder().decode(NativeBridgeResult.self, from: result) == .tunnelApproval(wait))
+      #expect(
+        try JSONSerialization.jsonObject(
+          with: JSONEncoder().encode(NativeBridgeResult.tunnelApproval(wait))) as? NSDictionary
+          == JSONSerialization.jsonObject(with: result) as? NSDictionary)
     }
   }
 
@@ -155,7 +195,7 @@ struct NativeBridgeABIRequestRegistryTests {
   }
 
   @Test
-  func exactCancellationDoesNotCancelAnotherAcceptedRequest() async {
+  func exactCancellationDoesNotCancelAnotherAcceptedRequest() async throws {
     let registry = NativeBridgeABIRequestRegistry(operationBudget: .seconds(60))
     let firstID = UUID()
     let secondID = UUID()
@@ -184,19 +224,19 @@ struct NativeBridgeABIRequestRegistryTests {
     #expect(secondAccepted)
 
     #expect(registry.cancel(requestID: firstID))
-    #expect(await waitForResponses(first, count: 1))
+    #expect(try await waitForResponses(first, count: 1))
     #expect(first.values == [cancelled])
     #expect(second.values.isEmpty)
     #expect(registry.activeRequestCount == 1)
 
     #expect(registry.cancel(requestID: secondID))
-    #expect(await waitForResponses(second, count: 1))
+    #expect(try await waitForResponses(second, count: 1))
     #expect(second.values == [cancelled])
     #expect(registry.activeRequestCount == 0)
   }
 
   @Test
-  func admissionWatchdogCancelsAndSuppressesLateSuccess() async {
+  func admissionWatchdogCancelsAndSuppressesLateSuccess() async throws {
     let registry = NativeBridgeABIRequestRegistry(operationBudget: .milliseconds(1))
     let recorder = ABIResponseRecorder()
     let cancelled = Data("bounded-timeout".utf8)
@@ -211,13 +251,13 @@ struct NativeBridgeABIRequestRegistryTests {
       })
     #expect(accepted)
 
-    #expect(await waitForResponses(recorder, count: 1))
+    #expect(try await waitForResponses(recorder, count: 1))
     #expect(recorder.values == [cancelled])
     #expect(registry.activeRequestCount == 0)
   }
 
   @Test
-  func completionAndCancellationRaceHasOneTerminalCallback() async {
+  func completionAndCancellationRaceHasOneTerminalCallback() async throws {
     let registry = NativeBridgeABIRequestRegistry(operationBudget: .seconds(60))
 
     for iteration in 0..<100 {
@@ -237,7 +277,7 @@ struct NativeBridgeABIRequestRegistryTests {
 
       async let cancellation: Bool = registry.cancel(requestID: requestID)
       _ = await cancellation
-      #expect(await waitForResponses(recorder, count: 1))
+      #expect(try await waitForResponses(recorder, count: 1))
       #expect(recorder.values == [success] || recorder.values == [cancelled])
     }
 
@@ -245,7 +285,7 @@ struct NativeBridgeABIRequestRegistryTests {
   }
 
   @Test
-  func duplicateLiveRequestIdentityIsRejectedWithoutStealingCallback() async {
+  func duplicateLiveRequestIdentityIsRejectedWithoutStealingCallback() async throws {
     let registry = NativeBridgeABIRequestRegistry(operationBudget: .seconds(60))
     let requestID = UUID()
     let accepted = ABIResponseRecorder()
@@ -270,7 +310,7 @@ struct NativeBridgeABIRequestRegistryTests {
     #expect(rejected.values.isEmpty)
 
     #expect(registry.cancel(requestID: requestID))
-    #expect(await waitForResponses(accepted, count: 1))
+    #expect(try await waitForResponses(accepted, count: 1))
     #expect(accepted.values == [cancelled])
     #expect(registry.activeRequestCount == 0)
   }

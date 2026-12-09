@@ -25,6 +25,28 @@ pub(crate) struct NativeLease {
     pub(crate) context: EngineCommandContext,
 }
 
+/// The context of the Tunnel installation whose System Extension approval the
+/// published `observed` state awaits. A start that is waiting for the VPN
+/// configuration consent holds a runtime lease instead and is not named.
+pub(crate) fn pending_tunnel_approval(
+    state: &CoordinatorState,
+    observed: &EngineSnapshot,
+) -> Option<EngineCommandContext> {
+    if &state.snapshot != observed {
+        return None;
+    }
+    let EngineState::AwaitingApproval { generation } = state.snapshot.state else {
+        return None;
+    };
+    match &state.native_lease {
+        Some(NativeLease {
+            kind: NativeLeaseKind::TunnelInstallation,
+            context,
+        }) if context.generation == generation => Some(context.clone()),
+        _ => None,
+    }
+}
+
 /// Consecutive read-only observations of an attested runtime that may miss
 /// before it is published as failed. The native lease is retained either way;
 /// the grace only keeps a transport hiccup shorter than three polls out of
@@ -34,6 +56,7 @@ pub(crate) const OBSERVATION_GRACE_MISSES: u32 = 3;
 const _: () = assert!(OBSERVATION_GRACE_MISSES >= 2);
 
 pub(crate) struct CoordinatorState {
+    pub(crate) runtime_platform: cfw_engine_api::EngineRuntimePlatform,
     pub(crate) snapshot: EngineSnapshot,
     pub(crate) native_lease: Option<NativeLease>,
     /// Fail-closed quarantine set when an accepted operation ends with cleanup
@@ -137,13 +160,13 @@ pub(crate) async fn reconcile_active_runtime(
     let (expected_mode, expected_owner, expected_runtime) = match &baseline.state {
         EngineState::LocalProxyActive { runtime } | EngineState::ProxyActive { runtime } => (
             baseline.state.active_mode(),
-            EngineOwner::ProxyAgent,
+            state.runtime_platform.proxy_owner(),
             runtime.clone(),
         ),
         EngineState::TunnelActive { runtime }
         | EngineState::TunnelSystemProxyActive { runtime } => (
             baseline.state.active_mode(),
-            EngineOwner::PacketTunnelSystemExtension,
+            state.runtime_platform.tunnel_owner(),
             runtime.clone(),
         ),
         _ => return Ok(()),
@@ -441,6 +464,20 @@ pub(crate) fn backend_error(
     source: BackendError,
 ) -> EngineCoordinatorError {
     EngineCoordinatorError::Backend { operation, source }
+}
+
+/// Off as observed, with no native lease or quarantine left: no runtime of
+/// this coordinator can still run a profile.
+pub(crate) fn observed_off(state: &CoordinatorState) -> bool {
+    state.snapshot.state == EngineState::Off
+        && state.native_lease.is_none()
+        && state.quarantine.is_none()
+}
+
+/// Off as asked for and as observed. A failed stop or Off proof keeps the
+/// desired mode Off without this.
+pub(crate) fn proven_off(state: &CoordinatorState) -> bool {
+    state.snapshot.desired_mode == EngineMode::Off && observed_off(state)
 }
 
 pub(crate) fn set_off(state: &mut CoordinatorState, snapshots: &watch::Sender<EngineSnapshot>) {

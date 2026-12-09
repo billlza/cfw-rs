@@ -1,9 +1,13 @@
 import { t } from "./i18n.js";
+import { platformPresentation } from "./platform-presentation.js";
+import { networkSettingsKnown, networkSettingsReason } from "./runtime-settings.js";
+import { renderUnreadableSettingsNotice } from "./unreadable-settings.js";
 // General page rendering has no native side effects. Runtime controls use the
 // same transaction commands as the settings page.
 export function createGeneralView({ state, escapeHtml, engineStateLabel, engineToggleCapability, launchAtLoginPresentation, modeHasTunnel, modeHasSystemProxy, renderMigrationBanner, renderRowReason, renderStartupRecoveryNotice, renderObservationRecheckNotice, renderCatLogo, generalIconButton, renderRowNote, renderInlineSwitch, tunnelValueLabel, systemProxyValueLabel, REASONS, RUNTIME_LOG_LEVELS }) {
   return function renderGeneral() {
   const product = state.payload.product;
+  const presentation = platformPresentation(product.operating_system);
   const appVersion = product.version ?? "—";
   const update = state.updateInfo;
   const updateBadge = update?.available && update?.version
@@ -12,14 +16,24 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
   const engine = state.engine;
   const projection = state.projection;
   const settingsView = state.runtimeSettings;
-  const settingsReason = state.migrationHandoff ? "Finish migration before changing network settings" : state.runtimeSettingsError ?? (!settingsView ? "Network settings are loading" : null);
+  const settingsReason = networkSettingsReason(state);
+  const settingsKnown = networkSettingsKnown(state);
   const statusDot = engine.active ? "cfw-status-dot on" : "cfw-status-dot";
   const localPort = projection.mixedPort ?? settingsView?.effective.mixed_port;
   const listenAddress = localPort ? `127.0.0.1:${localPort}` : null;
-  const lan = settingsView?.settings.allow_lan ? settingsView.settings.lan_proxy : null;
-  const bind = lan ? `${lan.listen}:${lan.port}` : t("Off");
+  // What a row says beside a switch of the runtime settings follows the
+  // switch, which is drawn off while its setting is not known.
+  const knownSettings = settingsKnown ? settingsView : null;
+  // Whether the engine chose its port or keeps one is known from the saved
+  // settings, which say it of the engine only while they are known and in
+  // force. The row names no policy otherwise, and its button says why it is
+  // held where the note would have.
+  const portPolicy = !knownSettings?.in_force ? null
+    : knownSettings.settings.preferred_mixed_port === null ? t("Automatic port") : t("Configured port");
+  const lan = knownSettings?.effective.lan_proxy ?? null;
+  const bind = !knownSettings ? t("unavailable") : lan ? `${lan.listen}:${lan.port}` : t("Off");
   const logLevel = settingsView?.effective.log_level ?? projection.logLevel ?? state.logLevel ?? "info";
-  // The running engine names itself in its version string ("sing-box 1.14.2").
+  // The running engine names itself in its version string ("sing-box 1.14.4").
   const engineLabel = state.controllerVersion?.version ?? `sing-box · ${engineStateLabel(engine)}`;
   const tunnelCapability = engineToggleCapability("tunMode");
   const proxyCapability = engineToggleCapability("systemProxy");
@@ -36,7 +50,7 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
   const countriesKnown = state.savedProfilePolicyError == null
     && (state.savedProfilePolicy != null || !state.profiles.some((profile) => profile.active));
   const countries = countriesKnown ? state.savedProfilePolicy?.geoipCountries.join(", ") ?? "" : "";
-  const mainlandChinaDirect = state.runtimeSettingsError == null ? settingsView?.effective.mainland_china_direct : undefined;
+  const mainlandChinaDirect = knownSettings?.effective.mainland_china_direct;
   const countryRules = mainlandChinaDirect === true
     ? (countries ? t("Mainland China direct · {countries}", { countries }) : t("Mainland China direct"))
     : countries || (mainlandChinaDirect === false && countriesKnown ? t("No country rules configured") : t("unavailable"));
@@ -45,6 +59,13 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
     : engine.state === "Failed" && modeHasTunnel(engine.desiredMode)
       ? `<button class="cfw-text-button" data-action="retry-tun-mode"${tunnelRetryDisabled}>${escapeHtml(t("Retry"))}</button>`
       : "";
+  // Only the macOS System Extension install reports AwaitingApproval. The shell
+  // waits for macOS to answer the request and repeats the start once the
+  // extension is allowed; Approve… repeats it at once, for example after that
+  // bounded wait has ended.
+  const tunnelApprovalNote = engine.state === "AwaitingApproval"
+    ? renderRowNote(t("Continues once allowed"), t("Allow the extension under System Settings › General › Login Items & Extensions and the start continues by itself. If it does not, click Approve… again."))
+    : "";
   const proxyRecoveryAction = engine.state === "Failed" && modeHasSystemProxy(engine.desiredMode)
     ? `<button class="cfw-text-button" data-action="retry-system-proxy"${proxyRetryDisabled}>${escapeHtml(t("Retry"))}</button>`
     : "";
@@ -62,7 +83,7 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
       <section class="cfw-header">
         <div class="cfw-app-mark">${renderCatLogo()}</div>
         <div class="cfw-title">
-          <span>Clash for Mac</span>
+          <span>${escapeHtml(product.name)}</span>
           <small>v${escapeHtml(appVersion)}${updateBadge}</small>
         </div>
         <span class="cfw-slogan" aria-hidden="true">Less Network<br>More Freedom</span>
@@ -70,6 +91,7 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
 
       <section class="cfw-content${migrationBanner ? " cfw-content-migration" : ""}">
         ${migrationBanner}
+        ${renderUnreadableSettingsNotice()}
         ${engine.startupRecoveryAvailable && !state.migrationHandoff
           ? renderStartupRecoveryNotice(engineReason)
           : engine.observationRecheckPending && !state.engineMutationError
@@ -80,12 +102,12 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
           <div class="cfw-row-left">
             <span>${escapeHtml(t("Port"))}</span>
             <span class="general-icons">
-              ${generalIconButton("copy-proxy-exports", "terminal", t("Copy proxy export commands for Terminal"))}
+              ${generalIconButton("copy-proxy-exports", "terminal", t(presentation.copyProxyCommands))}
             </span>
           </div>
           <div class="cfw-row-right">
-            <button type="button" class="cfw-text-button" data-action="open-runtime-settings"${settingsReason || state.engineMutationBusy ? " disabled" : ""}>${escapeHtml(listenAddress ?? t("unavailable"))}</button>
-            ${renderRowNote(settingsView?.settings.preferred_mixed_port === null ? t("Automatic port") : t("Configured port"), settingsReason ?? t("Click to change the local proxy port, log level, MTU or LAN sharing."))}
+            <button type="button" class="cfw-text-button" data-action="open-runtime-settings"${settingsReason || state.engineMutationBusy ? " disabled" : ""}${settingsReason && !portPolicy ? ` title="${escapeHtml(settingsReason)}"` : ""}>${escapeHtml(listenAddress ?? t("unavailable"))}</button>
+            ${portPolicy ? renderRowNote(portPolicy, settingsReason ?? t("Click to change the local proxy port, log level, MTU or LAN sharing.")) : ""}
 
           </div>
         </div>
@@ -100,8 +122,8 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
           </div>
           <div class="cfw-row-right">
             <span class="cfw-link-value" title="${escapeHtml(REASONS.bindAddress)}">${escapeHtml(t("Bind: {address}", { address: bind }))}</span>
-            ${renderRowNote(lan ? t("Trusted sources only") : t("Local devices only"), settingsReason ?? REASONS.allowLan)}
-            ${renderInlineSwitch("allowLan", t("Allow LAN"), { reason: settingsReason, disabled: state.engineMutationBusy })}
+            ${knownSettings ? renderRowNote(lan ? t("Trusted sources only") : t("Local devices only"), settingsReason ?? REASONS.allowLan) : ""}
+            ${renderInlineSwitch("allowLan", t("Allow LAN"), { reason: settingsReason, valueKnown: settingsKnown, disabled: state.engineMutationBusy })}
           </div>
         </div>
 
@@ -118,8 +140,8 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
         <div class="cfw-row">
           <div class="cfw-row-left">IPv6 DNS</div>
           <div class="cfw-row-right">
-            <span class="cfw-link-value">${settingsView?.effective.ipv6_dns_enabled === true ? t("On") : settingsView?.effective.ipv6_dns_enabled === false ? t("Off") : t("unavailable")}</span>
-            ${renderInlineSwitch("ipv6DNS", "IPv6 DNS", { reason: settingsReason, disabled: state.engineMutationBusy, title: t("Enable IPv6 address resolution. Changes are applied and saved; existing connections may reconnect.") })}
+            <span class="cfw-link-value">${knownSettings?.effective.ipv6_dns_enabled === true ? t("On") : knownSettings?.effective.ipv6_dns_enabled === false ? t("Off") : t("unavailable")}</span>
+            ${renderInlineSwitch("ipv6DNS", "IPv6 DNS", { reason: settingsReason, valueKnown: settingsKnown, disabled: state.engineMutationBusy, title: t("Enable IPv6 address resolution. Changes are applied and saved; existing connections may reconnect.") })}
           </div>
         </div>
 
@@ -144,7 +166,7 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
 
         <div class="cfw-row">
           <div class="cfw-row-left">TUN MTU</div>
-          <div class="cfw-row-right"><button type="button" class="cfw-text-button" data-action="open-runtime-settings"${settingsReason || state.engineMutationBusy ? " disabled" : ""}>${escapeHtml(String(settingsView?.effective.tunnel_mtu ?? t("unavailable")))}</button></div>
+          <div class="cfw-row-right"><button type="button" class="cfw-text-button" data-action="open-runtime-settings"${settingsReason || state.engineMutationBusy ? " disabled" : ""}${settingsReason ? ` title="${escapeHtml(settingsReason)}"` : ""}>${escapeHtml(String(settingsView?.effective.tunnel_mtu ?? t("unavailable")))}</button></div>
         </div>
 
         <div class="cfw-row">
@@ -166,7 +188,7 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
           <div class="cfw-row-left">
             <span>${escapeHtml(t("TUN Mode"))}</span>
             <span class="general-icons">
-              ${generalIconButton("tun-info", "info", t("The Packet Tunnel runs as a signed NetworkExtension System Extension and must be approved once in System Settings."))}
+              ${generalIconButton("tun-info", "info", t(presentation.tunnelInfoHint))}
               ${generalIconButton("tun-restore-dns-info", "history", t("System DNS after TUN Mode is disabled"))}
             </span>
           </div>
@@ -174,6 +196,7 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
             <span class="cfw-link-value">${escapeHtml(tunnelValueLabel(engine))}</span>
             ${tunnelRecoveryAction}
             ${tunnelCancellationAction}
+            ${tunnelApprovalNote}
             ${tunnelReason ? renderRowNote(t("Unavailable"), tunnelReason) : ""}
             ${renderInlineSwitch("tunMode", t("TUN Mode"), {
               reason: tunnelReason,
@@ -212,8 +235,8 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
         </div>
 
         <div class="cfw-row">
-          <div class="cfw-row-left">${escapeHtml(t("Start with macOS"))}</div>
-          <div class="cfw-row-right">${renderInlineSwitch("startAtLogin", t("Start with macOS"), { reason: launchAtLogin.reason, title: launchAtLogin.hint })}</div>
+          <div class="cfw-row-left">${escapeHtml(t(presentation.startAtLogin))}</div>
+          <div class="cfw-row-right">${renderInlineSwitch("startAtLogin", t(presentation.startAtLogin), { reason: launchAtLogin.reason, title: launchAtLogin.hint })}</div>
         </div>
       </section>
     </div>

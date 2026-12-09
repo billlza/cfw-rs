@@ -6,24 +6,23 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use super::admission::BundleIdentity;
+use super::check_line::CheckLine;
 use super::contract::UpdateAuthorization;
 use super::error::{Result, UpdateError};
 use super::outcome::InstallOutcome;
 
-#[derive(Default)]
-pub(crate) struct UpdaterSecurityState {
-    inner: Arc<Mutex<Inner>>,
-    check_serialization: tokio::sync::Mutex<()>,
+pub(crate) struct UpdaterSecurityState<R = super::StagedResources> {
+    inner: Arc<Mutex<Inner<R>>>,
+    checks: CheckLine,
 }
 
-#[derive(Default)]
-struct Inner {
+struct Inner<R> {
     authorization_generation: u64,
     authorization: Option<UpdateAuthorization>,
     /// The release whose download failed authentication in this run.
     rejected: Option<UpdateAuthorization>,
     previous_attempt: PreviousAttempt,
-    install: InstallState,
+    install: InstallState<R>,
 }
 
 /// Whether the attempt an earlier run recorded has been dealt with. Nothing is
@@ -40,16 +39,14 @@ enum PreviousAttempt {
 
 /// One installation attempt at a time, from the review of the previous one to
 /// the hand-off.
-#[derive(Default)]
-enum InstallState {
-    #[default]
+enum InstallState<R> {
     Idle,
     Reviewing,
     Preparing {
         version: String,
         cancellation: Arc<DownloadCancellation>,
     },
-    Staged(StagedUpdate),
+    Staged(StagedUpdate<R>),
     Committing {
         version: String,
     },
@@ -73,23 +70,27 @@ pub(super) enum PendingPhase {
 
 /// Ownership of the reviewing slot. Dropping it without `complete` leaves the
 /// previous attempt unreviewed, so the next request reviews it again.
-pub(super) struct ReviewLease {
-    state: Arc<Mutex<Inner>>,
+pub(super) struct ReviewLease<R> {
+    state: Arc<Mutex<Inner<R>>>,
     resolved: bool,
 }
 
-/// A verified bundle waiting in its staging area for the user to install it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct StagedUpdate {
+/// A verified release and its owned platform resources waiting for installation.
+/// Resource custody moves through staging, commit and cancellation; it is never
+/// reconstructed by cloning a path or a version claim.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct StagedUpdate<R = super::StagedResources> {
     pub(super) transaction: Uuid,
+    pub(super) offer_version: String,
     pub(super) installed: BundleIdentity,
     pub(super) staged: BundleIdentity,
+    pub(super) resources: R,
 }
 
 /// Ownership of the preparing slot. Dropping it without `stage` returns the
 /// updater to idle, whatever interrupted the preparation.
-pub(super) struct PreparationLease {
-    state: Arc<Mutex<Inner>>,
+pub(super) struct PreparationLease<R> {
+    state: Arc<Mutex<Inner<R>>>,
     pub(super) cancellation: Arc<DownloadCancellation>,
     resolved: bool,
 }
@@ -97,9 +98,9 @@ pub(super) struct PreparationLease {
 /// Ownership of the committing slot. Dropping it without `handed_off` returns
 /// the staged update to the waiting state, whatever ended the hand-off, so the
 /// user can install or discard it without downloading it again.
-pub(super) struct CommitLease {
-    state: Arc<Mutex<Inner>>,
-    staged: StagedUpdate,
+pub(super) struct CommitLease<R> {
+    state: Arc<Mutex<Inner<R>>>,
+    staged: Option<StagedUpdate<R>>,
     handed_off: bool,
 }
 
@@ -139,13 +140,13 @@ impl DownloadCancellation {
 }
 
 /// What a cancellation request found.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Cancelled {
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Cancelled<R = super::StagedResources> {
     Nothing,
     /// A download or verification was running and has been told to stop.
     Preparation,
     /// A staged update was discarded; its staging area must be removed.
-    Staged(Uuid),
+    Staged(StagedUpdate<R>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -154,11 +155,26 @@ pub(super) struct AuthorizedCheck {
     authorization: UpdateAuthorization,
 }
 
-impl UpdaterSecurityState {
-    pub(super) fn try_serialize_checks(&self) -> Result<tokio::sync::MutexGuard<'_, ()>> {
-        self.check_serialization
-            .try_lock()
-            .map_err(|_| UpdateError::Busy)
+impl<R> Default for UpdaterSecurityState<R> {
+    fn default() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(Inner {
+                authorization_generation: 0,
+                authorization: None,
+                rejected: None,
+                previous_attempt: PreviousAttempt::default(),
+                install: InstallState::Idle,
+            })),
+            checks: CheckLine::default(),
+        }
+    }
+}
+
+impl<R> UpdaterSecurityState<R> {
+    /// The order of the checks for updates and of the rechecks of the update
+    /// a check presented.
+    pub(super) fn checks(&self) -> &CheckLine {
+        &self.checks
     }
 
     pub(super) fn clear_authorization(&self) -> Result<()> {
@@ -239,7 +255,7 @@ impl UpdaterSecurityState {
 
     /// Claims the installation slot to review the previous attempt. Returns
     /// `None` once it has been reviewed: that happens once per process.
-    pub(super) fn begin_review(&self) -> Result<Option<ReviewLease>> {
+    pub(super) fn begin_review(&self) -> Result<Option<ReviewLease<R>>> {
         let mut inner = self.inner.lock().map_err(|_| UpdateError::StateLock)?;
         if matches!(inner.previous_attempt, PreviousAttempt::Reviewed { .. }) {
             return Ok(None);
@@ -277,7 +293,7 @@ impl UpdaterSecurityState {
                 Some(pending(PendingPhase::Preparing, version))
             }
             InstallState::Staged(staged) => {
-                Some(pending(PendingPhase::Staged, &staged.staged.version))
+                Some(pending(PendingPhase::Staged, &staged.offer_version))
             }
             InstallState::Committing { version } => {
                 Some(pending(PendingPhase::Committing, version))
@@ -286,7 +302,7 @@ impl UpdaterSecurityState {
     }
 
     /// Claims the single installation slot for a new download.
-    pub(super) fn begin_preparation(&self, version: &str) -> Result<PreparationLease> {
+    pub(super) fn begin_preparation(&self, version: &str) -> Result<PreparationLease<R>> {
         let mut inner = self.inner.lock().map_err(|_| UpdateError::StateLock)?;
         if matches!(inner.previous_attempt, PreviousAttempt::Unreviewed) {
             return Err(UpdateError::PreviousAttemptUnreviewed);
@@ -308,7 +324,7 @@ impl UpdaterSecurityState {
 
     /// Stops a running preparation or discards a staged update. Once the
     /// hand-off has begun there is nothing left that can be cancelled.
-    pub(super) fn cancel_install(&self) -> Result<Cancelled> {
+    pub(super) fn cancel_install(&self) -> Result<Cancelled<R>> {
         let mut inner = self.inner.lock().map_err(|_| UpdateError::StateLock)?;
         match &inner.install {
             InstallState::Idle | InstallState::Reviewing => Ok(Cancelled::Nothing),
@@ -317,21 +333,22 @@ impl UpdaterSecurityState {
                 cancellation.cancel();
                 Ok(Cancelled::Preparation)
             }
-            InstallState::Staged(staged) => {
-                let transaction = staged.transaction;
-                inner.install = InstallState::Idle;
-                Ok(Cancelled::Staged(transaction))
+            InstallState::Staged(_) => {
+                match std::mem::replace(&mut inner.install, InstallState::Idle) {
+                    InstallState::Staged(staged) => Ok(Cancelled::Staged(staged)),
+                    _ => Err(UpdateError::StateOwnership),
+                }
             }
             InstallState::Committing { .. } => Err(UpdateError::CancellationTooLate),
         }
     }
 
     /// Takes the staged update of exactly this version for installation.
-    pub(super) fn begin_commit(&self, expected_version: &str) -> Result<CommitLease> {
+    pub(super) fn begin_commit(&self, expected_version: &str) -> Result<CommitLease<R>> {
         let mut inner = self.inner.lock().map_err(|_| UpdateError::StateLock)?;
-        let staged = match &inner.install {
-            InstallState::Staged(staged) if staged.staged.version == expected_version => {
-                staged.clone()
+        let version = match &inner.install {
+            InstallState::Staged(staged) if staged.offer_version == expected_version => {
+                staged.offer_version.clone()
             }
             InstallState::Staged(_) => return Err(UpdateError::AuthorizationChanged),
             InstallState::Idle => return Err(UpdateError::NoStagedUpdate),
@@ -339,18 +356,19 @@ impl UpdaterSecurityState {
             | InstallState::Preparing { .. }
             | InstallState::Committing { .. } => return Err(UpdateError::InstallAlreadyActive),
         };
-        inner.install = InstallState::Committing {
-            version: staged.staged.version.clone(),
+        let previous = std::mem::replace(&mut inner.install, InstallState::Committing { version });
+        let InstallState::Staged(staged) = previous else {
+            return Err(UpdateError::StateOwnership);
         };
         Ok(CommitLease {
             state: self.inner.clone(),
-            staged,
+            staged: Some(staged),
             handed_off: false,
         })
     }
 }
 
-impl ReviewLease {
+impl<R> ReviewLease<R> {
     /// Ends the review: the previous attempt is dealt with and `unreported`
     /// is what the dashboard still has to be told.
     pub(super) fn complete(mut self, unreported: InstallOutcome) -> Result<()> {
@@ -362,7 +380,7 @@ impl ReviewLease {
     }
 }
 
-impl Drop for ReviewLease {
+impl<R> Drop for ReviewLease<R> {
     fn drop(&mut self) {
         if self.resolved {
             return;
@@ -374,9 +392,9 @@ impl Drop for ReviewLease {
     }
 }
 
-impl CommitLease {
-    pub(super) fn staged(&self) -> &StagedUpdate {
-        &self.staged
+impl<R> CommitLease<R> {
+    pub(super) fn staged(&self) -> Result<&StagedUpdate<R>> {
+        self.staged.as_ref().ok_or(UpdateError::StateOwnership)
     }
 
     /// The installer process owns the update now; this process only exits.
@@ -385,26 +403,34 @@ impl CommitLease {
     }
 }
 
-impl Drop for CommitLease {
+impl<R> Drop for CommitLease<R> {
     fn drop(&mut self) {
         if self.handed_off {
             return;
         }
         match self.state.lock() {
-            Ok(mut inner) => inner.install = InstallState::Staged(self.staged.clone()),
+            Ok(mut inner) => match self.staged.take() {
+                Some(staged) => inner.install = InstallState::Staged(staged),
+                None => eprintln!("updater commit lease lost its staged resources"),
+            },
             Err(_) => eprintln!("updater state lock failed while releasing a hand-off"),
         }
     }
 }
 
-impl PreparationLease {
+impl<R> PreparationLease<R> {
     /// Records the verified bundle as ready to install.
-    pub(super) fn stage(mut self, staged: StagedUpdate) -> Result<()> {
+    pub(super) fn stage(mut self, staged: StagedUpdate<R>) -> Result<()> {
         let mut inner = self.state.lock().map_err(|_| UpdateError::StateLock)?;
         // A cancellation that arrived after the last check still wins: the
         // caller discards what it staged.
         if self.cancellation.is_cancelled() {
             return Err(UpdateError::DownloadCancelled);
+        }
+        if !matches!(&inner.install, InstallState::Preparing { version, .. }
+            if version == &staged.offer_version)
+        {
+            return Err(UpdateError::AuthorizationChanged);
         }
         inner.install = InstallState::Staged(staged);
         self.resolved = true;
@@ -412,7 +438,7 @@ impl PreparationLease {
     }
 }
 
-impl Drop for PreparationLease {
+impl<R> Drop for PreparationLease<R> {
     fn drop(&mut self) {
         if self.resolved {
             return;
@@ -425,376 +451,4 @@ impl Drop for PreparationLease {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn authorization(version: &str) -> UpdateAuthorization {
-        UpdateAuthorization {
-            version: version.into(),
-            archive_name: format!("archive-{version}.tar.gz"),
-            download_url: format!("https://github.com/release/{version}"),
-            signature: format!("signature-{version}"),
-        }
-    }
-
-    #[test]
-    fn renderer_must_request_the_exact_presented_version() {
-        let state = UpdaterSecurityState::default();
-        state
-            .authorize(authorization("1.2.3"))
-            .expect("presented check");
-        assert!(state.authorization("1.2.3").is_ok());
-        assert!(matches!(
-            state.authorization("1.2.4"),
-            Err(UpdateError::AuthorizationChanged)
-        ));
-        assert!(matches!(
-            state.authorization("1.2.3"),
-            Err(UpdateError::MissingAuthorization)
-        ));
-    }
-
-    #[test]
-    fn recheck_must_match_the_exact_presented_authorization() {
-        let state = UpdaterSecurityState::default();
-        let first = authorization("1.2.3");
-        state.authorize(first.clone()).expect("presented check");
-        let checked = state.authorization("1.2.3").expect("authorization");
-        state
-            .consume_if_current(&checked, &first)
-            .expect("matching recheck");
-        assert!(matches!(
-            state.authorization("1.2.3"),
-            Err(UpdateError::MissingAuthorization)
-        ));
-
-        state.authorize(first.clone()).expect("second check");
-        let checked = state.authorization("1.2.3").expect("authorization");
-        assert!(matches!(
-            state.consume_if_current(&checked, &authorization("1.2.4")),
-            Err(UpdateError::AuthorizationChanged)
-        ));
-        assert!(matches!(
-            state.authorization("1.2.3"),
-            Err(UpdateError::MissingAuthorization)
-        ));
-    }
-
-    #[test]
-    fn any_intervening_check_invalidates_the_presented_snapshot() {
-        let state = UpdaterSecurityState::default();
-        let first = authorization("1.2.3");
-        state.authorize(first.clone()).expect("first check");
-        let checked = state.authorization("1.2.3").expect("authorization");
-        state
-            .authorize(authorization("1.2.4"))
-            .expect("intervening check");
-        assert!(matches!(
-            state.consume_if_current(&checked, &first),
-            Err(UpdateError::AuthorizationChanged)
-        ));
-    }
-
-    #[test]
-    fn consumed_authorization_cannot_be_replayed() {
-        let state = UpdaterSecurityState::default();
-        state
-            .authorize(authorization("1.2.3"))
-            .expect("presented check");
-        state.clear_authorization().expect("consume authorization");
-        assert!(matches!(
-            state.authorization("1.2.3"),
-            Err(UpdateError::MissingAuthorization)
-        ));
-    }
-
-    fn staged(version: &str) -> StagedUpdate {
-        StagedUpdate {
-            transaction: Uuid::from_u128(11),
-            installed: BundleIdentity {
-                version: "0.4.0".into(),
-                build: 40074,
-            },
-            staged: BundleIdentity {
-                version: version.into(),
-                build: 50021,
-            },
-        }
-    }
-
-    /// A state whose previous attempt has been reviewed with nothing to report.
-    fn reviewed() -> UpdaterSecurityState {
-        let state = UpdaterSecurityState::default();
-        state
-            .begin_review()
-            .expect("review slot")
-            .expect("first review")
-            .complete(InstallOutcome::None)
-            .expect("reviewed");
-        state
-    }
-
-    fn pending(phase: PendingPhase) -> Option<PendingInstall> {
-        Some(PendingInstall {
-            phase,
-            version: "0.5.0".into(),
-        })
-    }
-
-    #[test]
-    fn nothing_is_prepared_before_the_previous_attempt_was_reviewed() {
-        let state = UpdaterSecurityState::default();
-        assert!(matches!(
-            state.begin_preparation("0.5.0"),
-            Err(UpdateError::PreviousAttemptUnreviewed)
-        ));
-
-        let review = state.begin_review().expect("slot").expect("first review");
-        assert!(
-            matches!(state.begin_review(), Err(UpdateError::InstallAlreadyActive)),
-            "one review at a time"
-        );
-        assert_eq!(state.pending().expect("pending"), None);
-        assert_eq!(
-            state.cancel_install().expect("nothing to cancel"),
-            Cancelled::Nothing
-        );
-        drop(review);
-        assert!(
-            matches!(
-                state.begin_preparation("0.5.0"),
-                Err(UpdateError::PreviousAttemptUnreviewed)
-            ),
-            "an abandoned review leaves the attempt unreviewed"
-        );
-
-        let outcome = InstallOutcome::Failed {
-            version: "0.5.0".into(),
-            code: "exchange_failed".into(),
-        };
-        state
-            .begin_review()
-            .expect("slot")
-            .expect("second review")
-            .complete(outcome.clone())
-            .expect("reviewed");
-        assert!(
-            state.begin_review().expect("slot").is_none(),
-            "the previous attempt is reviewed once per process"
-        );
-        assert_eq!(state.take_unreported_outcome().expect("outcome"), outcome);
-        assert_eq!(
-            state.take_unreported_outcome().expect("outcome"),
-            InstallOutcome::None,
-            "the outcome is reported once"
-        );
-        drop(state.begin_preparation("0.5.0").expect("preparation"));
-    }
-
-    #[test]
-    fn a_release_that_failed_authentication_stays_rejected_until_it_changes() {
-        let state = UpdaterSecurityState::default();
-        let release = authorization("1.2.3");
-        assert!(!state.is_rejected(&release).expect("query"));
-        state.reject_release(&release).expect("reject");
-        assert!(state.is_rejected(&release).expect("query"));
-        state.authorize(release.clone()).expect("fresh check");
-        assert!(
-            state.is_rejected(&release).expect("query"),
-            "a fresh check of the same release does not clear the verdict"
-        );
-        let mut republished = release.clone();
-        republished.signature = "another-signature".into();
-        assert!(!state.is_rejected(&republished).expect("query"));
-        assert!(!state.is_rejected(&authorization("1.2.4")).expect("query"));
-    }
-
-    #[test]
-    fn one_installation_occupies_the_slot_until_its_preparation_ends() {
-        let state = reviewed();
-        let lease = state.begin_preparation("0.5.0").expect("first preparation");
-        assert_eq!(
-            state.pending().expect("pending"),
-            pending(PendingPhase::Preparing)
-        );
-        assert!(matches!(
-            state.begin_preparation("0.5.0"),
-            Err(UpdateError::InstallAlreadyActive)
-        ));
-        assert!(matches!(
-            state.begin_commit("0.5.0"),
-            Err(UpdateError::InstallAlreadyActive)
-        ));
-        drop(lease);
-        assert!(matches!(
-            state.begin_commit("0.5.0"),
-            Err(UpdateError::NoStagedUpdate)
-        ));
-        assert_eq!(state.pending().expect("pending"), None);
-        drop(
-            state
-                .begin_preparation("0.5.0")
-                .expect("slot is free after an abandoned preparation"),
-        );
-    }
-
-    #[test]
-    fn cancelling_a_preparation_signals_it_and_refuses_a_late_stage() {
-        let state = reviewed();
-        assert_eq!(state.cancel_install().expect("idle"), Cancelled::Nothing);
-        let lease = state.begin_preparation("0.5.0").expect("preparation");
-        assert!(!lease.cancellation.is_cancelled());
-        assert_eq!(
-            state.cancel_install().expect("cancel"),
-            Cancelled::Preparation
-        );
-        assert!(lease.cancellation.is_cancelled());
-        assert!(
-            matches!(
-                state.begin_preparation("0.5.0"),
-                Err(UpdateError::InstallAlreadyActive)
-            ),
-            "the cancelled task still owns the slot until it stops"
-        );
-        assert!(matches!(
-            lease.stage(staged("0.5.0")),
-            Err(UpdateError::DownloadCancelled)
-        ));
-        drop(
-            state
-                .begin_preparation("0.5.0")
-                .expect("slot is free after the cancelled task ended"),
-        );
-    }
-
-    #[test]
-    fn a_staged_update_is_committed_only_for_its_exact_version() {
-        let state = reviewed();
-        state
-            .begin_preparation("0.5.0")
-            .expect("preparation")
-            .stage(staged("0.5.0"))
-            .expect("staged");
-        assert_eq!(
-            state.pending().expect("pending"),
-            pending(PendingPhase::Staged)
-        );
-        assert!(matches!(
-            state.begin_preparation("0.5.0"),
-            Err(UpdateError::InstallAlreadyActive)
-        ));
-        assert!(matches!(
-            state.begin_commit("0.5.1"),
-            Err(UpdateError::AuthorizationChanged)
-        ));
-        let committing = state.begin_commit("0.5.0").expect("commit");
-        assert_eq!(committing.staged(), &staged("0.5.0"));
-        assert_eq!(
-            state.pending().expect("pending"),
-            pending(PendingPhase::Committing)
-        );
-        assert!(matches!(
-            state.begin_commit("0.5.0"),
-            Err(UpdateError::InstallAlreadyActive)
-        ));
-        assert!(matches!(
-            state.cancel_install(),
-            Err(UpdateError::CancellationTooLate)
-        ));
-
-        drop(committing);
-        assert_eq!(
-            state.pending().expect("pending"),
-            pending(PendingPhase::Staged),
-            "a hand-off that ended without the installer keeps the update staged"
-        );
-        assert_eq!(
-            state.cancel_install().expect("discard"),
-            Cancelled::Staged(Uuid::from_u128(11))
-        );
-        assert_eq!(state.cancel_install().expect("idle"), Cancelled::Nothing);
-        assert_eq!(state.pending().expect("pending"), None);
-    }
-
-    #[test]
-    fn a_completed_hand_off_never_returns_the_update_to_the_waiting_state() {
-        let state = reviewed();
-        state
-            .begin_preparation("0.5.0")
-            .expect("preparation")
-            .stage(staged("0.5.0"))
-            .expect("staged");
-        state.begin_commit("0.5.0").expect("commit").handed_off();
-        assert_eq!(
-            state.pending().expect("pending"),
-            pending(PendingPhase::Committing)
-        );
-        assert!(matches!(
-            state.cancel_install(),
-            Err(UpdateError::CancellationTooLate)
-        ));
-        assert!(matches!(
-            state.begin_commit("0.5.0"),
-            Err(UpdateError::InstallAlreadyActive)
-        ));
-    }
-
-    #[test]
-    fn pending_installations_serialize_as_phase_and_version() {
-        assert_eq!(
-            serde_json::to_value(pending(PendingPhase::Staged)).expect("serialize"),
-            serde_json::json!({ "phase": "staged", "version": "0.5.0" })
-        );
-        assert_eq!(
-            serde_json::to_value(None::<PendingInstall>).expect("serialize"),
-            serde_json::Value::Null
-        );
-        for (phase, name) in [
-            (PendingPhase::Preparing, "preparing"),
-            (PendingPhase::Committing, "committing"),
-        ] {
-            assert_eq!(
-                serde_json::to_value(phase).expect("serialize"),
-                serde_json::json!(name)
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn cancellation_wakes_a_registered_waiter_and_stays_set() {
-        let cancellation = Arc::new(DownloadCancellation::new());
-        let waiter = {
-            let cancellation = cancellation.clone();
-            tokio::spawn(async move { cancellation.cancelled().await })
-        };
-        tokio::task::yield_now().await;
-        assert!(!waiter.is_finished());
-        cancellation.cancel();
-        tokio::time::timeout(std::time::Duration::from_secs(5), waiter)
-            .await
-            .expect("the waiter is woken")
-            .expect("waiter task");
-        tokio::time::timeout(std::time::Duration::from_secs(5), cancellation.cancelled())
-            .await
-            .expect("a later waiter returns immediately");
-    }
-
-    #[test]
-    fn concurrent_checks_are_rejected_instead_of_queued() {
-        let state = UpdaterSecurityState::default();
-        let first = state.try_serialize_checks().expect("first check");
-        assert!(matches!(
-            state.try_serialize_checks(),
-            Err(UpdateError::Busy)
-        ));
-        drop(first);
-        let second = state
-            .try_serialize_checks()
-            .expect("capacity returns after the active check");
-        assert!(matches!(
-            state.try_serialize_checks(),
-            Err(UpdateError::Busy)
-        ));
-        drop(second);
-    }
-}
+mod tests;

@@ -60,6 +60,48 @@ pub struct EngineSettings {
     /// written before the switch existed keep their bytes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mainland_china_direct: bool,
+    /// DNS leak protection. In Tunnel mode the core refuses every connection
+    /// to port 853 (DNS over TLS, DNS over QUIC), so a resolver an app or a
+    /// system setting carries itself falls back to plain DNS, which the Tunnel
+    /// always hijacks into the application's encrypted DNS (see
+    /// [`crate::dns_leak`]). It changes nothing in the proxy modes, where the
+    /// application never writes the host DNS, and never changes a release
+    /// evidence projection; absent means off, so files written before the
+    /// switch existed keep their bytes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dns_leak_protection: bool,
+    /// WebRTC leak protection. In Tunnel mode the core refuses STUN, so a
+    /// page cannot learn an address of this Mac from a STUN server, whichever
+    /// route that server takes (see [`crate::webrtc_leak`]).
+    /// It holds in Rule and Global mode and leaves Direct mode alone. It
+    /// changes nothing in the proxy modes, where a browser's UDP never passes
+    /// through the application, and never changes a release evidence
+    /// projection; absent means off, so files written before the switch
+    /// existed keep their bytes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub webrtc_leak_protection: bool,
+    /// TCP concurrency. When the core itself connects to a name with several
+    /// addresses, such as a proxy server's or a DIRECT destination's, it
+    /// dials the addresses of a family at once, at most eight at a time, and
+    /// keeps the first that answers, instead of trying them in turn. IPv4
+    /// and IPv6 still start one after the other. It holds in every mode, in
+    /// a release evidence projection, which is taken with the dialing the
+    /// release ships, and in the latency probe, which measures what a
+    /// connection gets. It never changes a connection carried through a
+    /// proxy, or UDP. Absent means on, so files written before the switch
+    /// existed keep their bytes.
+    #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
+    pub tcp_concurrency: bool,
+}
+
+/// The value of a switch that is on unless its file says otherwise.
+const fn enabled() -> bool {
+    true
+}
+
+/// Such a switch is written only when it is off.
+const fn is_enabled(value: &bool) -> bool {
+    *value
 }
 
 impl Default for EngineSettings {
@@ -91,6 +133,9 @@ impl Default for EngineSettings {
                 },
             ],
             mainland_china_direct: false,
+            dns_leak_protection: false,
+            webrtc_leak_protection: false,
+            tcp_concurrency: true,
         }
     }
 }
@@ -104,13 +149,13 @@ impl EngineSettings {
         ClashApiEndpoint::resolve(self.controller_port, self.mixed_port)
     }
 
-    pub(crate) fn validate_listener_settings(&self) -> Result<(), ConfigError> {
+    /// Checks the LAN listener of these settings, and that it shares no port
+    /// with their endpoints, the local proxy and the controller.
+    pub fn validate_listener_settings(&self) -> Result<(), ConfigError> {
         if let Some(lan) = &self.lan_proxy {
             lan.validate()?;
             if lan.port == self.mixed_port || lan.port == self.controller_port {
-                return Err(invalid_settings(
-                    "LAN, local proxy and controller ports must be distinct",
-                ));
+                return Err(listener_shares_an_endpoint());
             }
         }
         Ok(())
@@ -204,6 +249,15 @@ pub struct RuntimePreferences {
     /// See [`EngineSettings::mainland_china_direct`]. Absent means off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mainland_china_direct: bool,
+    /// See [`EngineSettings::dns_leak_protection`]. Absent means off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dns_leak_protection: bool,
+    /// See [`EngineSettings::webrtc_leak_protection`]. Absent means off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub webrtc_leak_protection: bool,
+    /// See [`EngineSettings::tcp_concurrency`]. Absent means on.
+    #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
+    pub tcp_concurrency: bool,
 }
 
 impl Default for RuntimePreferences {
@@ -216,6 +270,9 @@ impl Default for RuntimePreferences {
             allow_lan: false,
             lan_proxy: None,
             mainland_china_direct: false,
+            dns_leak_protection: false,
+            webrtc_leak_protection: false,
+            tcp_concurrency: true,
         }
     }
 }
@@ -241,7 +298,40 @@ impl RuntimePreferences {
         Ok(())
     }
 
-    pub fn apply_to(&self, mut settings: EngineSettings) -> Result<EngineSettings, ConfigError> {
+    /// Applies these preferences to `settings`, whose endpoints are kept: the
+    /// LAN listener shares no port with them.
+    pub fn apply_to(&self, settings: EngineSettings) -> Result<EngineSettings, ConfigError> {
+        let settings = self.assigned_to(settings)?;
+        settings.validate_listener_settings()?;
+        // The endpoint allocator chooses a distinct controller after applying
+        // a user-selected mixed port; projection validates the final tuple.
+        Ok(settings)
+    }
+
+    /// Applies these preferences to `settings`, whose endpoints are selected
+    /// next, clear of the LAN listener: the selection keeps a port the
+    /// preferences name and selects the others, the port of the controller
+    /// among them, which `settings` keep until then. The listener is checked
+    /// here only against a port the preferences name, and against the
+    /// endpoints once they are selected.
+    pub fn apply_before_endpoint_selection(
+        &self,
+        settings: EngineSettings,
+    ) -> Result<EngineSettings, ConfigError> {
+        let settings = self.assigned_to(settings)?;
+        let named_port_shared = self.preferred_mixed_port.is_some_and(|port| {
+            settings
+                .lan_proxy
+                .as_ref()
+                .is_some_and(|lan| lan.port == port)
+        });
+        if named_port_shared {
+            return Err(listener_shares_an_endpoint());
+        }
+        Ok(settings)
+    }
+
+    fn assigned_to(&self, mut settings: EngineSettings) -> Result<EngineSettings, ConfigError> {
         self.validate()?;
         if let Some(port) = self.preferred_mixed_port {
             settings.mixed_port = port;
@@ -251,11 +341,17 @@ impl RuntimePreferences {
         settings.ipv6_dns_enabled = self.ipv6_dns_enabled;
         settings.lan_proxy = self.lan_proxy.clone().filter(|_| self.allow_lan);
         settings.mainland_china_direct = self.mainland_china_direct;
-        settings.validate_listener_settings()?;
-        // The endpoint allocator chooses a distinct controller after applying
-        // a user-selected mixed port; projection validates the final tuple.
+        settings.dns_leak_protection = self.dns_leak_protection;
+        settings.webrtc_leak_protection = self.webrtc_leak_protection;
+        settings.tcp_concurrency = self.tcp_concurrency;
         Ok(settings)
     }
+}
+
+/// The LAN listener has a port of an endpoint of the engine: the local proxy
+/// or the controller.
+fn listener_shares_an_endpoint() -> ConfigError {
+    invalid_settings("LAN, local proxy and controller ports must be distinct")
 }
 
 fn invalid_settings(reason: &str) -> ConfigError {

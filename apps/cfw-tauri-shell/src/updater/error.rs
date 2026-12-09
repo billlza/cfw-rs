@@ -2,10 +2,13 @@ use serde::Serialize;
 use thiserror::Error;
 
 use super::admission::InstallAdmissionError;
+#[cfg(target_os = "macos")]
 use super::archive::UpdateArchiveError;
 use super::contract::UpdateContractError;
 use super::outcome::ReviewError;
+#[cfg(target_os = "macos")]
 use super::services::ServiceStateError;
+#[cfg(target_os = "macos")]
 use super::staged_bundle::StagedBundleError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,10 +67,10 @@ pub(super) enum UpdateError {
     AuthorizationChanged,
     #[error("updater state lock failed")]
     StateLock,
+    #[error("updater state lost ownership of its staged resources")]
+    StateOwnership,
     #[error("updater state counter is exhausted")]
     StateCounterExhausted,
-    #[error("an update check or release-page authorization is already in progress")]
-    Busy,
     #[error("no rustls crypto provider is available for the bounded update client")]
     TlsProviderUnavailable,
     #[error(
@@ -125,23 +128,45 @@ pub(super) enum UpdateError {
     Redirect(String),
     #[error("the embedded update public key is invalid")]
     InvalidPublicKey,
+    #[error("the embedded ML-DSA-65 update public key is invalid")]
+    InvalidMlDsaPublicKey,
     #[error("the update signature envelope is invalid")]
     InvalidSignature,
     #[error("the update signature trusted comment is invalid")]
     InvalidSignatureComment,
+    #[error("the update signature carries no well-formed ML-DSA-65 signature")]
+    InvalidMlDsaSignature,
     #[error("the update signature names a different archive")]
     SignatureArchiveMismatch,
     #[error("the update archive does not match its signature")]
     SignatureVerification,
+    #[error("the update archive does not match its ML-DSA-65 signature")]
+    MlDsaSignatureVerification,
     #[error("update staging failed during {stage} ({kind:?})")]
     Staging {
         stage: &'static str,
         kind: std::io::ErrorKind,
     },
+    #[cfg(windows)]
+    #[error("private Windows update storage failed during {stage}: {source}")]
+    WindowsStorage {
+        stage: &'static str,
+        #[source]
+        source: cfw_windows_storage::Error,
+    },
+    #[cfg(windows)]
+    #[error(transparent)]
+    WindowsStaging(#[from] cfw_windows_engine::update_package::StagingError),
+    #[cfg(windows)]
+    #[error(transparent)]
+    WindowsPackage(#[from] cfw_windows_engine::update_package::PackageError),
+    #[cfg(target_os = "macos")]
     #[error(transparent)]
     Archive(#[from] UpdateArchiveError),
+    #[cfg(target_os = "macos")]
     #[error(transparent)]
     StagedBundle(#[from] StagedBundleError),
+    #[cfg(target_os = "macos")]
     #[error(transparent)]
     Services(#[from] ServiceStateError),
     #[error("the core did not stop for the update: {0}")]
@@ -150,6 +175,7 @@ pub(super) enum UpdateError {
     Journal(String),
     #[error("the update installer did not start: {0}")]
     InstallerStart(String),
+    #[cfg(target_os = "macos")]
     #[error("the update installer's log could not be opened ({0:?})")]
     InstallerLog(std::io::ErrorKind),
     #[error("the application lifecycle did not admit the update: {0}")]
@@ -217,10 +243,10 @@ impl UpdateError {
             Self::Contract(_) => ("metadata_contract", Category::Package),
             Self::MissingAuthorization => ("missing_authorization", Category::State),
             Self::AuthorizationChanged => ("authorization_changed", Category::State),
-            Self::StateLock | Self::StateCounterExhausted | Self::PreviousAttemptUnreviewed => {
-                ("updater_state", Category::Internal)
-            }
-            Self::Busy => ("busy", Category::Busy),
+            Self::StateLock
+            | Self::StateOwnership
+            | Self::StateCounterExhausted
+            | Self::PreviousAttemptUnreviewed => ("updater_state", Category::Internal),
             Self::TlsProviderUnavailable => ("tls_unavailable", Category::Internal),
             Self::Network { .. } => ("network", Category::Network),
             Self::HttpStatus(_) => ("http_status", Category::Network),
@@ -245,20 +271,59 @@ impl UpdateError {
             Self::ArchiveLengthMismatch { .. } => ("archive_truncated", Category::Network),
             Self::Redirect(_) => ("redirect_rejected", Category::Network),
             Self::InvalidPublicKey => ("public_key_invalid", Category::Internal),
+            Self::InvalidMlDsaPublicKey => ("ml_dsa_public_key_invalid", Category::Internal),
             Self::InvalidSignature | Self::InvalidSignatureComment => {
                 ("signature_invalid", Category::Authenticity)
             }
+            Self::InvalidMlDsaSignature => ("ml_dsa_signature_invalid", Category::Authenticity),
             Self::SignatureArchiveMismatch => {
                 ("signature_archive_mismatch", Category::Authenticity)
             }
             Self::SignatureVerification => ("signature_mismatch", Category::Authenticity),
+            Self::MlDsaSignatureVerification => {
+                ("ml_dsa_signature_mismatch", Category::Authenticity)
+            }
             Self::Staging { .. } => ("staging_io", Category::Storage),
+            #[cfg(windows)]
+            Self::WindowsStorage { .. } => ("staging_io", Category::Storage),
+            #[cfg(windows)]
+            Self::WindowsStaging(_) => ("staging_io", Category::Storage),
+            #[cfg(windows)]
+            Self::WindowsPackage(error) => {
+                use cfw_windows_engine::update_package::{PackageError, WorkerFailureCategory};
+                // Cleanup failure must not erase a prior authentication refusal.
+                let mut error = error;
+                while let PackageError::Cleanup { operation, .. } = error {
+                    error = operation;
+                }
+                match error {
+                    PackageError::Signature(_)
+                    | PackageError::PublisherMismatch
+                    | PackageError::WorkerRejected {
+                        category: WorkerFailureCategory::Authenticity,
+                        ..
+                    } => ("signature_mismatch", Category::Authenticity),
+                    PackageError::File(cfw_windows_engine::Error::Cancelled) => {
+                        ("download_cancelled", Category::State)
+                    }
+                    PackageError::PublisherUnavailable(_)
+                    | PackageError::WorkerRejected {
+                        category: WorkerFailureCategory::Environment,
+                        ..
+                    } => ("windows_publisher_unavailable", Category::Environment),
+                    _ => ("windows_package_invalid", Category::Package),
+                }
+            }
+            #[cfg(target_os = "macos")]
             Self::Archive(error) => (error.code(), Category::Package),
+            #[cfg(target_os = "macos")]
             Self::StagedBundle(error) => (error.code(), error.category()),
+            #[cfg(target_os = "macos")]
             Self::Services(error) => (error.code(), error.category()),
             Self::EngineStop(_) => ("engine_stop_failed", Category::Engine),
             Self::Journal(_) => ("journal_failed", Category::Storage),
             Self::InstallerStart(_) => ("installer_start_failed", Category::Internal),
+            #[cfg(target_os = "macos")]
             Self::InstallerLog(_) => ("installer_log_unavailable", Category::Storage),
             Self::Lifecycle(_) => ("lifecycle_busy", Category::Busy),
             Self::AppHome(_) => ("app_home_unavailable", Category::Storage),
@@ -278,9 +343,12 @@ mod tests {
         for error in [
             UpdateError::InvalidSignature,
             UpdateError::InvalidSignatureComment,
+            UpdateError::InvalidMlDsaSignature,
             UpdateError::SignatureArchiveMismatch,
             UpdateError::SignatureVerification,
+            UpdateError::MlDsaSignatureVerification,
             UpdateError::ReleaseRejected,
+            #[cfg(target_os = "macos")]
             UpdateError::StagedBundle(StagedBundleError::SignatureRejected("codesign".into())),
         ] {
             assert_eq!(
@@ -288,6 +356,45 @@ mod tests {
                 FailureCategory::Authenticity,
                 "{error}"
             );
+        }
+    }
+
+    #[test]
+    fn each_half_of_the_update_signature_reports_its_own_code() {
+        use FailureCategory::{Authenticity, Internal};
+        for (error, code, category) in [
+            (
+                UpdateError::InvalidPublicKey,
+                "public_key_invalid",
+                Internal,
+            ),
+            (
+                UpdateError::InvalidMlDsaPublicKey,
+                "ml_dsa_public_key_invalid",
+                Internal,
+            ),
+            (
+                UpdateError::InvalidSignature,
+                "signature_invalid",
+                Authenticity,
+            ),
+            (
+                UpdateError::InvalidMlDsaSignature,
+                "ml_dsa_signature_invalid",
+                Authenticity,
+            ),
+            (
+                UpdateError::SignatureVerification,
+                "signature_mismatch",
+                Authenticity,
+            ),
+            (
+                UpdateError::MlDsaSignatureVerification,
+                "ml_dsa_signature_mismatch",
+                Authenticity,
+            ),
+        ] {
+            assert_eq!(error.failure(), UpdateFailure { code, category }, "{error}");
         }
     }
 
@@ -316,7 +423,6 @@ mod tests {
     #[test]
     fn a_held_updater_is_reported_as_busy_and_not_as_changed_state() {
         for error in [
-            UpdateError::Busy,
             UpdateError::InstallAlreadyActive,
             UpdateError::Lifecycle("shutdown".into()),
             UpdateError::PreviousAttempt(ReviewError::InstallationInProgress),
@@ -332,16 +438,19 @@ mod tests {
         );
         // A review that could not finish is not a storage condition the user
         // can relieve by freeing space.
-        for error in [
-            UpdateError::PreviousAttempt(ReviewError::Unavailable("detail".into())),
-            UpdateError::PreviousAttempt(ReviewError::RecordDiscarded("detail".into())),
-        ] {
-            assert_eq!(
-                error.failure().category,
-                FailureCategory::Internal,
-                "{error}"
-            );
-        }
+        assert_eq!(
+            UpdateError::PreviousAttempt(ReviewError::Unavailable("detail".into()))
+                .failure()
+                .category,
+            FailureCategory::Internal
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            UpdateError::PreviousAttempt(ReviewError::RecordDiscarded("detail".into()))
+                .failure()
+                .category,
+            FailureCategory::Internal
+        );
     }
 
     #[test]
@@ -383,16 +492,24 @@ mod tests {
     fn every_failure_code_is_a_valid_diagnostic_code() {
         for error in [
             UpdateError::MissingAuthorization,
-            UpdateError::Busy,
+            UpdateError::InvalidMlDsaPublicKey,
+            UpdateError::InvalidMlDsaSignature,
+            UpdateError::MlDsaSignatureVerification,
             UpdateError::ReleaseRejected,
             UpdateError::PreviousAttemptUnreviewed,
             UpdateError::PreviousAttempt(ReviewError::Unavailable("detail".into())),
+            #[cfg(target_os = "macos")]
             UpdateError::PreviousAttempt(ReviewError::RecordDiscarded("detail".into())),
+            #[cfg(target_os = "macos")]
             UpdateError::Services(ServiceStateError::Unavailable("detail".into())),
+            #[cfg(target_os = "macos")]
             UpdateError::InstallAdmission(InstallAdmissionError::StagingVolumeMismatch),
+            #[cfg(target_os = "macos")]
             UpdateError::Archive(UpdateArchiveError::EscapingSymlink),
+            #[cfg(target_os = "macos")]
             UpdateError::StagedBundle(StagedBundleError::RequiresNewerSystem),
             UpdateError::InstallerStart("detail".into()),
+            #[cfg(target_os = "macos")]
             UpdateError::InstallerLog(std::io::ErrorKind::PermissionDenied),
             UpdateError::AppHome("detail".into()),
             UpdateError::ProcessIdentity("detail".into()),

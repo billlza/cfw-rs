@@ -54,7 +54,7 @@ qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
 # event budgets instead of trusting a document-level loader.
 saphyr-parser = "0.3.4"
 semver = "1.0.28"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.0"
 thiserror = "2.0.21"

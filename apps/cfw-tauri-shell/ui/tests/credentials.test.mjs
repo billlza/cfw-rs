@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { testInEnglish } from "./support/english-messages.mjs";
 
 import {
   CREDENTIAL_KINDS,
@@ -123,7 +124,7 @@ test("cleanup keeps same-reference entries from distinct profile audiences", () 
   assert.deepEqual(preview.orphanReferences, [FIRST, FIRST]);
 });
 
-test("credential kinds are labelled for a person, not for a schema", () => {
+testInEnglish("credential kinds are labelled for a person, not for a schema", () => {
   assert.equal(credentialLabel("socks5_username"), "SOCKS5 Username");
   assert.equal(credentialLabel("socks5_password"), "SOCKS5 Password");
   assert.equal(credentialLabel("hysteria2_obfs_password"), "Hysteria2 Obfs Password");

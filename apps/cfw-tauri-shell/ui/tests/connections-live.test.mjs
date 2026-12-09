@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { testInEnglish } from "./support/english-messages.mjs";
 import { createConnectionsView } from "../src/connections.js";
 import { safeRegex } from "../src/format.js";
 
@@ -35,7 +36,7 @@ test("connection ordering remains stable, bounded and responsive to changed snap
   assert.deepEqual(visibleIds(), ["invalid", "tie-a", "tie-b"]);
 });
 
-test("streamed rows keep their sort position and receive working actions once", () => {
+testInEnglish("streamed rows keep their sort position and receive working actions once", () => {
   const row = (id) => {
     const buttons = Object.fromEntries(["detail", "close"].map((kind) => [kind, {
       dataset: kind === "detail" ? { connectionDetail: id } : { closeConnection: id },

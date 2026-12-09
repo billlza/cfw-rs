@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { testInEnglish } from "./support/english-messages.mjs";
 
 import {
   delayFailureLabel,
@@ -42,7 +43,7 @@ test("keeps the 0.3.5 traffic and runtime formats", () => {
   assert.equal(formatRate(2), "2.0 MB/s");
 });
 
-test("reports a missing GeoIP database instead of inventing one", () => {
+testInEnglish("reports a missing GeoIP database instead of inventing one", () => {
   assert.equal(formatGeoipLabel(null), "Unavailable");
   assert.equal(formatGeoipLabel({ present: false }), "Not present");
   assert.equal(
@@ -77,7 +78,7 @@ test("summarizes provider batches without hiding failures", () => {
   assert.equal(providerBatchSucceeded({ succeeded: [], failed: [] }), false);
 });
 
-test("keeps delay probe failure types distinct", () => {
+testInEnglish("keeps delay probe failure types distinct", () => {
   assert.equal(delayFailureLabel("timeout"), "Timeout");
   assert.equal(delayFailureLabel("not_found"), "Not found");
   assert.equal(delayFailureLabel("transport"), "Network error");
@@ -85,7 +86,7 @@ test("keeps delay probe failure types distinct", () => {
   assert.equal(delayFailureLabel("unexpected"), "Probe failed");
 });
 
-test("relative profile timestamps never claim a time they do not have", () => {
+testInEnglish("relative profile timestamps never claim a time they do not have", () => {
   assert.equal(formatRelativeUpdated(0), "unknown");
   assert.equal(formatRelativeUpdated(Number.NaN), "unknown");
   assert.equal(formatRelativeUpdated(Math.floor(Date.now() / 1000) - 120), "2 minutes");

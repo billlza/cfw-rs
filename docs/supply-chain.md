@@ -101,8 +101,8 @@ Network access is isolated to explicit preparation:
    execution.
 2. `scripts/install_pinned_tauri_cli.sh` builds the checksum-bound Tauri source
    with an isolated Cargo home and target directory. Its sealed payload retains
-   only the thin arm64 executable and clean official crate source (including the
-   unchanged published lock and licenses) under `target/toolchains/tauri-cli-$TAURI_CLI_VERSION`; release
+   the thin arm64 executable, licenses and official crate source with the
+   digest-verified build lock under `target/toolchains/tauri-cli-$TAURI_CLI_VERSION`. Release
    scripts call that exact binary and never resolve `cargo tauri` from an
    ambient Cargo home. Cargo's three root-level runtime tracking/lock files are
    validated and removed only from the private offline cache snapshot before

@@ -1,5 +1,5 @@
 {
-  "go": "1.27.4",
+  "go": "1.27.5",
   "gomobile": "v0.1.13",
   "singBox": {
     "commit": "af6e64c3b69e6132ebaee0e1a3d24e93903f6709",
@@ -7,10 +7,10 @@
     "androidReferenceCommit": "a3668ae6e4bbcb3ceff8461d0cac55d79edf504f",
     "securityPatch": {
       "path": "native/macos/patches/sing-box-v1.14.2-security-dependencies.patch",
-      "sha256": "ec7143a52f32acfa90c0c33a72f953a74a546dc48e34c31d3cdc481e115ade88",
-      "patchedDiffSha256": "05c190a5796f1008faa340a9f1215b630938800d04fca0458b42ad59b106eb1c",
-      "patchedGoModSha256": "81ad2184916fab7fced71bf0deb558856a6ac6dd9c244cc62c38ea8e2cd9d3a7",
-      "patchedGoSumSha256": "05c67c9bc175d445228294cb9c492fc1eea982cf8e519aca5905ecb37f70d86d"
+      "sha256": "b5a5c170d36565592eeae475318ba9aaa7297f203daa7225ce196feb7cf7da3c",
+      "patchedDiffSha256": "0bfd962fa67ed09f8696a652d9d72fbf7290fd13b54d47aea51d6e58d8885538",
+      "patchedGoModSha256": "126786cfaf7ad6f7506439740af0a0ee711d208ad1e29f6900454b88b80a620c",
+      "patchedGoSumSha256": "9e4835a3eab991aca8087842cd7bb988d3b0a0b376fdb63fd473acf42685b075"
     },
     "rawPacketPatch": {
       "path": "native/macos/patches/sing-box-v1.14.2-raw-packet-tun.patch",
@@ -24,7 +24,7 @@
       "path": "native/macos/patches/sing-box-v1.14.2-endpoint-conflict.patch",
       "sha256": "d3815c6cc2af12565422c96c1cc0ad41be1792edf796d11efdf98598c8344d49"
     },
-    "combinedDiffSha256": "adca12efe3ca0d6edc4bed9f4089bba5ea3c58f2b5178622d2d37bec03a45ce1",
+    "combinedDiffSha256": "eb9e4e198c976b1b827a7a5ce5f3615db5ca68f9152e5254e073bd8bfef649a1",
     "profileProbePatch": {
       "path": "native/macos/patches/sing-box-v1.14.2-profile-probe.patch",
       "sha256": "fc9d376b27c9cb506ddba1969d1ee51c49b01e7b877fdc201d54c80b73f2e80a"

@@ -556,7 +556,7 @@ class Fixture:
             "XCODEGEN_PATCH_SHA256": XCODEGEN_PATCH_SHA,
             "XCODEGEN_PATCHED_SETTINGS_BUILDER_SHA256": XCODEGEN_PATCHED_SETTINGS_SHA,
             "NODE_VERSION": "26.8.2",
-            "GO_VERSION": "1.27.4",
+            "GO_VERSION": "1.27.5",
             "EVIDENCE_GO_VERSION": "1.27.1",
             "EVIDENCE_GO_DARWIN_ARM64_SHA256": "ee215d57e0ec269c60cc9ceca68e6bda321ba9ee5afe24f4b0988703c2d87d12",
             "TAURI_CLI_VERSION": "2.12.0",
@@ -653,7 +653,7 @@ class Fixture:
                 "XCODEGEN_AEXML_PATCH_SHA256": "f83bc62e8060728b37a40ac7443b319c46284ea4735f8c21f545d4089389b5d4",
                 "XCODEGEN_AEXML_PATCHED_MANIFEST_SHA256": "d3fe435823e4966f3da18bdae02c4e6ea3ec9ffecc6453d0aa4e11cc4df2c1b6",
                 "NODE_VERSION": "26.8.2",
-                "GO_VERSION": "1.27.4",
+                "GO_VERSION": "1.27.5",
                 "EVIDENCE_GO_VERSION": "1.27.1",
                 "EVIDENCE_GO_DARWIN_ARM64_SHA256": "ee215d57e0ec269c60cc9ceca68e6bda321ba9ee5afe24f4b0988703c2d87d12",
                 "GOMOBILE_VERSION": "v0.1.13",
@@ -1024,7 +1024,7 @@ class Fixture:
             ),
         }
         self.lock = {
-            "go": "1.27.4",
+            "go": "1.27.5",
             "gomobile": "v0.1.13",
             "singBox": {
                 "commit": COMMIT,

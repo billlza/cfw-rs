@@ -14,7 +14,7 @@
     "XCODEGEN_SOURCE_SHA256": "a3270d0e5fce8f4dc2aa1801b0d932f6561cd24c0735e718d2455896b2359142",
     "XCODEGEN_PACKAGE_RESOLVED_SHA256": "c71eacb628f5fb50d8cd266b5fbc1bbe8df48b880fc91570ca79f5f6deaab961",
     "NODE_VERSION": "26.8.2",
-    "GO_VERSION": "1.27.4",
+    "GO_VERSION": "1.27.5",
     "EVIDENCE_GO_VERSION": "1.27.1",
     "EVIDENCE_GO_DARWIN_ARM64_SHA256": "ee215d57e0ec269c60cc9ceca68e6bda321ba9ee5afe24f4b0988703c2d87d12",
     "GOMOBILE_VERSION": "v0.1.13",
@@ -23,7 +23,7 @@
     "SING_BOX_VERSION": "v1.14.2",
     "NPM_VERSION": "12.0.2",
     "NPM_ARCHIVE_SHA256": "5dbb86c71d07a1957f2e90734092dd6a58bdcd9ebc2d8d41ca1c6e6a21d364e1",
-    "GO_RELEASE_TOOLS_GO_MOD_SHA256": "30f89ee2a8973e70525e22b68948bc73d7dd5bca91dafc1d13af110ef356c21a",
+    "GO_RELEASE_TOOLS_GO_MOD_SHA256": "fa21c949f81e291fc4e7cd02f264816ed17088306141c67ae69c2dbdc49ce7a5",
     "GO_RELEASE_TOOLS_GO_SUM_SHA256": "6c37e1d4a75699211d3a482cf561098b84427252f2c059244f7f29b0fb1d0906",
     "XCODE_VERSION": "27.0",
     "XCODE_BUILD_VERSION": "27A266a",
@@ -405,7 +405,7 @@
       "name": "sing-box security dependencies patch",
       "pathKey": "SING_BOX_SECURITY_PATCH_PATH",
       "sha256Key": "SING_BOX_SECURITY_PATCH_SHA256",
-      "sha256": "ec7143a52f32acfa90c0c33a72f953a74a546dc48e34c31d3cdc481e115ade88"
+      "sha256": "b5a5c170d36565592eeae475318ba9aaa7297f203daa7225ce196feb7cf7da3c"
     },
     {
       "name": "sing-box raw packet tun patch",
@@ -439,14 +439,14 @@
     }
   ],
   "combinedDiffSha256Key": "SING_BOX_COMBINED_DIFF_SHA256",
-  "combinedDiffSha256": "adca12efe3ca0d6edc4bed9f4089bba5ea3c58f2b5178622d2d37bec03a45ce1",
+  "combinedDiffSha256": "eb9e4e198c976b1b827a7a5ce5f3615db5ca68f9152e5254e073bd8bfef649a1",
   "sourceContract": {
     "patchedDiffSha256Key": "SING_BOX_PATCHED_DIFF_SHA256",
-    "patchedDiffSha256": "05c190a5796f1008faa340a9f1215b630938800d04fca0458b42ad59b106eb1c",
+    "patchedDiffSha256": "0bfd962fa67ed09f8696a652d9d72fbf7290fd13b54d47aea51d6e58d8885538",
     "patchedGoModSha256Key": "SING_BOX_PATCHED_GO_MOD_SHA256",
-    "patchedGoModSha256": "81ad2184916fab7fced71bf0deb558856a6ac6dd9c244cc62c38ea8e2cd9d3a7",
+    "patchedGoModSha256": "126786cfaf7ad6f7506439740af0a0ee711d208ad1e29f6900454b88b80a620c",
     "patchedGoSumSha256Key": "SING_BOX_PATCHED_GO_SUM_SHA256",
-    "patchedGoSumSha256": "05c67c9bc175d445228294cb9c492fc1eea982cf8e519aca5905ecb37f70d86d"
+    "patchedGoSumSha256": "9e4835a3eab991aca8087842cd7bb988d3b0a0b376fdb63fd473acf42685b075"
   },
   "libboxModuleCacheContract": {
     "pathKey": "LIBBOX_MODULE_CACHE_CONTRACT_PATH",
@@ -3319,7 +3319,7 @@
       "exec"
     ],
     "tools/go-release-tools/go.mod": [
-      "go 1.27.4",
+      "go 1.27.5",
       "github.com/sagernet/gomobile v0.1.13",
       "golang.org/x/vuln v1.6.0"
     ],
@@ -3495,7 +3495,7 @@
     "scripts/publication/go_collector.py": "4b50df2bce8b509923491d6022f5ff55c64bc147f02dcea5861b90ded5bbbb6a",
     "scripts/publication/native_collector.py": "cf2d6e693c51f36825683b1c25071a41599fbe17ff4a886d549d2096c1e263db",
     "scripts/publication/graph_collectors.py": "41a9165dae362424a943aa326956239ba51b1ad1180e3bad706bc510bc26e79b",
-    "scripts/publication/preparer.py": "ca74ae2adac1a4f383b8d120137f03889c7d96e6f4fa2db47810c5ff0f6d23ee",
+    "scripts/publication/preparer.py": "8cedff8894ff322d04774f77de74c21def446efbd5ec7b35d4d46585edc22c23",
     "scripts/publication/release_app_verifier.py": "9a3bfe85c25ab72b59316be896c4ad77e4d3d0f45475abf84bfa157724c5bdab",
     "scripts/publication/source_preparation.py": "f4f59ea1b99530fea8e127ae81caf3a5b071a6c31acf8ef519cadda8890cdd2d",
     "scripts/publication/artifact_preparation.py": "65c584801ce49328313cc675d863a2722c11e8386a23922d6ced60f3fded480a",
@@ -3546,7 +3546,7 @@
     "scripts/release_publication_path_contract.sh": "cd45f5141177728280d448834065ae1a217ec9d5c5b9f3dbac9ee372a815a60b",
     "scripts/release_workspace_secret_gate.sh": "4cec57910016a47dbc311a162d9229f9b30ad66d1e20f8fc99d96018e4e72499",
     "scripts/release_secret_material_blocker.py": "f0ff202fdd8b206ad78a1d63ed662186e10e84a76d52f9c28861c1570f2a65b1",
-    "RELEASE.md": "77232122b35d211e58f1ae8fc0815ff7e21e21662dc98c88666b718313098bab",
+    "RELEASE.md": "0c9a444f8e7091e8c58ad3c5ee7abd9c05589bc2097f3625f7bef0428c7474d0",
     "scripts/updater_signing_launcher.py": "b6303162428de8e6bc38b74eb4f677d5489b5ff4e25a23d787dc10309aa18f1a",
     "scripts/validate_updater_archive.py": "bb731b99dc30d10961db39ee6a39bd1e29d3090907d11d6e1d31eac15416e482",
     "CHANGELOG.md": "8be87402efabcde91e7bec25c75e24f43766d2d9b6a5c1b54fce2f4ca1d9d8fe",
@@ -3644,7 +3644,7 @@
     "scripts/release_executor_source.py": "904947d837abfc5df40c08544c0584ab564665203b32d34aec77f81dd1894528",
     "scripts/signing_reconciliation.py": "da6c4b0e8789784dab808cc6fd2b4be258c797617d746fbfc110aae7c83f8979",
     "scripts/libbox_clang_linker.sh": "b232757885c1add728893b02683f3df7c5438a0b4608e83367a2780c85a91803",
-    "tools/go-release-tools/go.mod": "30f89ee2a8973e70525e22b68948bc73d7dd5bca91dafc1d13af110ef356c21a",
+    "tools/go-release-tools/go.mod": "fa21c949f81e291fc4e7cd02f264816ed17088306141c67ae69c2dbdc49ce7a5",
     "tools/go-release-tools/go.sum": "6c37e1d4a75699211d3a482cf561098b84427252f2c059244f7f29b0fb1d0906",
     "scripts/xcodegen-2.46.0-dependency-refresh.patch": "65b93afd828b7b1ce5723ce30c175a5e74f48879dc6768915e64e0632d5d5693",
     "scripts/aexml-4.7.0-supported-watchos.patch": "f83bc62e8060728b37a40ac7443b319c46284ea4735f8c21f545d4089389b5d4",

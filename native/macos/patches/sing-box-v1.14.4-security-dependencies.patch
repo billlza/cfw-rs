@@ -1532,10 +1532,10 @@ index 30db9593f8516a22d2f0801f8d3edce27d29dc37..271b8122ad4b0d3bd722e635c51a5df7
 +	"tailscale.com/client/local"
 diff --git a/protocol/tailscale/embedded_exit_test.go b/protocol/tailscale/embedded_exit_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ec51330ea48c225047043d417fc2fe1b1858b60
+index 0000000000000000000000000000000000000000..2a0d457dfdf7c420dcfb3e6df333909eb2d026d4
 --- /dev/null
 +++ b/protocol/tailscale/embedded_exit_test.go
-@@ -0,0 +1,362 @@
+@@ -0,0 +1,403 @@
 +//go:build with_gvisor && with_tailscale
 +
 +package tailscale_test
@@ -1549,6 +1549,7 @@ index 0000000000000000000000000000000000000000..1ec51330ea48c225047043d417fc2fe1
 +	"net"
 +	"net/http/httptest"
 +	"net/netip"
++	"slices"
 +	"sync"
 +	"testing"
 +	"time"
@@ -1563,6 +1564,7 @@ index 0000000000000000000000000000000000000000..1ec51330ea48c225047043d417fc2fe1
 +	"tailscale.com/ipn"
 +	"tailscale.com/ipn/ipnstate"
 +	"tailscale.com/net/packet"
++	"tailscale.com/net/stun/stuntest"
 +	"tailscale.com/net/tsaddr"
 +	"tailscale.com/tailcfg"
 +	"tailscale.com/tsnet"
@@ -1571,14 +1573,24 @@ index 0000000000000000000000000000000000000000..1ec51330ea48c225047043d417fc2fe1
 +	"tailscale.com/types/logger"
 +)
 +
++// Keep discovery in the same loopback fixture as control and DERP.
++type loopbackSTUN struct{}
++
++func (loopbackSTUN) ListenPacket(ctx context.Context, network, _ string) (net.PacketConn, error) {
++	return new(net.ListenConfig).ListenPacket(ctx, network, "127.0.0.1:0")
++}
++
 +func localControl(t *testing.T) *testcontrol.Server {
 +	t.Helper()
 +	relay := derpserver.New(key.NewNode(), logger.Discard)
 +	httpRelay := httptest.NewTLSServer(derpserver.Handler(relay))
 +	t.Cleanup(func() { relay.Close(); httpRelay.Close() })
++	stun, closeSTUN := stuntest.ServeWithPacketListener(t, loopbackSTUN{})
++	t.Cleanup(closeSTUN)
 +	node := &tailcfg.DERPNode{
 +		Name: "local", RegionID: 1, HostName: "127.0.0.1", IPv4: "127.0.0.1", IPv6: "none",
-+		DERPPort: httpRelay.Listener.Addr().(*net.TCPAddr).Port, STUNPort: -1, InsecureForTests: true,
++		DERPPort: httpRelay.Listener.Addr().(*net.TCPAddr).Port, InsecureForTests: true,
++		STUNPort: stun.Port, STUNTestIP: "127.0.0.1",
 +	}
 +	control := &testcontrol.Server{
 +		DERPMap: &tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{
@@ -1590,6 +1602,34 @@ index 0000000000000000000000000000000000000000..1ec51330ea48c225047043d417fc2fe1
 +	control.HTTPTestServer = httptest.NewServer(control)
 +	t.Cleanup(control.HTTPTestServer.Close)
 +	return control
++}
++
++// Up returns when the local backend is running. After a restart the node key
++// is unchanged, so the previous process's discovery key can still be in the map.
++// Wait for this instance to reach the relay and publish its current endpoints.
++func waitForExitRegistration(t *testing.T, ctx context.Context, control *testcontrol.Server, exit *tsnet.Server, nodeKey key.NodePublic) {
++	t.Helper()
++	socket := exit.Sys().MagicSock.Get()
++	health := exit.Sys().HealthTracker.Get()
++	loopback := netip.MustParseAddr("127.0.0.1")
++	ticker := time.NewTicker(20 * time.Millisecond)
++	defer ticker.Stop()
++	for {
++		node := control.Node(nodeKey)
++		currentKey := node != nil && !node.DiscoKey.IsZero() && node.DiscoKey == socket.DiscoPublicKey()
++		localAddr := netip.AddrPortFrom(loopback, socket.LocalPort())
++		discovered := node != nil && slices.Contains(node.Endpoints, localAddr)
++		relayReady := node != nil && node.HomeDERP != 0 && !health.GetDERPRegionReceivedTime(node.HomeDERP).IsZero()
++		if currentKey && discovered && relayReady {
++			return
++		}
++		select {
++		case <-ctx.Done():
++			t.Fatalf("exit registration timed out (current key=%t, loopback endpoint=%t, relay frame=%t): %v",
++				currentKey, discovered, relayReady, ctx.Err())
++		case <-ticker.C:
++		}
++	}
 +}
 +
 +func startExit(t *testing.T, ctx context.Context, control *testcontrol.Server, dir string,
@@ -1618,8 +1658,9 @@ index 0000000000000000000000000000000000000000..1ec51330ea48c225047043d417fc2fe1
 +	}); err != nil {
 +		t.Fatal(err)
 +	}
-+	control.SetSubnetRoutes(status.Self.PublicKey, tsaddr.ExitRoutes())
 +	exit.RegisterFallbackTCPHandler(responder)
++	waitForExitRegistration(t, ctx, control, exit, status.Self.PublicKey)
++	control.SetSubnetRoutes(status.Self.PublicKey, tsaddr.ExitRoutes())
 +	return exit, status, closeExit
 +}
 +

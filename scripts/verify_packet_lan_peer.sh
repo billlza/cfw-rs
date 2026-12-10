@@ -20,7 +20,7 @@ if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
 fi
 
 toolchain_root="$repo_root/target/toolchains"
-go_root="$toolchain_root/go-$GO_VERSION"
+go_root="$toolchain_root/go-$EVIDENCE_GO_VERSION"
 go_bin="$go_root/bin/go"
 gofmt_bin="$go_root/bin/gofmt"
 source_root="$repo_root/tools/packet-lan-peer"
@@ -35,8 +35,8 @@ if [[ ! -x "$go_bin" || -L "$go_bin" || ! -x "$gofmt_bin" || -L "$gofmt_bin" ]];
   echo "error: the pinned Go tools are unavailable" >&2
   exit 1
 fi
-cfw_verify_go_toolchain_tree "$repo_root" "$toolchain_root" >/dev/null
-if [[ "$("$go_bin" version)" != "go version go$GO_VERSION darwin/arm64" ]]; then
+cfw_verify_evidence_go_toolchain_tree "$repo_root" "$toolchain_root" >/dev/null
+if [[ "$("$go_bin" version)" != "go version go$EVIDENCE_GO_VERSION darwin/arm64" ]]; then
   echo "error: pinned Go toolchain identity mismatch" >&2
   exit 1
 fi
@@ -189,7 +189,7 @@ if [[ "$artifact_sha256" != "$expected_artifact_sha256" ]]; then
   exit 1
 fi
 build_metadata="$("$go_bin" version -m "$artifact")"
-if [[ "${build_metadata%%$'\n'*}" != "$artifact: go$GO_VERSION" ]]; then
+if [[ "${build_metadata%%$'\n'*}" != "$artifact: go$EVIDENCE_GO_VERSION" ]]; then
   echo "error: packet LAN peer artifact Go version differs from the pin" >&2
   exit 1
 fi

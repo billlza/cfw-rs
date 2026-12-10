@@ -386,7 +386,7 @@ _SOURCE_CLOSURE_PLANS = {
     "go": {
         "classification": "external-build-tool-pinned-binary",
         "upstream": "https://go.dev/dl/",
-        "reference": "go1.27.1.darwin-arm64",
+        "reference": "go1.27.5.darwin-arm64",
         "closure_action": (
             "retain version, executable SHA-256, module verification, and the official release "
             "archive checksum as build provenance; do not add the compiler to corresponding source"
@@ -430,15 +430,15 @@ _SOURCE_CLOSURE_PLANS = {
     },
     "tauri-cli": {
         "classification": "official-registry-source-archive",
-        "upstream": "https://crates.io/crates/tauri-cli/2.11.4",
-        "reference": "tauri-cli-2.11.4.crate",
+        "upstream": "https://crates.io/crates/tauri-cli/2.12.0",
+        "reference": "tauri-cli-2.12.0.crate",
         "closure_action": (
-            "bind the crates.io checksum, published Cargo.lock checksum, digest-pinned dependency lock "
-            "update, patched Cargo.lock checksum, cargo-install record, executable SHA-256, and "
+            "bind the crates.io checksum, unchanged published Cargo.lock checksum, "
+            "cargo-install record, executable SHA-256, and "
             "version as external build-tool provenance"
         ),
         "acceptance": (
-            "bind crate checksum, extracted tree digest, both lock checksums, lock-patch checksum, "
+            "bind crate checksum, extracted tree digest, unchanged published Cargo.lock checksum, "
             "cargo-install identity, and binary version"
         ),
     },

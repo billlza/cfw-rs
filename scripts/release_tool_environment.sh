@@ -111,7 +111,7 @@ cfw_seal_release_tool_environment() {
   local cargo_input_identity cargo_input_root cargo_vendor_root
   local cargo_lock_sha256 cargo_vendor_sha256 unexpected_cargo_input
   local validation_python_dir validation_python_launcher validation_python_executable
-  policy_tool_root="$release_home/.cfm-release-tooling/policy-$CARGO_AUDIT_VERSION-$CARGO_DENY_VERSION"
+  policy_tool_root="$release_home/.cfm-release-tooling/policy-$CARGO_AUDIT_VERSION-$CARGO_DENY_VERSION-$CARGO_AUDIT_PATCHED_CARGO_LOCK_SHA256"
   cargo_aux_bin="$policy_tool_root/bin"
   python_series="${PYTHON_VERSION%.*}"
   if [[ $use_validation_python -eq 0 ]]; then

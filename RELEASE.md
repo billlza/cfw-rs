@@ -234,7 +234,7 @@ fallbacks.
 
 The compatible dependency refresh pins `golang.org/x/mod v0.41.0` and
 `golang.org/x/crypto v0.57.0`; both the module's minimum Go version and the
-compiler are `1.27.1`. The SOCKS correction materializes a checksum-bound
+compiler are `1.27.5`. The SOCKS correction materializes a checksum-bound
 private build workspace containing the corrected `sing v0.9.4` source while
 preserving the original module cache. The release vulnerability scan checks
 both the original versioned dependency graph and the corrected workspace,
@@ -471,16 +471,15 @@ in an isolated attempt journal until the ending identity matches the starting
 identity; output beyond the fixed 64 MiB streaming limit terminates the
 complete lane process group.
 
-The Tauri installer verifies the official 2.11.4 crate and its published lock,
-applies the digest-pinned `spin` 0.9.9 lock update, verifies the resulting lock,
-and installs only from that local source with `--locked` using isolated Cargo
+The Tauri installer verifies the official 2.12.0 crate and its unchanged published
+lock, and installs only from that local source with `--locked` using isolated Cargo
 home and target directories. It normalizes only Cargo's three exact root-level
 runtime tracking/lock files in the private offline cache copy, then proves the
 complete remaining registry tree is byte-identical before and after compilation.
 The normalization helper digest and policy are bound into the final toolchain
 manifest, and any fetch or install warning blocks the bootstrap. The sealed
-payload contains only its thin arm64 binary and clean patched crate source, lock, and licenses under
-`target/toolchains/tauri-cli-2.11.4`. Release scripts invoke that absolute
+payload contains only its thin arm64 binary and clean official crate source, lock, and licenses under
+`target/toolchains/tauri-cli-2.12.0`. Release scripts invoke that absolute
 binary; an ambient Cargo home cannot substitute it. Go, Node.js, XcodeGen,
 Tauri, the Go release tools, and the prepared Go module cache must each have a verified
 `sha256-tree-v2` manifest before use. A directory without its matching manifest,
@@ -518,7 +517,9 @@ dependency is proven unreachable in the shipped target and the project owner
 accepts the exact documented boundary; advisory IDs are never silently ignored.
 `rust-target-audit` derives the exact `aarch64-apple-darwin` all-features resolve
 graph before running `cargo-audit` with vulnerability and warning advisories
-denied. It disables only cargo-audit's duplicate per-package yanked query.
+denied. The cargo-audit and Tauri CLI installers verify the published crates and
+upstream lockfiles, apply the checked-in pin-project-lite 0.2.19 patches, and
+verify both resulting lockfile digests before building. The audit gate disables only cargo-audit's duplicate per-package yanked query.
 `cargo-deny` is the sole owner of current yanked status and consumes that same
 closed target metadata: bans, licenses and sources are evaluated against the
 verified offline Cargo inputs, while advisories and yanked status use a fresh
@@ -1438,7 +1439,7 @@ current or legacy caller-supplied Tauri secret variable. It resets `PATH`,
 resolves one fixed Homebrew Python probe to a canonical interpreter, disables
 Python site customization with `-S`, and calls the source-pinned launcher in an
 empty, explicit environment with only the archive path.
-The launcher verifies the complete fixed Tauri 2.11.4 toolchain tree and signer
+The launcher verifies the complete fixed Tauri 2.12.0 toolchain tree and signer
 digest before requesting the password. It then opens the fixed owner-only key
 at `~/Library/Application Support/Clash for Mac Release/Updater/cfw-rs-v2.key`
 with `O_NOFOLLOW`, validates the private `~/Library` anchor and every held

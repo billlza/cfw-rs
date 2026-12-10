@@ -327,21 +327,30 @@ fn typed_profiles_reject_unknown_fields_and_wrong_credential_kinds() {
 
 #[test]
 fn reality_requires_enabled_canonical_x25519_public_material() {
-    let fixture = include_str!("../../../../contracts/typed-profile-v1.json");
-    for invalid in [
-        fixture.replacen(
-            "jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0",
-            "jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS*",
-            1,
-        ),
-        fixture.replacen("0123456789abcdef", "0123456789ABCDEF", 1),
-        fixture.replacen(
-            "\"reality\": {\n          \"enabled\": true",
-            "\"reality\": {\n          \"enabled\": false",
-            1,
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../../contracts/typed-profile-v1.json")).unwrap();
+    for (key, invalid) in [
+        ("enabled", Value::Bool(false)),
+        ("short_id", Value::from("0123456789ABCDEF")),
+        (
+            "public_key",
+            Value::from("jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS*"),
         ),
     ] {
-        assert!(ValidatedSingBoxProfile::parse(&invalid).is_err());
+        let mut profile = fixture.clone();
+        let reality = profile["outbounds"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find_map(|outbound| outbound.pointer_mut("/tls/reality"))
+            .unwrap();
+        let field = reality.get_mut(key).unwrap();
+        assert_ne!(*field, invalid);
+        *field = invalid;
+        assert!(
+            ValidatedSingBoxProfile::parse(&profile.to_string()).is_err(),
+            "{key}"
+        );
     }
 }
 

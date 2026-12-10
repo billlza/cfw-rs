@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { testInEnglish } from "./support/english-messages.mjs";
 import { readFileSync } from "node:fs";
 
 import {
@@ -31,7 +32,7 @@ test("file picker and drag-drop admit supported profile source extensions", () =
   }
 });
 
-test("local reads preserve credential UTF-8 bytes and never use lossy File.text", async () => {
+testInEnglish("local reads preserve credential UTF-8 bytes and never use lossy File.text", async () => {
   const body = "socks5:// synthetic-user : 密码 :???@proxy.example:1080";
   const file = new File([body], "nodes.txt");
   file.text = () => { assert.fail("lossy text reader must not run"); };
@@ -40,7 +41,7 @@ test("local reads preserve credential UTF-8 bytes and never use lossy File.text"
   await assert.rejects(readProfileSourceFile(invalid), /must be UTF-8/);
 });
 
-test("oversized sources and Excel files fail before allocation", async () => {
+testInEnglish("oversized sources and Excel files fail before allocation", async () => {
   let reads = 0;
   const file = {
     name: "source.txt",

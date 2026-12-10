@@ -68,7 +68,7 @@ jobs:
         run: ./scripts/run_release_ci_gate.sh --validation-python-executable '${{ steps.validation-python.outputs.python-path }}' ci-no-masking
       - name: Verify evidence manifest lane (positive and negative)
         run: ./scripts/run_release_ci_gate.sh --validation-python-executable '${{ steps.validation-python.outputs.python-path }}' evidence-manifest-lane
-      - name: Verify 0.4.0 version contract
+      - name: Verify 0.5.0 preview version contract
         run: ./scripts/run_release_ci_gate.sh --validation-python-executable '${{ steps.validation-python.outputs.python-path }}' version-contract
       - name: Check Rust formatting
         run: ./scripts/run_release_ci_gate.sh --validation-python-executable '${{ steps.validation-python.outputs.python-path }}' rust-fmt
@@ -216,9 +216,11 @@ jobs:
           trap - EXIT
           validation_python='${{ steps.validation-python.outputs.python-path }}'
           test "$("$validation_python" --version)" = "Python $PYTHON_VERSION"
-          policy_root="$HOME/.cfm-release-tooling/policy-$CARGO_AUDIT_VERSION-$CARGO_DENY_VERSION/bin"
-          test "$("$policy_root/cargo-audit" --version)" = "cargo-audit $CARGO_AUDIT_VERSION"
-          test "$("$policy_root/cargo-deny" --version)" = "cargo-deny $CARGO_DENY_VERSION"
+          source scripts/release_tool_environment.sh
+          export CFW_UNSIGNED_VALIDATION_PYTHON="$validation_python"
+          cfw_seal_release_tool_environment unsigned-validation
+          test "$("$CFW_RELEASE_CARGO_AUDIT_EXECUTABLE" --version)" = "cargo-audit $CARGO_AUDIT_VERSION"
+          test "$("$CFW_RELEASE_CARGO_DENY_EXECUTABLE" --version)" = "cargo-deny $CARGO_DENY_VERSION"
       - name: Bootstrap verified release tools
         run: ./scripts/run_release_ci_gate.sh --validation-python-executable '${{ steps.validation-python.outputs.python-path }}' bootstrap-release-toolchain
       - name: Build and verify pinned packet LAN peer
@@ -258,8 +260,9 @@ jobs:
           TMPDIR: ${{ runner.temp }}
       - name: Exercise real pinned updater signer boundary
         run: ./scripts/run_release_ci_gate.sh --validation-python-executable '${{ steps.validation-python.outputs.python-path }}' updater-signer-integration
-      - name: Build and verify unsigned application skeleton
+      - name: Build and verify unsigned 0.5.0 validation skeleton (50000)
         run: >-
           ./scripts/build_unsigned_candidate.sh
+          --preview-validation
           --validation-python-executable
           '${{ steps.validation-python.outputs.python-path }}'

@@ -1,8 +1,8 @@
-import test from "node:test";
+import { testInEnglish } from "./support/english-messages.mjs";
 import assert from "node:assert/strict";
 import { createAutomationSettingsUI, automationDraft, preferencesFromAutomationDraft } from "../src/automation-settings.js";
 
-test("automation defaults do not register shortcuts or enable network changes", () => {
+testInEnglish("automation defaults do not register shortcuts or enable network changes", () => {
   const preferences = { shortcuts: [], network_enabled: false, network_rules: [] };
   const draft = automationDraft(preferences);
   assert.deepEqual(preferencesFromAutomationDraft(draft), preferences);
@@ -14,7 +14,7 @@ test("automation defaults do not register shortcuts or enable network changes", 
   assert.equal(preferencesFromAutomationDraft(draft).shortcuts[0].action, "toggle_core");
 });
 
-test("registration conflicts keep the automation dialog and the exact user draft", async () => {
+testInEnglish("registration conflicts keep the automation dialog and the exact user draft", async () => {
   const state = {};
   const calls = [];
   const ui = createAutomationSettingsUI({ state, renderPage: () => {}, appendLog: () => {}, dismissOtherDialogs: () => {},

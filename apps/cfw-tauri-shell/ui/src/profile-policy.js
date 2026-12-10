@@ -39,6 +39,21 @@ export function savedProfilePolicy(profile) {
   if (profile.app_selector != null) {
     groups.unshift(appSelectorGroup(profile.app_selector, nodes, profile.proxy_selections));
   }
+  // A nested selector inherits its chosen member's transport capabilities.
+  // An automatic group's current route is unknown while the engine is off.
+  const byName = new Map(groups.map((group) => [group.name, group]));
+  for (const group of groups) {
+    if (!nodes.has(group.name)) continue;
+    let member = group;
+    const visited = new Set();
+    while (member && !visited.has(member.name)) {
+      visited.add(member.name);
+      if (!byName.has(member.now)) break;
+      member = byName.get(member.now);
+    }
+    const leaf = member.now && !byName.has(member.now) ? nodes.get(member.now) : null;
+    nodes.get(group.name).udp = leaf?.udp ?? null;
+  }
   if (groups.length === 0) {
     groups.push({ name: CONFIGURED_NODES_GROUP, type: "List", now: document.route?.final ?? document.outbounds[0].tag, options: [...nodes.values()] });
   }

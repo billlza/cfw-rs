@@ -1,7 +1,7 @@
 // The profile repository as the dashboard sees it: the profile list, the
 // selected profile's saved policy, and the commands that change profiles.
 import { state, runtime } from "./state.js";
-import { errorText, formatBytes, formatRelativeUpdated } from "./text-format.js";
+import { errorText, formatBytes } from "./text-format.js";
 import { invoke } from "./ipc.js";
 import { t } from "./i18n.js";
 import { appendLog } from "./app-log.js";
@@ -221,9 +221,6 @@ export function createProfileData({ cancelDelayTest, loadProvidersSnapshot, begi
       state.profiles = profiles.map((profile) => ({
         id: profile.id,
         name: profile.name,
-        updated: profile.updated_epoch_secs
-          ? formatRelativeUpdated(profile.updated_epoch_secs)
-          : t("unknown"),
         updatedEpochSecs: profile.updated_epoch_secs ?? null,
         sourceKind: profile.source_kind,
         active: Boolean(profile.active),
@@ -236,9 +233,7 @@ export function createProfileData({ cancelDelayTest, loadProvidersSnapshot, begi
       state.invalidProfiles = invalidProfiles.map((profile) => ({
         id: profile.id,
         name: profile.name,
-        updated: profile.updated_epoch_secs
-          ? formatRelativeUpdated(profile.updated_epoch_secs)
-          : t("unknown"),
+        updatedEpochSecs: profile.updated_epoch_secs ?? null,
         sourceKind: profile.source_kind,
         selected: profile.selected,
         error: profile.error,

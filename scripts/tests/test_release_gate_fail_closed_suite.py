@@ -265,7 +265,6 @@ _PINNED_INPUTS = (
     "scripts/bootstrap_release_toolchain.sh",
     "scripts/install_pinned_tauri_cli.sh",
     "scripts/tauri_cargo_cache_contract.py",
-    "scripts/tauri-cli-2.11.4-dependency-refresh.patch",
     "scripts/xcodegen-2.46.0-installed-resources.patch",
     "crates/cfw-release-verifier/src/main.rs",
     ".github/workflows/ci.yml",
@@ -300,9 +299,14 @@ def _copy_pinned_tree(destination: Path) -> Path:
     artifact_bindings = manifest.get("artifactBindings")
     if not isinstance(artifact_bindings, dict):
         raise AssertionError("shipped artifact-binding closure is unavailable")
+    # These patches have their own digest pins outside artifactBindings.
+    lock_patches = (
+        manifest["tools"]["CARGO_AUDIT_LOCK_PATCH_PATH"],
+        manifest["tools"]["TAURI_CLI_LOCK_PATCH_PATH"],
+    )
     fixture_inputs = tuple(
         relative
-        for relative in dict.fromkeys((*_PINNED_INPUTS, *sorted(artifact_bindings)))
+        for relative in dict.fromkeys((*_PINNED_INPUTS, *lock_patches, *sorted(artifact_bindings)))
         if relative != lan_artifact_path
     )
     for relative in fixture_inputs:

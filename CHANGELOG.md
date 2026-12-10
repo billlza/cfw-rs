@@ -489,6 +489,9 @@
 
 ### Supply chain
 
+- Build the macOS and Windows engines with Go 1.27.5, x/net 0.64.0 and
+  pkg/sftp 1.13.13. The updates fix HTTP proxy connection reuse, resource
+  exhaustion in request and JSON processing, and a race in the SFTP server.
 - Move the Rust crates to the newest releases their requirements allow,
   among them wry 0.57.2, rustls-webpki 0.103.17 with webpki-root-certs
   1.0.12, mio 1.2.5 and uuid 1.29.2. wry 0.57.2 cancels a file upload on

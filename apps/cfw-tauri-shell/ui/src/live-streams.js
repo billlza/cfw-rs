@@ -24,8 +24,13 @@ function queueLiveStreamChange(lane, running, commands) {
 
     const token = captureEngineIdentityToken();
     if (!engineIdentityTokenIsCurrent(token)) return false;
-    const response = await commands.start();
-    const binding = normalizeStreamBinding(response, commands.stream, token.runtimeIdentity);
+    let binding;
+    try {
+      binding = normalizeStreamBinding(await commands.start(), commands.stream, token.runtimeIdentity);
+    } catch (error) {
+      if (intentEpoch !== lane.intentEpoch || !engineIdentityTokenIsCurrent(token)) return false;
+      throw error;
+    }
     if (intentEpoch !== lane.intentEpoch || !engineIdentityTokenIsCurrent(token)) {
       if (!lane.desiredRunning) await commands.stop(binding);
       return false;
@@ -67,6 +72,10 @@ export async function startLiveStreams() {
       if (engineEpoch !== runtime.engineIdentityEpoch) return;
     } catch (error) {
       if (engineEpoch !== runtime.engineIdentityEpoch) return;
+      if (running) {
+        if (name === "connections") state.connectionPaused = true;
+        else state.logsPaused = true;
+      }
       appendLog("error", name, t("Live stream unavailable: {error}", { error: errorText(error) }));
     }
   }

@@ -315,7 +315,7 @@ function updateStatusBar() { pageShell.updateStatusBar(); }
 
 const { bindGlobalEvents } = createGlobalEvents({
   editingRender, followWindowResize, overlayOpen, closeGlassOverlays, handleAction, applyProxyMode, applyToggle, renderPage,
-  patchLogStream,
+  patchLogStream, openPage,
 });
 const {
   onPage, onSettingsChanged, onUpdateAvailable, onUpdateProgress, onConnectionsSnapshot,
@@ -325,6 +325,18 @@ const {
   resetPersistedSettingsToSafeState, loadEngineStatus, loadRuntimeProjection, takeAnnouncedUpdate, openProductAboutDialog,
   updateInstall, scheduleConnectionsPatch, scheduleLogStreamPatch, importDroppedProfiles,
 });
+
+async function openPage(page) {
+  if (page !== "proxies") cancelDelayTest();
+  state.activePage = page;
+  await invoke("open_page", { page });
+  renderPage();
+  if (page !== state.activePage) return;
+  if (page === "proxies") await loadControllerSnapshotWithRetry(6, 400);
+  else if (page === "rules") await loadRulesSnapshot();
+  else return;
+  if (page === state.activePage) renderPage();
+}
 
 /// Every page binds its own controls after it renders.
 function bindPageEvents() {
@@ -338,18 +350,7 @@ function bindPageEvents() {
   document.querySelectorAll("[data-page]").forEach((button) => {
     button.addEventListener("click", async (event) => {
       const page = event.currentTarget.dataset.page;
-      if (page !== "proxies") cancelDelayTest();
-      state.activePage = page;
-      await invoke("open_page", { page });
-      renderPage();
-      if (page === "proxies") {
-        await loadControllerSnapshotWithRetry(6, 400);
-        renderPage();
-      }
-      if (page === "rules") {
-        await loadRulesSnapshot();
-        renderPage();
-      }
+      await openPage(page);
     });
   });
 

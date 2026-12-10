@@ -10,7 +10,7 @@ fn proxies_response_splits_groups_and_nodes() {
     let raw = r#"
         {
           "proxies": {
-            "Proxy": {"type":"Selector","all":["HK","DIRECT"],"now":"HK","history":[]},
+            "Proxy": {"type":"Selector","all":["HK","DIRECT"],"now":"HK","udp":false,"history":[]},
             "HK": {"type":"Shadowsocks","udp":true,"history":[{"time":"now","delay":23}]}
           }
         }
@@ -19,6 +19,7 @@ fn proxies_response_splits_groups_and_nodes() {
     let snapshot = ProxiesSnapshot::from(response);
     assert_eq!(snapshot.groups.len(), 1);
     assert_eq!(snapshot.groups[0].options, vec!["HK", "DIRECT"]);
+    assert_eq!(snapshot.groups[0].udp, Some(false));
     assert_eq!(snapshot.proxies.len(), 1);
     assert_eq!(snapshot.proxies[0].history[0].delay, 23);
 }

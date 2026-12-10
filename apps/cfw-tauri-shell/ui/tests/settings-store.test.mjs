@@ -209,7 +209,7 @@ test("appearance changes are saved, and a refusal recovers from the native store
   assert.equal(lastLog().message, "Appearance recovery failed: store corrupt");
   await theme.fire("change");
   assert.equal(lastLog().level, "warning", "unavailable preferences are not written");
-  assert.equal(d.renderPage.count(), 4);
+  assert.equal(d.renderPage.count(), 7, "each write renders the busy controls and their final state");
 });
 
 test("the startup Login Item read applies only to the snapshot it was taken for", async () => {

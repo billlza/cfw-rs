@@ -16,13 +16,18 @@ export async function closeConnectionsAfterProxyChange(
 ) {
   if (!engineIdentityTokenIsCurrent(token) || !publishAllowed()) return false;
   const count = state.connections.length;
-  if (!count) return true;
+  const stream = state.connectionStream;
   try {
     await invoke("close_all_connections");
     if (!engineIdentityTokenIsCurrent(token) || !publishAllowed()) return false;
-    state.connections = [];
-    state.connectionStream.rows = new Map();
-    appendLog("warning", "connection", t("Closed {count} connection(s) after {reason} switch", { count: count, reason: reason }));
+    if (state.connectionStream === stream) {
+      state.connections = [];
+      state.connectionStream.rows = new Map();
+    }
+    state.connectionStreamRevision += 1;
+    appendLog("warning", "connection", count
+      ? t("Closed {count} connection(s) after {reason} switch", { count, reason })
+      : t("Closed existing connections after {reason} switch", { reason }));
     return true;
   } catch (error) {
     if (!engineIdentityTokenIsCurrent(token) || !publishAllowed()) return false;
@@ -37,6 +42,9 @@ function resetControllerStateForInactiveEngine() {
   state.controllerStatus = "engine off";
 }
 
+let nextSnapshotRead = 0;
+let lastConnectionRead = 0;
+
 export async function loadControllerSnapshot(
   reportFailure = true,
   token = captureEngineIdentityToken(),
@@ -47,6 +55,8 @@ export async function loadControllerSnapshot(
     if (!state.engine.active) resetControllerStateForInactiveEngine();
     return false;
   }
+  const streamRevision = state.connectionStreamRevision;
+  const read = ++nextSnapshotRead;
   try {
     const snapshot = await invoke("controller_snapshot");
     if (!engineIdentityTokenIsCurrent(token) || !publishAllowed()) return false;
@@ -57,7 +67,9 @@ export async function loadControllerSnapshot(
       return false;
     }
     if (observe) observe(snapshot);
-    applyControllerSnapshot(snapshot);
+    const includeConnections = streamRevision === state.connectionStreamRevision && read > lastConnectionRead;
+    if (includeConnections && snapshot.connections) lastConnectionRead = read;
+    applyControllerSnapshot(snapshot, includeConnections);
     applyPendingControllerIntents();
     invoke("refresh_tray_menu").catch((error) => {
       if (engineIdentityTokenIsCurrent(token) && publishAllowed()) {

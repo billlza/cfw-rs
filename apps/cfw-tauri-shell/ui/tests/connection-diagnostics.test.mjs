@@ -11,10 +11,12 @@ const report = () => ({ observed_at_ms: 1793836800000, route: { kind: "engine_pr
   ipv4: { status: "observed", value: "198.51.100.1" }, ipv6: { status: "failed", reason: "connection_failed" },
   services: [{ name: "Claude", host: "claude.ai", response: { status: "observed", value: { http_status: 403, elapsed_ms: 128 } }, egress: { status: "failed", reason: "http_refused" } }],
 });
-const setup = (invoke, webRtc) => {
+const setup = (invoke, webRtc, readRevision = () => 1) => {
   const state = { engine: { active: true, generation: 1 }, mode: "Rule", proxyGroups: [{ name: "default", now: "one" }] };
   const runtime = { engineIdentityEpoch: 1 };
-  const view = createConnectionDiagnostics({ state, runtime, invoke, webRtc, renderPage() {}, requestId: () => "test-request" });
+  const view = createConnectionDiagnostics({ state, runtime, webRtc, renderPage() {}, requestId: () => "test-request",
+    invoke: (command, args) => command === "connection_network_revision" ? readRevision() : invoke(command, args),
+  });
   return { state, runtime, view };
 };
 
@@ -36,9 +38,11 @@ testInEnglish("opening diagnostics is passive; IPs are absent from markup until 
 testInEnglish("pending requests are deduplicated and engine or selection changes reject their results", async () => {
   let finish;
   let calls = 0;
-  const { state, view } = setup(() => { calls++; return new Promise((resolve) => { finish = resolve; }); });
+  const started = Promise.withResolvers();
+  const { state, view } = setup(() => { calls++; started.resolve(); return new Promise((resolve) => { finish = resolve; }); });
   const running = view.actions["diagnostic-run"]();
   await view.actions["diagnostic-run"]();
+  await started.promise;
   assert.equal(calls, 1);
   state.proxyGroups[0].now = "two";
   finish(report());
@@ -64,12 +68,14 @@ testInEnglish("switching routing mode makes the old HTTPS result ineligible for 
 
 testInEnglish("a host routing change invalidates results without waiting for the dashboard snapshot", async () => {
   let finish;
+  const started = Promise.withResolvers();
   const { view } = setup(
     async () => report(),
-    () => new Promise((resolve) => { finish = resolve; }),
+    () => new Promise((resolve) => { finish = resolve; started.resolve(); }),
   );
   await view.actions["diagnostic-run"]();
   const pending = view.actions["diagnostic-udp"]();
+  await started.promise;
   view.onRoutingModeChanged();
   finish({ status: "observed", addresses: ["198.51.100.1"] });
   await pending;
@@ -80,8 +86,10 @@ testInEnglish("a host routing change invalidates results without waiting for the
 
 testInEnglish("a route change during ICE retains partial addresses and the timeout without attributing the exit", async () => {
   let finish;
-  const { state, view } = protectedSetup(() => new Promise((resolve) => { finish = resolve; }));
+  const started = Promise.withResolvers();
+  const { state, view } = protectedSetup(() => new Promise((resolve) => { finish = resolve; started.resolve(); }));
   const pending = view.actions["diagnostic-udp"]();
+  await started.promise;
   state.engine.tunnelActive = false;
   finish({ status: "failed", reason: "timeout", addresses: ["198.51.100.1", "2001:db8::1"] });
   await pending;
@@ -143,11 +151,12 @@ testInEnglish("macOS network changes during or between checks invalidate attribu
   for (const changeDuringIce of [true, false]) {
     let revision = 1;
     const { state, view } = setup(
-      async (command) => command === "connection_network_revision" ? revision : report(),
+      async () => report(),
       async () => {
         if (changeDuringIce) revision++;
         return { status: "failed", reason: "timeout", addresses: ["203.0.113.77"] };
       },
+      () => revision,
     );
     state.payload = { product: { operating_system: "macos" } };
     await view.actions["diagnostic-udp"]();
@@ -165,12 +174,12 @@ testInEnglish("macOS network changes during or between checks invalidate attribu
 testInEnglish("a failed Mac route observation keeps ICE addresses but cannot establish an exit comparison", async () => {
   let reads = 0;
   const { state, view } = setup(
-    async (command) => {
-      if (command !== "connection_network_revision") return report();
+    async () => report(),
+    async () => ({ status: "observed", addresses: ["203.0.113.77"] }),
+    () => {
       if (++reads === 4) throw new Error("private native error");
       return 1;
     },
-    async () => ({ status: "observed", addresses: ["203.0.113.77"] }),
   );
   state.payload = { product: { operating_system: "macos" } };
   await view.actions["diagnostic-run"]();
@@ -184,11 +193,13 @@ testInEnglish("a failed Mac route observation keeps ICE addresses but cannot est
 testInEnglish("cancellation reaches the owned request and a late result never appears", async () => {
   let finish;
   const calls = [];
+  const started = Promise.withResolvers();
   const { view } = setup((command, args) => {
     calls.push([command, args]);
-    return command === "connection_diagnostics" ? new Promise((resolve) => { finish = resolve; }) : Promise.resolve();
+    return command === "connection_diagnostics" ? new Promise((resolve) => { finish = resolve; started.resolve(); }) : Promise.resolve();
   });
   const running = view.actions["diagnostic-run"]();
+  await started.promise;
   await view.actions["diagnostic-cancel"]();
   assert.deepEqual(calls[1], ["cancel_connection_diagnostics", { requestId: "test-request" }]);
   finish(report()); await running;
@@ -397,4 +408,45 @@ testInEnglish("a UDP exit observed under WebRTC leak protection is reported as a
   const plain = setup(async () => report(), async () => ({ status: "observed", addresses: ["198.51.100.1"] }));
   await plain.view.actions["diagnostic-udp"]();
   assert.doesNotMatch(plain.view.render(), /still observed a UDP exit/u);
+});
+
+testInEnglish("Windows cannot compare HTTPS and UDP across physical route changes", async () => {
+  let revision = 1;
+  const { state, view } = setup(
+    async () => report(),
+    async () => ({ status: "observed", addresses: ["198.51.100.1"] }),
+    () => revision,
+  );
+  state.payload = { product: { operating_system: "windows" } };
+  await view.actions["diagnostic-run"]();
+  revision++;
+  await view.actions["diagnostic-udp"]();
+  assert.match(view.render(), /No comparable HTTPS result/u);
+  assert.doesNotMatch(view.render(), /Observed UDP and HTTPS exits match/u);
+});
+
+testInEnglish("Windows rejects a DNS observation spanning a network change", async () => {
+  let revision = 0;
+  const { state, view } = setup(async (command) => {
+    assert.equal(command, "connection_dns_check");
+    revision++;
+    return { resolvers: ["198.51.100.20"] };
+  }, undefined, () => revision);
+  state.payload = { product: { operating_system: "windows" } };
+  await view.actions["diagnostic-dns"]();
+  view.actions["diagnostic-hide"]();
+  assert.match(view.render(), /network configuration changed/u);
+  assert.doesNotMatch(view.render(), /198\.51\.100\.20/u);
+});
+
+testInEnglish("cancelling during the first route observation never starts the HTTPS request", async () => {
+  const boundary = Promise.withResolvers();
+  const calls = [];
+  const { view } = setup((command) => calls.push(command), undefined, () => boundary.promise);
+  const pending = view.actions["diagnostic-run"]();
+  await view.actions["diagnostic-cancel"]();
+  boundary.resolve(7);
+  await pending;
+  assert.deepEqual(calls, ["cancel_connection_diagnostics"]);
+  assert.match(view.render(), /Cancelled/u);
 });

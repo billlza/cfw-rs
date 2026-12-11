@@ -65,10 +65,11 @@ use endpoints::{EndpointCandidateCursor, EndpointRole};
 pub(crate) use maintenance::{EngineMaintenanceError, EngineMaintenanceLease, ProfileControlError};
 use maintenance::{EngineMaintenanceGate, EngineModeChangeIntent, EngineModeChangeLease};
 use preparation::{ActiveControllerBinding, EngineEndpointBinding};
+pub(crate) use runtime_access::engine_snapshot_is_off;
 use runtime_access::{
-    commit_endpoint_rebind, engine_snapshot_is_off, read_active_controller_access,
-    read_controller_access, read_engine_settings, record_endpoint_runtime,
-    selected_profile_for_mode, stage_endpoint_rebind,
+    commit_endpoint_rebind, read_active_controller_access, read_controller_access,
+    read_engine_settings, record_endpoint_runtime, selected_profile_for_mode,
+    stage_endpoint_rebind,
 };
 
 #[cfg(target_os = "macos")]

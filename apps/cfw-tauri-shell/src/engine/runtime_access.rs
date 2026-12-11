@@ -278,7 +278,7 @@ pub(super) fn commit_endpoint_rebind(
 
 /// Off both as requested and as observed; a pending, failed or stopping
 /// engine is not Off.
-pub(super) fn engine_snapshot_is_off(snapshot: &EngineSnapshot) -> bool {
+pub(crate) fn engine_snapshot_is_off(snapshot: &EngineSnapshot) -> bool {
     snapshot.desired_mode == EngineMode::Off && snapshot.state == EngineState::Off
 }
 

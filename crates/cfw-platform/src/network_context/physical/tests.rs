@@ -144,6 +144,7 @@ fn context(
         interface: interface.into(),
         kind,
         ssid: ssid.map(str::to_owned),
+        ssid_issue: None,
         addresses: addresses.iter().map(|value| (*value).to_owned()).collect(),
     }
 }
@@ -409,5 +410,24 @@ fn an_unreadable_store_fails_the_observation() {
     assert_eq!(
         current_context(&network).expect("IPv4 already supplied the primary"),
         Some(context("en5", NetworkKind::Wired, None, &["10.0.0.5"]))
+    );
+}
+
+#[test]
+fn physical_ipv6_primary_wins_over_virtual_ipv4_and_link_local_wifi() {
+    let network = FakeNetwork::with_services(vec![
+        FakeService::physical("IEEE80211", "en0", "wifi"),
+        FakeService::physical("Ethernet", "en9", "wired"),
+    ])
+    .primary("IPv4", "utun4")
+    .primary("IPv6", "en9")
+    .addresses("wifi", "IPv6", &["fe80::5"])
+    .addresses("wired", "IPv6", &["2001:db8::5"]);
+    assert_eq!(
+        current_context(&network)
+            .expect("observe")
+            .unwrap()
+            .interface,
+        "en9"
     );
 }

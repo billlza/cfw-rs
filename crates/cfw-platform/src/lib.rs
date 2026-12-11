@@ -29,7 +29,7 @@ mod network_context;
 #[cfg(target_os = "macos")]
 mod network_observation;
 pub use network_context::{
-    NetworkContext, NetworkKind, current_network_context, request_wifi_name_access,
+    NetworkContext, NetworkKind, WifiNameIssue, current_network_context, request_wifi_name_access,
 };
 #[cfg(target_os = "macos")]
 mod release_security;
@@ -39,6 +39,8 @@ pub use system_version::operating_system_version;
 mod windows;
 #[cfg(windows)]
 pub use windows::diagnostics::{WindowsAdapterObservation, observe_windows_adapters};
+#[cfg(windows)]
+pub use windows::network_revision::WindowsNetworkRevision;
 #[cfg(windows)]
 pub use windows::shell::{
     open_windows_external_url, open_windows_path, open_windows_startup_settings,

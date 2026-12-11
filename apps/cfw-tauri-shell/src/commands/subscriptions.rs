@@ -150,13 +150,9 @@ pub(crate) async fn import_profile_url(
     activate: bool,
 ) -> Result<ProfileImportResult, String> {
     let target = validate_subscription_url(&url)?;
-    let body = fetch_subscription_bounded(
-        &target,
-        MAX_SUBSCRIPTION_DOCUMENT_BYTES,
-        &SubscriptionRoute::for_engine(&engine)?,
-    )
-    .await?;
-    import_online(
+    let route = SubscriptionRoute::for_engine(&engine)?;
+    let body = fetch_remote_document(&target, &route).await?;
+    import_resolved(
         &engine,
         &retirement,
         &profiles,
@@ -176,7 +172,8 @@ pub(crate) async fn import_profile_text(
     name: Option<String>,
     body: String,
 ) -> Result<ProfileImportResult, String> {
-    import_online(&engine, &retirement, &profiles, body, name, None, false).await
+    let body = resolve_provider_documents(body, || SubscriptionRoute::for_engine(&engine)).await?;
+    import_resolved(&engine, &retirement, &profiles, body, name, None, false).await
 }
 
 /// A copy has its own stable identity for the lifetime of the confirmation.
@@ -213,10 +210,11 @@ pub(crate) async fn import_profile_file(
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
     });
-    import_online(&engine, &retirement, &profiles, body, name, None, activate).await
+    let body = resolve_provider_documents(body, || SubscriptionRoute::for_engine(&engine)).await?;
+    import_resolved(&engine, &retirement, &profiles, body, name, None, activate).await
 }
 
-async fn import_online(
+async fn import_resolved(
     engine: &ManagedEngine,
     retirement: &PlatformMaintenanceGate,
     profiles: &ManagedProfiles,
@@ -225,7 +223,6 @@ async fn import_online(
     source_url: Option<String>,
     activate: bool,
 ) -> Result<ProfileImportResult, String> {
-    let body = resolve_provider_documents(body, &SubscriptionRoute::for_engine(engine)?).await?;
     let repository = profiles.repository().clone();
     let vault = profiles.credential_vault().clone();
     apply_profile_change(engine, retirement, move |settings| async move {
@@ -260,7 +257,8 @@ async fn fetch_update(
         load_profile(repository, &read_id)
     })
     .await?;
-    let (target, body) = fetch_subscription_of(engine, &before_fetch).await?;
+    let route = SubscriptionRoute::for_engine(engine)?;
+    let (target, body) = fetch_subscription_of(&route, &before_fetch).await?;
     Ok(FetchedUpdate {
         before_fetch,
         target,
@@ -271,7 +269,7 @@ async fn fetch_update(
 /// Downloads the subscription a stored profile comes from, outside the engine
 /// queue: the address it was fetched from and the document found there.
 async fn fetch_subscription_of(
-    engine: &ManagedEngine,
+    route: &SubscriptionRoute,
     stored: &StoredProfile,
 ) -> Result<(reqwest::Url, String), String> {
     let source_url = stored.source_url.as_deref().ok_or_else(|| {
@@ -281,10 +279,16 @@ async fn fetch_subscription_of(
         )
     })?;
     let target = validate_subscription_url(source_url)?;
-    let route = SubscriptionRoute::for_engine(engine)?;
-    let body = fetch_subscription_bounded(&target, MAX_SUBSCRIPTION_DOCUMENT_BYTES, &route).await?;
-    let body = resolve_provider_documents(body, &route).await?;
+    let body = fetch_remote_document(&target, route).await?;
     Ok((target, body))
+}
+
+async fn fetch_remote_document(
+    target: &reqwest::Url,
+    route: &SubscriptionRoute,
+) -> Result<String, String> {
+    let body = fetch_subscription_bounded(target, MAX_SUBSCRIPTION_DOCUMENT_BYTES, route).await?;
+    resolve_provider_documents(body, || Ok(route.clone())).await
 }
 
 /// Fetch outside the engine queue, then prepare the download at admission; a

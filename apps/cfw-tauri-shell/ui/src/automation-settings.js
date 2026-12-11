@@ -88,11 +88,9 @@ export function createAutomationSettingsUI({ state, invoke, renderPage, appendLo
     const network = snapshot.network;
     const operatingSystem = state.payload.product.operating_system;
     const presentation = platformPresentation(operatingSystem);
-    // Windows refuses the complete network observation when SSID access fails;
-    // it does not return a Wi-Fi object with a missing name as macOS does.
-    // Keep that error visible while offering the existing settings entry point.
-    const showWifiHelp = (network?.kind === "wifi" && !network.ssid)
-      || (operatingSystem === "windows" && Boolean(snapshot.network_error));
+    const nameIssue = network?.ssid_issue;
+    const showWifiHelp = network?.kind === "wifi" && !network.ssid
+      && (operatingSystem === "macos" || nameIssue?.kind === "permission_denied");
     const networkLabel = snapshot.network_error ?? (network ? `${network.kind === "wifi" ? "Wi-Fi" : t("Wired")} · ${network.interface}${network.ssid ? ` · ${network.ssid}` : ""}` : t("No active physical network"));
     return `<div class="glass-dialog-backdrop" data-automation-dismiss></div>
       <section class="glass-dialog automation-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="automation-title">
@@ -104,6 +102,7 @@ export function createAutomationSettingsUI({ state, invoke, renderPage, appendLo
         ${dialog.networkReadError
           ? `<p class="glass-dialog-copy warning" role="alert">${escapeHtml(t("Current network: {network}", { network: dialog.networkReadError }))}</p>`
           : `<p class="glass-dialog-copy">${escapeHtml(t("Current network: {network}", { network: networkLabel }))}</p>`}
+        ${!dialog.networkReadError && nameIssue?.kind === "unavailable" ? `<p class="glass-dialog-copy warning" role="alert">${escapeHtml(nameIssue.detail)}</p>` : ""}
         ${!dialog.networkReadError && showWifiHelp ? `<p class="glass-dialog-copy">${escapeHtml(t(presentation.wifiNameUnavailable))}</p><button type="button" class="glass-btn ghost" data-wifi-permission${disabled}>${escapeHtml(t(presentation.wifiAccessAction))}</button>` : ""}
         <button type="button" class="glass-btn ghost" data-network-refresh${disabled}>${escapeHtml(t("Refresh network status"))}</button>
         ${dialog.notice ? `<p class="glass-dialog-copy" role="status">${escapeHtml(dialog.notice)}</p>` : ""}

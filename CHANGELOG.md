@@ -2,6 +2,17 @@
 
 ## 0.5.2 — 2026-12-03
 
+### Network handling
+
+- Defer subscription and provider downloads while the engine is changing mode
+  or its stop is unconfirmed. Cancel an in-flight download when its route changes.
+- Preserve a manual stop across shortcut edits and address renewals on the
+  same physical network. Wi-Fi rules respect their configured order when the
+  network name is unavailable. Windows reports name access and adapter errors separately.
+- On macOS, check the physical IPv6 primary when the IPv4 primary is virtual.
+  Windows connection diagnostics now observe native network changes before
+  comparing results and send the Windows product name in HTTP requests.
+
 ### Interface
 
 - Translate the interface text that never reached the language catalogs:

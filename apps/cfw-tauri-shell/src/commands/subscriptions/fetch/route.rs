@@ -1,13 +1,16 @@
 //! Which way a download leaves this process and who answers its DNS lookups,
 //! as the engine's state decides when the download starts.
 
-use cfw_engine_api::EngineState;
+use cfw_engine_api::{EngineMode, EngineSnapshot};
+use std::future::Future;
+use tokio::sync::watch;
 
 use crate::engine::RuntimeControllerAccess;
 
 /// How a subscription or provider download reaches its server.
 #[derive(Clone, Debug)]
 pub(in crate::commands) struct SubscriptionRoute {
+    changes: watch::Receiver<EngineSnapshot>,
     pub(in crate::commands) transport: SubscriptionTransport,
     pub(in crate::commands) resolver: SubscriptionResolver,
 }
@@ -40,44 +43,38 @@ pub(in crate::commands) enum SubscriptionResolver {
     Engine(RuntimeControllerAccess),
 }
 
-/// What a download takes from the engine in one state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct EngineUse {
-    /// The engine's mixed listener carries the download.
-    mixed_listener: bool,
-    /// The engine's resolver answers the download's lookups.
-    resolver: bool,
-}
+const ROUTE_CHANGED: &str = "subscription download stopped because the engine route changed";
 
-impl EngineUse {
-    fn for_state(state: &EngineState) -> Self {
-        Self {
-            mixed_listener: matches!(
-                state,
-                EngineState::LocalProxyActive { .. }
-                    | EngineState::ProxyActive { .. }
-                    | EngineState::TunnelSystemProxyActive { .. }
-            ),
-            resolver: state.active_mode().tunnel_enabled(),
-        }
+/// A failed or transitional state can still own sockets or a tunnel.
+fn download_mode(snapshot: &EngineSnapshot) -> Option<EngineMode> {
+    if crate::engine::engine_snapshot_is_off(snapshot) {
+        return Some(EngineMode::Off);
     }
+    let mode = snapshot.state.active_mode();
+    (mode != EngineMode::Off && mode == snapshot.desired_mode).then_some(mode)
 }
 
 impl SubscriptionRoute {
-    /// The route for the engine as it is now: transport and resolver come from
-    /// one snapshot and the controller access bound to it.
     pub(in crate::commands) fn for_engine(
         engine: &crate::engine::ManagedEngine,
     ) -> Result<Self, String> {
-        let snapshot = engine.coordinator.snapshot();
-        let uses = EngineUse::for_state(&snapshot.state);
-        if !uses.mixed_listener && !uses.resolver {
-            // Off/failed configurations can still download repairs without
-            // starting a network owner.
-            return Ok(Self {
+        Self::when_ready(engine)?.ok_or_else(|| "Wait for the engine to finish changing mode or recover it before downloading a subscription.".to_owned())
+    }
+
+    pub(in crate::commands) fn when_ready(
+        engine: &crate::engine::ManagedEngine,
+    ) -> Result<Option<Self>, String> {
+        let mut changes = engine.coordinator.subscribe();
+        let snapshot = changes.borrow_and_update().clone();
+        let Some(mode) = download_mode(&snapshot) else {
+            return Ok(None);
+        };
+        if mode == EngineMode::Off {
+            return Ok(Some(Self {
+                changes,
                 transport: SubscriptionTransport::Direct,
                 resolver: SubscriptionResolver::System,
-            });
+            }));
         }
         let identity = crate::commands::controller::running_runtime_identity(
             engine.coordinator.runtime_platform(),
@@ -86,21 +83,42 @@ impl SubscriptionRoute {
         .map_err(|_| "subscription download cannot bind an inconsistent active engine")?;
         let runtime = engine.runtime_controller_access(identity);
         let access = runtime.current().map_err(|error| error.to_string())?;
-        let transport = if uses.mixed_listener {
+        let transport = if mode != EngineMode::Tunnel {
             SubscriptionTransport::LocalProxy(access.settings().mixed_port)
         } else {
             // Pure TUN captures the ordinary socket.
             SubscriptionTransport::Direct
         };
-        let resolver = if uses.resolver {
+        let resolver = if mode.tunnel_enabled() {
             SubscriptionResolver::Engine(runtime)
         } else {
             SubscriptionResolver::System
         };
-        Ok(Self {
+        Ok(Some(Self {
+            changes,
             transport,
             resolver,
-        })
+        }))
+    }
+
+    pub(in crate::commands) fn is_current(&self) -> bool {
+        matches!(self.changes.has_changed(), Ok(false))
+    }
+
+    /// A notification invalidates this choice even if the network later
+    /// returns to the same mode. Drop all pending network I/O on that edge.
+    pub(super) async fn while_current<T>(
+        &self,
+        request: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
+        let mut changes = self.changes.clone();
+        tokio::select! {
+            biased;
+            _ = changes.changed() => Err(ROUTE_CHANGED.into()),
+            result = request => {
+                if self.is_current() { result } else { Err(ROUTE_CHANGED.into()) }
+            }
+        }
     }
 }
 

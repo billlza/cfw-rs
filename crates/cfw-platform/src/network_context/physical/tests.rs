@@ -98,12 +98,12 @@ impl NetworkSystem for FakeNetwork {
             .map(|(_, value)| value.clone()))
     }
 
-    fn wifi_name(&self, interface: &str) -> Option<Option<String>> {
+    fn wifi_name(&self, interface: &str) -> Option<String> {
         self.wifi_lookups.borrow_mut().push(interface.to_owned());
         self.wifi
             .iter()
             .find(|(name, _)| *name == interface)
-            .map(|(_, ssid)| ssid.map(str::to_owned))
+            .and_then(|(_, ssid)| ssid.map(str::to_owned))
     }
 }
 
@@ -178,6 +178,16 @@ fn the_primary_physical_interface_is_the_current_network() {
         current_context(&wifi_and_ethernet().primary("IPv6", "en5")).expect("observed"),
         Some(ethernet)
     );
+    // An existing IPv4 dictionary may omit the primary interface.
+    assert_eq!(
+        current_context(
+            &wifi_and_ethernet()
+                .with_state("State:/Network/Global/IPv4", dictionary(&[]))
+                .primary("IPv6", "en5")
+        )
+        .expect("observed"),
+        Some(context("en5", NetworkKind::Wired, None, &["10.0.0.5"]))
+    );
     // The IPv4 primary wins over the IPv6 one.
     assert_eq!(
         current_context(
@@ -249,15 +259,14 @@ fn addresses_from_both_families_are_sorted_and_deduplicated_without_loopback() {
             &["192.168.1.5", "2001:db8::5", "fe80::1"]
         ))
     );
-    assert_eq!(*network.wifi_lookups.borrow(), ["en7"]);
+    assert!(network.wifi_lookups.borrow().is_empty());
 }
 
 #[test]
 fn a_wifi_interface_without_a_visible_name_is_still_wifi() {
     let network =
         FakeNetwork::with_services(vec![FakeService::physical("IEEE80211", "en0", "wifi")])
-            .addresses("wifi", "IPv4", &["192.168.1.5"])
-            .wifi("en0", None);
+            .addresses("wifi", "IPv4", &["192.168.1.5"]);
     assert_eq!(
         current_context(&network).expect("observed"),
         Some(context("en0", NetworkKind::Wifi, None, &["192.168.1.5"]))
@@ -372,8 +381,11 @@ fn a_wifi_name_is_at_most_32_bytes() {
         ))
     );
 
-    let network = wifi_and_ethernet().wifi("en5", Some("a-network-name-of-thirty-three-by"));
-    assert_eq!(network.wifi[1].1.map(str::len), Some(33));
+    let network =
+        FakeNetwork::with_services(vec![FakeService::physical("IEEE80211", "en0", "wifi")])
+            .addresses("wifi", "IPv4", &["192.168.1.5"])
+            .wifi("en0", Some("a-network-name-of-thirty-three-by"));
+    assert_eq!(network.wifi[0].1.map(str::len), Some(33));
     assert_eq!(error(&network), "observed Wi-Fi name exceeds 32 bytes");
 }
 
@@ -386,8 +398,16 @@ fn an_unreadable_store_fails_the_observation() {
     ] {
         let network = FakeNetwork {
             unreadable: Some(key.to_owned()),
-            ..wifi_and_ethernet().primary("IPv4", "en5")
+            ..wifi_and_ethernet()
         };
         assert_eq!(error(&network), format!("fake dynamic store refused {key}"));
     }
+    let network = FakeNetwork {
+        unreadable: Some("State:/Network/Global/IPv6".into()),
+        ..wifi_and_ethernet().primary("IPv4", "en5")
+    };
+    assert_eq!(
+        current_context(&network).expect("IPv4 already supplied the primary"),
+        Some(context("en5", NetworkKind::Wired, None, &["10.0.0.5"]))
+    );
 }

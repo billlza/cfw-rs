@@ -23,9 +23,8 @@ pub(super) trait NetworkSystem {
     fn services(&self) -> Result<Vec<Self::Service>>;
     /// The dynamic-store value at `key`; None when the key is absent.
     fn state(&self, key: &str) -> Result<Option<CFRetained<CFType>>>;
-    /// CoreWLAN's view of an interface: None when it is not Wi-Fi, otherwise
-    /// the network name it reports, if it reports one.
-    fn wifi_name(&self, interface: &str) -> Option<Option<String>>;
+    /// The optional CoreWLAN name for a physical Wi-Fi service.
+    fn wifi_name(&self, interface: &str) -> Option<String>;
 }
 
 /// One service of the current network set.
@@ -47,13 +46,15 @@ pub(super) fn current_context(system: &impl NetworkSystem) -> Result<Option<Netw
     if services.len() > MAX_ENTRIES {
         bail!("network service count exceeds its observation bound")
     }
-    let ipv4 = state_dictionary(system, "State:/Network/Global/IPv4")?;
-    let ipv6 = state_dictionary(system, "State:/Network/Global/IPv6")?;
-    let primary = ipv4
-        .or(ipv6)
-        .map(|global| string(&global, "PrimaryInterface"))
-        .transpose()?
-        .flatten();
+    let mut primary = None;
+    for key in ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6"] {
+        if let Some(state) = state_dictionary(system, key)?
+            && let Some(interface) = string(&state, "PrimaryInterface")?
+        {
+            primary = Some(interface);
+            break;
+        }
+    }
     let mut candidates = Vec::new();
     for service in services {
         if !service.is_enabled() {
@@ -65,9 +66,11 @@ pub(super) fn current_context(system: &impl NetworkSystem) -> Result<Option<Netw
         let kind = interface
             .kind
             .context("network interface type is unavailable")?;
-        if !matches!(kind.as_str(), "Ethernet" | "IEEE80211") {
-            continue;
-        }
+        let kind = match kind.as_str() {
+            "Ethernet" => NetworkKind::Wired,
+            "IEEE80211" => NetworkKind::Wifi,
+            _ => continue,
+        };
         let name = interface
             .bsd_name
             .context("physical network interface name is unavailable")?;
@@ -90,18 +93,16 @@ pub(super) fn current_context(system: &impl NetworkSystem) -> Result<Option<Netw
         }
         addresses.sort();
         addresses.dedup();
-        let wifi = system.wifi_name(&name);
-        let ssid = wifi.clone().flatten();
+        let ssid = match kind {
+            NetworkKind::Wifi => system.wifi_name(&name),
+            NetworkKind::Wired => None,
+        };
         if ssid.as_ref().is_some_and(|v| v.len() > 32) {
             bail!("observed Wi-Fi name exceeds 32 bytes")
         }
         candidates.push(NetworkContext {
             interface: name,
-            kind: if wifi.is_some() {
-                NetworkKind::Wifi
-            } else {
-                NetworkKind::Wired
-            },
+            kind,
             ssid,
             addresses,
         });

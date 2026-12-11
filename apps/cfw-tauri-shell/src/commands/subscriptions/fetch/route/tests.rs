@@ -145,3 +145,19 @@ async fn an_engine_change_cancels_in_flight_work_and_all_sibling_provider_routes
     assert!(dropped.await.is_err());
     assert!(!sibling.is_current());
 }
+
+#[test]
+fn a_transition_during_controller_binding_defers_the_download_without_a_failure_cooldown() {
+    let (sender, changes) = watch::channel(EngineSnapshot::default());
+    let stable_error = "controller binding is unreadable".to_owned();
+    let result = SubscriptionRoute::observe(changes.clone(), |_| Err(stable_error.clone()));
+    assert_eq!(result.unwrap_err(), stable_error);
+    let result = SubscriptionRoute::observe(changes, |_| {
+        sender.send_replace(EngineSnapshot {
+            desired_mode: EngineMode::Tunnel,
+            ..Default::default()
+        });
+        Err("the previous controller is no longer bound".into())
+    });
+    assert!(result.unwrap().is_none());
+}

@@ -64,37 +64,56 @@ impl SubscriptionRoute {
     pub(in crate::commands) fn when_ready(
         engine: &crate::engine::ManagedEngine,
     ) -> Result<Option<Self>, String> {
-        let mut changes = engine.coordinator.subscribe();
-        let snapshot = changes.borrow_and_update().clone();
-        let Some(mode) = download_mode(&snapshot) else {
-            return Ok(None);
-        };
-        if mode == EngineMode::Off {
-            return Ok(Some(Self {
-                changes,
-                transport: SubscriptionTransport::Direct,
-                resolver: SubscriptionResolver::System,
-            }));
-        }
-        let identity = crate::commands::controller::running_runtime_identity(
-            engine.coordinator.runtime_platform(),
-            &snapshot,
+        Self::observe(engine.coordinator.subscribe(), |snapshot| {
+            let Some(mode) = download_mode(snapshot) else {
+                return Ok(None);
+            };
+            if mode == EngineMode::Off {
+                return Ok(Some((
+                    SubscriptionTransport::Direct,
+                    SubscriptionResolver::System,
+                )));
+            }
+            let identity = crate::commands::controller::running_runtime_identity(
+                engine.coordinator.runtime_platform(),
+                snapshot,
+            )
+            .map_err(|_| "subscription download cannot bind an inconsistent active engine")?;
+            let runtime = engine.runtime_controller_access(identity);
+            let access = runtime.current().map_err(|error| error.to_string())?;
+            let transport = if mode != EngineMode::Tunnel {
+                SubscriptionTransport::LocalProxy(access.settings().mixed_port)
+            } else {
+                // Pure TUN captures the ordinary socket.
+                SubscriptionTransport::Direct
+            };
+            let resolver = if mode.tunnel_enabled() {
+                SubscriptionResolver::Engine(runtime)
+            } else {
+                SubscriptionResolver::System
+            };
+            Ok(Some((transport, resolver)))
+        })
+    }
+
+    fn observe(
+        mut changes: watch::Receiver<EngineSnapshot>,
+        select: impl FnOnce(
+            &EngineSnapshot,
         )
-        .map_err(|_| "subscription download cannot bind an inconsistent active engine")?;
-        let runtime = engine.runtime_controller_access(identity);
-        let access = runtime.current().map_err(|error| error.to_string())?;
-        let transport = if mode != EngineMode::Tunnel {
-            SubscriptionTransport::LocalProxy(access.settings().mixed_port)
-        } else {
-            // Pure TUN captures the ordinary socket.
-            SubscriptionTransport::Direct
-        };
-        let resolver = if mode.tunnel_enabled() {
-            SubscriptionResolver::Engine(runtime)
-        } else {
-            SubscriptionResolver::System
-        };
-        Ok(Some(Self {
+            -> Result<Option<(SubscriptionTransport, SubscriptionResolver)>, String>,
+    ) -> Result<Option<Self>, String> {
+        // Release the watch lock before looking up the controller. A completed
+        // transition can invalidate even a binding error during this lookup.
+        let snapshot = changes.borrow_and_update().clone();
+        let selected = select(&snapshot);
+        if changes
+            .has_changed()
+            .map_err(|_| "the engine stopped reporting its state")?
+        {
+            return Ok(None);
+        }
+        Ok(selected?.map(|(transport, resolver)| Self {
             changes,
             transport,
             resolver,

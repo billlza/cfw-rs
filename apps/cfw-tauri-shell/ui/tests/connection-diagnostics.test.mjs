@@ -425,18 +425,26 @@ testInEnglish("Windows cannot compare HTTPS and UDP across physical route change
   assert.doesNotMatch(view.render(), /Observed UDP and HTTPS exits match/u);
 });
 
-testInEnglish("Windows rejects a DNS observation spanning a network change", async () => {
-  let revision = 0;
-  const { state, view } = setup(async (command) => {
-    assert.equal(command, "connection_dns_check");
-    revision++;
-    return { resolvers: ["198.51.100.20"] };
-  }, undefined, () => revision);
-  state.payload = { product: { operating_system: "windows" } };
-  await view.actions["diagnostic-dns"]();
-  view.actions["diagnostic-hide"]();
-  assert.match(view.render(), /network configuration changed/u);
-  assert.doesNotMatch(view.render(), /198\.51\.100\.20/u);
+testInEnglish("Windows shows dual-stack DNS observations only on a stable network", async () => {
+  const resolvers = [
+    { ip: "198.51.100.20", country: "GB", asn: "AS64500" },
+    { ip: "2001:db8::20", country: null, asn: null },
+  ];
+  for (const changes of [0, 1, 2]) {
+    let revision = 0;
+    const { state, view } = setup(async (command) => {
+      assert.equal(command, "connection_dns_check");
+      revision += changes;
+      return { observed_at_ms: 1793836800000, resolvers, lookup_failures: 0 };
+    }, undefined, () => revision);
+    state.payload = { product: { operating_system: "windows" } };
+    await view.actions["diagnostic-dns"]();
+    for (const { ip } of resolvers) assert.ok(!view.render().includes(ip));
+    view.actions["diagnostic-hide"]();
+    const visible = view.render();
+    for (const { ip } of resolvers) assert.equal(visible.includes(ip), changes === 0);
+    assert.equal(visible.includes("network configuration changed"), changes !== 0);
+  }
 });
 
 testInEnglish("cancelling during the first route observation never starts the HTTPS request", async () => {

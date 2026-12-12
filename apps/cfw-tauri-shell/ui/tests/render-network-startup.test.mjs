@@ -184,7 +184,8 @@ test("startup recovery is asked for by the dashboard itself after an installatio
     calls = 0;
     responses.reconcile_startup_services = () => { calls += 1; throw new Error("services never came back"); };
     await setEngine(failure);
-    assert.equal(runtime.startupRecovery.attempts, 1, "a fresh failure schedules the first attempt again");
+    assert.equal(runtime.startupRecovery.attempts, 0, "scheduling a timer does not spend an attempt");
+    assert.notEqual(runtime.startupRecovery.timer, null);
     assert.match(await renderPage("general"), /Background services are restarting/u);
     await settle(() => runtime.startupRecovery.exhausted, "the attempts to be exhausted");
     assert.equal(calls, 2);

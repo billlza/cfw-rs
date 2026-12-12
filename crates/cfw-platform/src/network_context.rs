@@ -14,12 +14,22 @@ pub enum NetworkKind {
     Wired,
 }
 
+/// Name-specific failure after the hardware interface was identified.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "detail", rename_all = "snake_case")]
+pub enum WifiNameIssue {
+    PermissionDenied,
+    Unavailable(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NetworkContext {
     pub interface: String,
     pub kind: NetworkKind,
     pub ssid: Option<String>,
-    /// Addresses participate in edge detection but are not needed by the UI.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssid_issue: Option<WifiNameIssue>,
+    /// Addresses establish link eligibility and are kept out of the UI.
     #[serde(skip)]
     pub addresses: Vec<String>,
 }

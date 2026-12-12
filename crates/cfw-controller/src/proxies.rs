@@ -26,6 +26,7 @@ impl From<ProxiesResponse> for ProxiesSnapshot {
                     name,
                     kind: entry.kind,
                     now: entry.now,
+                    udp: entry.udp,
                     options,
                     history: entry.history,
                 });
@@ -80,6 +81,8 @@ pub struct ProxyGroup {
     pub name: String,
     pub kind: String,
     pub now: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub udp: Option<bool>,
     pub options: Vec<String>,
     pub history: Vec<DelayHistory>,
 }

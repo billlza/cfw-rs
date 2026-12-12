@@ -72,6 +72,7 @@ function renderSettings() {
   const engineOff = engineIsOff();
   const launchAtLogin = launchAtLoginPresentation();
   const settingsReason = state.settingsUnavailableReason;
+  const appearanceReason = settingsReason ?? (state.appearanceSaving ? t("Saving appearance…") : null);
   const networkReason = networkSettingsReason(state);
   // An engine switch that is held still shows a value that is known.
   const networkSwitch = { reason: networkReason, valueKnown: networkSettingsKnown(state), disabled: state.engineMutationBusy };
@@ -106,9 +107,9 @@ function renderSettings() {
       ])}
 
       ${renderSettingsGroup(t("Appearance"), [
-        renderSettingSelect(t("Language"), persisted.language, LANGUAGE_OPTIONS, windows ? t("Applied immediately and saved. Follow system uses your Windows language preferences.") : t("Applied immediately and saved. Follow system uses your macOS language preferences."), "data-language-setting", settingsReason),
-        renderSettingSelect(t("Theme"), persisted.theme ?? "system", THEME_OPTIONS, t("Applied immediately and persisted."), "data-theme-setting", settingsReason),
-        renderSettingSelect(t("Font"), persisted.font_family, platformFontOptions(state.payload.product.operating_system, persisted.font_family), t("The preference store accepts these families only."), "data-font-family", settingsReason),
+        renderSettingSelect(t("Language"), persisted.language, LANGUAGE_OPTIONS, windows ? t("Applied immediately and saved. Follow system uses your Windows language preferences.") : t("Applied immediately and saved. Follow system uses your macOS language preferences."), "data-language-setting", appearanceReason),
+        renderSettingSelect(t("Theme"), persisted.theme ?? "system", THEME_OPTIONS, t("Applied immediately and persisted."), "data-theme-setting", appearanceReason),
+        renderSettingSelect(t("Font"), persisted.font_family, platformFontOptions(state.payload.product.operating_system, persisted.font_family), t("The preference store accepts these families only."), "data-font-family", appearanceReason),
       ])}
 
       ${renderSettingsGroup(t("Engine"), [

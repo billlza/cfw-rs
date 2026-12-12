@@ -1,4 +1,12 @@
 {
+  "Closed existing connections after {reason} switch": "{reason} の切り替え後に既存の接続を閉じました",
+  "Saving appearance…": "外観を保存中…",
+  "Reset appearance, silent start and update preferences to their defaults? Imported profiles, the selected profile and the system startup registration are all kept.": "外観、サイレント起動、更新の設定を既定値に戻しますか？インポート済みプロファイル、選択中のプロファイル、システムの自動起動登録は保持されます。",
+  "Proxy request path": "プロキシ経由のリクエスト経路",
+  "Through the running proxy": "実行中のプロキシ経由",
+  "Sort connections by transfer speed": "現在の転送速度で並べ替え",
+  "The engine is changing state. Wait for it to finish before querying DNS.": "エンジンの状態が変わるまで待ってから DNS を照会してください。",
+  "The controller is using {proxyName} for {groupName}. The saved selection could not be confirmed: {error}": "コントローラーは {groupName} で {proxyName} を使用しています。選択の保存を確認できませんでした：{error}",
   " Cleanup: {error}": " 整理：{error}",
   " after {context}": "（操作：{context}）",
   " {untested} not tested: the two-minute test limit was reached.": " 2 分間の上限に達したため、{untested} 件は未テストです。",

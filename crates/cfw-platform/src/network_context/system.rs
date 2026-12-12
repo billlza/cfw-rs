@@ -2,6 +2,8 @@
 //! physical network observation. Nothing here decides which network is
 //! current; `physical.rs` does, and its tests run it in memory.
 
+use std::cell::OnceCell;
+
 use anyhow::{Context, Result, bail};
 use objc2::rc::Retained;
 use objc2_core_foundation::{CFRetained, CFString, CFType};
@@ -34,7 +36,7 @@ pub(super) fn request_wifi_name_access() -> Result<()> {
 /// A read-only session on this Mac's network preferences and Wi-Fi client.
 pub(super) struct LiveNetwork {
     preferences: CFRetained<SCPreferences>,
-    wifi: Retained<CWWiFiClient>,
+    wifi: OnceCell<Retained<CWWiFiClient>>,
 }
 
 impl LiveNetwork {
@@ -45,9 +47,10 @@ impl LiveNetwork {
             None,
         )
         .context("network preferences are unavailable")?;
-        // SAFETY: retained system CoreWLAN objects; only documented read methods are called.
-        let wifi = unsafe { CWWiFiClient::sharedWiFiClient() };
-        Ok(Self { preferences, wifi })
+        Ok(Self {
+            preferences,
+            wifi: OnceCell::new(),
+        })
     }
 }
 
@@ -77,14 +80,14 @@ impl NetworkSystem for LiveNetwork {
         }
     }
 
-    fn wifi_name(&self, interface: &str) -> Option<Option<String>> {
-        // SAFETY: the name came from a physical SC interface; CoreWLAN returns
-        // None for a non-Wi-Fi interface. No location permission is requested.
-        let wifi = unsafe {
-            self.wifi
-                .interfaceWithName(Some(&NSString::from_str(interface)))
-        }?;
-        Some(unsafe { wifi.ssid() }.map(|v| v.to_string()))
+    fn wifi_name(&self, interface: &str) -> Option<String> {
+        // SAFETY: the name comes from a physical Wi-Fi service. These reads
+        // use the system's shared client and do not request permission.
+        let client = self
+            .wifi
+            .get_or_init(|| unsafe { CWWiFiClient::sharedWiFiClient() });
+        let wifi = unsafe { client.interfaceWithName(Some(&NSString::from_str(interface))) }?;
+        unsafe { wifi.ssid() }.map(|value| value.to_string())
     }
 }
 

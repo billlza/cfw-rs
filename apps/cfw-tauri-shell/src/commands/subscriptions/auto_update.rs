@@ -423,7 +423,17 @@ async fn download(
         .admits_runtime_preserving_change()
         .map_err(|_refused| Refresh::NotAdmitted)?;
     let before_fetch = stored_now(repository, due).await?;
-    let document = fetch_subscription_of(engine, &before_fetch).await;
+    let document = match super::SubscriptionRoute::when_ready(engine) {
+        Ok(Some(route)) => {
+            let result = fetch_subscription_of(&route, &before_fetch).await;
+            if !route.is_current() {
+                return Err(Refresh::NotAdmitted);
+            }
+            result
+        }
+        Ok(None) => return Err(Refresh::NotAdmitted),
+        Err(error) => Err(error),
+    };
     Ok(Downloaded {
         before_fetch,
         document,

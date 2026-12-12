@@ -26,8 +26,11 @@ Windows observations use the existing pinned Rust Windows bindings:
   physical-network context, not proof of the effective default route.
 - The selected Wi-Fi adapter is matched by GUID to a WinRT connection profile.
   `GetConnectedSsid` reads its name without scanning or querying BSSIDs. WinRT
-  objects remain inside the worker's initialized apartment. Unsupported names,
-  missing profiles, native errors and inconsistent observations remain errors.
+  objects remain inside the worker's initialized apartment. A missing or unsupported name leaves
+  the Wi-Fi interface visible. The observer distinguishes name access denial
+  from other name errors. Inconsistent adapter identities fail the observation.
+- IP Helper watches IPv4 and IPv6 route, interface and unicast address changes.
+  Diagnostics use the counter to decide whether two measurements share a path.
 - The explicit Wi-Fi access action opens Windows location privacy settings.
   Successful launching does not prove permission was granted. Observation does
   not invoke this action automatically.

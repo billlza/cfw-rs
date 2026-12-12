@@ -1,4 +1,12 @@
 {
+  "Closed existing connections after {reason} switch": "{reason} 切换后已关闭现有连接",
+  "Saving appearance…": "正在保存外观…",
+  "Reset appearance, silent start and update preferences to their defaults? Imported profiles, the selected profile and the system startup registration are all kept.": "将外观、静默启动和更新偏好恢复为默认值？已导入的配置、当前选中的配置及系统开机启动注册均会保留。",
+  "Proxy request path": "代理请求路径",
+  "Through the running proxy": "通过运行中的代理",
+  "Sort connections by transfer speed": "按实时传输速率排序",
+  "The engine is changing state. Wait for it to finish before querying DNS.": "引擎状态正在切换，请稍候再查询 DNS。",
+  "The controller is using {proxyName} for {groupName}. The saved selection could not be confirmed: {error}": "控制器正在为 {groupName} 使用 {proxyName}。无法确认节点选择已保存：{error}",
   " Cleanup: {error}": " 清理：{error}",
   " after {context}": "，操作：{context}",
   " {untested} not tested: the two-minute test limit was reached.": " 达到两分钟测试上限，{untested} 个节点尚未测试。",

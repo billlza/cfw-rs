@@ -352,13 +352,13 @@ where
 
 pub(super) async fn resolve_provider_documents(
     body: String,
-    route: &SubscriptionRoute,
+    route: impl FnOnce() -> Result<SubscriptionRoute, String>,
 ) -> Result<String, String> {
     let requests = crate::subscription_import::provider_requests(&body)?;
     if requests.is_empty() {
         return Ok(body);
     }
-    let resources = fetch_provider_resources(requests, body.len(), route).await?;
+    let resources = fetch_provider_resources(requests, body.len(), &route()?).await?;
     let materialized = crate::subscription_import::materialize_providers(&body, &resources)?;
     if materialized.len() > MAX_SUBSCRIPTION_DOCUMENT_BYTES {
         return Err("materialized provider profile exceeds the subscription source limit".into());
@@ -408,7 +408,19 @@ pub(super) async fn fetch_subscription_bounded(
     maximum_bytes: usize,
     route: &SubscriptionRoute,
 ) -> Result<String, String> {
-    let client = subscription_client(route)?;
+    route
+        .while_current(async {
+            let client = subscription_client(route)?;
+            read_subscription_body(&client, url, maximum_bytes).await
+        })
+        .await
+}
+
+async fn read_subscription_body(
+    client: &Client,
+    url: &Url,
+    maximum_bytes: usize,
+) -> Result<String, String> {
     let response = client
         .get(url.clone())
         .send()

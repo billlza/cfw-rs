@@ -69,9 +69,9 @@ export function formatRelativeUpdated(epochSecs) {
   if (deltaMs < 0) return formatDate(new Date(epochSecs * 1000), { dateStyle: "short", timeStyle: "medium" });
   const seconds = Math.floor(deltaMs / 1000);
   if (seconds < 45) return t("a few seconds");
-  if (seconds < 90) return t("1 minute");
+  if (seconds < 120) return t("1 minute");
   if (seconds < 3600) return t("{count} minutes", { count: Math.floor(seconds / 60) });
-  if (seconds < 5400) return t("1 hour");
+  if (seconds < 7200) return t("1 hour");
   if (seconds < 86400) return t("{count} hours", { count: Math.floor(seconds / 3600) });
   return formatDate(new Date(epochSecs * 1000), { dateStyle: "short", timeStyle: "medium" });
 }

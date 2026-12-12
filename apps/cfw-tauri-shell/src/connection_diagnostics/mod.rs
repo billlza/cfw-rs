@@ -5,6 +5,10 @@ mod http;
 mod ip_information;
 #[cfg(target_os = "macos")]
 mod network_revision;
+#[cfg(windows)]
+mod network_revision {
+    pub(super) use cfw_platform::WindowsNetworkRevision as NetworkRevision;
+}
 mod session;
 mod types;
 

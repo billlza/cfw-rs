@@ -7,7 +7,7 @@ import { latestDelay } from "./proxy-delay.js";
 import { isManualProxyGroup } from "./proxies.js";
 import { sharesLan } from "./runtime-settings.js";
 
-export function applyControllerSnapshot(snapshot) {
+export function applyControllerSnapshot(snapshot, includeConnections = true) {
   if (!snapshot) return;
 
   const config = snapshot.config ?? {};
@@ -21,6 +21,16 @@ export function applyControllerSnapshot(snapshot) {
   const proxyNodes = new Map((snapshot.proxies?.proxies ?? []).map((node) => [node.name, node]));
   const groups = snapshot.proxies?.groups ?? [];
   const groupsByName = new Map(groups.map((group) => [group.name, group]));
+  function memberUdp(name) {
+    const visited = new Set();
+    while (name && !visited.has(name)) {
+      const member = proxyNodes.get(name) ?? groupsByName.get(name);
+      if (typeof member?.udp === "boolean") return member.udp;
+      visited.add(name);
+      name = member?.now;
+    }
+    return null;
+  }
   const previousDelays = new Map();
   if (state.toggles.testingDelays) {
     state.proxyGroups.forEach((group) => {
@@ -47,7 +57,7 @@ export function applyControllerSnapshot(snapshot) {
         delayFailure: measured?.delayFailure ?? null,
         dead: Boolean(measured?.delayFailure),
         kind: node?.kind ?? node?.type ?? nestedGroup?.kind ?? group.kind ?? "Proxy",
-        udp: node?.udp ?? null,
+        udp: memberUdp(name),
       };
     };
     const options = (group.options ?? []).map(projectNode);
@@ -66,12 +76,13 @@ export function applyControllerSnapshot(snapshot) {
     };
   });
 
-  applyConnectionsSnapshot(snapshot.connections);
+  if (includeConnections) applyConnectionsSnapshot(snapshot.connections, false);
   state.controllerStatus = "controller live";
 }
 
-export function applyConnectionsSnapshot(snapshot) {
+export function applyConnectionsSnapshot(snapshot, fromStream = true) {
   if (!snapshot) return;
+  if (fromStream) state.connectionStreamRevision += 1;
 
   const now = Date.now();
   const elapsed = state.connectionStream.at ? Math.max(0.25, (now - state.connectionStream.at) / 1000) : 0;

@@ -6,6 +6,7 @@ import { invoke } from "./ipc.js";
 import { t } from "./i18n.js";
 import { appendLog } from "./app-log.js";
 import { askForDialog } from "./dialog-requests.js";
+import { closeProfileInspector } from "./profile-inspector.js";
 import { unreadSourceReason } from "./native-profile-menu.js";
 
 // The fields of a dialog whose text is kept in the dialog as it is typed, by
@@ -24,6 +25,7 @@ export function createProfileDialogs({
       ?? state.invalidProfiles.find((item) => item.id === id);
     try {
       const deleted = await invoke("delete_profile", { id });
+      if (state.profileInspector?.id === id) closeProfileInspector();
       await loadProfilesSnapshot();
       closeGlassDialog(dialog);
       appendLog(
@@ -205,6 +207,14 @@ export function createProfileDialogs({
         renderGlassOverlays();
         try {
           await saveProfileSource(id, () => invoke("update_profile_info", { id, name, url }));
+          const inspector = state.profileInspector;
+          if (inspector?.id === id && inspector.mode === "edit") {
+            Object.assign(inspector.profile, { name, source_url: url || null });
+            const stored = await invoke("read_profile_text", { id }).catch(() => null);
+            if (stored?.id === id && state.profileInspector === inspector) {
+              Object.assign(inspector.profile, { name: stored.name, source_url: stored.source_url });
+            }
+          }
           await loadProfilesSnapshot();
           closeGlassDialog(dialog);
           appendLog("info", "profile", t("Profile settings saved: {name}", { name: name }));

@@ -3,6 +3,7 @@
 use anyhow::{Context, bail};
 pub(super) mod diagnostics;
 pub(super) mod network;
+pub(super) mod network_revision;
 pub(super) mod shell;
 use windows_sys::{
     Wdk::System::SystemServices::RtlGetVersion,

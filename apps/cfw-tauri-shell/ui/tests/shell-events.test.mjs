@@ -38,6 +38,7 @@ function globalEvents(overrides = {}) {
   const d = {
     editingRender: { bind: spy() }, followWindowResize: spy(), overlayOpen: () => false, closeGlassOverlays: spy(),
     handleAction: spy(async () => undefined), applyProxyMode: spy(async () => true), applyToggle: spy(async () => true),
+    openPage: spy(async (page) => { state.activePage = page; }),
     renderPage: spy(), patchLogStream: spy(), ...overrides,
   };
   createGlobalEvents(d).bindGlobalEvents();
@@ -105,6 +106,7 @@ test("keyboard shortcuts switch pages and modes outside text fields", async () =
   const key = (value, extra = {}) => ({ key: value, metaKey: true, ctrlKey: false, altKey: false, target: element("div"), preventDefault: spy(), ...extra });
   await dom.fireDocument("keydown", key("2"));
   assert.equal(state.activePage, "proxies");
+  assert.deepEqual(d.openPage.calls, [["proxies"]]);
   assert.equal(lastLog().message, "Opened Proxies");
   await dom.fireDocument("keydown", key("2", { metaKey: false }));
   await dom.fireDocument("keydown", key("3", { altKey: true }));

@@ -52,11 +52,11 @@ export function createEngineStatus({ renderPage, updateStatusBar, cancelDelayTes
       return;
     }
     const delay = recovery.delays[recovery.attempts];
-    recovery.attempts += 1;
     recovery.timer = window.setTimeout(async () => {
       recovery.timer = null;
       if (state.engine.startupRecoveryAvailable && !state.migrationHandoff && !state.engineMutationBusy) {
         try {
+          recovery.attempts += 1;
           await reconcileStartupServices();
         } catch (error) {
           appendLog("warning", "engine", t("Automatic background service recovery did not succeed yet: {error}", { error: errorText(error) }));

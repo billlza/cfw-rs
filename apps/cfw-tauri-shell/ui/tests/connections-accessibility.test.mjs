@@ -13,7 +13,7 @@ test("connection sort buttons expose localized purpose, selection and current di
   const view = createConnectionsView({ state, runtime: {}, MAX_CONNECTION_ROWS: 500, safeRegex, escapeHtml, formatBytes });
   const purposes = {
     upload: "Sort connections by uploaded data", download: "Sort connections by downloaded data",
-    age: "Sort connections by start time", host: "Sort connections by host",
+    speed: "Sort connections by transfer speed", age: "Sort connections by start time", host: "Sort connections by host",
   };
   try {
     for (const locale of SUPPORTED_LOCALES) {
@@ -23,8 +23,8 @@ test("connection sort buttons expose localized purpose, selection and current di
           state.connectionSort = selected;
           state.connectionSortDesc = descending;
           const buttons = [...view.renderConnections().matchAll(/<button\b([^>]*data-connection-sort="([^"]+)"[^>]*)>([^<]*)<\/button>/gu)];
-          assert.equal(buttons.length, 6);
-          assert.deepEqual(buttons.map((match) => match[3]), ["↥ ◒", "↧ ◒", "↥ ▥", "↧ ▥", "◷", "▭"]);
+          assert.equal(buttons.length, Object.keys(purposes).length);
+          assert.deepEqual(buttons.map((match) => match[3]), ["↥ ◒", "↧ ◒", "↕", "◷", "▭"]);
           for (const [, attributes, sort] of buttons) {
             assert.ok(attributes.includes(`aria-label="${escapeHtml(t(purposes[sort]))}"`), `${locale}/${sort}: accessible purpose`);
             assert.ok(attributes.includes(`aria-pressed="${sort === selected}"`), `${locale}/${sort}: selected state`);

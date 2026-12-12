@@ -6,6 +6,14 @@ use std::time::{Duration, Instant};
 
 pub(super) const BODY_LIMIT: usize = 32 * 1024;
 
+fn diagnostic_user_agent() -> String {
+    format!(
+        "{}/{} ConnectionDiagnostics",
+        cfw_core::PRODUCT_NAME.replace(' ', "-"),
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
 pub(super) fn client(route: Route) -> Result<Client, String> {
     let mut builder = crate::transport_security::external_https_client_builder()
         .map_err(|error| error.to_string())?
@@ -20,11 +28,7 @@ pub(super) fn client(route: Route) -> Result<Client, String> {
         .no_brotli()
         .no_deflate()
         .no_zstd()
-        .user_agent(concat!(
-            "Clash-for-Mac/",
-            env!("CARGO_PKG_VERSION"),
-            " ConnectionDiagnostics"
-        ));
+        .user_agent(diagnostic_user_agent());
     if let Route::EngineProxy { port } = route {
         // Remote DNS is intentional: this measures the engine's domain rules
         // and DNS policy, not the host's independent DNS path.
@@ -210,4 +214,22 @@ pub(super) async fn services(client: &Client) -> Vec<ServiceObservation> {
         ),
     );
     vec![claude, chatgpt, anthropic, cloudflare]
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn https_diagnostics_name_the_native_product() {
+        #[cfg(windows)]
+        let product = "Clash-for-Windows";
+        #[cfg(target_os = "macos")]
+        let product = "Clash-for-Mac";
+        assert_eq!(
+            super::diagnostic_user_agent(),
+            format!(
+                "{product}/{} ConnectionDiagnostics",
+                env!("CARGO_PKG_VERSION")
+            )
+        );
+    }
 }

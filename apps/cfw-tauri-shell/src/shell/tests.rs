@@ -16,6 +16,7 @@ fn group(name: &str, now: Option<&str>, options: &[&str]) -> ProxyGroup {
         name: name.to_owned(),
         kind: "Selector".into(),
         now: now.map(ToOwned::to_owned),
+        udp: None,
         options: options.iter().map(|option| (*option).to_owned()).collect(),
         history: Vec::new(),
     }

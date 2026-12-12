@@ -112,6 +112,22 @@ test("a controller answer that arrives after the engine changed is dropped", asy
   assert.equal(state.logs.length, 0);
 });
 
+test("a late full snapshot updates mode without rewinding the connection stream", async () => {
+  runEngine();
+  let deliver;
+  host.respond("controller_snapshot", () => new Promise((resolve) => { deliver = resolve; }));
+  host.respond("refresh_tray_menu", null);
+  const waiting = loadControllerSnapshot();
+  await settle();
+  applyConnectionsSnapshot({ upload: 30, connections: [{ id: "live", upload: 30 }] });
+  const baseline = state.connectionStream;
+  deliver(snapshot({ mode: "direct", connections: { upload: 5, connections: [{ id: "closed" }] } }));
+  assert.equal(await waiting, true);
+  assert.equal(state.mode, "Direct");
+  assert.equal(state.connectionStream, baseline);
+  assert.deepEqual(state.connections.map(({ id }) => id), ["live"]);
+});
+
 test("a failed tray refresh is reported while its engine is still current", async () => {
   runEngine();
   host.respond("controller_snapshot", snapshot());
@@ -173,9 +189,10 @@ test("rules are read from the running engine and cleared when it stops", async (
 test("connections are closed after a proxy change only for the engine that changed", async () => {
   assert.equal(await closeConnectionsAfterProxyChange("mode"), false);
   runEngine();
-  assert.equal(await closeConnectionsAfterProxyChange("mode"), true, "nothing open, nothing to close");
-  state.connections = [{ id: "a" }];
   host.respond("close_all_connections", null);
+  assert.equal(await closeConnectionsAfterProxyChange("mode"), true);
+  assert.deepEqual(host.commands(), ["close_all_connections"], "a paused or empty list cannot rule out live sockets");
+  state.connections = [{ id: "a" }];
   assert.equal(await closeConnectionsAfterProxyChange("mode"), true);
   assert.deepEqual(state.connections, []);
   assert.equal(lastLog().message, "Closed 1 connection(s) after mode switch");
@@ -358,11 +375,48 @@ test("a confirmed mutation closes existing connections when that preference is o
   state.toggles.breakOnProxyChange = true;
   state.connections = [{ id: "a" }];
   const { enqueueControllerMutation } = createControllerMutations({ renderPage: spy() });
-  host.respond("controller_snapshot", snapshot({ mode: "global" }));
+  let reads = 0;
+  host.respond("controller_snapshot", () => snapshot({ mode: reads++ ? "global" : "rule" }));
   host.respond("refresh_tray_menu", null);
   host.respond("close_all_connections", null);
   assert.equal(await enqueueControllerMutation(mutation()), true);
   assert.ok(messages().includes("Closed 1 connection(s) after mode switch"));
+});
+
+test("reselection preserves sockets and retries persistence after a confirmed unsaved switch", async () => {
+  runEngine();
+  const { enqueueControllerMutation } = createControllerMutations({ renderPage: spy() });
+  let live = "HK";
+  let saved = "HK";
+  let refuseSave = true;
+  let closes = 0;
+  host.respond("controller_snapshot", () => snapshot({ selected: live }));
+  host.respond("refresh_tray_menu", null);
+  host.respond("close_all_connections", () => { closes++; });
+  const choose = (target, refuseSwitch = false) => enqueueControllerMutation(mutation({
+    lane: "proxy-selector:Proxy", kind: "selector", groupName: "Proxy", source: "proxy", target,
+    readObserved: (value) => value.proxies.groups[0].now,
+    publishObserved: () => {},
+    invokeMutation() {
+      if (refuseSwitch) throw new Error("selection refused");
+      live = target;
+      if (refuseSave) throw new Error("disk is read-only");
+      saved = target;
+    },
+  }));
+  state.toggles.breakOnProxyChange = true;
+  assert.equal(await choose("JP", true), false);
+  assert.deepEqual([live, saved, closes], ["HK", "HK", 0]);
+  assert.equal(await choose("JP"), false);
+  assert.deepEqual([live, saved, closes], ["JP", "HK", 1]);
+  assert.match(lastLog().message, /controller is using JP.*disk is read-only/iu);
+  refuseSave = false;
+  assert.equal(await choose("JP"), true);
+  assert.deepEqual([live, saved, closes], ["JP", "JP", 1]);
+  state.toggles.breakOnProxyChange = false;
+  refuseSave = true;
+  assert.equal(await choose("HK"), false);
+  assert.deepEqual([live, saved, closes], ["HK", "JP", 1]);
 });
 
 test("a newer mutation of the same lane supersedes a queued one and an engine change cancels both", async () => {
@@ -391,9 +445,10 @@ test("a mutation overtaken by the engine at any stage resolves without reporting
     state.connections = [{ id: "a" }];
     const { enqueueControllerMutation } = createControllerMutations({ renderPage: spy() });
     host.respond("refresh_tray_menu", null);
+    let reads = 0;
     host.respond("controller_snapshot", () => {
       if (stage === "read") replaceEngineIdentity();
-      return snapshot({ mode: "global" });
+      return snapshot({ mode: stage === "break" && reads++ === 0 ? "rule" : "global" });
     });
     host.respond("close_all_connections", () => { replaceEngineIdentity(); return null; });
     const invokeMutation = async () => { if (stage === "invoke") replaceEngineIdentity(); };

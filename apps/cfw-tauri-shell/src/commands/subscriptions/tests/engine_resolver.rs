@@ -313,6 +313,11 @@ fn engine_with_controller(controller: &FakeController) -> ManagedEngine {
 async fn each_running_mode_takes_its_transport_and_resolver_from_the_bound_engine() {
     let engine = engine_with_rights_bridge(Arc::new(RestorationRightsBridge::default()));
     let mixed = SubscriptionTransport::LocalProxy(EngineSettings::default().mixed_port);
+    engine
+        .coordinator
+        .wait_for_reconciliation()
+        .await
+        .expect("reconciled Off");
     let at_rest = SubscriptionRoute::for_engine(&engine).expect("route at rest");
     assert_eq!(at_rest.transport, SubscriptionTransport::Direct);
     assert!(matches!(at_rest.resolver, SubscriptionResolver::System));
@@ -419,7 +424,7 @@ async fn no_lookup_is_sent_once_the_engine_of_the_route_stopped() {
             fetch_subscription_bounded(&target, 1_024, &route)
                 .await
                 .expect_err("a lookup for an engine that stopped"),
-            "subscription request DNS query was not sent: the engine stopped or restarted",
+            "subscription download stopped because the engine route changed",
             "{ending:?}"
         );
         assert_eq!(controller.targets(), Vec::<String>::new(), "{ending:?}");

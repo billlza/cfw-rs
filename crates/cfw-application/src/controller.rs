@@ -69,9 +69,11 @@ impl fmt::Debug for EngineControllerAccess {
     }
 }
 
-/// Explicit saved choices override libbox's previous controller cache. Apply
-/// them before publishing Active and require readback through the same client.
+/// Windows has already bound the projected choices before opening its
+/// listeners. A mismatch there is a failed start, not a late route change.
+/// The macOS backend still restores choices through the controller.
 pub(crate) async fn restore_proxy_selections(
+    platform: cfw_engine_api::EngineRuntimePlatform,
     profile: &cfw_singbox_config::ValidatedSingBoxProfile,
     settings: &EngineSettings,
 ) -> Result<(), crate::EngineCoordinatorError> {
@@ -82,19 +84,21 @@ pub(crate) async fn restore_proxy_selections(
     let operation = async {
         let client =
             cfw_controller::ControllerClient::new(endpoint).map_err(|error| error.to_string())?;
-        for (group, selected) in profile.proxy_selections() {
-            client
-                .select_proxy(group, selected)
-                .await
-                .map_err(|error| error.to_string())?;
+        if platform == cfw_engine_api::EngineRuntimePlatform::MacOs {
+            for (group, selected) in profile.proxy_selections() {
+                client
+                    .select_proxy(group, selected)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
         }
         let observed = client.proxies().await.map_err(|error| error.to_string())?;
         for (group, selected) in profile.proxy_selections() {
-            if !observed
-                .groups
-                .iter()
-                .any(|entry| &entry.name == group && entry.now.as_ref() == Some(selected))
-            {
+            if !observed.groups.iter().any(|entry| {
+                &entry.name == group
+                    && entry.options.contains(selected)
+                    && entry.now.as_ref() == Some(selected)
+            }) {
                 return Err("controller did not confirm the saved node choice".to_owned());
             }
         }

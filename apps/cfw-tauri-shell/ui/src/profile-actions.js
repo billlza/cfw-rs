@@ -123,7 +123,12 @@ export function createProfileActions({
       // A profile list never carries a subscription URL, so each profile is read
       // once here, on this explicit user action, to find the remote ones.
       for (const profile of [...state.profiles]) {
-        if (!(await resolveProfileSource(profile.id))) {
+        const source = await resolveProfileSource(profile.id);
+        if (source === undefined) {
+          failed += 1;
+          continue;
+        }
+        if (!source) {
           local += 1;
           continue;
         }
@@ -161,6 +166,8 @@ export function createProfileActions({
         const pressed = inspector.draft;
         const saved = pressed ?? body ?? "";
         const result = await invokeProfileChange("save_profile_text", { id, expectedDigest: digest, body: saved });
+        // The host has committed this version even if the next read fails.
+        if (state.profileInspector === inspector) inspector.profile = { ...inspector.profile, digest: result.digest, body: saved };
         await loadProfilesSnapshot();
         appendLog("info", "profile", t("Profile JSON saved: {value1}", { value1: formatBytes(result.bytes ?? 0) }));
         // What was typed while the save ran was typed over what it saved,

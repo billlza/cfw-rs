@@ -236,8 +236,12 @@ export function createSettingsController({
           renderPage();
           return;
         }
+        if (state.appearanceSaving) return;
+        const settings = persistedSettingsFromUi();
+        state.appearanceSaving = true;
+        renderPage();
         try {
-          const snapshot = await invoke("write_settings_snapshot", { settings: persistedSettingsFromUi() });
+          const snapshot = await invoke("write_settings_snapshot", { settings });
           applyPersistedSettings(snapshot);
           appendLog("info", "settings", t("Appearance saved"));
         } catch (error) {
@@ -249,6 +253,8 @@ export function createSettingsController({
             state.settingsUnavailableReason = t("Preferences are unavailable because the native settings snapshot could not be verified. Reload from disk before changing them.");
             appendLog("error", "settings", t("Appearance recovery failed: {error}", { error: errorText(refreshError) }));
           }
+        } finally {
+          state.appearanceSaving = false;
         }
         renderPage();
       });
@@ -258,7 +264,9 @@ export function createSettingsController({
   function prompt(dialog) {
     return {
       title: t("Reset all settings"),
-      message: t("Reset appearance, silent start and update preferences to their defaults? Imported profiles, the selected profile and the Start with macOS registration are all kept."),
+      message: state.payload?.product?.operating_system === "windows"
+        ? t("Reset appearance, silent start and update preferences to their defaults? Imported profiles, the selected profile and the system startup registration are all kept.")
+        : t("Reset appearance, silent start and update preferences to their defaults? Imported profiles, the selected profile and the Start with macOS registration are all kept."),
       buttons: [
         { id: "cancel", title: t("No"), role: "cancel" },
         { id: "confirm", title: t("Yes"), role: "destructive", activate: () => confirmSettingsReset(dialog) },

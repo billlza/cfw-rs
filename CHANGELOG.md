@@ -2,6 +2,17 @@
 
 ## 0.5.2 — 2026-12-03
 
+### Network handling
+
+- Defer subscription and provider downloads while the engine is changing mode
+  or its stop is unconfirmed. Cancel an in-flight download when its route changes.
+- Preserve a manual stop across shortcut edits and address renewals on the
+  same physical network. Wi-Fi rules respect their configured order when the
+  network name is unavailable. Windows reports name access and adapter errors separately.
+- On macOS, check the physical IPv6 primary when the IPv4 primary is virtual.
+  Windows connection diagnostics now observe native network changes before
+  comparing results and send the Windows product name in HTTP requests.
+
 ### Interface
 
 - Translate the interface text that never reached the language catalogs:
@@ -489,6 +500,9 @@
 
 ### Supply chain
 
+- Build the macOS and Windows engines with Go 1.27.5, x/net 0.64.0 and
+  pkg/sftp 1.13.13. The updates fix HTTP proxy connection reuse, resource
+  exhaustion in request and JSON processing, and a race in the SFTP server.
 - Move the Rust crates to the newest releases their requirements allow,
   among them wry 0.57.2, rustls-webpki 0.103.17 with webpki-root-certs
   1.0.12, mio 1.2.5 and uuid 1.29.2. wry 0.57.2 cancels a file upload on

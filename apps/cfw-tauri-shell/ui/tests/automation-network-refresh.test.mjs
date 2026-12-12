@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createAutomationSettingsUI } from "../src/automation-settings.js";
 
-function snapshot(name, networkError = null) {
+function snapshot(name) {
   return {
     settings: { shortcuts: [], network_enabled: false, network_rules: [] },
-    revision: "stored-" + name, error: null, network_error: networkError,
-    network: networkError ? null : { kind: "wired", interface: name, ssid: null },
+    revision: "stored-" + name, error: null, network_error: null,
+    network: { kind: "wired", interface: name, ssid: null },
   };
 }
 
@@ -69,15 +69,17 @@ test("a successful network retry clears its error and preserves an independent s
   assert.match(ui.renderDialog(), /save-conflict/);
   await refresh()(new Error("read-failed"));
   assert.match(ui.renderDialog(), /read-failed/);
-  await refresh()(snapshot("wifi", "SSID access denied"));
-  assert.match(ui.renderDialog(), /SSID access denied/);
+  await refresh()({ ...snapshot("wifi"), network: {
+    kind: "wifi", interface: "Wireless adapter", ssid: null, ssid_issue: { kind: "permission_denied" },
+  } });
+  assert.match(ui.renderDialog(), /Wireless adapter/);
   assert.match(ui.renderDialog(), /data-wifi-permission/);
   assert.doesNotMatch(ui.renderDialog(), /read-failed/);
   await refresh()(snapshot("recovered-interface"));
   const html = ui.renderDialog();
   assert.match(html, /recovered-interface/);
   assert.match(html, /save-conflict/);
-  assert.doesNotMatch(html, /read-failed|SSID access denied|data-wifi-permission/);
+  assert.doesNotMatch(html, /read-failed|Wireless adapter|data-wifi-permission/);
   assert.equal(state.automationDialog.snapshot.revision, "stored-first-interface");
 });
 

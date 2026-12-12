@@ -69,14 +69,14 @@
   const udp = await run('diagnostic-udp', 'udp', 20000);
   const dns = await run('diagnostic-dns', 'dns', 45000);
   const after = await page.evaluate(engineAndTotals);
-  const [system, cfm] = connectivity.egress;
+  const [system, proxy] = connectivity.egress;
   const cloudflare = connectivity.services.find(service => service.host === 'www.cloudflare.com');
   const udpAddresses = udp.udp.addresses === null ? [] : udp.udp.addresses.split(dot);
   const checks = {
     no_error: connectivity.alert === null,
-    route_through_core: connectivity.route?.startsWith(`Through the running CFM proxy${dot}`) === true,
+    route_through_core: connectivity.route?.startsWith(`Through the running proxy${dot}`) === true,
     system_egress: system?.label === 'System request path' && address(system.ip),
-    routed_egress: cfm?.label === 'CFM request path' && address(cfm.ip),
+    routed_egress: proxy?.label === 'Proxy request path' && address(proxy.ip),
     families_listed: JSON.stringify(connectivity.families.map(item => item.family)) === '["IPv4","IPv6"]' &&
       connectivity.families.every(item => (item.ip === null) !== (item.failure === null)),
     services_listed: JSON.stringify(connectivity.services.map(service => service.host)) ===
@@ -90,12 +90,12 @@
       after.engine.snapshot.generation === before.engine.snapshot.generation,
   };
   if (!Object.values(checks).every(value => value === true)) {
-    throw new Error(`Connection diagnostics did not observe the running core: ${JSON.stringify({ checks, connectivity, udp })}`);
+    throw new Error(`Connection diagnostics did not observe the running core: ${JSON.stringify(checks)}`);
   }
   // Recorded, not required: these depend on providers and the runner's network.
   const recorded = {
     families: connectivity.families.map(item => ({ family: item.family, observed: family(item.ip), failure: item.failure })),
-    same_exit: system.ip === cfm.ip,
+    same_exit: system.ip === proxy.ip,
     services: connectivity.services.map(({ name, host, verdict, http, failure, exit_ip, exit_failure }) =>
       ({ name, host, verdict, http, failure, exit: family(exit_ip), exit_failure })),
     udp: { families: udpAddresses.map(family), messages: udp.udp.messages },

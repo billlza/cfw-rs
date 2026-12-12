@@ -1,7 +1,7 @@
 // The Profiles page: the import controls, the profile list, invalid profiles
 // and the profile inspector.
 import { state } from "./state.js";
-import { escapeHtml, formatBytes } from "./text-format.js";
+import { escapeHtml, formatBytes, formatRelativeUpdated } from "./text-format.js";
 import { t } from "./i18n.js";
 import { PROFILE_SOURCE_ACCEPT } from "./profile-import.js";
 import { renderSubscriptionUpdateNote } from "./subscription-updates.js";
@@ -39,7 +39,7 @@ export function renderProfiles() {
             <i></i>
             <div class="profile-card-main">
               <h3>${escapeHtml(profile.name)}</h3>
-              <p title="${escapeHtml(t("Time since this profile was saved in {product}", { product: state.payload.product.name }))}">${escapeHtml(profileSourceLabel(profile))} (${escapeHtml(profile.updated)})</p>
+              <p title="${escapeHtml(t("Time since this profile was saved in {product}", { product: state.payload.product.name }))}">${escapeHtml(profileSourceLabel(profile))} (${escapeHtml(formatRelativeUpdated(profile.updatedEpochSecs))})</p>
               ${renderSubscriptionUpdateNote(profile)}
             </div>
             <div class="profile-card-primary">
@@ -73,7 +73,7 @@ function renderInvalidProfileCard(profile) {
       <i></i>
       <div class="profile-card-main">
         <h3>${escapeHtml(profile.name)}</h3>
-        <p>${escapeHtml(profileSourceLabel(profile))} (${escapeHtml(profile.updated)})</p>
+        <p>${escapeHtml(profileSourceLabel(profile))} (${escapeHtml(formatRelativeUpdated(profile.updatedEpochSecs))})</p>
         <p class="profile-card-invalid" role="note">${escapeHtml(reason)}</p>
       </div>
       <div class="profile-card-primary">

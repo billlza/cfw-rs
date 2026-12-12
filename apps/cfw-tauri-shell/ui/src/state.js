@@ -62,6 +62,7 @@ export const state = {
   payload: { product: { name: "Clash", version: null } },
   settingsSnapshot: defaultSettingsSnapshot,
   settingsUnavailableReason: null,
+  appearanceSaving: false,
   // The saved settings files that the host cannot read, and why, or why that
   // could not be checked.
   unreadableSettings: { files: [], error: null },
@@ -172,6 +173,7 @@ export const state = {
   // only reports a leftover legacy file.
   geoipStatus: null,
   controllerVersion: null,
+  connectionStreamRevision: 0,
   connectionStream: {
     at: 0,
     uploadTotal: 0,

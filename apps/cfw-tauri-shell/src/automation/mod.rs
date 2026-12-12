@@ -26,7 +26,7 @@ pub(crate) struct ManagedAutomation {
     pressed: Mutex<BTreeSet<u32>>,
     blocked: AtomicBool,
     last_error: RwLock<Option<String>>,
-    preferences: tokio::sync::watch::Sender<AutomationPreferences>,
+    network_policy: tokio::sync::watch::Sender<network::NetworkPolicy>,
 }
 impl Default for ManagedAutomation {
     fn default() -> Self {
@@ -36,7 +36,7 @@ impl Default for ManagedAutomation {
             pressed: Mutex::new(BTreeSet::new()),
             blocked: AtomicBool::new(true),
             last_error: RwLock::new(None),
-            preferences: tokio::sync::watch::channel(AutomationPreferences::default()).0,
+            network_policy: tokio::sync::watch::channel(network::NetworkPolicy::default()).0,
         }
     }
 }
@@ -208,6 +208,10 @@ fn run_saved_settings(
     app: &AppHandle,
     saved: RuntimeSettingsSnapshot<AutomationPreferences>,
 ) -> Result<(), String> {
+    let revision = app
+        .state::<crate::engine::ManagedEngine>()
+        .mode_intent_revision()
+        .map_err(|e| e.to_string())?;
     let keys = saved.settings.validate()?;
     hotkeys::replace_keys(app, &[], &keys, || Ok(())).map_err(|error| error.message)?;
     let state = app.state::<ManagedAutomation>();
@@ -215,7 +219,7 @@ fn run_saved_settings(
         .registered
         .write()
         .map_err(|_| "shortcut state is unavailable")? = keys;
-    state.preferences.send_replace(saved.settings);
+    network::publish(&state.network_policy, &saved.settings, revision);
     state.blocked.store(false, Ordering::Release);
     Ok(())
 }
@@ -276,7 +280,7 @@ pub(crate) async fn read_automation_settings(app: AppHandle) -> Result<Automatio
         } else {
             keys.iter().map(|(key, _)| key.to_string()).collect()
         },
-        network_active: !blocked && state.preferences.borrow().network_enabled,
+        network_active: !blocked && !state.network_policy.borrow().rules.is_empty(),
         error: state
             .last_error
             .read()
@@ -368,6 +372,10 @@ async fn apply_settings(
     if app.state::<crate::LaunchContext>().is_migration_handoff() {
         return Err("automation cannot change during migration handoff".into());
     }
+    let mode_revision = app
+        .state::<crate::engine::ManagedEngine>()
+        .mode_intent_revision()
+        .map_err(|e| e.to_string())?;
     let keys = settings.validate()?;
     let _operation = state.operation.lock().await;
     let before = state
@@ -414,7 +422,7 @@ async fn apply_settings(
                 .last_error
                 .write()
                 .map_err(|_| "automation status is unavailable")? = None;
-            state.preferences.send_replace(settings);
+            network::publish(&state.network_policy, &settings, mode_revision);
             state.blocked.store(false, Ordering::Release);
         }
         Ok(Err(error)) => {

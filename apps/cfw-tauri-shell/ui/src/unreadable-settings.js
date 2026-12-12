@@ -149,12 +149,14 @@ export function createUnreadableSettings({ renderPage, renderGlassOverlays, clos
   async function confirmReplacement(dialog) {
     if (dialog.replacing) return;
     dialog.replacing = true;
+    dialog.failure = null;
     const settings = SETTINGS_FILES[dialog.file].name();
     try {
       const keptAs = keptAsFrom(await invoke("replace_unreadable_settings", { file: dialog.file }), dialog.file);
       appendLog("warning", "settings", t("{settings} were replaced with their defaults. The file that could not be read is kept beside them as {name}.", { settings, name: keptAs }));
     } catch (error) {
-      appendLog("error", "settings", t("Replacing {settings} failed: {error}", { settings, error: errorText(error) }));
+      dialog.failure = t("Replacing {settings} failed: {error}", { settings, error: errorText(error) });
+      appendLog("error", "settings", dialog.failure);
     }
     try {
       await Promise.all([reload[dialog.file](), load()]);
@@ -173,7 +175,8 @@ export function createUnreadableSettings({ renderPage, renderGlassOverlays, clos
       message: [
         t("{settings} cannot be read: {reason}", { settings, reason: dialog.reason }),
         t("Replace them with their defaults? {replacement} The file that cannot be read is kept in its folder under a new name.", { replacement: replacement() }),
-      ].join("\n\n"),
+        dialog.failure,
+      ].filter(Boolean).join("\n\n"),
       buttons: [
         { id: "cancel", title: t("Cancel"), role: "cancel" },
         { id: "confirm", title: t("Replace"), role: "destructive", activate: () => confirmReplacement(dialog) },

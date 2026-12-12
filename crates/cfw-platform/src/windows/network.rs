@@ -1,6 +1,6 @@
 //! Read physical interfaces without changing proxy, route or DNS state. Calls
 //! belong on the shell's native observation worker, never its UI thread.
-use crate::{NetworkContext, NetworkKind};
+use crate::{NetworkContext, NetworkKind, WifiNameIssue};
 use anyhow::{Context, bail};
 use std::{
     collections::BTreeSet,
@@ -275,6 +275,7 @@ pub(crate) fn current_network_context() -> anyhow::Result<Option<NetworkContext>
                 interface,
                 kind,
                 ssid: None,
+                ssid_issue: None,
                 addresses: addresses.iter().map(ToString::to_string).collect(),
             },
             guid,
@@ -296,7 +297,10 @@ pub(crate) fn current_network_context() -> anyhow::Result<Option<NetworkContext>
         return Ok(None);
     };
     if selected.context.kind == NetworkKind::Wifi {
-        selected.context.ssid = Some(wifi_name(&selected.guid)?);
+        match wifi_name(&selected.guid)? {
+            Ok(name) => selected.context.ssid = Some(name),
+            Err(issue) => selected.context.ssid_issue = Some(issue),
+        }
     }
     Ok(Some(selected.context))
 }
@@ -344,7 +348,7 @@ fn with_connection_profiles<T>(
     read(&observed)
 }
 
-fn wifi_name(guid: &GUID) -> anyhow::Result<String> {
+fn wifi_name(guid: &GUID) -> anyhow::Result<Result<String, WifiNameIssue>> {
     use windows::Networking::Connectivity::NetworkConnectivityLevel;
     with_connection_profiles(|profiles| {
         let mut result = None;
@@ -371,13 +375,37 @@ fn wifi_name(guid: &GUID) -> anyhow::Result<String> {
             // SSID-only API recommended by Microsoft. Do not query BSSIDs or
             // scan nearby networks merely to select a named Wi-Fi profile.
             let name = profile
-                .WlanConnectionProfileDetails()?
-                .GetConnectedSsid()
-                .context("read the connected Wi-Fi name")?;
-            result = Some(decode_wifi_name(&name)?);
+                .WlanConnectionProfileDetails()
+                .and_then(|details| details.GetConnectedSsid());
+            result = Some(observed_wifi_name(name));
         }
-        result.context("the selected Wi-Fi interface has no current connection profile")
+        Ok(result.unwrap_or_else(|| {
+            Err(WifiNameIssue::Unavailable(
+                "the selected Wi-Fi interface has no current connection profile".into(),
+            ))
+        }))
     })
+}
+
+fn observed_wifi_name(
+    result: windows::core::Result<windows::core::HSTRING>,
+) -> Result<String, WifiNameIssue> {
+    match result {
+        Ok(name) => {
+            decode_wifi_name(&name).map_err(|error| WifiNameIssue::Unavailable(error.to_string()))
+        }
+        Err(error)
+            if error.code()
+                == windows::core::HRESULT::from_win32(
+                    windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED,
+                ) =>
+        {
+            Err(WifiNameIssue::PermissionDenied)
+        }
+        Err(error) => Err(WifiNameIssue::Unavailable(format!(
+            "read the connected Wi-Fi name: {error}"
+        ))),
+    }
 }
 
 fn decode_wifi_name(units: &[u16]) -> anyhow::Result<String> {

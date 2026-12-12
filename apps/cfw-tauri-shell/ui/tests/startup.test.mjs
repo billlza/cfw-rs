@@ -5,7 +5,7 @@ import vm from "node:vm";
 
 const source = readFileSync(new URL("../dist/startup.js", import.meta.url), "utf8");
 
-function launch({ nativeFailure = false } = {}) {
+function launch({ nativeFailure = false, report } = {}) {
   const elements = new Map();
   const listeners = new Map();
   const timers = new Map();
@@ -28,6 +28,7 @@ function launch({ nativeFailure = false } = {}) {
   const window = {
     __TAURI_INTERNALS__: { invoke(command, args) {
       calls.push({ command, args });
+      if (report && command === "report_dashboard_startup") return report(args.code);
       return nativeFailure ? Promise.reject(new Error("token=must-not-render")) : Promise.resolve();
     } },
     addEventListener(name, handler) { listeners.set(name, handler); },
@@ -117,4 +118,36 @@ test("independent startup recovery uses the chosen language without invoking net
     assert.equal(recovery.children[0].textContent, heading);
     assert.ok(app.calls.every(({ command }) => ["report_dashboard_startup", "reveal_logs_directory", "reload_dashboard"].includes(command)));
   }
+});
+
+test("a successful recovery report supersedes the earlier write failure even if replies arrive out of order", async () => {
+  for (const late of [false, true]) {
+    const first = Promise.withResolvers();
+    const app = launch({ report: (code) => code === "script_loaded" ? first.promise : Promise.resolve() });
+    if (!late) {
+      first.reject(new Error("disk full"));
+      await Promise.resolve();
+    }
+    app.window.__CFM_STARTUP__.fail();
+    await Promise.resolve();
+    if (late) {
+      first.reject(new Error("disk full"));
+      await Promise.resolve();
+    }
+    const note = app.elements.get("startup-diagnostic-status");
+    assert.match(note.textContent, /Diagnostic events are kept locally/u);
+    assert.doesNotMatch(note.textContent, /could not be saved|disk full/u);
+  }
+});
+
+test("a delayed successful report cannot erase a failed user action", async () => {
+  const pending = Promise.withResolvers();
+  const app = launch({ nativeFailure: true, report: () => pending.promise });
+  app.window.__CFM_STARTUP__.fail();
+  const panel = app.elements.get("startup-recovery");
+  panel.children.find((node) => node.textContent === "Open diagnostic logs").handlers.click();
+  await Promise.resolve();
+  pending.resolve();
+  await Promise.resolve();
+  assert.match(app.elements.get("startup-diagnostic-status").textContent, /Logs could not be opened/u);
 });

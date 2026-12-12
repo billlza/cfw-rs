@@ -16,6 +16,8 @@ export function startStartupGuard() {
   let failed = false;
   let failureCode = null;
   let diagnosticsUnavailable = false;
+  let latestReport = 0;
+  let actionFailed = false;
   let timer;
 
   function invoke(command, args) {
@@ -26,14 +28,23 @@ export function startStartupGuard() {
     return bridge.invoke(command, args);
   }
 
+  function diagnosticStatus() {
+    return diagnosticsUnavailable
+      ? t("The diagnostic event could not be saved. Use the application menu to open available logs.")
+      : t("Diagnostic events are kept locally. You can also open them from the application menu.");
+  }
+
   function report(code) {
     // Only a closed event code crosses this boundary: no JS error text, URLs,
     // credentials, profile content or DOM snapshots are written to diagnostics.
-    return invoke("report_dashboard_startup", { code }).catch(() => {
-      diagnosticsUnavailable = true;
+    const sequence = ++latestReport;
+    function update(unavailable) {
+      if (sequence !== latestReport) return;
+      diagnosticsUnavailable = unavailable;
       const note = document.getElementById("startup-diagnostic-status");
-      if (note) note.textContent = t("The diagnostic event could not be saved. Use the application menu to open available logs.");
-    });
+      if (note && !actionFailed) note.textContent = diagnosticStatus();
+    }
+    return invoke("report_dashboard_startup", { code }).then(() => update(false), () => update(true));
   }
 
   function showFailure() {
@@ -50,9 +61,8 @@ export function startStartupGuard() {
     code.textContent = t("Diagnostic code: {code}", { code: failureCode });
     const status = document.createElement("p");
     status.id = "startup-diagnostic-status";
-    status.textContent = diagnosticsUnavailable
-      ? t("The diagnostic event could not be saved. Use the application menu to open available logs.")
-      : t("Diagnostic events are kept locally. You can also open them from the application menu.");
+    actionFailed = false;
+    status.textContent = diagnosticStatus();
     const reload = document.createElement("button");
     reload.type = "button";
     reload.textContent = t("Reload dashboard");
@@ -60,6 +70,7 @@ export function startStartupGuard() {
       // The native command owns migration-session admission as well as the
       // window. A failed command must never fall back to an unchecked reload.
       invoke("reload_dashboard").catch(() => {
+        actionFailed = true;
         status.textContent = t("The dashboard could not be reloaded. Reload is unavailable during migration recovery. Open diagnostic logs for details.");
       });
     });
@@ -68,6 +79,7 @@ export function startStartupGuard() {
     logs.textContent = t("Open diagnostic logs");
     logs.addEventListener("click", () => {
       invoke("reveal_logs_directory").catch(() => {
+        actionFailed = true;
         status.textContent = t("Logs could not be opened. Try Open diagnostic logs from the application menu.");
       });
     });

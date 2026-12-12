@@ -42,8 +42,9 @@ Additional checks are explicit actions:
   absent candidate leaves verification incomplete. A timeout preserves any
   addresses already observed. When gathering ends early, a match covers
   only the addresses collected so far. Running the HTTPS checks keeps the last
-  UDP result and its completion status. On macOS, each explicit check samples
+  UDP result and its completion status. On macOS and Windows, each explicit check samples
   system network-change notifications before and after the measurement.
+  Windows listens for IPv4 and IPv6 route, interface and address changes.
   If the path cannot be verified, the UDP result retains the addresses and
   leaves their route unconfirmed. After a routing change, those addresses
   remain visible on request until the next UDP check. Run a fresh UDP check

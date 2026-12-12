@@ -234,3 +234,24 @@ fn native_connection_profile_metadata_is_available_without_wifi_scans() {
     let count = with_connection_profiles(|profiles| Ok(profiles.len())).unwrap();
     assert!(count <= MAX_ADAPTERS);
 }
+
+#[test]
+fn only_access_denial_on_the_name_read_requires_permission() {
+    use windows::core::{Error, HRESULT, HSTRING};
+    assert_eq!(
+        observed_wifi_name(Ok(HSTRING::from("Home"))),
+        Ok("Home".into())
+    );
+    assert_eq!(
+        observed_wifi_name(Err(Error::from_hresult(HRESULT::from_win32(5)))),
+        Err(WifiNameIssue::PermissionDenied)
+    );
+    assert!(matches!(
+        observed_wifi_name(Err(Error::from_hresult(HRESULT::from_win32(87)))),
+        Err(WifiNameIssue::Unavailable(_))
+    ));
+    assert!(matches!(
+        observed_wifi_name(Ok(HSTRING::new())),
+        Err(WifiNameIssue::Unavailable(_))
+    ));
+}

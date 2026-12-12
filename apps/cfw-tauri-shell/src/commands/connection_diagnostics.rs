@@ -250,7 +250,7 @@ mod tests {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[tauri::command]
 pub(crate) fn connection_network_revision(
     window: WebviewWindow,

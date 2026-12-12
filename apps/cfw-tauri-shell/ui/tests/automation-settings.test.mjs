@@ -39,7 +39,7 @@ testInEnglish("a refused Windows SSID observation still exposes the native Locat
   const handlers = new Map();
   const originalDocument = globalThis.document;
   const snapshot = { settings: { shortcuts: [], network_enabled: false, network_rules: [] },
-    revision: null, network: null, network_error: "Wi-Fi name access was denied" };
+    revision: null, network: { kind: "wifi", interface: "Wi-Fi", ssid: null, ssid_issue: { kind: "permission_denied" } }, network_error: null };
   const ui = createAutomationSettingsUI({ state, renderPage: () => {}, appendLog: () => {}, dismissOtherDialogs: () => {},
     invoke: async (command) => {
       calls.push(command);
@@ -50,7 +50,7 @@ testInEnglish("a refused Windows SSID observation still exposes the native Locat
   try {
     await ui.open();
     const html = ui.renderDialog();
-    assert.match(html, /Wi-Fi name access was denied/u);
+    assert.match(html, /Windows controls access to Wi-Fi names/u);
     assert.match(html, /data-wifi-permission/u);
     assert.match(html, /Open Windows Location settings/u);
     assert.match(html, /Control\+Alt\+P/u);
@@ -63,12 +63,28 @@ testInEnglish("a refused Windows SSID observation still exposes the native Locat
     assert.deepEqual(calls, ["read_automation_settings", "request_wifi_name_access"]);
     assert.equal(state.automationDialog.notice, "Review Windows Location settings, then refresh network status.");
     assert.equal(state.automationDialog.snapshot.network_error, snapshot.network_error);
-    assert.equal(state.automationDialog.snapshot.network, null);
+    assert.deepEqual(state.automationDialog.snapshot.network, snapshot.network);
     assert.deepEqual(preferencesFromAutomationDraft(state.automationDialog.draft), snapshot.settings);
-    state.automationDialog.snapshot.network_error = null;
+    state.automationDialog.snapshot.network.ssid_issue = {kind:"unavailable",detail:"Wi-Fi name changed"};
+    assert.match(ui.renderDialog(), /Wi-Fi name changed/u);
+    assert.doesNotMatch(ui.renderDialog(), /data-wifi-permission/u);
+    state.automationDialog.snapshot.network = null;
     assert.doesNotMatch(ui.renderDialog(), /data-wifi-permission/u, "no active network is not a permission failure");
   } finally {
     if (originalDocument === undefined) delete globalThis.document;
     else globalThis.document = originalDocument;
   }
+});
+
+testInEnglish("Windows adapter failures do not suggest changing location permission", async () => {
+  const state = { payload: { product: { operating_system: "windows" } } };
+  const ui = createAutomationSettingsUI({ state, renderPage() {}, dismissOtherDialogs() {},
+    invoke: async () => ({
+      settings: { shortcuts: [], network_enabled: false, network_rules: [] },
+      network: null, network_error: "Windows interface identity changed during observation",
+    }),
+  });
+  await ui.open();
+  assert.match(ui.renderDialog(), /Windows interface identity changed/u);
+  assert.doesNotMatch(ui.renderDialog(), /data-wifi-permission/u);
 });

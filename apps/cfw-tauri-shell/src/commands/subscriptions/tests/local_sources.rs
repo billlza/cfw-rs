@@ -253,3 +253,15 @@ async fn local_canonical_reference_only_profiles_preserve_manual_provisioning() 
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn a_local_document_without_remote_providers_does_not_require_a_download_route() {
+    let body =
+        "proxies:\n  - { name: local, type: socks5, server: proxy.example.org, port: 1080 }\n";
+    let resolved = super::super::fetch::resolve_provider_documents(body.into(), || {
+        panic!("local repair tried to acquire a network route")
+    })
+    .await
+    .unwrap();
+    assert_eq!(resolved, body);
+}

@@ -16,7 +16,7 @@ export function createConnectionDiagnostics({ state, runtime, invoke, renderPage
   const ip = (value) => model.hidden ? t("Hidden") : value;
   const html = (value) => escapeHtml(String(value));
 
-  async function observeMacNetwork() {
+  async function observeNetwork() {
     try {
       const revision = await invoke("connection_network_revision");
       if (!Number.isInteger(revision) || revision < 0 || revision > 0xffffffff) throw new TypeError("invalid network revision");
@@ -38,8 +38,7 @@ export function createConnectionDiagnostics({ state, runtime, invoke, renderPage
     model.active = active;
     lastRun = active;
     try {
-      const observeNetwork = state.payload?.product?.operating_system === "macos";
-      const observedStart = !observeNetwork || await observeMacNetwork();
+      const observedStart = await observeNetwork();
       if (abort.signal.aborted) throw new Error("cancelled");
       if (kind === "information" && observedStart && stale()) throw new Error("runtime_changed");
       const captured = binding();
@@ -63,7 +62,7 @@ export function createConnectionDiagnostics({ state, runtime, invoke, renderPage
       else if (kind === "information") value = await invoke("connection_ip_information", { requestId: id, ip: address });
       else throw new TypeError("unknown diagnostic kind");
       if (abort.signal.aborted) throw new Error("cancelled");
-      const observedEnd = !observeNetwork || await observeMacNetwork();
+      const observedEnd = await observeNetwork();
       if (abort.signal.aborted) throw new Error("cancelled");
       if (!observedStart || !observedEnd) {
         if (kind !== "udp") throw new Error("network_observation_unavailable");

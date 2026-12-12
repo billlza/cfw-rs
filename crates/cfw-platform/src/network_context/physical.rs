@@ -46,15 +46,6 @@ pub(super) fn current_context(system: &impl NetworkSystem) -> Result<Option<Netw
     if services.len() > MAX_ENTRIES {
         bail!("network service count exceeds its observation bound")
     }
-    let mut primary = None;
-    for key in ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6"] {
-        if let Some(state) = state_dictionary(system, key)?
-            && let Some(interface) = string(&state, "PrimaryInterface")?
-        {
-            primary = Some(interface);
-            break;
-        }
-    }
     let mut candidates = Vec::new();
     for service in services {
         if !service.is_enabled() {
@@ -104,16 +95,25 @@ pub(super) fn current_context(system: &impl NetworkSystem) -> Result<Option<Netw
             interface: name,
             kind,
             ssid,
+            ssid_issue: None,
             addresses,
         });
     }
-    candidates.sort_by_key(|value| {
-        (
-            Some(&value.interface) != primary.as_ref(),
-            value.interface.clone(),
-        )
-    });
-    Ok(candidates.into_iter().next())
+    // A tunnel may own one family's default route. Only an eligible physical
+    // interface resolves the choice; otherwise consult the next family.
+    for key in ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6"] {
+        if let Some(state) = state_dictionary(system, key)?
+            && let Some(primary) = string(&state, "PrimaryInterface")?
+            && let Some(index) = candidates
+                .iter()
+                .position(|network| network.interface == primary)
+        {
+            return Ok(Some(candidates.swap_remove(index)));
+        }
+    }
+    Ok(candidates
+        .into_iter()
+        .min_by(|a, b| a.interface.cmp(&b.interface)))
 }
 
 fn state_dictionary(

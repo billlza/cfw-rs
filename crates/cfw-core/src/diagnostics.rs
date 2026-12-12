@@ -11,7 +11,7 @@ const MAX_RECORDS: usize = 128;
 const MAX_FILE_BYTES: usize = 1024 * 1024;
 const MAX_MESSAGE_CHARS: usize = 2048;
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DiagnosticTopic {
     Startup,
     Network,

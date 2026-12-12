@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use cfw_windows_storage::{Error, PrivateDirectory, Snapshot};
+use cfw_windows_storage::{Error, PrivateDirectory, Snapshot, WriteTransaction};
 
 use crate::SettingsStoreError;
 
@@ -74,7 +74,7 @@ impl SecureDirectory {
     /// `replacement` in its place, in one write transaction of the
     /// directory, once `admit` has taken what a read of `name` found: its
     /// bytes, its absence or why the read refused it. When the replacement
-    /// cannot be written, the file is renamed back.
+    /// cannot be written, put the old file back only if the name is free.
     pub(crate) fn set_aside_and_replace(
         &self,
         name: &str,
@@ -92,18 +92,52 @@ impl SecureDirectory {
                 .map(|found| found.map(|snapshot| snapshot.bytes))
                 .map_err(SettingsStoreError::from),
         )?;
-        transaction.set_aside(name, kept_as)?;
-        let Err(error) = transaction.replace(name, replacement, maximum) else {
-            return Ok(());
-        };
-        let error = SettingsStoreError::from(error);
-        Err(match transaction.set_aside(kept_as, name) {
-            Ok(()) => error,
+        match transaction.set_aside(name, kept_as) {
+            Ok(()) => {
+                Self::replace_set_aside(&mut transaction, name, kept_as, replacement, maximum)
+            }
+            Err(error @ Error::CommitUncertain(_)) => {
+                // Only the backup rename happened. No replacement was attempted.
+                Err(Self::restore(&mut transaction, name, kept_as, error))
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub(crate) fn replace_set_aside(
+        transaction: &mut WriteTransaction,
+        name: &str,
+        kept_as: &str,
+        replacement: &[u8],
+        maximum: usize,
+    ) -> Result<(), SettingsStoreError> {
+        match transaction.publish_new(name, replacement, maximum) {
+            Ok(()) => Ok(()),
+            // The new file is already visible. Never undo or repeat that rename.
+            Err(error @ Error::CommitUncertain(_)) => Err(error.into()),
+            Err(error) => Err(Self::restore(transaction, name, kept_as, error)),
+        }
+    }
+
+    fn restore(
+        transaction: &mut WriteTransaction,
+        name: &str,
+        kept_as: &str,
+        error: Error,
+    ) -> SettingsStoreError {
+        let collision = |error: &Error| matches!(error, Error::Io(io) if io.kind() == std::io::ErrorKind::AlreadyExists);
+        match transaction.set_aside(kept_as, name) {
+            Ok(()) => error.into(),
+            // Creating the temporary can also collide. Only a conflicting
+            // exclusive rollback confirms that the record name is occupied.
+            Err(restore) if collision(&error) && collision(&restore) => {
+                SettingsStoreError::NameTakenMeanwhile
+            }
             Err(restore) => SettingsStoreError::CleanupFailed {
-                operation: error.to_string(),
+                operation: SettingsStoreError::from(error).to_string(),
                 cleanup: SettingsStoreError::from(restore).to_string(),
             },
-        })
+        }
     }
 
     pub(crate) fn remove_matching(

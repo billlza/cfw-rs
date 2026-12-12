@@ -26,7 +26,7 @@ async fn starts_proxy_only_after_publishing_starting_state() {
 async fn saved_choices_require_controller_readback_or_the_new_runtime_is_stopped() {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
-    for confirmed in [true, false] {
+    for (windows, confirmed) in [(false, true), (false, false), (true, true), (true, false)] {
         let listener = TcpListener::bind("127.0.0.1:0").expect("controller listener");
         listener.set_nonblocking(true).expect("bounded accept");
         let settings = EngineSettings {
@@ -40,7 +40,7 @@ async fn saved_choices_require_controller_readback_or_the_new_runtime_is_stopped
             .expect("secret");
         let server = std::thread::spawn(move || {
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            for step in 0..2 {
+            for step in usize::from(windows)..2 {
                 let mut socket = loop {
                     match listener.accept() {
                         Ok((socket, _)) => break socket,
@@ -112,7 +112,11 @@ async fn saved_choices_require_controller_readback_or_the_new_runtime_is_stopped
             }
         });
         let profile = ValidatedSingBoxProfile::parse(r#"{"outbounds":[{"type":"direct","tag":"DIRECT"},{"type":"block","tag":"REJECT"},{"type":"selector","tag":"PROXY","outbounds":["DIRECT","REJECT"]}],"route":{"final":"PROXY"}}"#).expect("profile").with_selected_outbound("PROXY", "REJECT").expect("saved choice");
-        let backend = Arc::new(FakeBackend::default());
+        let backend = Arc::new(if windows {
+            FakeBackend::windows()
+        } else {
+            FakeBackend::default()
+        });
         let coordinator = coordinator(backend.clone());
         let result = coordinator
             .set_mode(

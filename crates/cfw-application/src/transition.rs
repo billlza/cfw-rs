@@ -282,7 +282,9 @@ pub(crate) async fn transition(
         EngineMode::Off => unreachable!("off returned before native start"),
     }
 
-    if let Err(error) = crate::controller::restore_proxy_selections(profile, settings).await {
+    if let Err(error) =
+        crate::controller::restore_proxy_selections(state.runtime_platform, profile, settings).await
+    {
         return fail_identity(backend, state, snapshots, error, operation_timeout).await;
     }
     publish(state, snapshots);

@@ -1,34 +1,42 @@
-# CFM / CFW control-plane branch governance (2026-10-21)
+# CFM / CFW control-plane branch governance
 
-## Verdict and evidence boundary
+## Branch status on 2026-12-12 (UTC)
 
-The repository has a large number of Windows development checkpoint branches,
-but **25 inspected checkpoint refs were ancestors of**
-lza/cfw-0.5.0-windows (PR #8) at the time of this review. They are **already
-integrated in Git history**: merging or cherry-picking them again is unnecessary.
+Use `main` for new changes. The [branch inventory](control-plane-branch-map.json)
+records 30 comparisons against two reference branches. At the time of this
+check, `main` was `b553dd8e901419d6a2fe57638d07f4cc3b14bb6f`.
 
-The lza/cfw-0.5.0-windows-shell branch and the canonical Windows branch
-pointed to the **same commit** (56505c013b8d6558d96241622b6574f22cbdeb02)
-during inspection. One separate experimental branch,
-lza/cfw-worker-retirement, diverged (one unique branch-side commit and three
-unique Windows-side commits by the ancestor comparison). Its code delta is a
-native Windows process-retirement diagnostic/probe, **not another production
-mobile-egress controller**. The experiment is not eligible for automatic merge.
+| Area | Reference | Result |
+| --- | --- | --- |
+| Windows desktop and service | [#8](https://github.com/billlza/cfw-rs/pull/8) | Merged. `lza/cfw-0.5.0-windows` is the historical comparison target for the checkpoints. |
+| Physical Wi-Fi identity | [#9](https://github.com/billlza/cfw-rs/pull/9) | Merged. The app uses OS network observations for local policy. |
+| Mobile egress observer | [#10](https://github.com/billlza/cfw-rs/pull/10) | Merged. The standalone tool reports transfer observations and inventories vendor archives. |
+| Windows recovery and routing | [#170](https://github.com/billlza/cfw-rs/pull/170) | Merged. Includes settings recovery, startup selection and diagnostic journal fixes. |
 
-See control-plane-branch-map.json for the exact 25 branch names and the
-read-only tool under tools/branch-governance/ for a repeatable audit. This is
-a date-stamped observation; active branches move and must be rechecked before
-any cleanup or merge decision.
+Of the 25 Windows checkpoints, 24 are ancestors of the #8 head. The remaining
+one, `lza/cfw-0.5.0-windows-shell`, points to the same commit as that head,
+`9f83e8a02bc8e7b688f42132482cad74d9c51ec1`. A separate ancestry check confirms
+that this commit is in `main`. Both historical release refs and both refs
+in the inventory's `independent_review_branches` group are also in `main`.
+The group names describe how the audit compares refs. They do not determine
+whether a pull request is open.
 
-## Distinct systems — do not conflate controller names
+The remaining comparison concerns `lza/cfw-worker-retirement` at `c9a2b39c`.
+It has six commits outside the #8 history, while the #8 side has 190.
+Commit counts alone overstate the remaining work. For example, `git cherry`
+identifies patch equivalents for `ef7869de` and `c9a2b39c` in `main`, which
+already includes worker retirement handling and further tests. Compare
+current behavior before proposing any additional changes.
 
-| Area | Review branch | Ownership and scope | Status at inspection |
-| --- | --- | --- | --- |
-| macOS GA / shared product | main | Frozen v0.5.0 macOS release remains unchanged | Published |
-| Windows desktop / SCM / global authority | lza/cfw-0.5.0-windows (PR #8) | Local machine network, service identity, lifecycle, updater | Draft, incomplete acceptance |
-| CFM physical-network identity | fix/macos-network-identity-ipv6 (PR #9) | OS-provided Wi-Fi and IPv6 observations for local policy | Independent Mac PR; no device API |
-| Mobile egress operator observer | feat/mobile-egress-observer (PR #10) | Read-only WireGuard usage alerts and vendor archive intake | Draft, no VPS enforcement |
-| Windows process-retirement probe | lza/cfw-worker-retirement | Diagnostic tests only | Isolated experiment |
+### Earlier observation
+
+On 2026-10-21, the Windows shell and integration refs both pointed to
+`56505c013b8d6558d96241622b6574f22cbdeb02`. At that time the retirement
+experiment had one unique commit and the integration branch had three.
+The refs have since advanced. Recheck their current SHAs before making
+branch decisions.
+
+## Ownership and scope
 
 The existing Rust cfw-controller crate provides **local Clash-compatible
 controller/stream functionality**. It is not a remote administrator of M7 Pro,
@@ -86,27 +94,22 @@ References:
 - https://www.mythic-beasts.com/support/servers/consoles
 - https://www.mythic-beasts.com/support/api/vps/quickstart
 
-## Required change workflow
+## Where to make changes
 
-- Use **one active Windows PR** (#8) and keep its historical milestone branches
-  unchanged; their commits are already represented. Never remerge snapshot
-  branches merely to shorten a branch list.
-- Use **one canonical egress-observer PR** (#10). New observer code, parser
-  tests, offline firmware-intake tests and its policy documentation go under
-  tools/mobile-egress-guard, not copies in Windows backend or signed CFM.
-- Keep PR #9 separate because it changes released-product networking
-  observation and requires macOS app / physical-network validation. A code
-  relationship is not justification for mixing release ownership.
-- Preserve the standalone worker-retirement experiment; assess its native
-  retirement probe on a Windows runner against the **current** PR #8 head
-  before proposing an additive test commit. No relaxation of cleanup proofs.
-- Any actual VPS enforcement module needs its own implementation, tests, audit
-  trail, explicit policy identity, and an approval gate before a production
-  server mutation. Never interpret passing read-only monitoring CI as
-  enforcement or carrier usage protection.
-- Do not delete branches, force-update PR heads, merge draft PRs, or adjust
-  release tags solely as a side effect of this governance review. Check for
-  active worktrees/agents and fresh SHA/CI evidence first.
+- Branch from the current `main` for product fixes. Leave the Windows
+  milestones available for historical comparisons.
+- Keep the observer, its tests and the offline firmware inventory under
+  `tools/mobile-egress-guard/`. Changes to physical network detection belong
+  to the desktop application and need their own platform validation.
+- Review worker retirement changes against the current Windows implementation
+  and its native tests. Preserve the existing cleanup guarantees.
+- Keep VPS enforcement changes separate from monitoring. They require
+  dedicated tests, an audit trail, explicit policy identity and approval
+  before a production change. An observer test cannot certify enforcement.
+- Before retiring a tracked ref, check for active worktrees and update the
+  inventory deliberately. The audit fails if any named ref is missing.
+  An ancestry result alone never authorizes branch deletion, force pushes,
+  merging a draft or retagging a release.
 
 ## Reproduce branch ancestry without mutation
 
@@ -118,15 +121,19 @@ From a clone with all relevant remote-tracking refs already fetched:
       --remote origin \
       --strict
 
-The tool only runs read-only Git observations and outputs JSON. It does **not**
-fetch refs, push, delete, merge, install software or change network state.
-A missing ref is an error rather than evidence that it is obsolete. A staged
-Windows snapshot not contained in the canonical Windows branch fails --strict
-and must be reconciled by review. Diverged experimental/review branches are
-reported without automatically failing or merging them.
+The tool reads local Git history. A missing ref fails the audit. With
+`--strict`, any Windows checkpoint outside the Windows comparison branch
+or historical release outside `main` also fails. The tool reports
+experimental and independent review refs separately. Inspect their
+`status` and commit counts even when the overall result is `expected_history`.
+The output date comes from the inventory. Use the reported SHAs to identify
+the actual inputs of a later run.
 
-For a deliberately updated local clone, fetch the relevant branches under
-review separately. That Git fetch mutates *local remote-tracking refs*, not the
-GitHub branches themselves. CI tests use synthetic local Git histories and do
-not require live repository/account permissions. Real M7 Pro and VPS behavior
-are outside this branch-audit contract.
+Check the Windows comparison branch against the current main branch separately.
+
+    git merge-base --is-ancestor origin/lza/cfw-0.5.0-windows origin/main
+    git cherry origin/main origin/lza/cfw-worker-retirement
+
+The unit tests use disposable local Git histories. The workflow additionally
+fetches public branch refs into its runner and repeats the strict audit.
+Neither check exercises a router, a VPS or a production deployment.

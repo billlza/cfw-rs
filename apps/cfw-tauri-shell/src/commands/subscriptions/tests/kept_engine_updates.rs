@@ -635,3 +635,93 @@ async fn a_download_that_is_no_profile_fails_and_is_told_apart_from_a_waiting_ch
     assert_eq!(stored(&background.repository), background.before);
     assert_eq!(background.engine.coordinator.snapshot(), running);
 }
+
+#[tokio::test]
+async fn a_selection_saved_during_download_reaches_the_reenabled_cache_projection() {
+    let temporary = tempfile::tempdir().unwrap();
+    let profiles_dir = temporary.path().join("profiles");
+    let repository = ProfileRepository::new(&profiles_dir);
+    let settings = EngineSettings::default();
+    let mut body = serde_json::json!({
+        "outbounds":[
+            {"type":"socks5","tag":"Node","server":"node.example.com","server_port":1080},
+            {"type":"socks5","tag":"Safe","server":"safe.example.com","server_port":1080},
+            {"type":"direct","tag":"DIRECT"},
+            {"type":"selector","tag":"Test","outbounds":["Node","Safe","DIRECT"],"default":"Node"}
+        ],
+        "route":{"final":"Test"}
+    });
+    let original = validated_profile(&body.to_string(), &settings).unwrap();
+    repository
+        .import_with_id_and_source(
+            TRANSACTION_PROFILE_ID,
+            Some("Work"),
+            &original,
+            Some(TRANSACTION_SOURCE_URL),
+        )
+        .unwrap();
+    repository.select(TRANSACTION_PROFILE_ID).unwrap();
+    let before = stored(&repository);
+    let projection = |profile: &ValidatedSingBoxProfile| {
+        let config = profile
+            .project(
+                TRANSACTION_PROFILE_ID,
+                ProjectionMode::SystemProxy,
+                &settings,
+            )
+            .unwrap();
+        serde_json::from_str::<serde_json::Value>(config.as_json()).unwrap()
+    };
+    assert!(
+        projection(&before.profile)["experimental"]
+            .get("cache_file")
+            .is_none()
+    );
+    body["route"]["rules"] =
+        serde_json::json!([{"type":"geo_ip","value":"CN","outbound":"DIRECT"}]);
+    let fetched = download(&before, &body.to_string());
+
+    let chosen = before
+        .profile
+        .with_selected_outbound("Test", "Safe")
+        .unwrap();
+    repository
+        .begin_credential_profile_mutation_if_unchanged(&before)
+        .unwrap()
+        .commit_replace_if_unchanged(
+            &before,
+            None,
+            &chosen,
+            before.source_url.as_deref(),
+            SavedTime::Kept,
+        )
+        .unwrap();
+    let after_choice = stored(&repository);
+    assert_eq!(before.record, after_choice.record);
+    assert_eq!(before.profile.as_json(), after_choice.profile.as_json());
+    assert!(matches!(
+        repository.begin_credential_profile_mutation_if_unchanged(&before),
+        Err(cfw_profiles::ProfileError::ProfileChanged { .. })
+    ));
+
+    let vault = ScriptedCredentialVault::new(profiles_dir.clone(), Vec::new());
+    let candidate = prepare_update(
+        &repository,
+        &vault,
+        &fetched,
+        &settings,
+        RunningProfile::Replaceable,
+    )
+    .await
+    .unwrap();
+    let runtime = projection(&candidate.profile);
+    assert_eq!(
+        runtime["experimental"]["cache_file"]["cache_id"],
+        TRANSACTION_PROFILE_ID
+    );
+    assert_eq!(runtime["outbounds"][3]["default"], "Safe");
+    assert!((candidate.commit)().unwrap().1.is_empty());
+    let reopened = ProfileRepository::new(&profiles_dir);
+    assert_eq!(projection(&stored(&reopened).profile), runtime);
+    assert!(vault.requests().is_empty());
+}

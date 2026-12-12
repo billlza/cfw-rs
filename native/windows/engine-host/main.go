@@ -248,6 +248,10 @@ func run(input io.Reader, output io.Writer) int {
 				}
 				break
 			}
+			if !bindSelectionDefaults(ctx, options) {
+				errorCode = "invalid_config"
+				break
+			}
 			if err = instance.Start(); err != nil {
 				errorCode = startFailure(err, options)
 				break

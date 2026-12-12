@@ -509,6 +509,22 @@ impl WriteTransaction {
     }
 
     pub fn replace(&mut self, name: &str, bytes: &[u8], maximum: usize) -> Result<(), Error> {
+        self.publish_record(name, bytes, maximum, Publication::Replace)
+    }
+
+    /// Use the normal, recoverable record temporary, but claim the final name
+    /// exclusively at rename time. No existing destination is opened or removed.
+    pub fn publish_new(&mut self, name: &str, bytes: &[u8], maximum: usize) -> Result<(), Error> {
+        self.publish_record(name, bytes, maximum, Publication::CreateNew)
+    }
+
+    fn publish_record(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        maximum: usize,
+        publication: Publication,
+    ) -> Result<(), Error> {
         record_name(name)?;
         if bytes.len() > maximum {
             return Err(Error::TooLarge {
@@ -516,16 +532,24 @@ impl WriteTransaction {
                 maximum,
             });
         }
-        self.read(name, maximum, ReadPolicy::Private)?;
+        if publication == Publication::Replace {
+            self.read(name, maximum, ReadPolicy::Private)?;
+        }
         let temporary = format!(".{name}.tmp");
         if self
             .read
             .read_entry(&temporary, maximum, ReadPolicy::Private)?
             .is_some()
         {
-            self.remove_entry(&temporary, maximum, ReadPolicy::Private)?;
+            // A failed flush here concerns only the discarded temporary.
+            // Reserve CommitUncertain for a published destination.
+            self.remove_entry(&temporary, maximum, ReadPolicy::Private)
+                .map_err(|error| match error {
+                    Error::CommitUncertain(source) => Error::Io(source),
+                    other => other,
+                })?;
         }
-        self.publish_with_temporary(name, &temporary, bytes, maximum, Publication::Replace)
+        self.publish_with_temporary(name, &temporary, bytes, maximum, publication)
     }
 
     /// Publishes through a caller-selected, exclusive private temporary. It is

@@ -10,6 +10,12 @@
 - Quick switch actions
 - Tray parity hooks
 
+On Windows, the core applies a selector's configured default, including a
+saved manual choice, before it opens listeners. This also applies when a
+subscription update re-enables the same profile's routing cache. Groups
+without an explicit default can still use a valid cached member. The app
+checks each saved choice against the running group before showing it as ready.
+
 A URL-test group measures its configured members periodically. If a connection
 fails to open through the selected member, a later connection can use another
 member with a successful measurement before the next probe. The failed request

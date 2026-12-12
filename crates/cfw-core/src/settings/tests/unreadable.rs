@@ -321,3 +321,95 @@ fn readable_or_absent_runtime_documents_are_never_replaced() {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+/// Hold the application lock and reproduce the exact filesystem interleaving
+/// of an external restore, without depending on thread scheduling.
+#[cfg(windows)]
+#[test]
+fn external_restore_after_backup_preserves_both_files_and_reports_a_conflict() {
+    use cfw_windows_storage::PrivateDirectory;
+
+    let preferences = serde_json::to_vec(&AppPreferences::new(UiPreferences {
+        launch_at_login: true,
+        ..UiPreferences::default()
+    }))
+    .unwrap();
+    let runtime = br#"{"schema_version":1,"settings":{"port":8890}}"#;
+    let mut files = vec![(PREFERENCES_FILE_NAME, preferences.as_slice())];
+    files.extend(documents().map(|(name, _, _)| (name, runtime.as_slice())));
+    for &(name, valid) in &files {
+        let (root, store) = test_store("external-restore");
+        store.ensure_layout().unwrap();
+        let home = &store.paths().app_home;
+        for &(file, bytes) in &files {
+            write_private(&home.join(file), bytes);
+        }
+        let path = home.join(name);
+        let prepared = home.join("prepared.json");
+        fs::rename(&path, &prepared).unwrap();
+        write_private(&path, b"{broken}");
+        let backup = format!("{name}.{STAMP}");
+        let directory = PrivateDirectory::open_existing(home).unwrap().unwrap();
+        let mut transaction = directory.write().unwrap();
+        transaction.set_aside(name, &backup).unwrap();
+        fs::rename(&prepared, &path).unwrap();
+        let result = SecureDirectory::replace_set_aside(
+            &mut transaction,
+            name,
+            &backup,
+            b"{}",
+            MAX_PREFERENCES_BYTES,
+        );
+        assert!(
+            matches!(result, Err(SettingsStoreError::NameTakenMeanwhile)),
+            "{result:?}"
+        );
+        drop(transaction);
+        drop(directory);
+        assert_eq!(fs::read(home.join(backup)).unwrap(), b"{broken}");
+        assert!(!home.join(format!(".{name}.tmp")).try_exists().unwrap());
+        assert_eq!(fs::read(&path).unwrap(), valid);
+        for &(file, bytes) in &files {
+            assert_eq!(fs::read(home.join(file)).unwrap(), bytes);
+        }
+        let reopened = SettingsStore::new(AppPaths::from_app_home(home.clone()));
+        assert!(reopened.snapshot().unwrap().settings.launch_at_login);
+        for (_, _, read) in documents() {
+            assert_eq!(read(&reopened).unwrap().settings["port"], 8890);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn recovery_reclaims_a_private_abandoned_temporary_and_still_allows_ordinary_saves() {
+    let (root, store) = test_store("replacement-temporary");
+    store.ensure_layout().unwrap();
+    let home = &store.paths().app_home;
+    write_private(&store.paths.preferences_file, b"{broken}");
+    let temporary = home.join(format!(".{PREFERENCES_FILE_NAME}.tmp"));
+    let abandoned = home.join("abandoned.json");
+    write_private(&abandoned, b"unfinished");
+    fs::rename(abandoned, &temporary).unwrap();
+
+    store
+        .replace_unreadable_preferences(&UiPreferences::default(), at())
+        .unwrap();
+    assert!(!temporary.try_exists().unwrap());
+    assert_eq!(
+        fs::read(kept(&store, PREFERENCES_FILE_NAME)).unwrap(),
+        b"{broken}"
+    );
+    assert_eq!(
+        fs::read(&store.paths.preferences_file).unwrap(),
+        canonical_preferences()
+    );
+    store
+        .write(&UiPreferences {
+            launch_at_login: true,
+            ..UiPreferences::default()
+        })
+        .unwrap();
+    assert!(store.snapshot().unwrap().settings.launch_at_login);
+    fs::remove_dir_all(root).unwrap();
+}

@@ -47,6 +47,7 @@ private final class FakePreferences: ManagedTunnelPreferences, @unchecked Sendab
   private let stopReachesDisconnected: Bool
   private let applyMutatesStore: Bool
   private let removeMutatesStore: Bool
+  private let valuesAfterStatusRead: ManagedTunnelPreferenceValues?
   private let valuesAfterStop: ManagedTunnelPreferenceValues?
   private var log: [Event] = []
 
@@ -56,6 +57,7 @@ private final class FakePreferences: ManagedTunnelPreferences, @unchecked Sendab
     stopReachesDisconnected: Bool = true,
     applyMutatesStore: Bool = true,
     removeMutatesStore: Bool = true,
+    valuesAfterStatusRead: ManagedTunnelPreferenceValues? = nil,
     valuesAfterStop: ManagedTunnelPreferenceValues? = nil
   ) {
     self.status = status
@@ -63,6 +65,7 @@ private final class FakePreferences: ManagedTunnelPreferences, @unchecked Sendab
     self.stopReachesDisconnected = stopReachesDisconnected
     self.applyMutatesStore = applyMutatesStore
     self.removeMutatesStore = removeMutatesStore
+    self.valuesAfterStatusRead = valuesAfterStatusRead
     self.valuesAfterStop = valuesAfterStop
   }
 
@@ -80,12 +83,16 @@ private final class FakePreferences: ManagedTunnelPreferences, @unchecked Sendab
   func connectionStatus() async throws -> ManagedTunnelConnectionStatus {
     lock.withLock {
       log.append(.status)
+      if let valuesAfterStatusRead { values = valuesAfterStatusRead }
       return status
     }
   }
 
-  func stop() async throws {
-    lock.withLock {
+  func stop(whileMatching expected: ManagedTunnelPreferenceValues) async throws {
+    try lock.withLock {
+      guard values == expected else {
+        throw AppleNetworkError.compensationConflict("The managed preferences changed.")
+      }
       log.append(.stop)
       if stopReachesDisconnected { status = .disconnected }
       if let valuesAfterStop { values = valuesAfterStop }
@@ -330,6 +337,28 @@ struct TunnelPreferenceCompensationTests {
     }
     #expect(preferences.count(of: .stop) == 0)
     #expect(preferences.count(of: .apply) == 0)
+  }
+
+  @Test func aChangeAfterTheStatusReadCannotStopAnotherConnection() async throws {
+    let written = values(try descriptor(generation: 2))
+    let receipt = TunnelPreferenceMutationReceipt(
+      operationID: UUID(), createdManager: true, priorValues: nil, writtenValues: written)
+    for replacement in [
+      values(try descriptor(generation: 3)),
+      values(written.descriptor, description: "edited after observation"),
+    ] {
+      let preferences = FakePreferences(
+        status: .connected, values: written, valuesAfterStatusRead: replacement)
+      await expectThrows(.compensationConflict("")) {
+        try await TunnelPreferenceCompensation.run(
+          receipt: receipt, authority: FakeAuthorityRevoker(), preferences: preferences,
+          stopWait: fastStopWait())
+      }
+      #expect(preferences.count(of: .stop) == 0)
+      #expect(preferences.count(of: .apply) == 0)
+      #expect(preferences.count(of: .remove) == 0)
+      #expect(preferences.currentValues == replacement)
+    }
   }
 
   @Test func alreadyRemovedCreatedManagerIsIdempotentWhileOff() async throws {

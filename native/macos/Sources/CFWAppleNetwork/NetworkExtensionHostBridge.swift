@@ -422,9 +422,21 @@ public actor NetworkExtensionHostBridge: TunnelHostBridging, ManagedTunnelOperat
     return try managedConnectionStatus(manager)
   }
 
-  public func stop() async throws {
-    guard let manager = try await soleManager() else { return }
-    manager.connection.stopVPNTunnel()
+  public func stop(whileMatching expected: ManagedTunnelPreferenceValues) async throws {
+    let manager = try await soleManager()
+    // Check the same manager we stop, without suspending between the two.
+    try Self.managerForCompensationStop(manager, expected: expected).connection.stopVPNTunnel()
+  }
+
+  static func managerForCompensationStop(
+    _ manager: NETunnelProviderManager?, expected: ManagedTunnelPreferenceValues
+  ) throws -> NETunnelProviderManager {
+    guard let manager, try managedPreferenceValues(manager) == expected else {
+      throw AppleNetworkError.compensationConflict(
+        "Managed tunnel preferences changed before the compensation stop."
+      )
+    }
+    return manager
   }
 
   public func apply(_ values: ManagedTunnelPreferenceValues) async throws {

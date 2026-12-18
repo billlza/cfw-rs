@@ -117,8 +117,11 @@ private final class StoreFake: ManagedTunnelPreferences, @unchecked Sendable {
     lock.withLock { status }
   }
 
-  func stop() async throws {
-    lock.withLock {
+  func stop(whileMatching expected: ManagedTunnelPreferenceValues) async throws {
+    try lock.withLock {
+      guard values == expected else {
+        throw AppleNetworkError.compensationConflict("The managed preferences changed.")
+      }
       stopCount += 1
       if stopReachesDisconnected { status = .disconnected }
     }

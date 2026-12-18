@@ -1,3 +1,4 @@
+import CFWSharedProtocol
 import Darwin
 import Foundation
 import OSLog
@@ -116,7 +117,8 @@ public protocol CurrentAppServiceRuntimeObserving: Sendable {
 /// have completed while its old process is still exiting. Two identical
 /// libproc snapshots are therefore required before absence or presence is
 /// projected. Enumeration failure, truncation, a racing matching process, or
-/// an inaccessible matching process remains explicitly unobservable.
+/// an inaccessible matching process remains explicitly unobservable. Only
+/// the invoking user's ProxyAgent and the root Authority are in scope.
 public struct CurrentAppServiceRuntimeObserver: CurrentAppServiceRuntimeObserving {
   private static let maximumProcessInventoryBytes = 1 << 20
   private static let inventorySlackBytes = 4096
@@ -179,7 +181,7 @@ public struct CurrentAppServiceRuntimeObserver: CurrentAppServiceRuntimeObservin
 
   private static func matchingProcessIdentifiers(
     _ identity: (name: String, paths: Set<String>)
-  ) -> Set<pid_t>? {
+  ) -> [pid_t: KernelProcessIdentity]? {
     let requestedBytes = proc_listpids(UInt32(PROC_ALL_PIDS), 0, nil, 0)
     guard requestedBytes > 0 else { return nil }
     let capacityBytes = Int(requestedBytes) + inventorySlackBytes
@@ -203,7 +205,7 @@ public struct CurrentAppServiceRuntimeObserver: CurrentAppServiceRuntimeObservin
       )
     else { return nil }
 
-    var matches = Set<pid_t>()
+    var matches: [pid_t: KernelProcessIdentity] = [:]
     let returnedCount = Int(returnedBytes) / MemoryLayout<pid_t>.stride
     for processIdentifier in processIdentifiers.prefix(returnedCount)
     where processIdentifier > 0 {
@@ -215,6 +217,7 @@ public struct CurrentAppServiceRuntimeObserver: CurrentAppServiceRuntimeObservin
           UInt32(buffer.count)
         )
       }
+      let path: String?
       if pathLength <= 0 || Int(pathLength) >= pathBuffer.count {
         var nameBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         let nameLength = nameBuffer.withUnsafeMutableBytes { buffer in
@@ -225,28 +228,62 @@ public struct CurrentAppServiceRuntimeObserver: CurrentAppServiceRuntimeObservin
           )
         }
         errno = 0
-        if nameLength > 0,
+        guard nameLength > 0,
           Int(nameLength) < nameBuffer.count,
           decode(nameBuffer, length: nameLength) == identity.name,
           kill(processIdentifier, 0) == 0 || errno == EPERM
-        {
-          return nil
-        }
-        continue
+        else { continue }
+        path = nil
+      } else {
+        guard let readable = decode(pathBuffer, length: pathLength),
+          identity.paths.contains(readable)
+            || isUnexpectedServiceExecutable(
+              path: readable, name: identity.name, allowedPaths: identity.paths)
+        else { continue }
+        path = readable
       }
-      if let path = decode(pathBuffer, length: pathLength) {
-        if identity.paths.contains(path) {
-          matches.insert(processIdentifier)
-        } else if isUnexpectedServiceExecutable(
-          path: path,
-          name: identity.name,
-          allowedPaths: identity.paths
-        ) {
-          return nil
-        }
+      let kernel: KernelProcessIdentity?
+      do {
+        kernel = try KernelProcessTable.lookup(processIdentifier)
+      } catch {
+        return nil
+      }
+      switch listedServiceProcess(
+        path: path, name: identity.name, allowedPaths: identity.paths,
+        kernel: kernel, invokingUID: geteuid())
+      {
+      case .running(let process): matches[processIdentifier] = process
+      case .unrelated: continue
+      case .unproven: return nil
       }
     }
     return matches
+  }
+
+  enum ListedServiceProcess: Equatable {
+    case running(KernelProcessIdentity)
+    case unrelated
+    case unproven
+  }
+
+  /// Apply the same user scope as the build observer before requiring the
+  /// current bundle's executable path. Other users' paths may be unreadable.
+  static func listedServiceProcess(
+    path: String?, name: String, allowedPaths: Set<String>,
+    kernel: KernelProcessIdentity?, invokingUID: uid_t
+  ) -> ListedServiceProcess {
+    guard let kernel else { return .unproven }
+    let inScope: Bool
+    do {
+      inScope = try CurrentAppServiceBuildObserver.belongsToServiceScope(
+        name: name, kernel: kernel, invokingUID: invokingUID)
+    } catch {
+      // A process whose real and effective users differ across the scope.
+      return .unproven
+    }
+    guard inScope else { return .unrelated }
+    guard let path, allowedPaths.contains(path) else { return .unproven }
+    return .running(kernel)
   }
 
   static func isCompleteProcessInventory(

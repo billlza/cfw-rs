@@ -118,73 +118,62 @@ pub(super) fn validate_collector_request(
     parse_case(&request.case_id)
 }
 
-pub(super) fn validate_stage_response(
-    response: &CollectorStageResponse,
-    session_id: &str,
-    case_id: &str,
-    sequence: u32,
-    complete_document: &str,
-    failed_document: &str,
-) -> Result<PacketEvidenceCaptureFailure, PacketEvidenceTransportError> {
-    match response {
-        CollectorStageResponse::Complete(complete) => {
-            if complete.schema_version != PROTOCOL_VERSION
-                || complete.document != complete_document
-                || complete.sequence != sequence
-                || complete.session_id != session_id
-                || complete.case_id != case_id
-            {
-                return Err(PacketEvidenceTransportError::InvalidFrame);
-            }
-            Err(PacketEvidenceTransportError::InvalidResponse)
-        }
-        CollectorStageResponse::Failed(failed) => {
-            if failed.schema_version != PROTOCOL_VERSION
-                || failed.document != failed_document
-                || failed.sequence != sequence
-                || failed.session_id != session_id
-                || failed.case_id != case_id
-            {
-                return Err(PacketEvidenceTransportError::InvalidFrame);
-            }
-            match failed.code.as_str() {
-                "command_failed" => Ok(PacketEvidenceCaptureFailure::CommandFailed),
-                "evidence_rejected" => Ok(PacketEvidenceCaptureFailure::EvidenceRejected),
-                "archive_failed" => Ok(PacketEvidenceCaptureFailure::ArchiveFailed),
-                "cancelled" => Ok(PacketEvidenceCaptureFailure::Cancelled),
-                _ => Err(PacketEvidenceTransportError::InvalidFrame),
-            }
-        }
-    }
+#[derive(Clone, Copy)]
+pub(super) enum CollectorStage {
+    Start,
+    Test,
+    Finish,
 }
 
 pub(super) fn stage_result(
     response: &CollectorStageResponse,
     session_id: &str,
     case_id: &str,
-    sequence: u32,
-    complete_document: &str,
-    failed_document: &str,
+    stage: CollectorStage,
 ) -> Result<(), PacketEvidenceCaptureFailure> {
-    if let CollectorStageResponse::Complete(complete) = response
-        && complete.schema_version == PROTOCOL_VERSION
-        && complete.document == complete_document
-        && complete.sequence == sequence
-        && complete.session_id == session_id
-        && complete.case_id == case_id
-    {
-        return Ok(());
-    }
-    match validate_stage_response(
-        response,
-        session_id,
-        case_id,
-        sequence,
-        complete_document,
-        failed_document,
-    ) {
-        Ok(failure) => Err(failure),
-        Err(_) => Err(PacketEvidenceCaptureFailure::ControlChannelFailed),
+    let (sequence, complete_document, failed_document) = match stage {
+        CollectorStage::Start => (
+            CAPTURE_STARTED_SEQUENCE,
+            "cfw-packet-collector-capture-started-v5",
+            "cfw-packet-collector-capture-start-failed-v5",
+        ),
+        CollectorStage::Test => (
+            TEST_SUBMITTED_SEQUENCE,
+            "cfw-packet-collector-test-submitted-v5",
+            "cfw-packet-collector-test-submit-failed-v5",
+        ),
+        CollectorStage::Finish => (
+            CAPTURE_COMPLETED_SEQUENCE,
+            "cfw-packet-collector-capture-completed-v5",
+            "cfw-packet-collector-capture-complete-failed-v5",
+        ),
+    };
+    match response {
+        CollectorStageResponse::Complete(complete)
+            if complete.schema_version == PROTOCOL_VERSION
+                && complete.document == complete_document
+                && complete.sequence == sequence
+                && complete.session_id == session_id
+                && complete.case_id == case_id =>
+        {
+            Ok(())
+        }
+        CollectorStageResponse::Failed(failed)
+            if failed.schema_version == PROTOCOL_VERSION
+                && failed.document == failed_document
+                && failed.sequence == sequence
+                && failed.session_id == session_id
+                && failed.case_id == case_id =>
+        {
+            Err(match failed.code.as_str() {
+                "command_failed" => PacketEvidenceCaptureFailure::CommandFailed,
+                "evidence_rejected" => PacketEvidenceCaptureFailure::EvidenceRejected,
+                "archive_failed" => PacketEvidenceCaptureFailure::ArchiveFailed,
+                "cancelled" => PacketEvidenceCaptureFailure::Cancelled,
+                _ => PacketEvidenceCaptureFailure::ControlChannelFailed,
+            })
+        }
+        _ => Err(PacketEvidenceCaptureFailure::ControlChannelFailed),
     }
 }
 

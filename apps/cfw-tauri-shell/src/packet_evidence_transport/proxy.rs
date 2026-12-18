@@ -5,11 +5,12 @@ use super::*;
 
 mod host_answers;
 
+use host_answers::receive_and_validate_final;
 #[cfg(test)]
 pub(super) use host_answers::validate_host_completed;
-use host_answers::{receive_and_validate_final, validate_host_failed};
 pub(super) use host_answers::{
-    validate_host_aborted, validate_host_baseline, validate_host_restored, validate_host_test,
+    validate_host_aborted, validate_host_baseline, validate_host_failed, validate_host_restored,
+    validate_host_test,
 };
 
 pub(super) fn cancellation(
@@ -95,14 +96,7 @@ pub(super) fn relay_aborted_finalization(
             return Err(error);
         }
     };
-    let cleanup_result = stage_result(
-        &final_capture,
-        session_id,
-        case_id,
-        CAPTURE_COMPLETED_SEQUENCE,
-        "cfw-packet-collector-capture-completed-v5",
-        "cfw-packet-collector-capture-complete-failed-v5",
-    );
+    let cleanup_result = stage_result(&final_capture, session_id, case_id, CollectorStage::Finish);
     if cleanup_result == Err(PacketEvidenceCaptureFailure::ControlChannelFailed) {
         app.send(&cancellation(
             session_id,
@@ -287,9 +281,7 @@ pub(super) fn proxy_authenticated_transaction(
                 &capture_started,
                 &hello.session_id,
                 case_id,
-                CAPTURE_STARTED_SEQUENCE,
-                "cfw-packet-collector-capture-started-v5",
-                "cfw-packet-collector-capture-start-failed-v5",
+                CollectorStage::Start,
             );
             // The actor-owning Host must see every exact bounded stage frame,
             // including one whose semantics are invalid. Begin may already
@@ -321,9 +313,7 @@ pub(super) fn proxy_authenticated_transaction(
                         &final_capture,
                         &hello.session_id,
                         case_id,
-                        CAPTURE_COMPLETED_SEQUENCE,
-                        "cfw-packet-collector-capture-completed-v5",
-                        "cfw-packet-collector-capture-complete-failed-v5",
+                        CollectorStage::Finish,
                     );
                     if final_result == Err(PacketEvidenceCaptureFailure::ControlChannelFailed) {
                         app.send(&cancellation(
@@ -393,9 +383,7 @@ pub(super) fn proxy_authenticated_transaction(
                 &test_submitted,
                 &hello.session_id,
                 case_id,
-                TEST_SUBMITTED_SEQUENCE,
-                "cfw-packet-collector-test-submitted-v5",
-                "cfw-packet-collector-test-submit-failed-v5",
+                CollectorStage::Test,
             );
             // Forward an exact, bounded frame even when its stage semantics are
             // invalid. The actor-owning Host independently maps it to a typed
@@ -454,9 +442,7 @@ pub(super) fn proxy_authenticated_transaction(
                 &final_capture,
                 &hello.session_id,
                 case_id,
-                CAPTURE_COMPLETED_SEQUENCE,
-                "cfw-packet-collector-capture-completed-v5",
-                "cfw-packet-collector-capture-complete-failed-v5",
+                CollectorStage::Finish,
             );
             if final_capture_result == Err(PacketEvidenceCaptureFailure::ControlChannelFailed) {
                 app.send(&cancellation(

@@ -135,7 +135,7 @@ pub(in crate::packet_evidence_transport) fn validate_host_aborted(
     Ok(())
 }
 
-pub(super) fn validate_host_failed(
+pub(in crate::packet_evidence_transport) fn validate_host_failed(
     failed: &HostFailed,
     session_id: &str,
     case_id: &str,

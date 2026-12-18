@@ -220,3 +220,41 @@ mod capture_and_begin_faults;
 mod finish_and_restore;
 mod observer_faults;
 mod stage_order;
+
+pub(crate) async fn execute_timed_capture(
+    expect_test: bool,
+    case: ReleasePacketEvidenceCase,
+    stages: PacketEvidenceStages,
+) -> Result<PacketEvidenceTransactionOutcome, PacketEvidenceTransactionError> {
+    let backend = Arc::new(FakeBackend::default());
+    let coordinator = coordinator(backend.clone());
+    let (initial, _) = establish_baseline(&coordinator).await;
+    let (snapshot, transaction) = observers();
+    let result = execute_packet_evidence_transaction_with(
+        coordinator.clone(),
+        case,
+        stages,
+        Duration::from_millis(500),
+        snapshot,
+        transaction,
+    )
+    .await;
+    let restored = coordinator.snapshot();
+    assert_eq!(restored.config_digest, initial.config_digest);
+    assert_eq!(restored.desired_mode, initial.desired_mode);
+    assert!(matches!(restored.state, EngineState::TunnelActive { .. }));
+    // Before test admission, restoring an already active baseline is a no-op.
+    let transitions = if expect_test { 2 } else { 0 };
+    assert_eq!(backend.start_count.load(Ordering::Acquire), 1 + transitions);
+    assert_eq!(
+        backend
+            .operations
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|&&op| op == "stop_tunnel")
+            .count(),
+        transitions
+    );
+    result
+}

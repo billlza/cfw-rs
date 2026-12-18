@@ -120,7 +120,16 @@ fn async_pair() -> (
     AsyncPacketEvidenceChannel,
     PeerIdentity,
 ) {
-    let (app, collector) = UnixStream::pair().expect("pair");
+    async_channels(UnixStream::pair().expect("pair"))
+}
+
+fn async_channels(
+    (app, collector): (UnixStream, UnixStream),
+) -> (
+    AsyncPacketEvidenceChannel,
+    AsyncPacketEvidenceChannel,
+    PeerIdentity,
+) {
     let peer = validate_connected_unix_stream(app.as_raw_fd()).expect("peer");
     app.set_nonblocking(true).expect("app nonblocking");
     collector
@@ -140,3 +149,4 @@ mod collector_admission;
 mod control_endpoint;
 mod framing;
 mod launcher_tickets;
+mod stage_timeouts;

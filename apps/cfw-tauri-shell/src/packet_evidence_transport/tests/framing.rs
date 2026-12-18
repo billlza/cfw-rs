@@ -189,3 +189,27 @@ fn host_frames_are_canonical_and_do_not_expose_error_text() {
             br#"{"case_id":"dns-a-primary","code":"baseline_mismatch","document":"cfw-packet-host-failed-v5","schema_version":5,"sequence":8,"session_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#
         );
 }
+
+#[tokio::test]
+async fn cancelled_receive_preserves_partial_header_and_body_for_cleanup() {
+    for split in [2, 8] {
+        let (app, mut collector) = UnixStream::pair().unwrap();
+        app.set_nonblocking(true).unwrap();
+        let mut app =
+            AsyncPacketEvidenceChannel::new(tokio::net::UnixStream::from_std(app).unwrap());
+        let body = canonical_body(&"late receipt").unwrap();
+        let mut frame = (body.len() as u32).to_be_bytes().to_vec();
+        frame.extend_from_slice(&body);
+        collector.write_all(&frame[..split]).unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), app.receive::<String>())
+                .await
+                .is_err()
+        );
+        collector.write_all(&frame[split..]).unwrap();
+        write_body(&mut collector, &canonical_body(&"cleanup").unwrap());
+        collector.shutdown(std::net::Shutdown::Write).unwrap();
+        assert_eq!(app.receive::<String>().await.unwrap(), "late receipt");
+        assert_eq!(app.receive::<String>().await.unwrap(), "cleanup");
+    }
+}

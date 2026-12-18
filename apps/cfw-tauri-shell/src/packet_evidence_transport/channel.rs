@@ -77,11 +77,21 @@ impl PacketEvidenceChannel {
 
 pub(super) struct AsyncPacketEvidenceChannel {
     stream: tokio::net::UnixStream,
+    // A stage deadline drops the receive future, but terminal cleanup still
+    // needs the rest of that frame, even if only part of its header arrived.
+    header: [u8; 4],
+    body: Vec<u8>,
+    read_offset: usize,
 }
 
 impl AsyncPacketEvidenceChannel {
     pub(super) fn new(stream: tokio::net::UnixStream) -> Self {
-        Self { stream }
+        Self {
+            stream,
+            header: [0; 4],
+            body: Vec::new(),
+            read_offset: 0,
+        }
     }
 
     pub(super) async fn send<T: Serialize>(
@@ -101,12 +111,17 @@ impl AsyncPacketEvidenceChannel {
     where
         T: DeserializeOwned + Serialize,
     {
-        let mut length = [0_u8; 4];
-        read_exact_no_ancillary_async(&self.stream, &mut length).await?;
-        let length = checked_frame_length(length)?;
-        let mut body = vec![0_u8; length];
-        read_exact_no_ancillary_async(&self.stream, &mut body).await?;
-        decode_canonical(&body)
+        if self.body.is_empty() {
+            read_exact_no_ancillary_async(&self.stream, &mut self.header, &mut self.read_offset)
+                .await?;
+            self.read_offset = 0;
+            self.body.resize(checked_frame_length(self.header)?, 0);
+        }
+        read_exact_no_ancillary_async(&self.stream, &mut self.body, &mut self.read_offset).await?;
+        let result = decode_canonical(&self.body);
+        self.body.clear();
+        self.read_offset = 0;
+        result
     }
 }
 
@@ -274,9 +289,10 @@ pub(super) fn read_exact_no_ancillary(
     Ok(())
 }
 
-pub(super) async fn read_exact_no_ancillary_async(
+async fn read_exact_no_ancillary_async(
     stream: &tokio::net::UnixStream,
     output: &mut [u8],
+    offset: &mut usize,
 ) -> Result<(), PacketEvidenceTransportError> {
     enum ReadOutcome {
         Bytes(usize),
@@ -285,8 +301,7 @@ pub(super) async fn read_exact_no_ancillary_async(
         AncillaryCleanup,
     }
 
-    let mut offset = 0;
-    while offset < output.len() {
+    while *offset < output.len() {
         stream
             .readable()
             .await
@@ -294,8 +309,8 @@ pub(super) async fn read_exact_no_ancillary_async(
         let attempted = stream.try_io(Interest::READABLE, || {
             let mut control = [0_usize; 32];
             let mut iovec = libc::iovec {
-                iov_base: output[offset..].as_mut_ptr().cast(),
-                iov_len: output.len() - offset,
+                iov_base: output[*offset..].as_mut_ptr().cast(),
+                iov_len: output.len() - *offset,
             };
             let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
             message.msg_iov = &mut iovec;
@@ -336,7 +351,7 @@ pub(super) async fn read_exact_no_ancillary_async(
             Ok(ReadOutcome::AncillaryCleanup) => {
                 return Err(PacketEvidenceTransportError::AncillaryCleanup);
             }
-            Ok(ReadOutcome::Bytes(count)) => offset += count,
+            Ok(ReadOutcome::Bytes(count)) => *offset += count,
         }
     }
     Ok(())

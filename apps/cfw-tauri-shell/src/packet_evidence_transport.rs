@@ -54,9 +54,9 @@ use control_socket::{
 use launcher_ticket::LauncherTicketStore;
 use proxy::{proxy_authenticated_transaction, proxy_failure_code};
 use session::{
-    SessionReplayGuard, canonical_session_id, encode_identity, now_unix_ms, parse_case,
-    random_launcher_ticket_id, stage_result, validate_collector_hello, validate_collector_request,
-    validate_session_window,
+    CollectorStage, SessionReplayGuard, canonical_session_id, encode_identity, now_unix_ms,
+    parse_case, random_launcher_ticket_id, stage_result, validate_collector_hello,
+    validate_collector_request, validate_session_window,
 };
 #[cfg(test)]
 mod tests;

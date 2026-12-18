@@ -528,6 +528,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native release verifier tests failed' }
       - name: Verify update signatures with Q-Periapt in both directions
         run: |
+          node tools/update-signature-interop/prepare-backend.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Q-Periapt source verification failed' }
+          node --test tools/update-signature-interop/prepare-backend.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Q-Periapt source contract tests failed' }
           $manifest = 'tools/update-signature-interop/Cargo.toml'
           cargo build --locked -p cfw-release-verifier
           if ($LASTEXITCODE -ne 0) { throw 'Native release verifier build failed' }

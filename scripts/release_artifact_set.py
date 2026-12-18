@@ -399,7 +399,7 @@ strip = true
 
 [workspace.dependencies]
 base64 = { version = "0.23.0", default-features = false, features = ["std"] }
-fips204 = { version = "0.5.0", default-features = false, features = ["ml-dsa-65"] }
+fips204 = { version = "0.5.1", default-features = false, features = ["ml-dsa-65"] }
 minisign-verify = "0.3.0"
 serde_json = "1.0.157"
 sha2 = "0.11"

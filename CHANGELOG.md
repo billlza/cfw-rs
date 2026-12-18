@@ -551,7 +551,10 @@
   breaks their encryption. Neither program builds that code: Tauri and wry
   use `cookie` for its cookie types, without the `private` feature. The
   audits of both programs fail on the advisory all the same.
-- Verify the second update signature with `fips204` 0.5.0, built for
+- Update `fips204` to 0.5.1 for [RUSTSEC-2026-0682](https://rustsec.org/advisories/RUSTSEC-2026-0682.html)
+  in the app and the isolated release verifier. This fixes a possible
+  arithmetic overflow during ML-DSA verification.
+- Verify the second update signature with `fips204`, built for
   ML-DSA-65 alone, in the app and in the release verifier. It brings
   `sha3` 0.10.9, `keccak` 0.1.6, `rand_core` 0.6.4 and `zeroize_derive`
   1.5.0. Releases are signed with Apple CryptoKit, so the signer and the

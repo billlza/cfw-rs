@@ -21,6 +21,12 @@ class ReleaseVerifierLockTests(unittest.TestCase):
                 manifest = (root / member / "Cargo.toml").read_text(encoding="utf-8")
                 self.assertEqual(tomllib.loads(manifest)["package"].get("rust-version"), {"workspace": True})
 
+    def test_isolated_verifier_uses_the_product_ml_dsa_dependency(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        product = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
+        isolated = tomllib.loads(RELEASE_VERIFIER_ISOLATED_WORKSPACE)["workspace"]
+        self.assertEqual(isolated["dependencies"]["fips204"], product["dependencies"]["fips204"])
+
     def test_isolated_local_package_must_match_the_source_owned_identity(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "Cargo.lock"

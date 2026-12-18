@@ -405,3 +405,50 @@ fn installation_recovery_contract_matches_native_request_and_response_shapes() {
         }
     }
 }
+
+#[test]
+fn system_proxy_cutover_matches_the_native_request_and_attestation() {
+    let encoded =
+        include_str!("../../../../contracts/native-bridge-v10/cutover-preflight-request.json")
+            .trim_end();
+    let envelope: NativeRequestEnvelope = serde_json::from_str(encoded).unwrap();
+    assert_eq!(envelope.schema_version, ENGINE_PROTOCOL_VERSION);
+    assert_eq!(serde_json::to_string(&envelope).unwrap(), encoded);
+    let NativeBridgeCommand::PreflightCutover { request } = envelope.command else {
+        panic!("unexpected cutover command")
+    };
+    assert_eq!(request.target(), EngineMode::SystemProxy);
+    let request = CutoverPreflightRequest::new(
+        request.target(),
+        request.system_proxy_request().clone(),
+        request.tunnel_request().clone(),
+    )
+    .unwrap();
+    let reply: NativeResponseEnvelope = serde_json::from_str(include_str!(
+        "../../../../contracts/native-bridge-v10/cutover-preflight-response.json"
+    ))
+    .unwrap();
+    assert_eq!(reply.request_id, Some(envelope.request_id));
+    assert_eq!(reply.schema_version, ENGINE_PROTOCOL_VERSION);
+    assert!(reply.failure.is_none());
+    let Some(NativeBridgeResult::CutoverPreflight(CutoverPreflightOutcome::Ready { attestation })) =
+        reply.result
+    else {
+        panic!("unexpected cutover response")
+    };
+    assert!(attestation.validate());
+    assert_eq!(attestation.target, request.target());
+    assert_eq!(attestation.context, request.system_proxy_request().context);
+    assert_eq!(
+        attestation.credential_audience,
+        request.system_proxy_request().credential_audience
+    );
+    assert_eq!(
+        attestation.system_proxy_config_digest,
+        request.system_proxy_request().config_digest
+    );
+    assert_eq!(
+        attestation.tunnel_config_digest,
+        request.tunnel_request().config_digest
+    );
+}

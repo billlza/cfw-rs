@@ -127,7 +127,7 @@ fn validate_result(result: &NativeBridgeResult) -> Result<(), NativeBridgeError>
             system_proxy_config_digest,
             tunnel_config_digest,
             ..
-        }) => (*target != EngineMode::Off
+        }) => (*target == EngineMode::Tunnel
             && canonical_uuid(&context.installation_id)
             && context.config_epoch > 0
             && context.generation > 0

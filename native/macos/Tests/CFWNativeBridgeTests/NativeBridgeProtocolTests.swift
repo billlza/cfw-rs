@@ -291,3 +291,55 @@ private func contractFixture(_ name: String) throws -> Data {
   actual["request_id"] = encodedRequestID.lowercased()
   #expect(NSDictionary(dictionary: actual) == NSDictionary(dictionary: expected))
 }
+
+@Test func systemProxyCutoverMatchesRustAndSwiftContracts() throws {
+  let bytes = try contractFixture("cutover-preflight-request.json")
+  let envelope = try NativeBridgeProtocolCodec.decodeRequest(bytes)
+  guard case .preflightCutover(let request) = envelope.command else {
+    Issue.record("Wrong preflight command")
+    return
+  }
+  #expect(request.target == .systemProxy)
+  #expect(request.systemProxyRequest.mode == .systemProxy)
+  #expect(request.tunnelRequest.mode == .tunnel)
+  #expect(try NativeBridgeProtocolCodec.decodeRequest(JSONEncoder().encode(envelope)) == envelope)
+  let attestation = try CutoverPreflightAttestation(
+    attestationID: #require(UUID(uuidString: "55555555-5555-4555-8555-555555555555")),
+    target: request.target,
+    context: request.systemProxyRequest.context,
+    systemProxyConfigDigest: request.systemProxyRequest.configDigest,
+    tunnelConfigDigest: request.tunnelRequest.configDigest,
+    credentialAudience: request.systemProxyRequest.credentialAudience,
+    credentialReferences: [],
+    validForMillis: CutoverPreflightAttestation.maximumValidityMilliseconds)
+  let reply = NativeResponseEnvelope(
+    requestID: envelope.requestID, result: .cutoverPreflight(.ready(attestation)))
+  let expected = try contractFixture("cutover-preflight-response.json")
+  #expect(try NativeBridgeProtocolCodec.encodeResponse(reply) + Data([0x0A]) == expected)
+  #expect(try JSONDecoder().decode(NativeResponseEnvelope.self, from: expected) == reply)
+  let camelCase = String(decoding: bytes, as: UTF8.self).replacingOccurrences(
+    of: #""target":"system_proxy""#, with: #""target":"systemProxy""#)
+  #expect(throws: (any Error).self) { try decode(camelCase) }
+}
+
+@Test func onlyTunnelCutoverCanEncodeOrDecodeExtensionApproval() throws {
+  let request = try preflightRequest()
+  func approval(_ target: EngineMode) -> CutoverPreflightOutcome {
+    .awaitingApproval(
+      target: target,
+      context: request.systemProxyRequest.context,
+      systemProxyConfigDigest: request.systemProxyRequest.configDigest,
+      tunnelConfigDigest: request.tunnelRequest.configDigest,
+      credentialAudience: request.systemProxyRequest.credentialAudience)
+  }
+  let valid = try JSONEncoder().encode(approval(.tunnel))
+  #expect(try JSONDecoder().decode(CutoverPreflightOutcome.self, from: valid) == approval(.tunnel))
+  #expect(throws: NativeBridgeProtocolError.invalidResponse) {
+    try JSONEncoder().encode(approval(.systemProxy))
+  }
+  let invalid = String(decoding: valid, as: UTF8.self)
+    .replacingOccurrences(of: #""target":"tunnel""#, with: #""target":"system_proxy""#)
+  #expect(throws: NativeBridgeProtocolError.invalidResponse) {
+    try JSONDecoder().decode(CutoverPreflightOutcome.self, from: Data(invalid.utf8))
+  }
+}

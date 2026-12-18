@@ -38,7 +38,8 @@ import Testing
     let servedSet = LinkedRuleSet(
       tag: "served", url: "http://127.0.0.1:\(served.port)/linked.json", format: "source")
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(
+      at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     defer {
       do { try FileManager.default.removeItem(at: root) } catch { Issue.record(error) }
     }

@@ -7,6 +7,12 @@ and the relevant macOS status all match.
 
 Green switches represent observed activity. Failed requests and requests waiting
 for approval stay unchecked and have separate retry and cancellation actions.
+
+If macOS asks for permission to run a background service, General names the
+service and pauses automatic retries. Choose **Open System Settings**, allow
+Clash for Mac under **General → Login Items & Extensions**, then return and
+choose **Recover background services**. Recovery checks that the network is
+Off. Turn on your preferred mode when ready.
 The exclusive mode model is a known CFW compatibility gap, documented in the
 [compatibility audit](../cfw-compatibility-audit.md).
 

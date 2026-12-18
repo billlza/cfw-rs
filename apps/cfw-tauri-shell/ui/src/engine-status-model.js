@@ -127,6 +127,14 @@ export function normalizeEngineStatus(value) {
     reason = boundedText(redactDiagnosticText(snapshot.state.error), 512);
   }
 
+  const startupRecoveryAvailable = value.startup_recovery_available === true
+    && stateTag === "failed" && desiredMode === "off" && snapshot.state.target === "off"
+    && snapshot.state.recheck_pending !== true;
+  const serviceApproval = value.service_approval ?? null;
+  if (serviceApproval !== null && (!startupRecoveryAvailable
+    || !["proxy_agent", "global_authority"].includes(serviceApproval))) {
+    throw new TypeError("service approval requires a recoverable startup failure");
+  }
   const capabilities = value.capabilities && typeof value.capabilities === "object" ? value.capabilities : {};
   const cutoverReason = typeof value.cutover_unavailable_reason === "string" && value.cutover_unavailable_reason.trim()
     ? boundedText(redactDiagnosticText(value.cutover_unavailable_reason.trim()), 512)
@@ -145,8 +153,8 @@ export function normalizeEngineStatus(value) {
     tunnelSystemProxyAvailable: capabilities.tunnel_system_proxy === true,
     providerManagementAvailable: capabilities.provider_management === true,
     availabilityReason: reason,
-    startupRecoveryAvailable: value.startup_recovery_available === true
-      && stateTag === "failed" && desiredMode === "off" && snapshot.state.target === "off",
+    startupRecoveryAvailable,
+    serviceApproval,
     cutoverReady: value.cutover_ready === true,
     observationRecheckPending: stateTag === "failed" && snapshot.state.recheck_pending === true,
     cutoverReason,

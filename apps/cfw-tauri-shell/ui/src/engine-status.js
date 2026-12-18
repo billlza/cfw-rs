@@ -35,12 +35,14 @@ export function createEngineStatus({ renderPage, updateStatusBar, cancelDelayTes
   /// attempt the page explains what the user can do.
   function scheduleStartupRecovery() {
     const recovery = runtime.startupRecovery;
-    if (!state.engine.startupRecoveryAvailable || state.migrationHandoff) {
+    // An OS approval needs a user action. Cancel even a timer that was
+    // scheduled for a previous, transient service failure.
+    if (!state.engine.startupRecoveryAvailable || state.engine.serviceApproval || state.migrationHandoff) {
       if (recovery.timer !== null) {
         window.clearTimeout(recovery.timer);
         recovery.timer = null;
       }
-      if (!state.engine.startupRecoveryAvailable) {
+      if (!state.engine.startupRecoveryAvailable || state.engine.serviceApproval) {
         recovery.attempts = 0;
         recovery.exhausted = false;
       }
@@ -54,7 +56,7 @@ export function createEngineStatus({ renderPage, updateStatusBar, cancelDelayTes
     const delay = recovery.delays[recovery.attempts];
     recovery.timer = window.setTimeout(async () => {
       recovery.timer = null;
-      if (state.engine.startupRecoveryAvailable && !state.migrationHandoff && !state.engineMutationBusy) {
+      if (state.engine.startupRecoveryAvailable && !state.engine.serviceApproval && !state.migrationHandoff && !state.engineMutationBusy) {
         try {
           recovery.attempts += 1;
           await reconcileStartupServices();

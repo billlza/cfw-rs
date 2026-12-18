@@ -18,9 +18,34 @@ pub(crate) struct EngineStatusPayload {
     pub(crate) snapshot: EngineSnapshot,
     pub(super) capabilities: EngineCapabilities,
     pub(super) startup_recovery_available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) service_approval: Option<RequiredServiceApproval>,
     pub(super) cutover_ready: bool,
     pub(super) cutover_unavailable_reason: Option<String>,
     pub(super) unavailable_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum RequiredServiceApproval {
+    ProxyAgent,
+    GlobalAuthority,
+}
+
+impl RequiredServiceApproval {
+    pub(super) fn for_recovery(
+        platform: EngineRuntimePlatform,
+        kind: Option<BackendErrorKind>,
+    ) -> Option<Self> {
+        if platform != EngineRuntimePlatform::MacOs {
+            return None;
+        }
+        match kind? {
+            BackendErrorKind::ProxyAgentApprovalRequired => Some(Self::ProxyAgent),
+            BackendErrorKind::GlobalAuthorityApprovalRequired => Some(Self::GlobalAuthority),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) struct EngineShutdownOutcome {

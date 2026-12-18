@@ -389,7 +389,7 @@ resolver = "2"
 [workspace.package]
 edition = "2024"
 license = "GPL-3.0-or-later"
-rust-version = "1.97"
+rust-version = "1.99"
 
 [profile.release]
 opt-level = 3

@@ -158,7 +158,12 @@ async fn unchanged_subscription_updates_keep_one_stable_vault_audience() {
     let receipt = successful_receipt(TRANSACTION_PROFILE_ID, &initial);
     let vault = ScriptedCredentialVault::new(
         temporary.path().join("profiles"),
-        vec![Ok(receipt.clone()), Ok(receipt.clone()), Ok(receipt)],
+        vec![
+            Ok(receipt.clone()),
+            Ok(receipt.clone()),
+            Ok(receipt.clone()),
+            Ok(receipt),
+        ],
     );
 
     commit_profile_import(
@@ -173,7 +178,13 @@ async fn unchanged_subscription_updates_keep_one_stable_vault_audience() {
     .await
     .expect("initial import");
 
-    for _ in 0..2 {
+    let with_metadata = format!("STATUS=valid\nREMARKS=updated\n{body}");
+    for source in [&body, &body, &with_metadata] {
+        let body = resolve_provider_documents(source.to_owned(), || {
+            panic!("inline nodes must not acquire a provider download route")
+        })
+        .await
+        .expect("resolve URI subscription before update");
         let stored = repository
             .load(TRANSACTION_PROFILE_ID)
             .expect("load profile")
@@ -197,7 +208,7 @@ async fn unchanged_subscription_updates_keep_one_stable_vault_audience() {
     }
 
     let requests = vault.requests();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 4);
     assert!(requests.windows(2).all(|pair| {
         pair[0].profile_digest == pair[1].profile_digest
             && pair[0].required_references == pair[1].required_references

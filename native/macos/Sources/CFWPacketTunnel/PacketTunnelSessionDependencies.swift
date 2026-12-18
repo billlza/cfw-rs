@@ -28,6 +28,7 @@ struct PacketTunnelSessionDependencies: @unchecked Sendable {
   let makePump:
     (ConfigurationDescriptor, @escaping PacketPump.FailureHandler) throws -> any PacketPumping
   let applyNetworkSettings: (ConfigurationDescriptor, @escaping @Sendable (Error?) -> Void) -> Void
+  let clearNetworkSettings: (@escaping @Sendable (Error?) -> Void) -> Void
   let recordAcceptance: (ConfigurationDescriptor) throws -> Void
 
   init(
@@ -46,12 +47,14 @@ struct PacketTunnelSessionDependencies: @unchecked Sendable {
       ) throws -> any PacketPumping,
     applyNetworkSettings:
       @escaping (ConfigurationDescriptor, @escaping @Sendable (Error?) -> Void) -> Void,
+    clearNetworkSettings: @escaping (@escaping @Sendable (Error?) -> Void) -> Void,
     recordAcceptance: @escaping (ConfigurationDescriptor) throws -> Void = { _ in }
   ) {
     self.prepareConfiguration = prepareConfiguration
     self.resolveConfiguration = resolveConfiguration
     self.makePump = makePump
     self.applyNetworkSettings = applyNetworkSettings
+    self.clearNetworkSettings = clearNetworkSettings
     self.recordAcceptance = recordAcceptance
   }
 

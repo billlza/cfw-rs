@@ -233,12 +233,12 @@ struct TestEngineFactory: PacketEngineFactory {
 final class NetworkSettingsGate: @unchecked Sendable {
   private let lock = NSLock()
   private let installed = DispatchSemaphore(value: 0)
-  private var completion: (@Sendable (Error?) -> Void)?
+  private var completions: [@Sendable (Error?) -> Void] = []
+
+  var count: Int { lock.withLock { completions.count } }
 
   func install(_ completion: @escaping @Sendable (Error?) -> Void) {
-    lock.withLock {
-      self.completion = completion
-    }
+    lock.withLock { completions.append(completion) }
     installed.signal()
   }
 
@@ -246,9 +246,18 @@ final class NetworkSettingsGate: @unchecked Sendable {
     installed.wait(timeout: .now() + 1) == .success
   }
 
-  func complete(_ error: Error?) {
-    let completion = lock.withLock { self.completion }
-    completion?(error)
+  func complete(_ error: Error?, attempt: Int? = nil) {
+    let completion = lock.withLock {
+      if let attempt {
+        return completions.indices.contains(attempt) ? completions[attempt] : nil
+      }
+      return completions.last
+    }
+    guard let completion else {
+      Issue.record("Network settings callback was never installed")
+      return
+    }
+    completion(error)
   }
 }
 

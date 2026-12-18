@@ -289,6 +289,13 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
           completionHandler: completion
         )
       },
+      clearNetworkSettings: { [weak self] completion in
+        guard let self else {
+          completion(PacketTunnelProviderError.providerUnavailable)
+          return
+        }
+        setTunnelNetworkSettings(nil, completionHandler: completion)
+      },
       recordAcceptance: { _ in
         // Replay protection is enforced by the Global Authority's single-use ticket
         // redemption. The Provider no longer keeps a local acceptance cursor.

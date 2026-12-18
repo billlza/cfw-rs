@@ -204,8 +204,11 @@ private struct RestartCoordinatorFixture {
   let pumps: PumpFactory
 }
 
-private func makeRestartCoordinator(clockValue: UInt64 = 5_000) throws -> RestartCoordinatorFixture
-{
+private func makeRestartCoordinator(
+  clockValue: UInt64 = 5_000,
+  applyGate: NetworkSettingsGate? = nil,
+  clearGate: NetworkSettingsGate? = nil
+) throws -> RestartCoordinatorFixture {
   let descriptor = try restartTunnelDescriptor()
   let engine = FakeRestartEngine()
   let pumps = PumpFactory()
@@ -218,7 +221,20 @@ private func makeRestartCoordinator(clockValue: UInt64 = 5_000) throws -> Restar
         lease: UnleasedEngineOwnership())
     },
     makePump: { _, _ in pumps.make() },
-    applyNetworkSettings: { _, completion in completion(nil) })
+    applyNetworkSettings: { _, completion in
+      if let applyGate {
+        applyGate.install(completion)
+      } else {
+        completion(nil)
+      }
+    },
+    clearNetworkSettings: { completion in
+      if let clearGate {
+        clearGate.install(completion)
+      } else {
+        completion(nil)
+      }
+    })
   let lifecycle = PacketTunnelSessionLifecycle(
     engineFactory: FakeRestartEngineFactory(engine: engine),
     dependencies: dependencies,
@@ -273,6 +289,86 @@ struct ProviderTicketRestartIntegrationTests {
     #expect(finalStop.wait())
     #expect(stopSucceeded(finalStop.results.first))
     #expect(fixture.engine.stopCount == 2)
+  }
+
+  @Test func failedSettingsApplyNeedsAProvenClearBeforeAFreshTicket() throws {
+    let apply = NetworkSettingsGate()
+    let clear = NetworkSettingsGate()
+    let fixture = try makeRestartCoordinator(applyGate: apply, clearGate: clear)
+    let failed = CompletionRecorder()
+    fixture.coordinator.start(
+      ticket: try makeRestartTicket(byte: 0x44), descriptor: fixture.descriptor
+    ) { failed.record($0) }
+    try #require(apply.waitUntilInstalled())
+    apply.complete(RestartFixtureError.forced)
+    try #require(clear.waitUntilInstalled())
+    #expect(failed.values.isEmpty)
+    #expect(fixture.authority.stoppedAttestations.isEmpty)
+    clear.complete(nil)
+    try #require(failed.wait())
+    guard case .networkSettings = failed.values.first ?? nil else {
+      Issue.record("The original apply failure was lost")
+      return
+    }
+    #expect(fixture.authority.stoppedAttestations.count == 1)
+    #expect(fixture.authority.readyAttestations.isEmpty)
+
+    let retry = CompletionRecorder()
+    fixture.coordinator.start(
+      ticket: try makeRestartTicket(byte: 0x55), descriptor: fixture.descriptor
+    ) { retry.record($0) }
+    try #require(apply.waitUntilInstalled())
+    apply.complete(nil)
+    try #require(retry.wait())
+    #expect(retry.values == [nil])
+    #expect(fixture.authority.redeemCount == 2)
+    #expect(fixture.authority.readyAttestations.count == 1)
+    let stop = RestartStopResultRecorder()
+    fixture.coordinator.stop { stop.record($0) }
+    try #require(clear.waitUntilInstalled())
+    clear.complete(nil)
+    #expect(stop.wait())
+    #expect(stopSucceeded(stop.results.first))
+    #expect(fixture.authority.stoppedAttestations.count == 2)
+  }
+
+  @Test func stoppedAttestationWaitsForTheSuccessfulClearAttempt() throws {
+    let clear = NetworkSettingsGate()
+    let fixture = try makeRestartCoordinator(clearGate: clear)
+    let start = CompletionRecorder()
+    fixture.coordinator.start(
+      ticket: try makeRestartTicket(byte: 0x66), descriptor: fixture.descriptor
+    ) { start.record($0) }
+    try #require(start.wait())
+    try #require(start.values == [nil])
+    let stop = RestartStopResultRecorder()
+    fixture.coordinator.stop { stop.record($0) }
+    try #require(clear.waitUntilInstalled())
+    #expect(fixture.engine.stopCount == 1)
+    #expect(fixture.authority.stoppedAttestations.isEmpty)
+    clear.complete(RestartFixtureError.forced)
+    try #require(stop.wait())
+    guard case .failure(.localRuntime(.networkSettings)) = stop.results.first else {
+      Issue.record("A failed settings clear must fail the stop")
+      return
+    }
+    let refused = CompletionRecorder()
+    fixture.coordinator.start(
+      ticket: try makeRestartTicket(byte: 0x77), descriptor: fixture.descriptor
+    ) { refused.record($0) }
+    #expect(refused.wait())
+    #expect(refused.values == [.lifecycleConflict])
+    #expect(fixture.authority.redeemCount == 1)
+    let retry = RestartStopResultRecorder()
+    fixture.coordinator.stop { retry.record($0) }
+    try #require(clear.waitUntilInstalled())
+    clear.complete(nil, attempt: 0)
+    clear.complete(nil, attempt: 1)
+    try #require(retry.wait())
+    #expect(stopSucceeded(retry.results.first))
+    #expect(fixture.engine.stopCount == 1)
+    #expect(fixture.authority.stoppedAttestations.count == 1)
+    #expect(fixture.authority.stoppedAttestations.first?.osRestored == true)
   }
 
   @Test func stopWithoutAnActiveContextAttestsNothing() throws {

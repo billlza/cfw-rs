@@ -290,6 +290,19 @@ the Host, and the shared App Group/Keychain groups. It also requires installatio
 approval and the exact role-scoped XPC identities on a physical machine. Never
 add a development entitlement or unsigned-identity fallback.
 
+The ProxyAgent checks its signed App Group membership and the configured
+group identifier before preparing the private runtime directory. First use
+can create the final group directory with mode 0700. An existing group
+directory must already have that mode and belong to the invoking user.
+
+A Packet Tunnel stop can attest OS restoration only after every submitted
+settings apply has completed and Network Extension has acknowledged the
+[settings clear](https://developer.apple.com/documentation/networkextension/netunnelprovider/settunnelnetworksettings%28_%3Acompletionhandler%3A%29).
+A stop waits up to two seconds for these callbacks after closing the local
+runtime. A timeout leaves the session blocked. Another stop joins outstanding
+work and can retry a failed clear. Only a successful stop releases the session
+for a fresh ticket.
+
 The Packet Tunnel App Group entitlement is required to look up its sandboxed
 Provider-to-LaunchDaemon Mach service. Provider production code does not resolve
 that shared container: libbox uses the System Extension's own Application Support

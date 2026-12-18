@@ -2,6 +2,22 @@
 
 ## 0.5.2 — 2026-12-03
 
+### Profile import and desktop recovery
+
+- Import plain or Base64 Shadowrocket node lists with leading `STATUS=`
+  and `REMARKS=` fields. Changes to those fields preserve credential references.
+- Show the specific macOS background service waiting for approval and open
+  Login Items & Extensions on request. Windows recovery help now gives
+  Windows instructions.
+- On macOS, distinguish each user's proxy service, check the signed App Group
+  before creating its private runtime directory, and accept the System Proxy
+  target sent by the desktop during migration.
+- Before undoing a tunnel change, verify that the VPN configuration still
+  matches. Wait for network settings to clear before confirming a stop and
+  allow a fresh start after a failed setup has been fully cleaned up.
+- Preserve packet capture timeouts across late or partial collector replies
+  and require a separate terminal cleanup acknowledgement.
+
 ### Network handling
 
 - Defer subscription and provider downloads while the engine is changing mode

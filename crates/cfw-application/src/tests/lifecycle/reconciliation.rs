@@ -403,6 +403,7 @@ async fn explicit_startup_reconciliation_reobserves_reads_the_services_could_not
         BackendErrorKind::Timeout,
         BackendErrorKind::Busy,
         BackendErrorKind::ProxyAgentApprovalRequired,
+        BackendErrorKind::GlobalAuthorityApprovalRequired,
     ] {
         let backend = Arc::new(FakeBackend::default());
         *backend.query_error.lock().expect("query error") = Some(kind);
@@ -411,6 +412,7 @@ async fn explicit_startup_reconciliation_reobserves_reads_the_services_could_not
             .wait_for_reconciliation()
             .await
             .expect_err("startup failure");
+        assert_eq!(coordinator.startup_recovery_kind(), Some(kind));
         assert!(
             coordinator.can_reconcile_startup(),
             "{kind:?} is settled by a fresh observation once the services answer"
@@ -434,6 +436,7 @@ async fn explicit_startup_reconciliation_reobserves_reads_the_services_could_not
             "recovery never starts a core"
         );
         assert_eq!(coordinator.startup_failure(), None);
+        assert_eq!(coordinator.startup_recovery_kind(), None);
         coordinator.shutdown().await.expect("unowned exit");
     }
 }

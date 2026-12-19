@@ -360,3 +360,32 @@ fn system_proxy_authorization_outcomes_preserve_windows_failure_and_recovery_gui
         );
     }
 }
+
+#[test]
+fn service_approval_is_specific_to_the_offered_macos_service() {
+    use crate::engine::preparation::RequiredServiceApproval;
+    use cfw_engine_api::{BackendErrorKind as Kind, EngineRuntimePlatform as Platform};
+
+    for (kind, wire) in [
+        (Kind::ProxyAgentApprovalRequired, "proxy_agent"),
+        (Kind::GlobalAuthorityApprovalRequired, "global_authority"),
+    ] {
+        let approval = RequiredServiceApproval::for_recovery(Platform::MacOs, Some(kind)).unwrap();
+        assert_eq!(serde_json::to_value(approval).unwrap(), wire);
+        assert_eq!(
+            RequiredServiceApproval::for_recovery(Platform::Windows, Some(kind)),
+            None
+        );
+    }
+    for kind in [
+        None,
+        Some(Kind::Timeout),
+        Some(Kind::CleanupUnproven),
+        Some(Kind::PermissionDenied),
+    ] {
+        assert_eq!(
+            RequiredServiceApproval::for_recovery(Platform::MacOs, kind),
+            None
+        );
+    }
+}

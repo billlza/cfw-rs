@@ -7,7 +7,9 @@ Stored profiles never contain Clash YAML, parsers, mixins, custom scripts,
 PAC scripts, or executable/core installation fields. Subscription import
 converts restricted upstream sing-box `outbounds` JSON, Clash Meta YAML
 `proxies` lists, Shadowsocks SIP008 JSON, and node-URI bundles into this schema
-at the boundary. VMess links may use either traditional base64 JSON or the
+at the boundary. Plain and Base64 URI bundles may begin with Shadowrocket
+`STATUS=` and `REMARKS=` lines, each at most once and up to 4096 bytes.
+The importer ignores their values. VMess links may use either traditional base64 JSON or the
 URL-shaped AEAD form; URL-shaped VMess has no legacy `alterId` path.
 Local JSON/YAML/text files and pasted node links use this same conversion
 boundary, not a JSON-only import path. Source input is at most 4 MiB and

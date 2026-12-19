@@ -9,6 +9,17 @@ import { captureEngineIdentityToken, controllerActionAllowed, engineIdentityToke
 export function createEngineActions({ renderPage, reconcileStartupServices, applyToggle, applyUiToggle }) {
   const actions = {
     "reconcile-startup-services": () => reconcileStartupServices(),
+    "open-service-approval-settings": async () => {
+      if (state.payload.product.operating_system !== "macos" || !state.engine.serviceApproval
+        || !state.engine.startupRecoveryAvailable || state.migrationHandoff) return;
+      try {
+        await invoke("open_login_items_settings");
+        appendLog("info", "shell", t("Opened System Settings › General › Login Items & Extensions"));
+      } catch (error) {
+        appendLog("error", "shell", t("System Settings could not be opened: {error}", { error: errorText(error) }));
+      }
+      renderPage();
+    },
     "retry-system-proxy": async () => {
       await applyToggle("systemProxy", true, "explicit retry");
       renderPage();

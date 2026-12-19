@@ -452,12 +452,30 @@ impl ManagedEngine {
         if self.unavailable_reason.is_some() {
             cutover_reason = self.unavailable_reason.clone();
         }
+        let snapshot = self.coordinator.snapshot();
+        let recovery = if self.unavailable_reason.is_none()
+            && start_block_reason.is_none()
+            && snapshot.desired_mode == EngineMode::Off
+            && matches!(
+                snapshot.state,
+                EngineState::Failed {
+                    target: EngineMode::Off,
+                    recheck_pending: false,
+                    ..
+                }
+            ) {
+            self.coordinator.startup_recovery_kind()
+        } else {
+            None
+        };
         Ok(EngineStatusPayload {
-            snapshot: self.coordinator.snapshot(),
+            snapshot,
             capabilities,
-            startup_recovery_available: self.unavailable_reason.is_none()
-                && start_block_reason.is_none()
-                && self.coordinator.can_reconcile_startup(),
+            startup_recovery_available: recovery.is_some(),
+            service_approval: preparation::RequiredServiceApproval::for_recovery(
+                self.coordinator.runtime_platform(),
+                recovery,
+            ),
             cutover_ready: cutover_ready
                 && (self.capabilities.system_proxy || self.capabilities.tunnel),
             cutover_unavailable_reason: (!cutover_ready).then_some(cutover_reason).flatten(),

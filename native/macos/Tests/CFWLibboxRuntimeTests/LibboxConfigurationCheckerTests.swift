@@ -23,7 +23,8 @@ import Testing
 
   @Test func linkedRuntimeImplementationIsAvailable() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(
+      at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     defer {
       do { try FileManager.default.removeItem(at: root) } catch { Issue.record(error) }
     }

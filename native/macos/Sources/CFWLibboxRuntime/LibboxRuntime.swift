@@ -1,6 +1,7 @@
 import CFWSharedProtocol
 import Darwin
 import Foundation
+import Security
 
 #if CFW_LINKED_LIBBOX && !canImport(Libbox)
   #error("The native runtime target requires the Libbox module.")
@@ -373,9 +374,17 @@ public struct LibboxRuntimeDirectories: Equatable, Sendable {
     guard
       let identifier = Bundle.main.object(forInfoDictionaryKey: "CFWAppGroupIdentifier")
         as? String,
-      !identifier.isEmpty
+      identifier == GlobalAuthorityConnectionContract.appGroupIdentifier
     else {
       throw LibboxRuntimeError.missingBundleSetting("CFWAppGroupIdentifier")
+    }
+    guard let task = SecTaskCreateFromSelf(nil),
+      appGroupEntitlement(
+        SecTaskCopyValueForEntitlement(
+          task, "com.apple.security.application-groups" as CFString, nil),
+        contains: identifier)
+    else {
+      throw LibboxRuntimeError.appGroupUnavailable(identifier)
     }
     guard
       let container = FileManager.default.containerURL(
@@ -387,6 +396,11 @@ public struct LibboxRuntimeDirectories: Equatable, Sendable {
     return try prepare(container: container, role: role)
   }
 
+  static func appGroupEntitlement(_ value: CFTypeRef?, contains identifier: String) -> Bool {
+    guard !identifier.isEmpty, let groups = value as? [String] else { return false }
+    return groups.contains(identifier)
+  }
+
   public static func prepare(container: URL, role: LibboxRuntimeRole) throws
     -> LibboxRuntimeDirectories
   {
@@ -395,7 +409,16 @@ public struct LibboxRuntimeDirectories: Equatable, Sendable {
     let temporary = base.appendingPathComponent("Temporary", isDirectory: true)
     let baseFD: Int32
     do {
-      baseFD = try SecureAppGroupFileSystem.createAndOpenPrivateDirectory(at: base)
+      switch role {
+      case .systemProxy:
+        let group = try SecureAppGroupFileSystem.createAndOpenPrivateContainerDirectory(
+          at: container)
+        defer { Darwin.close(group) }
+        baseFD = try SecureAppGroupFileSystem.createAndOpenPrivateSubdirectory(
+          in: group, named: role.directoryName)
+      case .packetTunnel:
+        baseFD = try SecureAppGroupFileSystem.createAndOpenPrivateDirectory(at: base)
+      }
     } catch {
       throw LibboxRuntimeError.unsafeRuntimeDirectory(error.localizedDescription)
     }

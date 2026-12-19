@@ -1,8 +1,9 @@
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use cfw_engine_api::{
-    CutoverPreflightRequest, EngineBackend, EngineCommandContext, EngineGenerationStore,
-    EngineMode, EngineRuntimePlatform, EngineSessionIdentity, EngineSnapshot, EngineState,
+    BackendErrorKind, CutoverPreflightRequest, EngineBackend, EngineCommandContext,
+    EngineGenerationStore, EngineMode, EngineRuntimePlatform, EngineSessionIdentity,
+    EngineSnapshot, EngineState,
 };
 use cfw_singbox_config::{EngineSettings, ValidatedSingBoxProfile};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -323,12 +324,21 @@ impl EngineModeCoordinator {
     /// Presentation-only eligibility for one explicit startup service recovery.
     /// The actor rechecks the failure identity and native ownership boundaries.
     pub fn can_reconcile_startup(&self) -> bool {
-        !self.commands.is_closed()
-            && self
-                .reconciliation
-                .borrow()
-                .as_ref()
-                .is_some_and(|outcome| outcome.recovery.is_some())
+        self.startup_recovery_kind().is_some()
+    }
+
+    /// Report the cause and availability from the same published recovery offer.
+    /// The actor still validates the offer when a retry reaches the queue.
+    pub fn startup_recovery_kind(&self) -> Option<BackendErrorKind> {
+        if self.commands.is_closed() {
+            return None;
+        }
+        let current = self.reconciliation.borrow();
+        let failure = current.as_ref()?.recovery.as_ref()?;
+        match &failure.error {
+            EngineCoordinatorError::Backend { source, .. } => Some(source.kind),
+            _ => None,
+        }
     }
 
     /// Reobserves the one recoverable startup service failure (an unproven

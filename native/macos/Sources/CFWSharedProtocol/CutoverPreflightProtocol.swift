@@ -1,5 +1,27 @@
 import Foundation
 
+// The bridge uses snake_case. EngineMode's other consumers use its original
+// spelling, and only these two replacement targets are valid for cutover.
+private enum CutoverTarget: String, Codable {
+  case systemProxy = "system_proxy"
+  case tunnel
+
+  init(_ mode: EngineMode) throws {
+    switch mode {
+    case .systemProxy: self = .systemProxy
+    case .tunnel: self = .tunnel
+    case .off, .localProxy: throw NativeBridgeProtocolError.invalidCommand
+    }
+  }
+
+  var mode: EngineMode {
+    switch self {
+    case .systemProxy: .systemProxy
+    case .tunnel: .tunnel
+    }
+  }
+}
+
 public struct CutoverPreflightRequest: Codable, Equatable, Sendable {
   public let target: EngineMode
   public let systemProxyRequest: EngineStartRequest
@@ -39,13 +61,20 @@ public struct CutoverPreflightRequest: Codable, Equatable, Sendable {
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     try self.init(
-      target: container.decode(EngineMode.self, forKey: .target),
+      target: container.decode(CutoverTarget.self, forKey: .target).mode,
       systemProxyRequest: container.decode(
         EngineStartRequest.self,
         forKey: .systemProxyRequest
       ),
       tunnelRequest: container.decode(EngineStartRequest.self, forKey: .tunnelRequest)
     )
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(CutoverTarget(target), forKey: .target)
+    try container.encode(systemProxyRequest, forKey: .systemProxyRequest)
+    try container.encode(tunnelRequest, forKey: .tunnelRequest)
   }
 }
 
@@ -115,7 +144,7 @@ public struct CutoverPreflightAttestation: Codable, Equatable, Sendable {
     }
     try self.init(
       attestationID: identifier,
-      target: container.decode(EngineMode.self, forKey: .target),
+      target: container.decode(CutoverTarget.self, forKey: .target).mode,
       context: container.decode(EngineCommandContext.self, forKey: .context),
       systemProxyConfigDigest: container.decode(
         SHA256Digest.self,
@@ -137,7 +166,7 @@ public struct CutoverPreflightAttestation: Codable, Equatable, Sendable {
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(attestationID.uuidString.lowercased(), forKey: .attestationID)
-    try container.encode(target, forKey: .target)
+    try container.encode(CutoverTarget(target), forKey: .target)
     try container.encode(context, forKey: .context)
     try container.encode(systemProxyConfigDigest, forKey: .systemProxyConfigDigest)
     try container.encode(tunnelConfigDigest, forKey: .tunnelConfigDigest)
@@ -178,8 +207,11 @@ extension CutoverPreflightOutcome: Codable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     switch try container.decode(Status.self, forKey: .status) {
     case .awaitingApproval:
+      guard try container.decode(CutoverTarget.self, forKey: .target) == .tunnel else {
+        throw NativeBridgeProtocolError.invalidResponse
+      }
       self = .awaitingApproval(
-        target: try container.decode(EngineMode.self, forKey: .target),
+        target: .tunnel,
         context: try container.decode(EngineCommandContext.self, forKey: .context),
         systemProxyConfigDigest: try container.decode(
           SHA256Digest.self,
@@ -211,8 +243,9 @@ extension CutoverPreflightOutcome: Codable {
       let tunnelConfigDigest,
       let credentialAudience
     ):
+      guard target == .tunnel else { throw NativeBridgeProtocolError.invalidResponse }
       try container.encode(Status.awaitingApproval, forKey: .status)
-      try container.encode(target, forKey: .target)
+      try container.encode(CutoverTarget.tunnel, forKey: .target)
       try container.encode(context, forKey: .context)
       try container.encode(systemProxyConfigDigest, forKey: .systemProxyConfigDigest)
       try container.encode(tunnelConfigDigest, forKey: .tunnelConfigDigest)

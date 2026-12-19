@@ -2,6 +2,22 @@
 
 ## 0.5.2 — 2026-12-03
 
+### Profile import and desktop recovery
+
+- Import plain or Base64 Shadowrocket node lists with leading `STATUS=`
+  and `REMARKS=` fields. Changes to those fields preserve credential references.
+- Show the specific macOS background service waiting for approval and open
+  Login Items & Extensions on request. Windows recovery help now gives
+  Windows instructions.
+- On macOS, distinguish each user's proxy service, check the signed App Group
+  before creating its private runtime directory, and accept the System Proxy
+  target sent by the desktop during migration.
+- Before undoing a tunnel change, verify that the VPN configuration still
+  matches. Wait for network settings to clear before confirming a stop and
+  allow a fresh start after a failed setup has been fully cleaned up.
+- Preserve packet capture timeouts across late or partial collector replies
+  and require a separate terminal cleanup acknowledgement.
+
 ### Network handling
 
 - Defer subscription and provider downloads while the engine is changing mode
@@ -535,7 +551,10 @@
   breaks their encryption. Neither program builds that code: Tauri and wry
   use `cookie` for its cookie types, without the `private` feature. The
   audits of both programs fail on the advisory all the same.
-- Verify the second update signature with `fips204` 0.5.0, built for
+- Update `fips204` to 0.5.1 for [RUSTSEC-2026-0682](https://rustsec.org/advisories/RUSTSEC-2026-0682.html)
+  in the app and the isolated release verifier. This fixes a possible
+  arithmetic overflow during ML-DSA verification.
+- Verify the second update signature with `fips204`, built for
   ML-DSA-65 alone, in the app and in the release verifier. It brings
   `sha3` 0.10.9, `keccak` 0.1.6, `rand_core` 0.6.4 and `zeroize_derive`
   1.5.0. Releases are signed with Apple CryptoKit, so the signer and the

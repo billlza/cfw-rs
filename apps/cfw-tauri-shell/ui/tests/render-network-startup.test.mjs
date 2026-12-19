@@ -295,3 +295,74 @@ test("an unknown switch is refused instead of reporting a saved change", async (
   }
   querySelectorAllElements.delete("[data-toggle]");
 });
+
+test("macOS approval waits for the user, then recovers to Off without requesting a start", async () => {
+  const previous = responses.engine_snapshot;
+  const delays = runtime.startupRecovery.delays;
+  const openSettings = responses.open_login_items_settings;
+  const reconcile = responses.reconcile_startup_services;
+  const error = state.engineMutationError;
+  try {
+    runtime.startupRecovery.delays = [60000];
+    for (const [service, label] of [["proxy_agent", /proxy service/u], ["global_authority", /network management service/u]]) {
+      const failure = {
+        ...OFF_ENGINE,
+        snapshot: { desired_mode: "off", generation: 0, config_digest: null,
+          state: { state: "failed", target: "off", generation: 0, error: "requires approval" } },
+        startup_recovery_available: true, service_approval: service,
+      };
+      await setEngine({ ...failure, service_approval: null });
+      assert.notEqual(runtime.startupRecovery.timer, null);
+      await setEngine(failure);
+      assert.equal(runtime.startupRecovery.timer, null);
+      const before = invocationDetails.length;
+      const html = await renderPage("general");
+      assert.match(html, label);
+      assert.match(html, /data-action="open-service-approval-settings"/u);
+      assert.match(html, /data-action="reconcile-startup-services"/u);
+      assert.doesNotMatch(html, /Background services are restarting|data-action="toggle-core"/u);
+      responses.open_login_items_settings = () => null;
+      await appModule.handleAction("open-service-approval-settings");
+      assert.equal(invocationDetails.slice(before).filter(({ command }) => command === "open_login_items_settings").length, 1);
+      assert.equal(invocationDetails.slice(before).some(({ command }) => command === "reconcile_startup_services"), false);
+      responses.reconcile_startup_services = () => OFF_ENGINE;
+      await appModule.handleAction("reconcile-startup-services");
+      assert.equal(state.engine.state, "Off");
+      assert.equal(state.engine.serviceApproval, null);
+      assert.equal(invocationDetails.slice(before).some(({ command }) => /^set_(core|system_proxy|tun)_enabled$/u.test(command)), false);
+      assert.doesNotMatch(await renderPage("general"), /data-action="open-service-approval-settings"/u);
+    }
+  } finally {
+    runtime.startupRecovery.delays = delays;
+    responses.open_login_items_settings = openSettings;
+    responses.reconcile_startup_services = reconcile;
+    state.engineMutationError = error;
+    await setEngine(previous);
+  }
+});
+
+test("Windows startup recovery keeps its own help after automatic retries", async () => {
+  const previous = responses.engine_snapshot;
+  const product = state.payload.product;
+  const delays = runtime.startupRecovery.delays;
+  try {
+    state.payload.product = { ...product, name: "Clash for Windows", operating_system: "windows" };
+    runtime.startupRecovery.delays = [];
+    await setEngine({
+      ...OFF_ENGINE,
+      snapshot: { desired_mode: "off", generation: 0, config_digest: null,
+        state: { state: "failed", target: "off", generation: 0, error: "Cleanup could not be proven" } },
+      startup_recovery_available: true,
+    });
+    const html = await renderPage("general");
+    assert.match(html, /quit and reopen Clash for Windows/u);
+    assert.doesNotMatch(html, /Login Items|open-service-approval-settings|reopen Clash for Mac/u);
+    const before = invocationDetails.length;
+    await appModule.handleAction("open-service-approval-settings");
+    assert.equal(invocationDetails.slice(before).some(({ command }) => command === "open_login_items_settings"), false);
+  } finally {
+    state.payload.product = product;
+    runtime.startupRecovery.delays = delays;
+    await setEngine(previous);
+  }
+});

@@ -236,6 +236,14 @@ final class TunnelTicketStartCoordinator: @unchecked Sendable {
         deadline: deadline
       ) { [self] error in
         if let error {
+          // Local startup failed before it could enqueue a ready attestation.
+          // Once this lease's stop is proven, no ready callback remains to
+          // release the busy phase for the next ticket.
+          stateLock.withLock {
+            guard pendingReadyLeaseID == context.leaseID else { return }
+            pendingReadyLeaseID = nil
+            pendingReadyCancellation = nil
+          }
           finishBoundFailure(mappedStartError(error), completion: completion)
           return
         }

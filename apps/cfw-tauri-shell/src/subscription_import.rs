@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt;
 
 use cfw_singbox_config::{CredentialRef, ProfileParseError, ValidatedSingBoxProfile};
@@ -60,6 +61,7 @@ use transport::{
 pub(crate) const MAX_SUBSCRIPTION_DOCUMENT_BYTES: usize =
     cfw_singbox_config::MAX_SUBSCRIPTION_SOURCE_BYTES;
 
+const MAX_SHADOWROCKET_METADATA_LINE_BYTES: usize = 4096;
 const SUPPORTED_URI_SCHEMES: &[&str] = &[
     "http",
     "https",
@@ -263,9 +265,26 @@ fn decode_uri_bundle_base64(body: &str) -> Option<String> {
 
 fn collect_uri_entries(body: &str) -> Result<Vec<String>, String> {
     let mut entries = Vec::new();
+    let mut metadata = BTreeSet::new();
     for (index, line) in body.lines().enumerate() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
+            continue;
+        }
+        // Shadowrocket can prepend two informational fields. Their values
+        // never contribute to a node, its tag, or the saved profile.
+        if let Some((key @ ("STATUS" | "REMARKS"), _)) = trimmed.split_once('=') {
+            if !entries.is_empty() {
+                return Err("Shadowrocket metadata must precede all node URIs".into());
+            }
+            if trimmed.len() > MAX_SHADOWROCKET_METADATA_LINE_BYTES {
+                return Err(format!(
+                    "Shadowrocket metadata exceeds the {MAX_SHADOWROCKET_METADATA_LINE_BYTES}-byte line limit"
+                ));
+            }
+            if !metadata.insert(key) {
+                return Err(format!("duplicate Shadowrocket metadata field {key}"));
+            }
             continue;
         }
         if !trimmed.contains("://") {

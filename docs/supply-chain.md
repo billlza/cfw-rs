@@ -556,6 +556,18 @@ never printed, written to a file or placed on a command line, and signing
 fails unless it derives the embedded public key. `RELEASE.md` gives the
 signature format and the key procedure.
 
+The update verifier and the app require `fips204` 0.5.1 or a compatible
+patch for [RUSTSEC-2026-0682](https://rustsec.org/advisories/RUSTSEC-2026-0682.html).
+The separate Q-Periapt interoperability suite exercises the same archive
+statement in both directions with public fixtures. Before running Cargo
+for that suite, run `node tools/update-signature-interop/prepare-backend.mjs`
+from the repository root. The published `q-periapt-backends` 0.2.1 pins
+`fips204` to 0.5.0. The preparation step checks the registry archive against
+its SHA-256, updates only that dependency to 0.5.1 in a private build copy,
+then verifies the sorted paths and file hashes against the expected tree
+digest. A changed copy fails validation before use. The runtime and release
+verifier have no dependency on that test copy.
+
 The private half of the updater key embedded in 0.3.5 is unavailable. Therefore
 0.3.5 cannot authenticate the 0.4.0 archive: the supported transition is a
 manual installation from the signed, notarized, stapled 0.4.0 DMG. No second

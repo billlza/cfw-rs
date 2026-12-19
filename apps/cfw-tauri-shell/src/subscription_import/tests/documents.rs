@@ -79,6 +79,55 @@ fn imports_url_safe_padded_base64_uri_bundle() {
 }
 
 #[test]
+fn shadowrocket_headers_preserve_nodes_and_reusable_references() {
+    let link = "ss://YWVzLTI1Ni1nY206c2VjcmV0@example.com:8388#Tokyo";
+    let original = import_subscription_document(link).unwrap();
+    let reference = original.credentials[0].reference.clone();
+    let body =
+        format!("STATUS=upload=1; download=2; total=3\r\nREMARKS=私人订阅\r\n\r\n{link}\r\n");
+    for document in [
+        body.clone(),
+        STANDARD.encode(&body),
+        URL_SAFE_NO_PAD.encode(&body),
+    ] {
+        let imported = import_subscription_document_with_reusable_references(
+            &document,
+            vec![reference.clone()],
+        )
+        .expect("plain and encoded Shadowrocket URI bundles");
+        assert_eq!(imported.profile.as_json(), original.profile.as_json());
+        assert_eq!(imported.credentials.len(), 1);
+        assert_eq!(imported.credentials[0].reference, reference);
+        assert_eq!(
+            imported.credentials[0].secret,
+            original.credentials[0].secret
+        );
+    }
+}
+
+#[test]
+fn shadowrocket_headers_are_bounded_unique_and_only_allowed_before_nodes() {
+    let link = "ss://YWVzLTI1Ni1nY206c2VjcmV0@example.com:8388#Tokyo";
+    let limit = "m".repeat(4096 - "REMARKS=".len());
+    import_subscription_document(&format!("REMARKS={limit}\n{link}")).unwrap();
+    for bad in [
+        format!("STATUS=one\nSTATUS=two\n{link}"),
+        format!("REMARKS=one\nREMARKS=two\n{link}"),
+        format!("{link}\nREMARKS=late"),
+        format!("REMARKS={limit}m\n{link}"),
+        format!("OTHER=hidden-value\n{link}"),
+        format!("STATUS=hidden-value\n{link}\nunsupported://hidden-value"),
+        "REMARKS=hidden-value".into(),
+        "STATUS=hidden-value\nss://bad".into(),
+    ] {
+        for document in [bad.clone(), URL_SAFE_NO_PAD.encode(&bad)] {
+            let error = import_subscription_document(&document).unwrap_err();
+            assert!(!error.contains("hidden-value"));
+        }
+    }
+}
+
+#[test]
 fn uri_bundle_enforces_the_outbound_limit_before_conversion() {
     let entry = "ss://YWVzLTI1Ni1nY206c2VjcmV0@example.com:8388#Repeated";
     let at_limit = std::iter::repeat_n(entry, cfw_singbox_config::MAX_PROXY_NODES)

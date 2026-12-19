@@ -25,6 +25,8 @@ mod execution;
 mod plan;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::execute_timed_capture;
 mod transaction;
 mod types;
 use execution::{

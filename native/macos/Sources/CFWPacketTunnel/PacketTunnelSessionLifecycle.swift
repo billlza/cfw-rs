@@ -5,7 +5,7 @@ import CFWSharedProtocol
 import Foundation
 
 /// Evidence produced only after every provider-owned tunnel resource has crossed
-/// its synchronous teardown barrier. The initializer is file-private so callers
+/// its teardown barrier. The initializer is file-private so callers
 /// cannot manufacture a successful stop without going through the lifecycle.
 struct PacketTunnelStopProof: Equatable, Sendable {
   let libboxStopped: Bool
@@ -15,9 +15,8 @@ struct PacketTunnelStopProof: Equatable, Sendable {
   fileprivate init() {
     libboxStopped = true
     transportClosed = true
-    // The provider never owns persistent system-proxy preferences. Once its
-    // engine, packet transport, staged configuration, and lease are gone, no
-    // provider-owned OS configuration remains for it to restore.
+    // No settings were submitted, or Network Extension acknowledged the
+    // clear after the last apply completed.
     osRestored = true
   }
 }
@@ -76,10 +75,30 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
   private var currentSnapshot = EngineSnapshot.off
   private var sequence: UInt64 = 0
 
+  // The settings callback can outlive a cancelled start. A stop may time
+  // out, but a later stop must still join any unapplied or uncleared work.
+  private enum NetworkSettings: Equatable {
+    case none
+    case applying(UUID)
+    case needsClear
+    case clearing(UUID)
+  }
+
+  private struct PendingStop {
+    let id = UUID()
+    let runtimeError: PacketTunnelProviderError?
+    var completions: [@Sendable (PacketTunnelStopResult) -> Void]
+  }
+
+  private let settingsStopWait: DispatchTimeInterval
+  private var networkSettings = NetworkSettings.none
+  private var pendingStop: PendingStop?
+
   private enum Lifecycle {
     case idle
     case starting(UUID)
     case active(UUID)
+    case stopping(UUID)
     case failedOwned(UUID)
     /// libbox could not close the engine. Nothing in this process can release
     /// what that close left open, so the engine stays referenced and every
@@ -88,7 +107,8 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
 
     var sessionID: UUID? {
       switch self {
-      case .starting(let sessionID), .active(let sessionID), .failedOwned(let sessionID):
+      case .starting(let sessionID), .active(let sessionID), .stopping(let sessionID),
+        .failedOwned(let sessionID):
         return sessionID
       case .idle, .spent:
         return nil
@@ -99,11 +119,13 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
   init(
     engineFactory: any PacketEngineFactory,
     dependencies: PacketTunnelSessionDependencies,
+    settingsStopWait: DispatchTimeInterval = .seconds(2),
     cancelTunnel: @escaping CancelTunnel,
     endProcess: @escaping EndProcess
   ) {
     self.engineFactory = engineFactory
     self.dependencies = dependencies
+    self.settingsStopWait = settingsStopWait
     self.cancelTunnel = cancelTunnel
     self.endProcess = endProcess
   }
@@ -169,7 +191,7 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
       completion.finish(PacketTunnelProviderError.engineUnclosable(failure))
       return
     }
-    guard case .idle = lifecycle else {
+    guard case .idle = lifecycle, networkSettings == .none, pendingStop == nil else {
       completion.finish(PacketTunnelProviderError.lifecycleConflict)
       return
     }
@@ -239,6 +261,7 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
       preparedPump = nil
       transition(kind: .tunnelStarting, configuration: descriptor)
 
+      networkSettings = .applying(sessionID)
       dependencies.applyNetworkSettings(descriptor) { [weak self] error in
         self?.stateQueue.async { [weak self] in
           self?.networkSettingsCompleted(
@@ -288,7 +311,12 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
     deadline: EngineStartDeadline,
     error: Error?
   ) {
+    guard networkSettings == .applying(sessionID) else { return }
+    // Even a failed apply can have changed part of the session. Serialize the
+    // clear after this callback so a late apply cannot undo it.
+    networkSettings = .needsClear
     guard isStarting(sessionID) else {
+      clearSettingsIfNeeded()
       return
     }
     if let error {
@@ -375,7 +403,15 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
       completionHandler(.failure(.localRuntime(.engineUnclosable(failure))))
       return
     }
-    let hadOwnedRuntime = engine != nil || packetPump != nil || engineLease != nil
+    if pendingStop != nil {
+      pendingStop?.completions.append(completionHandler)
+      return
+    }
+    let hadOwnedRuntime =
+      engine != nil || packetPump != nil || engineLease != nil || networkSettings != .none
+    if let id = lifecycle.sessionID {
+      lifecycle = .stopping(id)
+    }
     let pendingStart = startCompletion
     startCompletion = nil
     if hadOwnedRuntime || pendingStart != nil,
@@ -393,19 +429,60 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
         error, startCompletion: nil, stopCompletion: completionHandler, cancelsTunnel: false)
       return
     }
-    if let stopError {
+    let stop = PendingStop(runtimeError: stopError, completions: [completionHandler])
+    pendingStop = stop
+    guard networkSettings != .none else {
+      finishStop(settingsError: nil)
+      return
+    }
+    // Leave room in the Host's five-second stop wait for the runtime close
+    // and the Authority acknowledgement. A timeout never releases the gate.
+    let stopID = stop.id
+    stateQueue.asyncAfter(deadline: .now() + settingsStopWait) { [weak self] in
+      guard let self, pendingStop?.id == stopID else { return }
+      finishStop(settingsError: .networkSettings("Timed out waiting for tunnel settings cleanup."))
+    }
+    clearSettingsIfNeeded()
+  }
+
+  private func clearSettingsIfNeeded() {
+    guard networkSettings == .needsClear else { return }
+    let operation = UUID()
+    networkSettings = .clearing(operation)
+    dependencies.clearNetworkSettings { [weak self] error in
+      self?.stateQueue.async { [weak self] in
+        guard let self, networkSettings == .clearing(operation) else { return }
+        if let error {
+          networkSettings = .needsClear
+          finishStop(settingsError: .networkSettings(error.localizedDescription))
+        } else {
+          networkSettings = .none
+          finishStop(settingsError: nil)
+        }
+      }
+    }
+  }
+
+  private func finishStop(settingsError: PacketTunnelProviderError?) {
+    guard let stop = pendingStop else { return }
+    pendingStop = nil
+    let result: PacketTunnelStopResult
+    if let error = stop.runtimeError ?? settingsError {
       lifecycle = .failedOwned(lifecycle.sessionID ?? UUID())
-      transitionToFailure(stopError)
-      completionHandler(.failure(.localRuntime(stopError)))
+      transitionToFailure(error)
+      result = .failure(.localRuntime(error))
     } else {
       precondition(
         packetPump == nil && engine == nil && !engineStarted && configuration == nil
-          && engineLease == nil,
+          && engineLease == nil && networkSettings == .none,
         "A successful packet-tunnel stop must release every provider-owned resource."
       )
       lifecycle = .idle
       transitionToOff()
-      completionHandler(.success(PacketTunnelStopProof()))
+      result = .success(PacketTunnelStopProof())
+    }
+    for completion in stop.completions {
+      completion(result)
     }
   }
 
@@ -440,7 +517,7 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
         error, startCompletion: completion, stopCompletion: nil, cancelsTunnel: cancelTunnel)
       return
     }
-    if engine != nil || engineLease != nil {
+    if engine != nil || engineLease != nil || networkSettings != .none {
       lifecycle = .failedOwned(sessionID)
     } else {
       lifecycle = .idle
@@ -546,7 +623,7 @@ final class PacketTunnelSessionLifecycle: @unchecked Sendable {
     switch lifecycle {
     case .starting(let activeSessionID), .active(let activeSessionID):
       return activeSessionID == sessionID
-    case .idle, .failedOwned, .spent:
+    case .idle, .stopping, .failedOwned, .spent:
       return false
     }
   }

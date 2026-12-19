@@ -1,3 +1,4 @@
+import CFWSharedProtocol
 import Darwin
 import Foundation
 import Testing
@@ -401,6 +402,53 @@ struct CurrentAppServiceMaintenanceTests {
           currentBundlePath: candidate
         )
       ))
+  }
+
+  @Test func serviceInventorySelectsOnlyTheInvokingUsersAgentAndRootAuthority() {
+    let bundle = "/Applications/Clash for Mac.app"
+    let agentPaths = CurrentAppServiceRuntimeObserver.serviceExecutablePaths(
+      .proxyAgent, currentBundlePath: bundle)
+    let installedAgent =
+      bundle + "/Contents/Library/LoginItems/CFWProxyAgent.app/Contents/MacOS/CFWProxyAgent"
+    let otherCopy =
+      "/Users/b/Applications/Clash for Mac.app/Contents/Library/LoginItems/"
+      + "CFWProxyAgent.app/Contents/MacOS/CFWProxyAgent"
+    func process(real: uid_t, effective: uid_t) -> KernelProcessIdentity {
+      .init(
+        processIdentifier: 42, effectiveUserIdentifier: effective,
+        realUserIdentifier: real, startSeconds: 1, startMicroseconds: 0)
+    }
+    func agent(
+      _ path: String?, _ kernel: KernelProcessIdentity?
+    ) -> CurrentAppServiceRuntimeObserver.ListedServiceProcess {
+      CurrentAppServiceRuntimeObserver.listedServiceProcess(
+        path: path, name: "CFWProxyAgent", allowedPaths: agentPaths, kernel: kernel,
+        invokingUID: 501)
+    }
+    let own = process(real: 501, effective: 501)
+    #expect(agent(installedAgent, own) == .running(own))
+    #expect(agent(installedAgent, process(real: 502, effective: 502)) == .unrelated)
+    #expect(agent(otherCopy, process(real: 502, effective: 502)) == .unrelated)
+    #expect(agent(nil, process(real: 502, effective: 502)) == .unrelated)
+    #expect(agent(otherCopy, process(real: 501, effective: 501)) == .unproven)
+    #expect(agent(nil, process(real: 501, effective: 501)) == .unproven)
+    #expect(agent(installedAgent, nil) == .unproven)
+    #expect(agent(installedAgent, process(real: 501, effective: 502)) == .unproven)
+
+    let authorityPaths = CurrentAppServiceRuntimeObserver.serviceExecutablePaths(
+      .globalAuthority, currentBundlePath: bundle)
+    func authority(_ kernel: KernelProcessIdentity)
+      -> CurrentAppServiceRuntimeObserver
+      .ListedServiceProcess
+    {
+      CurrentAppServiceRuntimeObserver.listedServiceProcess(
+        path: bundle + "/Contents/Library/HelperTools/CFWGlobalAuthority",
+        name: "CFWGlobalAuthority", allowedPaths: authorityPaths, kernel: kernel,
+        invokingUID: 501)
+    }
+    let root = process(real: 0, effective: 0)
+    #expect(authority(root) == .running(root))
+    #expect(authority(process(real: 501, effective: 501)) == .unrelated)
   }
 
   @Test func exactServicesRegisterAndUnregisterWithPostconditions() async throws {

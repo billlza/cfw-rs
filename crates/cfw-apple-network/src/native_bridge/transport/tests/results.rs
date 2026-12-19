@@ -216,6 +216,9 @@ fn a_cutover_awaiting_approval_names_a_real_target_and_context() {
     first_generation.generation = 0;
     for refused in [
         awaiting(EngineMode::Off, context(), "a".repeat(64)),
+        awaiting(EngineMode::LocalProxy, context(), "a".repeat(64)),
+        awaiting(EngineMode::SystemProxy, context(), "a".repeat(64)),
+        awaiting(EngineMode::TunnelSystemProxy, context(), "a".repeat(64)),
         awaiting(EngineMode::Tunnel, uppercase, "a".repeat(64)),
         awaiting(EngineMode::Tunnel, first_epoch, "a".repeat(64)),
         awaiting(EngineMode::Tunnel, first_generation, "a".repeat(64)),
@@ -244,4 +247,22 @@ fn a_ready_cutover_carries_an_attestation_that_is_still_valid() {
     };
     assert!(answered(ready(1_000)).is_ok());
     assert_eq!(answered(ready(0)), non_canonical());
+}
+
+#[test]
+fn the_swift_system_proxy_cutover_reply_passes_the_transport_checks() {
+    let result = parse_response(
+        uuid::Uuid::parse_str("44444444-4444-4444-8444-444444444444").unwrap(),
+        include_bytes!(
+            "../../../../../../contracts/native-bridge-v10/cutover-preflight-response.json"
+        ),
+    )
+    .unwrap();
+    let NativeBridgeResult::CutoverPreflight(CutoverPreflightOutcome::Ready { attestation }) =
+        result
+    else {
+        panic!("expected ready cutover attestation")
+    };
+    assert_eq!(attestation.target, EngineMode::SystemProxy);
+    assert!(attestation.validate());
 }

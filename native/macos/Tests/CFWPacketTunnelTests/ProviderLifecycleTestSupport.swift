@@ -42,7 +42,9 @@ func providerTunnelDescriptor() throws -> ConfigurationDescriptor {
 func makeProviderFixture(
   failingAt stage: StartupFailureStage?,
   engineStartError: any Error = ForcedFailure.requested,
-  processEnd: PacketTunnelProcessEnd? = nil
+  processEnd: PacketTunnelProcessEnd? = nil,
+  clearGate: NetworkSettingsGate? = nil,
+  settingsStopWait: DispatchTimeInterval = .seconds(2)
 ) throws -> ProviderFixture {
   let descriptor = try providerTunnelDescriptor()
   let configuration = Data("{}".utf8)
@@ -94,6 +96,13 @@ func makeProviderFixture(
         settingsGate.install(completion)
       }
     },
+    clearNetworkSettings: { completion in
+      if let clearGate {
+        clearGate.install(completion)
+      } else {
+        completion(nil)
+      }
+    },
     recordAcceptance: { _ in
       if stage == .configurationAcceptance {
         throw ForcedFailure.requested
@@ -106,6 +115,7 @@ func makeProviderFixture(
       creationFails: stage == .engineCreation
     ),
     dependencies: dependencies,
+    settingsStopWait: settingsStopWait,
     cancelTunnel: { error in
       events.record("cancel")
       cancelRecorder.record(error)

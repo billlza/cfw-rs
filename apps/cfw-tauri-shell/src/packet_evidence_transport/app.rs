@@ -172,8 +172,78 @@ pub(super) fn capture_failure_code(error: PacketEvidenceCaptureFailure) -> &'sta
     }
 }
 
+struct StageChannel {
+    io: AsyncPacketEvidenceChannel,
+    session: String,
+    case: &'static str,
+    pending: Option<CollectorStage>,
+}
+
+impl StageChannel {
+    async fn exchange<T: Serialize>(
+        &mut self,
+        message: &T,
+        stage: CollectorStage,
+    ) -> Result<(), PacketEvidenceCaptureFailure> {
+        self.io
+            .send(message)
+            .await
+            .map_err(|_| PacketEvidenceCaptureFailure::ControlChannelFailed)?;
+        // If the stage deadline cancels this receive, cleanup still owns one
+        // outstanding reply on the same ordered stream.
+        self.pending = Some(stage);
+        let response = self.io.receive().await;
+        self.pending = None;
+        let response = response.map_err(|_| PacketEvidenceCaptureFailure::ControlChannelFailed)?;
+        stage_result(&response, &self.session, self.case, stage)
+    }
+
+    async fn finish(
+        &mut self,
+        terminal: PacketEvidenceCaptureTerminal,
+    ) -> Result<(), PacketEvidenceCaptureFailure> {
+        use PacketEvidenceCaptureFailure::ControlChannelFailed;
+        let restored = matches!(terminal, PacketEvidenceCaptureTerminal::Restored(_));
+        match terminal {
+            PacketEvidenceCaptureTerminal::Restored(ready) => {
+                self.io
+                    .send(&host_restored(&self.session, self.case, &ready))
+                    .await
+            }
+            PacketEvidenceCaptureTerminal::Aborted(aborted) => {
+                self.io
+                    .send(&host_aborted(&self.session, self.case, &aborted))
+                    .await
+            }
+        }
+        .map_err(|_| ControlChannelFailed)?;
+        let mut response: CollectorStageResponse =
+            self.io.receive().await.map_err(|_| ControlChannelFailed)?;
+        let sequence = match &response {
+            CollectorStageResponse::Complete(frame) => frame.sequence,
+            CollectorStageResponse::Failed(frame) => frame.sequence,
+        };
+        let mut previous = Ok(());
+        if let Some(stage) = self.pending.take()
+            && sequence != CAPTURE_COMPLETED_SEQUENCE
+        {
+            previous = stage_result(&response, &self.session, self.case, stage);
+            if previous == Err(ControlChannelFailed) {
+                return previous;
+            }
+            // Only the exact outstanding stage can precede the terminal
+            // response. Both reads share the original cleanup deadline.
+            response = self.io.receive().await.map_err(|_| ControlChannelFailed)?;
+        }
+        stage_result(&response, &self.session, self.case, CollectorStage::Finish)?;
+        // Cleanup failures take precedence, then an abort, then any collector
+        // failure. A late success leaves the transaction's timeout intact.
+        if restored { previous } else { Ok(()) }
+    }
+}
+
 pub(super) async fn run_app_protocol<Execute, Transaction>(
-    channel: AsyncPacketEvidenceChannel,
+    mut channel: AsyncPacketEvidenceChannel,
     peer: PeerIdentity,
     replay: &mut SessionReplayGuard,
     ticket_store: &LauncherTicketStore,
@@ -185,13 +255,9 @@ where
     Transaction:
         Future<Output = Result<PacketEvidenceTransactionOutcome, PacketEvidenceTransactionError>>,
 {
-    let channel = Arc::new(Mutex::new(channel));
-    let ticket_request: AppTicketRequest = {
-        let mut locked = channel.lock().await;
-        tokio::time::timeout(IO_TIMEOUT, locked.receive())
-            .await
-            .map_err(|_| PacketEvidenceTransportError::TruncatedFrame)??
-    };
+    let ticket_request: AppTicketRequest = tokio::time::timeout(IO_TIMEOUT, channel.receive())
+        .await
+        .map_err(|_| PacketEvidenceTransportError::TruncatedFrame)??;
     let now = now_unix_ms()?;
     let (case_id, _case) = validate_ticket_request(&ticket_request, peer, host_pid, now)?;
     // The physical evidence operator is explicitly a same-UID trust boundary:
@@ -206,13 +272,10 @@ where
         sequence: TICKET_SEQUENCE,
         ticket_id: random_launcher_ticket_id(),
     };
-    channel.lock().await.send(&issued).await?;
-    let request: AppRequest = {
-        let mut locked = channel.lock().await;
-        tokio::time::timeout(IO_TIMEOUT, locked.receive())
-            .await
-            .map_err(|_| PacketEvidenceTransportError::TruncatedFrame)??
-    };
+    channel.send(&issued).await?;
+    let request: AppRequest = tokio::time::timeout(IO_TIMEOUT, channel.receive())
+        .await
+        .map_err(|_| PacketEvidenceTransportError::TruncatedFrame)??;
     let now = now_unix_ms()?;
     let (validated_case_id, case) = validate_app_request(&request, &issued, peer, host_pid, now)?;
     if validated_case_id != case_id {
@@ -230,8 +293,6 @@ where
             _ => "launcher_ticket_store_unavailable",
         };
         channel
-            .lock()
-            .await
             .send(&host_failed(&request.binding.session_id, case_id, code))
             .await?;
         return Ok(());
@@ -247,86 +308,32 @@ where
             _ => "session_invalid",
         };
         channel
-            .lock()
-            .await
             .send(&host_failed(&request.binding.session_id, case_id, code))
             .await?;
         return Ok(());
     }
 
+    let channel = Arc::new(Mutex::new(StageChannel {
+        io: channel,
+        session: request.binding.session_id.clone(),
+        case: case_id,
+        pending: None,
+    }));
     let begin_channel = channel.clone();
-    let begin_session = request.binding.session_id.clone();
-    let begin_case = case_id.to_owned();
     let test_channel = channel.clone();
-    let test_session = request.binding.session_id.clone();
-    let test_case = case_id.to_owned();
     let finish_channel = channel.clone();
-    let finish_session = request.binding.session_id.clone();
-    let finish_case = case_id.to_owned();
     let stages = PacketEvidenceStages::new(
         move |ready| async move {
             let mut locked = begin_channel.lock().await;
-            locked
-                .send(&host_baseline(&begin_session, &begin_case, &ready))
-                .await
-                .map_err(|_| PacketEvidenceCaptureFailure::ControlChannelFailed)?;
-            let response: CollectorStageResponse = locked
-                .receive()
-                .await
-                .map_err(|_| PacketEvidenceCaptureFailure::ControlChannelFailed)?;
-            stage_result(
-                &response,
-                &begin_session,
-                &begin_case,
-                CAPTURE_STARTED_SEQUENCE,
-                "cfw-packet-collector-capture-started-v5",
-                "cfw-packet-collector-capture-start-failed-v5",
-            )
+            let message = host_baseline(&locked.session, locked.case, &ready);
+            locked.exchange(&message, CollectorStage::Start).await
         },
         move |ready| async move {
             let mut locked = test_channel.lock().await;
-            locked
-                .send(&host_test(&test_session, &test_case, &ready))
-                .await
-                .map_err(|_| PacketEvidenceCaptureFailure::ControlChannelFailed)?;
-            let response: CollectorStageResponse = locked
-                .receive()
-                .await
-                .map_err(|_| PacketEvidenceCaptureFailure::ControlChannelFailed)?;
-            stage_result(
-                &response,
-                &test_session,
-                &test_case,
-                TEST_SUBMITTED_SEQUENCE,
-                "cfw-packet-collector-test-submitted-v5",
-                "cfw-packet-collector-test-submit-failed-v5",
-            )
+            let message = host_test(&locked.session, locked.case, &ready);
+            locked.exchange(&message, CollectorStage::Test).await
         },
-        move |terminal| async move {
-            let mut locked = finish_channel.lock().await;
-            match terminal {
-                PacketEvidenceCaptureTerminal::Restored(ready) => locked
-                    .send(&host_restored(&finish_session, &finish_case, &ready))
-                    .await
-                    .map_err(|_| PacketEvidenceCaptureFailure::ControlChannelFailed)?,
-                PacketEvidenceCaptureTerminal::Aborted(aborted) => locked
-                    .send(&host_aborted(&finish_session, &finish_case, &aborted))
-                    .await
-                    .map_err(|_| PacketEvidenceCaptureFailure::ControlChannelFailed)?,
-            }
-            let response: CollectorStageResponse = locked
-                .receive()
-                .await
-                .map_err(|_| PacketEvidenceCaptureFailure::ControlChannelFailed)?;
-            stage_result(
-                &response,
-                &finish_session,
-                &finish_case,
-                CAPTURE_COMPLETED_SEQUENCE,
-                "cfw-packet-collector-capture-completed-v5",
-                "cfw-packet-collector-capture-complete-failed-v5",
-            )
-        },
+        move |terminal| async move { finish_channel.lock().await.finish(terminal).await },
     );
     let transaction = execute(case, stages).await;
     let final_response = match transaction {
@@ -341,7 +348,7 @@ where
             transaction_failure_code(&error),
         )),
     };
-    channel.lock().await.send(&final_response).await
+    channel.lock().await.io.send(&final_response).await
 }
 
 pub(super) async fn serve_control_connection(

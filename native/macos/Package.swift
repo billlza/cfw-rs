@@ -177,7 +177,8 @@ let package = Package(
       name: "CFWLibboxRuntime",
       dependencies: ["CFWSharedProtocol"],
       linkerSettings: [
-        .linkedFramework("Network")
+        .linkedFramework("Network"),
+        .linkedFramework("Security"),
       ]
     ),
     .target(

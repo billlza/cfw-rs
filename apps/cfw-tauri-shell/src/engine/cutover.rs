@@ -197,7 +197,8 @@ pub(crate) fn validate_outcome_binding(
             system_proxy_config_digest,
             tunnel_config_digest,
             credential_audience,
-        } if *target == request.target()
+        } if *target == EngineMode::Tunnel
+            && *target == request.target()
             && *context == request.system_proxy_request().context
             && system_proxy_config_digest == &request.system_proxy_request().config_digest
             && tunnel_config_digest == &request.tunnel_request().config_digest
@@ -428,6 +429,31 @@ mod tests {
         // consumed before cleanup and start is never blocked by a later clock
         // check after the old network has already been retired.
         assert_eq!(taken.target(), EngineMode::Tunnel);
+    }
+
+    #[test]
+    fn only_a_tunnel_cutover_can_await_extension_approval() {
+        let source = request();
+        for target in [EngineMode::SystemProxy, EngineMode::Tunnel] {
+            let request = CutoverPreflightRequest::new(
+                target,
+                source.system_proxy_request().clone(),
+                source.tunnel_request().clone(),
+            )
+            .unwrap();
+            let proxy = request.system_proxy_request();
+            let outcome = CutoverPreflightOutcome::AwaitingApproval {
+                target,
+                context: proxy.context.clone(),
+                system_proxy_config_digest: proxy.config_digest.clone(),
+                tunnel_config_digest: request.tunnel_request().config_digest.clone(),
+                credential_audience: proxy.credential_audience.clone(),
+            };
+            assert_eq!(
+                validate_outcome_binding(&request, &outcome).is_ok(),
+                target == EngineMode::Tunnel
+            );
+        }
     }
 
     #[test]

@@ -112,7 +112,8 @@ func makeCoordinator(
         lease: UnleasedEngineOwnership())
     },
     makePump: { _, _ in pump },
-    applyNetworkSettings: { _, completion in completion(nil) }
+    applyNetworkSettings: { _, completion in completion(nil) },
+    clearNetworkSettings: { completion in completion(nil) }
   )
   let engineFactory: any PacketEngineFactory =
     runtimeFactory.map { LibboxPacketEngineFactory(runtimeFactory: $0) }

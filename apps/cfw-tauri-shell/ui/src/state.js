@@ -51,6 +51,7 @@ export const defaultEngineStatus = {
   availabilityReason: null,
   observationRecheckPending: false,
   startupRecoveryAvailable: false,
+  serviceApproval: null,
   cutoverReady: false,
   cutoverReason: null,
   generation: 0,

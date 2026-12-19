@@ -112,6 +112,7 @@ globalThis.window = {
     return 1;
   },
   setTimeout: (callback, delay) => setTimeout(callback, delay),
+  clearTimeout: (timer) => clearTimeout(timer),
   setInterval: (callback, delay) => {
     intervalCallbacks.push({ callback, delay });
     return intervalCallbacks.length;

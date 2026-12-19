@@ -282,3 +282,22 @@ testInEnglish("a failed snapshot pending its recheck is flagged and labelled as 
   }
   assert.equal(normalizeEngineStatus(failed({ state: "off" })).observationRecheckPending, false);
 });
+
+test("service approval is bound to a recoverable failed Off observation", () => {
+  const failed = {
+    snapshot: { desired_mode: "off", generation: 0, config_digest: null,
+      state: { state: "failed", target: "off", generation: 0, error: "ProxyAgentApprovalRequired" } },
+    startup_recovery_available: true,
+  };
+  assert.equal(normalizeEngineStatus(failed).serviceApproval, null);
+  for (const service of ["global_authority", "proxy_agent"]) {
+    const envelope = { ...failed, service_approval: service };
+    assert.equal(normalizeEngineStatus(envelope).serviceApproval, service);
+    assert.throws(() => normalizeEngineStatus({ ...envelope, startup_recovery_available: false }), /service approval/u);
+    assert.throws(() => normalizeEngineStatus({ ...envelope, snapshot: proxyEnvelope().snapshot }), /service approval/u);
+    assert.throws(() => normalizeEngineStatus({ ...envelope, snapshot: {
+      ...failed.snapshot, state: { ...failed.snapshot.state, recheck_pending: true },
+    } }), /service approval/u);
+  }
+  assert.throws(() => normalizeEngineStatus({ ...failed, service_approval: "unknown_service" }), /service approval/u);
+});

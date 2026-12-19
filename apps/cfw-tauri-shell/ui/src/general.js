@@ -34,7 +34,8 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
   const bind = !knownSettings ? t("unavailable") : lan ? `${lan.listen}:${lan.port}` : t("Off");
   const logLevel = settingsView?.effective.log_level ?? projection.logLevel ?? state.logLevel ?? "info";
   // The running engine names itself in its version string ("sing-box 1.14.4").
-  const engineLabel = state.controllerVersion?.version ?? `sing-box · ${engineStateLabel(engine)}`;
+  const engineLabel = engine.serviceApproval ? `sing-box · ${t("Needs approval")}`
+    : state.controllerVersion?.version ?? `sing-box · ${engineStateLabel(engine)}`;
   const tunnelCapability = engineToggleCapability("tunMode");
   const proxyCapability = engineToggleCapability("systemProxy");
   const tunnelReason = tunnelCapability.available ? null : tunnelCapability.reason;
@@ -93,7 +94,7 @@ export function createGeneralView({ state, escapeHtml, engineStateLabel, engineT
         ${migrationBanner}
         ${renderUnreadableSettingsNotice()}
         ${engine.startupRecoveryAvailable && !state.migrationHandoff
-          ? renderStartupRecoveryNotice(engineReason)
+          ? renderStartupRecoveryNotice(engineReason, engine.serviceApproval, product.operating_system)
           : engine.observationRecheckPending && !state.engineMutationError
             ? renderObservationRecheckNotice(engineReason)
             : engineReason ? renderRowReason(engineReason) : ""}

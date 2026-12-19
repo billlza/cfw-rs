@@ -42,6 +42,26 @@ private func inventoryManager() throws -> NETunnelProviderManager {
   return manager
 }
 
+@Test func compensationChecksTheSameManagerImmediatelyBeforeStopping() throws {
+  let original = try inventoryManager()
+  let expected = try inventoryValues()
+  #expect(
+    try NetworkExtensionHostBridge.managerForCompensationStop(original, expected: expected)
+      === original)
+  let conflict = AppleNetworkError.compensationConflict(
+    "Managed tunnel preferences changed before the compensation stop.")
+  original.localizedDescription = "Changed externally"
+  for candidate in [original, nil] {
+    #expect(throws: conflict) {
+      _ = try NetworkExtensionHostBridge.managerForCompensationStop(candidate, expected: expected)
+    }
+  }
+  let invalid = NETunnelProviderManager()
+  #expect(throws: AppleNetworkError.self) {
+    _ = try NetworkExtensionHostBridge.managerForCompensationStop(invalid, expected: expected)
+  }
+}
+
 @Test func callingApplicationInventoryClassifiesZeroOneAndEveryDuplicate() throws {
   #expect(try NetworkExtensionHostBridge.classifyManagerInventory([]) == nil)
 

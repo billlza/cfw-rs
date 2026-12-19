@@ -389,7 +389,7 @@ resolver = "2"
 [workspace.package]
 edition = "2024"
 license = "GPL-3.0-or-later"
-rust-version = "1.97"
+rust-version = "1.99"
 
 [profile.release]
 opt-level = 3
@@ -399,7 +399,7 @@ strip = true
 
 [workspace.dependencies]
 base64 = { version = "0.23.0", default-features = false, features = ["std"] }
-fips204 = { version = "0.5.0", default-features = false, features = ["ml-dsa-65"] }
+fips204 = { version = "0.5.1", default-features = false, features = ["ml-dsa-65"] }
 minisign-verify = "0.3.0"
 serde_json = "1.0.157"
 sha2 = "0.11"

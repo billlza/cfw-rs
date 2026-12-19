@@ -195,8 +195,9 @@ public protocol ManagedTunnelPreferences: Sendable {
   /// The current managed connection status, used for the bounded stop decision
   /// and the final OS Off proof.
   func connectionStatus() async throws -> ManagedTunnelConnectionStatus
-  /// Requests the OS to stop the managed tunnel connection.
-  func stop() async throws
+  /// Stop only the manager that still carries the exact values written by this
+  /// operation. A replacement observed after the status read is a conflict.
+  func stop(whileMatching expected: ManagedTunnelPreferenceValues) async throws
   /// Restores the prior bounded values to the managed manager and saves them.
   func apply(_ values: ManagedTunnelPreferenceValues) async throws
   /// Removes the product-owned managed manager entirely.
@@ -297,7 +298,7 @@ public enum TunnelPreferenceCompensation {
       // (3) Stop a possibly connecting/connected Tunnel and wait boundedly for
       // disconnected/invalid before restoring. A cleanup timeout is unproven.
       if status.mayBeActive {
-        try await preferences.stop()
+        try await preferences.stop(whileMatching: receipt.writtenValues)
         var polls = 0
         while true {
           if try await preferences.connectionStatus().isStopped { break }

@@ -43,6 +43,28 @@ public enum SecureAppGroupFileSystem {
   private static let directoryMode = mode_t(0o700)
   private static let fileMode = mode_t(0o600)
 
+  /// Only the group container leaf can be absent on first launch. Its parent
+  /// belongs to macOS. Never change permissions on an existing container.
+  public static func createAndOpenPrivateContainerDirectory(
+    at url: URL, expectedOwner: uid_t = geteuid()
+  ) throws -> Int32 {
+    if mkdir(url.path, directoryMode) != 0, errno != EEXIST {
+      throw AppGroupFileSecurityError.io(operation: "create-container", code: errno)
+    }
+    let fd = open(url.path, O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+    guard fd >= 0 else {
+      throw AppGroupFileSecurityError.io(operation: "open-container", code: errno)
+    }
+    do {
+      try validateDirectory(fd, expectedOwner: expectedOwner, repairPermissions: false)
+      try restoreBlocking(fd)
+      return fd
+    } catch {
+      Darwin.close(fd)
+      throw error
+    }
+  }
+
   public static func createAndOpenPrivateDirectory(
     at url: URL,
     expectedOwner: uid_t = geteuid()
@@ -181,6 +203,12 @@ public enum SecureAppGroupFileSystem {
     _ directoryFD: Int32,
     expectedOwner: uid_t = geteuid()
   ) throws {
+    try validateDirectory(directoryFD, expectedOwner: expectedOwner, repairPermissions: true)
+  }
+
+  private static func validateDirectory(
+    _ directoryFD: Int32, expectedOwner: uid_t, repairPermissions: Bool
+  ) throws {
     var metadata = stat()
     guard fstat(directoryFD, &metadata) == 0 else {
       throw AppGroupFileSecurityError.io(operation: "stat-directory", code: errno)
@@ -194,7 +222,7 @@ public enum SecureAppGroupFileSystem {
         actual: metadata.st_uid
       )
     }
-    if metadata.st_mode & permissionMask != directoryMode {
+    if repairPermissions, metadata.st_mode & permissionMask != directoryMode {
       guard fchmod(directoryFD, directoryMode) == 0 else {
         throw AppGroupFileSecurityError.io(operation: "secure-directory", code: errno)
       }

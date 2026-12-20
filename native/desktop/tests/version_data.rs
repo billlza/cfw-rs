@@ -19,13 +19,17 @@ fn main() {
     let action = args[2].as_str();
     let root = PathBuf::from(&args[3]);
     assert!(root.is_absolute() && root.ends_with("compatibility-only"));
-    if action == "seed" {
+    if matches!(action, "seed" | "layout") {
         assert!(!root.exists());
     } else {
         assert!(root.is_dir());
     }
     let store = SettingsStore::new(AppPaths::from_app_home(root));
     store.ensure_layout().unwrap();
+    if action == "layout" {
+        println!("{PRODUCT_VERSION} private destination layout verified");
+        return;
+    }
     let repo = ProfileRepository::new(&store.paths().profiles_dir);
     let first = ValidatedSingBoxProfile::parse(
         r#"{"route":{"final":"First"},"outbounds":[{"tag":"First","type":"direct"}]}"#,

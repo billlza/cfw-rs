@@ -52,14 +52,31 @@ def main() -> None:
             before = hashes(root)
             version = "0.5.1" if exe == old else "0.6.0"
             subprocess.run([exe, version, action, root], cwd=out, check=True, timeout=30)
-            writes = {"seed", "edit", "extend", "tcp-only", "restore-compatible"}
+            writes = {"seed", "layout", "edit", "extend", "tcp-only", "restore-compatible"}
             if action not in writes and before != hashes(root):
                 raise ValueError(f"Read-only {version} {action} changed the repository")
+
+        def copy_private(source: Path, destination: Path) -> None:
+            # copytree creates directories inheriting the temporary directory's
+            # ACL. Use the actual store to create every managed directory with
+            # a protected DACL, then copy only the files of this closed fixture.
+            check(new, "layout", destination)
+            for entry in source.rglob("*"):
+                target = destination / entry.relative_to(source)
+                if entry.is_symlink() or target.is_symlink():
+                    raise ValueError("Unexpected link in compatibility data")
+                if entry.is_dir() and target.is_dir():
+                    continue
+                if not entry.is_file() or not target.parent.is_dir() or target.exists():
+                    raise ValueError("Unexpected entry in private data layout")
+                shutil.copy2(entry, target)
+            if hashes(destination) != hashes(source):
+                raise ValueError("Backup is not an exact copy of the stored data")
 
         check(old, "seed")
         backup = out / "backup" / "compatibility-only"
         baseline = hashes(home)
-        shutil.copytree(home, backup)
+        copy_private(home, backup)
         for exe, action in [(new, "read"), (old, "read"), (new, "edit"),
                             (old, "reopen"), (new, "reopen"), (new, "extend"),
                             (old, "refuse-new-schema"), (new, "reopen-extended")]:
@@ -67,7 +84,7 @@ def main() -> None:
         # Restore a separate copy without replacing or changing the newer data.
         extended = hashes(home)
         restored = out / "restored" / "compatibility-only"
-        shutil.copytree(backup, restored)
+        copy_private(backup, restored)
         check(old, "read", restored)
         check(new, "read", restored)
         if hashes(restored) != baseline or hashes(home) != extended:

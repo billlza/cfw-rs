@@ -1,6 +1,9 @@
-# Clash for Mac (`cfw-rs`)
+# Clash for Mac and Clash for Windows (`cfw-rs`)
 
-Clash for Mac is an Apple Silicon-only network client for macOS 15 and newer.
+The 0.6.0 development branch contains two [native desktop clients](native/desktop/README.md).
+Clash for Mac targets Apple Silicon on macOS 15 and newer. Clash for Windows
+targets x64 Windows and uses WinUI 3. Both link the same Rust application
+library. Neither development host is a signed release.
 Android and iOS are not application targets. An iOS device may be used as an
 independent physical-validation peer when its harness and evidence are bound
 separately; that does not add an iOS product or compatibility surface.
@@ -16,14 +19,16 @@ release fallbacks.
 
 ## Architecture
 
-CFW 0.5.0 Windows development starts from the published CFM 0.5.0 source.
-The [parity matrix, architecture decision, validation plan and current status](docs/planning/cfw-0.5.0.md)
-track that work. Shared-source or CI contract coverage does not establish an
-available Windows application or release.
+The [0.5.x Windows parity matrix](docs/planning/cfw-0.5.0.md) documents
+the preceding desktop. The SwiftUI and WinUI 3 clients use a typed native
+command dispatcher and share engine ownership, IPC authorization, profiles,
+traffic history, diagnostics and update policy.
 
 ```text
-Tauri UI
+SwiftUI / WinUI 3
+  -> cfw_desktop (static Rust library)
   -> cfw-application::EngineModeCoordinator
+     -> Windows: protected runtime -> authority service and engine host
      -> System Proxy: signed user ProxyAgent -> libbox mixed inbound
      -> Tunnel: Host Bridge -> NETunnelProviderManager
                             -> Packet Tunnel System Extension -> libbox
@@ -223,17 +228,21 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-targets --all-features
 
-cd apps/cfw-tauri-shell
-npm ci
-npm run build
-
-cd ../../native/macos
+bash native/desktop/tests/verify-macos.sh
+bash native/desktop/build-macos.sh
+cd native/macos
 swift test -Xswiftc -warnings-as-errors
 ```
 
-The UI build writes only generated files under
-`apps/cfw-tauri-shell/ui/dist`; generated JavaScript is not maintained as
-source.
+On Windows use an x64 Developer PowerShell with the Windows SDK, Python
+and the pinned Rust toolchain.
+
+```powershell
+./native/desktop/build-windows.ps1
+```
+
+See [native desktop development](native/desktop/README.md) for service
+requirements, validation boundaries and remaining packaging work.
 
 ## Source-built libbox
 

@@ -44,7 +44,7 @@ fn endpoint_guard_unlinks_its_own_socket_on_clean_shutdown() {
 }
 
 #[test]
-fn synchronous_setup_registers_control_listener_inside_tauri_runtime() {
+fn synchronous_setup_registers_control_listener_inside_native_runtime() {
     assert!(
         tokio::runtime::Handle::try_current().is_err(),
         "the regression requires a setup-equivalent thread without a Tokio reactor"
@@ -56,10 +56,11 @@ fn synchronous_setup_registers_control_listener_inside_tauri_runtime() {
         .set_nonblocking(true)
         .expect("nonblocking listener");
 
-    let listener = register_control_endpoint(listener)
-        .expect("Tauri runtime registration outside a current reactor");
+    let runtime = tokio::runtime::Runtime::new().expect("desktop runtime");
+    let listener = register_control_endpoint(listener, runtime.handle())
+        .expect("native runtime registration outside a current reactor");
     let client = UnixStream::connect(&path).expect("queued client");
-    let accepted = crate::desktop::runtime().block_on(async {
+    let accepted = runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(2), listener.accept())
             .await
             .expect("bounded accept")

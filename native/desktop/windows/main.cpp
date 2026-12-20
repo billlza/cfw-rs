@@ -2,6 +2,10 @@
 
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <optional>
+#include <winrt/Microsoft.UI.Xaml.Markup.h>
+#include <winrt/Microsoft.UI.Xaml.XamlTypeInfo.h>
+#include <winrt/Windows.UI.Xaml.Interop.h>
+#include <winrt/Windows.System.h>
 namespace desktop {
 using namespace winrt;
 using namespace winrt::Microsoft::UI::Xaml;
@@ -20,6 +24,7 @@ using Array = winrt::Windows::Data::Json::JsonArray;
 using Value = winrt::Windows::Data::Json::JsonValue;
 using Kind = winrt::Windows::Data::Json::JsonValueType;
 using Color = winrt::Windows::UI::Color;
+#include <DesktopStrings.inc>
 
 static IJsonValue field(Json const &row, hstring const &name) {
     return row.HasKey(name) ? row.Lookup(name) : Value::CreateNullValue();
@@ -58,16 +63,32 @@ static Color rgb(unsigned n, uint8_t alpha = 255) {
     return Color{alpha, static_cast<uint8_t>(n >> 16), static_cast<uint8_t>(n >> 8),
                  static_cast<uint8_t>(n)};
 }
+static Media::LinearGradientBrush blend(Color a, Color b) {
+    Media::LinearGradientBrush brush;
+    brush.StartPoint({0, 0});
+    brush.EndPoint({1, 1});
+    for (auto [offset, color] : {std::pair{0., a}, std::pair{1., b}}) {
+        Media::GradientStop stop;
+        stop.Offset(offset);
+        stop.Color(color);
+        brush.GradientStops().Append(stop);
+    }
+    return brush;
+}
+static wstring quantity(double bytes) {
+    if (bytes >= 1073741824)
+        return std::format(L"{:.2f} GiB", bytes / 1073741824);
+    if (bytes >= 1048576)
+        return std::format(L"{:.2f} MiB", bytes / 1048576);
+    if (bytes >= 1024)
+        return std::format(L"{:.2f} KiB", bytes / 1024);
+    return std::format(L"{:.0f} B", bytes);
+}
 static wstring rate(Json const &row, hstring const &key) {
     auto v = field(row, key);
     if (v.ValueType() != Kind::Number)
         return L"—";
-    double bytes = v.GetNumber();
-    if (bytes >= 1048576)
-        return std::format(L"{:.2f} MiB/s", bytes / 1048576);
-    if (bytes >= 1024)
-        return std::format(L"{:.2f} KiB/s", bytes / 1024);
-    return std::format(L"{:.0f} B/s", bytes);
+    return quantity(v.GetNumber()) + L"/s";
 }
 static DispatcherQueue queue{nullptr};
 static void deliver(std::string const &data);
@@ -102,6 +123,17 @@ struct Shell {
     TextBlock warning{}, up{}, down{}, status{}, clock{};
     TextBlock readUp{nullptr}, readDown{nullptr}, count{nullptr};
     Canvas chart{nullptr};
+    Border rail{nullptr}, workspaceFrame{nullptr};
+    TextBlock totals{nullptr};
+    Json subscriptions{};
+    size_t firstRow{};
+    static constexpr size_t batchSize = 48;
+    void paginate(size_t total);
+    void subscriptionInterval(StackPanel const &items);
+    void editRuntime(hstring const &key);
+    double chartWidth = -1;
+    std::chrono::steady_clock::time_point lastPlot{};
+
     DispatcherTimer timer{};
     HWND hwnd{};
     WNDPROC original{};
@@ -129,11 +161,13 @@ struct Shell {
     void profileActions(StackPanel const &rows, Json const &p);
     void credentials(wstring const &id, Array const &entries);
     void updateControls(StackPanel const &row);
+    void settingsRepair();
     void savedGroups(wstring const &id);
     void clearStreams() {
         stream = Json{};
         logStream = Json{};
         frame = Json{};
+        chartWidth = -1;
         selection.clear();
     }
     std::vector<wstring> logs;
@@ -149,8 +183,40 @@ struct Shell {
         reveal{}, stale{}, closing{}, paused{};
     unsigned page{};
     wstring query, selection, checkId;
-    const std::vector<wstring> titles{L"常规", L"代理", L"配置文件", L"提供者",    L"日志",
-                                      L"连接", L"规则", L"设置",     L"关于与反馈"};
+    size_t localeIndex{};
+    // A missing translation must fail the build, including labels split
+    // across multiple literal tokens. No catalog search runs on the UI thread.
+    struct MessageKey {
+        size_t index;
+        consteval MessageKey(const wchar_t *text) : index(0) {
+            std::wstring_view key(text);
+            size_t end = std::size(translations);
+            while (index < end) {
+                auto mid = index + (end - index) / 2;
+                if (translations[mid].key < key)
+                    index = mid + 1;
+                else
+                    end = mid;
+            }
+            if (index == std::size(translations) || translations[index].key != key)
+                throw "Missing translation in DesktopStrings.inc";
+        }
+    };
+    const wchar_t *tr(MessageKey key) const {
+        return translations[key.index].values[localeIndex];
+    }
+    void setLanguage(wstring const &language) {
+        if (language == L"zh-Hans")
+            localeIndex = 1;
+        else if (language == L"zh-Hant")
+            localeIndex = 2;
+        else if (language == L"ja")
+            localeIndex = 3;
+        else if (language == L"en")
+            localeIndex = 0;
+        else
+            throw hresult_invalid_argument(L"Unsupported language");
+    }
     const std::vector<wstring> symbols{L"\uE80F", L"\uE774", L"\uE8A5", L"\uE716", L"\uEA37",
                                        L"\uE71B", L"\uEA18", L"\uE713", L"\uE946"};
     Color ink() const {
@@ -215,8 +281,11 @@ struct Shell {
         b.Content(box_value(hstring(title)));
         b.CornerRadius(CornerRadius{16, 16, 16, 16});
         b.VerticalAlignment(VerticalAlignment::Center);
+        b.Background(Brush(dark ? rgb(0x304a6a, 165) : rgb(0xe7f1ff, 205)));
+        b.BorderBrush(Brush(dark ? rgb(0x456990, 155) : rgb(0xbbd3f4, 160)));
+        b.Foreground(Brush(ink()));
         if (primary) {
-            b.Background(Brush(rgb(0x176de3)));
+            b.Background(blend(rgb(dark ? 0x336daa : 0x408bfa), rgb(dark ? 0x173c62 : 0x1060d5)));
             b.Foreground(Brush(rgb(0xffffff)));
         }
         b.Click([this, action = std::move(action)](auto &&, auto &&) {
@@ -231,7 +300,13 @@ struct Shell {
         return b;
     }
     void error(std::wstring_view msg) {
-        warning.Text(msg);
+        if (msg.starts_with(L"Windows runtime executable:")) {
+            warning.Text(tr(L"Windows runtime unavailable"));
+            ToolTipService::SetToolTip(warning, box_value(hstring(msg)));
+        } else {
+            ToolTipService::SetToolTip(warning, nullptr);
+            warning.Text(msg);
+        }
         warning.Visibility(Visibility::Visible);
     }
     void call(wstring const &name, Json const &args = Json{}, Callback result = {}, Action failure = {}) {
@@ -244,12 +319,12 @@ struct Shell {
             auto entry = pending.extract(id);
             if (entry.mapped().failed)
                 entry.mapped().failed();
-            error(L"请求未被接收 · " + name);
+            error(wstring(tr(L"Request not accepted")) + L"   " + name);
         }
     }
     void mutate(wstring const &name, Json const &args = Json{}) {
         if (!ready || editing) {
-            error(L"上一项操作尚未完成或服务尚未就绪");
+            error(tr(L"Service busy or unavailable"));
             render();
             return;
         }
@@ -296,6 +371,10 @@ struct Shell {
     void plot();
     void observe();
     void showTray();
+    void present(wstring const &title, UIElement const &content, wstring const &primary = {},
+                 Action submit = {}, Action cancel = {});
+    void dismissSheet();
+    Action sheetCancel;
     void loadPage();
     void check(wstring const &command);
     void info(wstring const &title, wstring const &data);
@@ -373,12 +452,12 @@ static LRESULT CALLBACK message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 void Shell::observe() {
     RECT r{}, client{};
     if (!GetWindowRect(hwnd, &r) || !GetClientRect(hwnd, &client)) {
-        error(L"无法读取窗口尺寸");
+        error(tr(L"Window bounds unavailable"));
         return;
     }
     MONITORINFO monitor{sizeof(MONITORINFO)};
     if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
-        error(L"无法读取显示器");
+        error(tr(L"Displays unavailable"));
         return;
     }
     auto bounds = [](long x, long y, long w, long h) {
@@ -400,7 +479,7 @@ void Shell::observe() {
 void Shell::showTray() {
     HMENU menu = CreatePopupMenu();
     if (!menu) {
-        error(L"菜单不可用");
+        error(tr(L"Menu unavailable"));
         return;
     }
     UINT pos = 0;
@@ -427,7 +506,7 @@ void Shell::receive(Json const &packet) {
         auto id = static_cast<uint64_t>(packet.GetNamedNumber(L"id"));
         auto node = pending.extract(id);
         if (node.empty()) {
-            error(L"无效的响应标识");
+            error(tr(L"Invalid response ID"));
             return;
         }
         if (packet.HasKey(L"error")) {
@@ -486,7 +565,7 @@ void Shell::receive(Json const &packet) {
             wcscpy_s(tray.szTip, L"Clash for Windows");
             if (!Shell_NotifyIconW(NIM_ADD, &tray)) {
                 tray.hWnd = nullptr;
-                error(L"无法创建托盘图标");
+                error(tr(L"Cannot create tray icon"));
             }
         }
     } else if (name == L"cfw://page") {
@@ -496,13 +575,13 @@ void Shell::receive(Json const &packet) {
         if (it != names.end())
             navigate(static_cast<unsigned>(it - names.begin()));
         else
-            error(L"未知页面");
+            error(tr(L"Unknown page"));
     } else if (name == L"cfw://update-available") {
         update = data;
         if (page == 8)
             render();
     } else if (name == L"cfw://shell-error") {
-        error(text(data, L"message", L"桌面服务异常"));
+        error(text(data, L"message", tr(L"Desktop service error")));
     } else if (name == L"cfw://engine-event" || name == L"cfw://settings-changed" ||
                name == L"cfw://engine-snapshot") {
         if (data.HasKey(L"snapshot")) {
@@ -518,9 +597,12 @@ void Shell::receive(Json const &packet) {
                object(data, L"provenance").Stringify() == stream.Stringify()) {
         frame = object(data, L"payload");
         lastFrame = std::chrono::steady_clock::now();
-        stat();
-        if (page == 5 && !diagnostic)
-            render();
+        if (IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
+            if (page == 5 && !diagnostic)
+                render();
+            else
+                stat();
+        }
     } else if (name == L"cfw://log-lines" && !pauseLogs && logStream.HasKey(L"stream_id") &&
                object(data, L"provenance").Stringify() == logStream.Stringify()) {
         for (auto const &item : array(data, L"payload")) {
@@ -609,6 +691,7 @@ void Shell::refresh() {
         });
     call(L"read_settings_snapshot", Json{}, [this](IJsonValue const &value) {
         settings = value.GetObject();
+        setLanguage(text(settings, L"resolved_locale"));
         auto themeValue = text(object(settings, L"settings"), L"theme");
         root.RequestedTheme(themeValue == L"dark"    ? ElementTheme::Dark
                             : themeValue == L"light" ? ElementTheme::Light
@@ -624,6 +707,8 @@ void Shell::refresh() {
 void Shell::loadPage() {
     if (!ready)
         return;
+    if (page == 2)
+        read(L"subscription_updates", subscriptions);
     if (page == 6 && connected)
         read(L"rules_snapshot", rules);
     if (!connected && text(object(object(engine, L"snapshot"), L"state"), L"state") == L"off" &&
@@ -645,11 +730,25 @@ void Shell::loadPage() {
 }
 void Shell::theme() {
     dark = root.ActualTheme() == ElementTheme::Dark;
-    root.Background(Brush(dark ? rgb(0x102440, 245) : rgb(0xeaf3ff, 245)));
+    root.Background(dark ? blend(rgb(0x19395a), rgb(0x091729)) : blend(rgb(0xe1efff), rgb(0xf7fbff)));
+    rail.Background(Brush(dark ? rgb(0x1a3048, 215) : rgb(0xffffff, 155)));
+    workspaceFrame.Background(Brush(dark ? rgb(0x09182b, 195) : rgb(0xffffff, 172)));
+    for (auto const &border : {rail, workspaceFrame})
+        border.BorderBrush(Brush(dark ? rgb(0x3a526c) : rgb(0xc2d9f8)));
     render();
 }
 static DWORD restorePage();
 void Shell::launch() {
+    wchar_t tag[LOCALE_NAME_MAX_LENGTH]{};
+    if (!GetUserDefaultLocaleName(tag, LOCALE_NAME_MAX_LENGTH))
+        throw_last_error();
+    std::wstring_view lang(tag);
+    if (lang.starts_with(L"zh"))
+        setLanguage(lang == L"zh-TW" || lang == L"zh-HK" || lang == L"zh-MO" || lang.starts_with(L"zh-Hant")
+                        ? L"zh-Hant"
+                        : L"zh-Hans");
+    else
+        setLanguage(lang.starts_with(L"ja") ? L"ja" : L"en");
     auto saved = restorePage();
     page = saved & 15;
     generalSettings = (saved & 16) != 0;
@@ -674,7 +773,9 @@ void Shell::launch() {
     scroll.Content(main);
     scroll.VerticalScrollBarVisibility(ScrollBarVisibility::Auto);
     scroll.HorizontalScrollBarVisibility(ScrollBarVisibility::Disabled);
-    auto container = columns(panel(nav, 10), panel(scroll, 16), 196, true);
+    rail = panel(nav, 10);
+    workspaceFrame = panel(scroll, 16);
+    auto container = columns(rail, workspaceFrame, 196, true);
     root.Children().Append(container);
     root.SizeChanged([this](auto &&, SizeChangedEventArgs const &change) {
         if ((change.PreviousSize().Width < 1000) != (change.NewSize().Width < 1000))
@@ -712,7 +813,7 @@ void Shell::launch() {
     });
     timer.Start();
     if (!cfw_start(notify, schedule)) {
-        error(L"Rust 启动失败");
+        error(tr(L"Rust startup failed"));
         window.Activate();
         return;
     }
@@ -727,6 +828,7 @@ void Shell::stat() {
     auto now = std::chrono::steady_clock::now();
     if (now - lastFrame > 3s && frame.HasKey(L"connections") && !paused) {
         frame = Json{};
+        chartWidth = -1;
         selection.clear();
         if (page == 5 && !diagnostic) {
             render();
@@ -735,22 +837,33 @@ void Shell::stat() {
     }
     auto seconds = std::chrono::duration_cast<std::chrono::seconds>(now - started).count();
     auto metrics = object(frame, L"rate");
-    clock.Text(
-        std::format(L"运行时间   {:02}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60));
+    clock.Text(wstring(tr(L"Uptime")) +
+               std::format(L"   {:02}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60));
     up.Text(L"↑  " + rate(metrics, L"up"));
     down.Text(L"↓  " + rate(metrics, L"down"));
     if (readDown) {
         readDown.Text(L"↓ " + rate(metrics, L"down"));
         readUp.Text(L"↑ " + rate(metrics, L"up"));
-        count.Text(L"实时连接   " + text(frame, L"count", L"—"));
-        plot();
+        count.Text(wstring(tr(L"Live connections")) + L"   " + text(frame, L"count", L"—"));
+        if (chartWidth != chart.ActualWidth() || lastPlot != lastFrame ||
+            (!frame.HasKey(L"history") && totals.Text().empty())) {
+            lastPlot = lastFrame;
+            chartWidth = chart.ActualWidth();
+            plot();
+        }
     }
 }
 void Shell::render() {
+    const std::vector<wstring> titles{tr(L"General"),   tr(L"Proxies"),  tr(L"Profiles"),
+                                      tr(L"Providers"), tr(L"Logs"),     tr(L"Connections"),
+                                      tr(L"Rules"),     tr(L"Settings"), tr(L"About & Feedback")};
+
     body.Children().Clear();
     nav.Children().Clear();
     readDown = nullptr;
     chart = nullptr;
+    chartWidth = -1;
+    totals = nullptr;
     auto speeds = stack(6);
     speeds.Margin(Thickness{24, 12, 0, 16});
     up = label(L"", 15);
@@ -758,7 +871,7 @@ void Shell::render() {
     add(speeds, up);
     add(speeds, down);
     add(nav, speeds);
-    nav.Spacing(10);
+    nav.Spacing(std::clamp((root.ActualHeight() - 605.) / 11., 5., 15.));
     for (unsigned i = 0; i < titles.size(); i++) {
         auto b = button(L"", [this, i] { navigate(i); }, page == i);
         auto row = stack(14, true);
@@ -776,8 +889,10 @@ void Shell::render() {
         b.HorizontalAlignment(HorizontalAlignment::Stretch);
         b.HorizontalContentAlignment(HorizontalAlignment::Left);
         b.Padding(Thickness{16, 0, 8, 0});
-        if (page != i)
+        if (page != i) {
             b.Background(Brush(rgb(0, 0)));
+            b.BorderBrush(Brush(rgb(0, 0)));
+        }
         Automation::AutomationProperties::SetName(b, titles[i]);
         add(nav, b);
     }
@@ -785,21 +900,22 @@ void Shell::render() {
     clock.Margin(Thickness{10, 16, 0, 0});
     add(nav, clock);
     auto tag = text(object(object(engine, L"snapshot"), L"state"), L"state");
-    auto phase = connected          ? (tag == L"local_proxy_active" ? L"本地代理" : L"已连接")
-                 : tag == L"off"    ? L"未连接"
-                 : tag == L"failed" ? L"连接失败"
-                 : tag.empty()      ? L"不可用"
-                                    : L"正在切换";
+    auto phase = connected          ? (tag == L"local_proxy_active" ? tr(L"Local proxy") : tr(L"Connected"))
+                 : tag == L"off"    ? tr(L"Disconnected")
+                 : tag == L"failed" ? tr(L"Connection failed")
+                 : tag.empty()      ? tr(L"Unavailable")
+                                    : tr(L"Switching…");
     status = label(wstring(L"●  ") + phase, 14, true);
     status.Margin(Thickness{10, 6, 0, 0});
     add(nav, status);
     auto head = stack(8, true);
-    auto title = label(page == 0 ? L"Clash for Windows" : titles[page], 25, true);
+    auto title = label(page == 0 ? L"Clash for Windows" : titles[page],
+                       root.ActualWidth() > 0 && root.ActualWidth() < 1000 ? 20 : 25, true);
     add(head, title);
     if (page == 0 || page == 5) {
         bool choice = page == 0 ? generalSettings : !diagnostic;
         add(head, button(
-                      page == 0 ? L"常规设置" : L"实时连接",
+                      page == 0 ? tr(L"General settings") : tr(L"Live connections"),
                       [this] {
                           generalSettings = page == 0 || generalSettings;
                           if (page == 5)
@@ -808,7 +924,7 @@ void Shell::render() {
                       },
                       choice));
         add(head, button(
-                      page == 0 ? L"运行概览" : L"连接诊断",
+                      page == 0 ? tr(L"Overview") : tr(L"Connection diagnostics"),
                       [this] {
                           if (page == 0)
                               generalSettings = false;
@@ -818,7 +934,7 @@ void Shell::render() {
                       },
                       !choice));
     }
-    auto reload = button(L"重新加载", [this] { refresh(); });
+    auto reload = button(tr(L"Reload"), [this] { refresh(); });
     reload.IsEnabled(ready);
     add(body, columns(head, reload, 88));
     if (page == 0) {
@@ -838,7 +954,19 @@ void Shell::render() {
 #include "pages.inl"
 #include "tools.inl"
 
-struct App : ApplicationT<App> {
+// The programmatic host must expose the WinUI metadata used by built-in
+// control templates. There is no generated App.xaml to register it for us.
+struct App : ApplicationT<App, Markup::IXamlMetadataProvider> {
+    XamlTypeInfo::XamlControlsXamlMetaDataProvider provider{};
+    Markup::IXamlType GetXamlType(winrt::Windows::UI::Xaml::Interop::TypeName const &type) {
+        return provider.GetXamlType(type);
+    }
+    Markup::IXamlType GetXamlType(hstring const &name) {
+        return provider.GetXamlType(name);
+    }
+    com_array<Markup::XmlnsDefinition> GetXmlnsDefinitions() {
+        return provider.GetXmlnsDefinitions();
+    }
     std::unique_ptr<Shell> shell;
     void OnLaunched(LaunchActivatedEventArgs const &) {
         queue = DispatcherQueue::GetForCurrentThread();

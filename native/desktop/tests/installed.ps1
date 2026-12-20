@@ -55,9 +55,10 @@ function Invoke-DesktopMsi([ValidateSet('i','x')][string]$action){
 }
 function Invoke-UiStep([string]$name) {
     $env:CFW_UI_OPERATION=$name
+    $env:CFW_LABEL_FILE=Join-Path $PSScriptRoot 'expected-labels.json'
     $env:CFW_CHECK_PROCESS_ID=$launch.process_id
     $env:CFW_UI_STEP_SCRIPT="$PSScriptRoot/installed-controls.ps1"
-    $command='& ([scriptblock]::Create([IO.File]::ReadAllText($env:CFW_UI_STEP_SCRIPT))) $env:CFW_CHECK_PROCESS_ID $env:CFW_UI_OPERATION'
+    $command='& ([scriptblock]::Create([IO.File]::ReadAllText($env:CFW_UI_STEP_SCRIPT))) $env:CFW_CHECK_PROCESS_ID $env:CFW_UI_OPERATION $env:CFW_LABEL_FILE'
     $result=powershell.exe -NoProfile -NonInteractive -Command $command
     if($LASTEXITCODE){throw "Installed UI action failed: $name"}
     return $result

@@ -75,18 +75,19 @@ jobs:
           $p=Start-Process -FilePath $exe -PassThru
           try {
             $deadline=[datetime]::UtcNow.AddSeconds(40)
-            do {Start-Sleep -Milliseconds 500; $p.Refresh()} while (!$p.HasExited -and !$p.MainWindowHandle -and [datetime]::UtcNow -lt $deadline)
-            if ($p.HasExited -or !$p.MainWindowHandle){throw "Window unavailable, exit $($p.ExitCode)"}
+            do {Start-Sleep -Milliseconds 500; $p.Refresh()} while (!$p.HasExited -and ($p.MainWindowHandle -eq [IntPtr]::Zero) -and [datetime]::UtcNow -lt $deadline)
+            if ($p.HasExited -or ($p.MainWindowHandle -eq [IntPtr]::Zero)){throw "Window unavailable, exit $($p.ExitCode)"}
             Start-Sleep -Seconds 2
             $check=[scriptblock]::Create([IO.File]::ReadAllText((Resolve-Path 'native/desktop/tests/windows-ui.ps1').Path))
-            & $check -ProcessId $p.Id -OutputPath $env:RUNNER_TEMP
+            $labels=(Resolve-Path 'native/desktop/tests/expected-labels.json').Path
+            & $check -ProcessId $p.Id -OutputPath $env:RUNNER_TEMP -LabelFile $labels
             if (!$p.CloseMainWindow() -or !$p.WaitForExit(15000) -or $p.ExitCode -ne 0) {throw 'Native shell did not exit cleanly'}
           } finally {
             if (!$p.HasExited) {$p.Kill()}
             $p.Dispose()
           }
           $reopen=[scriptblock]::Create([IO.File]::ReadAllText((Resolve-Path 'native/desktop/tests/reopen.ps1').Path))
-          & $reopen -Executable $exe
+          & $reopen -Executable $exe -LabelFile $labels
       - name: Native desktop tests and strict static checks
         if: matrix.lane == 'desktop'
         shell: pwsh

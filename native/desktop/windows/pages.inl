@@ -14,7 +14,7 @@ static DWORD restorePage() {
 }
 void Shell::navigate(unsigned target) {
     if (target > 8) {
-        error(L"未知页面");
+        error(tr(L"Unknown page"));
         return;
     }
     if (!selection.empty() && stream.HasKey(L"stream_id")) {
@@ -22,6 +22,8 @@ void Shell::navigate(unsigned target) {
         args.Insert(L"expected", stream);
         call(L"inspect_connection", args);
     }
+    firstRow = 0;
+    scroll.ChangeView(nullptr, box_value(0.).as<IReference<double>>(), nullptr, true);
     page = target;
     selection.clear();
     query.clear();
@@ -30,58 +32,101 @@ void Shell::navigate(unsigned target) {
     auto result =
         RegSetKeyValueW(HKEY_CURRENT_USER, navigationKey, L"Navigation", REG_DWORD, &value, sizeof(value));
     if (result != ERROR_SUCCESS)
-        error(L"无法保存页面选择");
+        error(tr(L"Cannot save navigation"));
     loadPage();
     render();
 }
+// Keep the editor in the XAML tree of the native window. One sheet owns
+// focus and input. Background refreshes can replace only the underlying page.
+void Shell::dismissSheet() {
+    if (root.Children().Size() != 2)
+        return;
+    sheetCancel = {};
+    root.Children().RemoveAt(1);
+    root.Children().GetAt(0).Visibility(Visibility::Visible);
+}
+void Shell::present(wstring const &title, UIElement const &content, wstring const &primary, Action submit,
+                    Action cancel) {
+    if (root.Children().Size() != 1)
+        throw hresult_illegal_method_call(tr(L"Service busy or unavailable"));
+    auto rows = stack(16);
+    auto caption = label(title, 20, true);
+    caption.TextWrapping(TextWrapping::Wrap);
+    add(rows, caption);
+    if (content)
+        add(rows, content);
+    auto validation = label(L"", 13);
+    validation.Foreground(Brush(rgb(0xcc5522)));
+    validation.TextWrapping(TextWrapping::Wrap);
+    validation.Visibility(Visibility::Collapsed);
+    add(rows, validation);
+    auto controls = stack(12, true);
+    auto abort = [this] {
+        auto closeAction = std::move(sheetCancel);
+        dismissSheet();
+        if (closeAction)
+            closeAction();
+    };
+    auto cancelButton = button(submit ? tr(L"Cancel") : tr(L"Close"), abort);
+    add(controls, cancelButton);
+    if (submit) {
+        add(controls, button(
+                          primary,
+                          [this, submit, validation] {
+                              try {
+                                  submit();
+                                  dismissSheet();
+                              } catch (hresult_error const &e) {
+                                  validation.Text(e.message());
+                                  validation.Visibility(Visibility::Visible);
+                              }
+                          },
+                          true));
+    }
+    controls.HorizontalAlignment(HorizontalAlignment::Right);
+    add(rows, controls);
+    auto sheet = panel(rows, 24);
+    sheet.MaxWidth(660);
+    sheet.VerticalAlignment(VerticalAlignment::Center);
+    sheet.HorizontalAlignment(HorizontalAlignment::Stretch);
+    sheet.KeyDown([abort](auto &&, Input::KeyRoutedEventArgs const &event) {
+        if (event.Key() == winrt::Windows::System::VirtualKey::Escape) {
+            event.Handled(true);
+            abort();
+        }
+    });
+    sheetCancel = std::move(cancel);
+    root.Children().Append(sheet);
+    root.Children().GetAt(0).Visibility(Visibility::Collapsed);
+    if (auto editor = content.try_as<Control>())
+        editor.Focus(FocusState::Programmatic);
+    else
+        cancelButton.Focus(FocusState::Programmatic);
+}
 void Shell::info(wstring const &title, wstring const &data) {
-    ContentDialog dialog;
-    dialog.XamlRoot(root.XamlRoot());
-    dialog.Title(box_value(hstring(title)));
     auto block = label(data);
     block.IsTextSelectionEnabled(true);
     block.TextWrapping(TextWrapping::Wrap);
     ScrollViewer box;
     box.Content(block);
-    box.MaxHeight(420);
-    dialog.Content(box);
-    dialog.CloseButtonText(L"关闭");
-    dialog.ShowAsync();
+    box.MaxHeight(390);
+    present(title, box);
 }
 void Shell::confirm(wstring const &title, Action const &success) {
-    ContentDialog dialog;
-    dialog.XamlRoot(root.XamlRoot());
-    dialog.Title(box_value(hstring(title)));
-    dialog.PrimaryButtonText(L"确认");
-    dialog.CloseButtonText(L"取消");
-    dialog.PrimaryButtonClick([success](auto &&, auto &&) { success(); });
-    dialog.ShowAsync();
+    present(title, nullptr, tr(L"Confirm"), success);
 }
 void Shell::input(wstring const &title, wstring const &initial, std::function<void(wstring)> const &save,
                   bool multiline) {
-    ContentDialog dialog;
-    dialog.XamlRoot(root.XamlRoot());
-    dialog.Title(box_value(hstring(title)));
     TextBox box;
     box.Text(initial);
     box.AcceptsReturn(multiline);
     box.TextWrapping(TextWrapping::Wrap);
+    Automation::AutomationProperties::SetName(box, title);
     if (multiline) {
         box.MinHeight(220);
-        box.MaxHeight(420);
+        box.MaxHeight(365);
     }
-    dialog.Content(box);
-    dialog.PrimaryButtonText(L"应用");
-    dialog.CloseButtonText(L"取消");
-    dialog.PrimaryButtonClick([this, save, box](auto &&, ContentDialogButtonClickEventArgs const &ev) {
-        try {
-            save(wstring(box.Text()));
-        } catch (hresult_error const &e) {
-            ev.Cancel(true);
-            error(e.message());
-        }
-    });
-    dialog.ShowAsync();
+    present(title, box, tr(L"Apply"), [box, save] { save(wstring(box.Text())); });
 }
 static void position(Canvas const &canvas, FrameworkElement const &child, double x, double y) {
     Canvas::SetLeft(child, x);
@@ -164,12 +209,37 @@ Canvas Shell::orb() {
 }
 void Shell::plot() {
     chart.Children().Clear();
+    const double width = chart.ActualWidth();
+    if (width <= 0)
+        return;
+    for (int i = 0; i <= 3; i++) {
+        Shapes::Line grid;
+        grid.X2(width);
+        grid.Y1(i * 35.0 + 2);
+        grid.Y2(i * 35.0 + 2);
+        grid.Stroke(Brush(dark ? rgb(0xb5daf3, 50) : rgb(0x4278b5, 45)));
+        grid.StrokeThickness(1);
+        Media::DoubleCollection dash;
+        dash.Append(3);
+        dash.Append(4);
+        grid.StrokeDashArray(dash);
+        chart.Children().Append(grid);
+    }
     auto samples = array(frame, L"history");
     double peak = 1;
+    double upPeak = 0, downPeak = 0;
     for (auto const &item : samples) {
         auto row = item.GetObject();
-        peak = std::max({peak, row.GetNamedNumber(L"up"), row.GetNamedNumber(L"down")});
+        upPeak = std::max(upPeak, row.GetNamedNumber(L"up"));
+        downPeak = std::max(downPeak, row.GetNamedNumber(L"down"));
+        peak = std::max({peak, upPeak, downPeak});
     }
+    auto summary = [&](hstring const &key, double high) {
+        auto value = field(frame, key);
+        return (value.ValueType() == Kind::Number ? quantity(value.GetNumber()) : L"—") + L"   " +
+               tr(L"Peak") + L" " + (samples.Size() ? quantity(high) + L"/s" : L"—");
+    };
+    totals.Text(L"↓  " + summary(L"download", downPeak) + L"      ↑  " + summary(L"upload", upPeak));
     for (auto const &key : {L"down"sv, L"up"sv}) {
         Shapes::Polyline line{nullptr};
         Media::PointCollection points{nullptr};
@@ -183,7 +253,7 @@ void Shell::plot() {
                 line.StrokeThickness(2);
                 chart.Children().Append(line);
             }
-            double x = (1 - row.GetNamedNumber(L"age") / 60) * std::max(250., chart.ActualWidth());
+            double x = (1 - row.GetNamedNumber(L"age") / 60) * width;
             double y = 107 - 100 * row.GetNamedNumber(key) / peak;
             points.Append({static_cast<float>(x), static_cast<float>(y)});
         }
@@ -191,13 +261,13 @@ void Shell::plot() {
 }
 void Shell::overview() {
     auto hero = stack(6);
-    auto left = stack(12);
+    auto left = stack(14);
     add(left, label(wstring(status.Text()), 15, true));
-    wstring node = L"选择节点", profile = L"未选择配置文件";
+    wstring node = tr(L"Choose node"), profile = tr(L"No profile");
     auto groups = array(object(controller, L"proxies"), L"groups");
     if (groups.Size()) {
         auto group = groups.GetAt(0).GetObject();
-        node = text(group, L"now", L"未提供");
+        node = text(group, L"now", tr(L"Not provided"));
         if (groups.Size() > 1)
             node = text(group, L"name") + L" · " + node;
     }
@@ -205,7 +275,11 @@ void Shell::overview() {
         if (flag(row.GetObject(), L"active"))
             profile = text(row.GetObject(), L"name");
     auto choose = button(node + L"  ﹀", [this] { navigate(1); });
-    choose.FontSize(26);
+    choose.FontSize(29);
+    choose.FontWeight(winrt::Windows::UI::Text::FontWeight{700});
+    choose.Background(Brush(rgb(0, 0)));
+    choose.BorderBrush(Brush(rgb(0, 0)));
+    choose.Padding(Thickness{0, 0, 0, 0});
     choose.MaxWidth(310);
     add(left, choose);
     add(left, label(profile, 14, false, true));
@@ -213,26 +287,34 @@ void Shell::overview() {
     auto controls = stack(7, true);
     auto caps = object(engine, L"capabilities");
     auto mode = text(object(controller, L"config"), L"mode");
-    for (auto pair :
-         {std::pair{L"全局", L"global"}, std::pair{L"规则", L"rule"}, std::pair{L"直连", L"direct"}}) {
+    for (auto pair : {std::pair{tr(L"Global"), L"global"}, std::pair{tr(L"Rule"), L"rule"},
+                      std::pair{tr(L"Direct"), L"direct"}}) {
         auto entry = button(
             pair.first, [this, pair] { mutate(L"set_proxy_mode", with(L"mode", pair.second)); },
             _wcsicmp(pair.second, mode.c_str()) == 0);
         entry.IsEnabled(connected);
         add(controls, entry);
     }
-    add(controls,
-        toggle(
-            L"系统代理", proxy, [this](bool v) { mutate(L"set_system_proxy_enabled", enabled(v)); },
-            canSwitch() && flag(caps, L"system_proxy") && (!tunnel || flag(caps, L"tunnel_system_proxy"))));
-    add(controls,
-        toggle(
-            L"TUN 模式", tunnel, [this](bool v) { mutate(L"set_tun_enabled", enabled(v)); },
-            canSwitch() && flag(caps, L"tunnel") && (!proxy || flag(caps, L"tunnel_system_proxy"))));
+    if (!ready || !engine.HasKey(L"snapshot")) {
+        add(controls,
+            label(wstring(tr(L"System Proxy")) + L"  —     " + tr(L"TUN Mode") + L"  —", 14, false, true));
+    } else {
+        add(controls, toggle(
+                          tr(L"System Proxy"), proxy,
+                          [this](bool v) { mutate(L"set_system_proxy_enabled", enabled(v)); },
+                          canSwitch() && flag(caps, L"system_proxy") &&
+                              (!tunnel || flag(caps, L"tunnel_system_proxy"))));
+        add(controls,
+            toggle(
+                tr(L"TUN Mode"), tunnel, [this](bool v) { mutate(L"set_tun_enabled", enabled(v)); },
+                canSwitch() && flag(caps, L"tunnel") && (!proxy || flag(caps, L"tunnel_system_proxy"))));
+    }
     add(hero, controls);
-    add(body, panel(hero, 14));
-    auto traffic = stack(16);
-    add(traffic, label(L"实时流量                        最近 60 秒", 16, true));
+    auto banner = panel(hero, 18);
+    banner.Background(dark ? blend(rgb(0x122942), rgb(0x1e4677)) : blend(rgb(0xf9fcff), rgb(0xd8edff)));
+    add(body, banner);
+    auto traffic = stack(12);
+    add(traffic, label(wstring(tr(L"Live traffic")) + L"     ·     " + tr(L"Last 60 seconds"), 16, true));
     auto values = stack(20, true);
     readDown = label(L"", 20, true);
     readUp = label(L"", 20, true);
@@ -241,11 +323,14 @@ void Shell::overview() {
     add(values, readDown);
     add(values, readUp);
     add(traffic, values);
+    totals = label(L"", 12, false, true);
+    add(traffic, totals);
     chart = Canvas();
     chart.Height(113);
     add(traffic, chart);
-    auto services = stack(10);
-    add(services, button(L"服务状态    ›", [this] {
+    add(traffic, columns(label(L"−60 s", 12, false, true), label(tr(L"Now"), 12, false, true), 43));
+    auto services = stack(14);
+    add(services, button(wstring(tr(L"Service status")) + L"    ›", [this] {
             diagnostic = true;
             navigate(5);
         }));
@@ -259,13 +344,25 @@ void Shell::overview() {
             ms =
                 v.HasKey(L"elapsed_ms") ? text(v, L"elapsed_ms") + L" ms" : text(response, L"reason", L"—");
             if (text(v, L"http_status") == L"429")
-                ms = L"限流 " + ms;
+                ms = wstring(tr(L"Rate limited")) + L" " + ms;
         }
-        add(services, columns(label(name, 14, true), label(ms, 13, false, true), 102));
+        auto badge = label(wstring(name).substr(0, 1), 13, true);
+        badge.Foreground(Brush(rgb(0xffffff)));
+        badge.HorizontalAlignment(HorizontalAlignment::Center);
+        auto tile = panel(badge, 0);
+        tile.Width(29);
+        tile.Height(29);
+        tile.CornerRadius(CornerRadius{8, 8, 8, 8});
+        tile.Background(Brush(rgb(std::wstring_view(name) == L"Cloudflare" ? 0xf58020
+                                  : std::wstring_view(name) == L"Claude"   ? 0xd27151
+                                  : std::wstring_view(name) == L"ChatGPT"  ? 0x107561
+                                                                           : 0x202934)));
+        add(services,
+            columns(columns(tile, label(name, 14, true), 29, true), label(ms, 13, false, true), 90));
     }
-    add(services, label(stale                        ? L"结果已过期"
-                        : report.HasKey(L"services") ? L"最近一次检测 · HTTP 响应耗时"
-                                                     : L"尚未检测",
+    add(services, label(stale                        ? tr(L"Out of date")
+                        : report.HasKey(L"services") ? tr(L"Last check · HTTP response time")
+                                                     : tr(L"Not checked yet"),
                         12, false, true));
     if (root.ActualWidth() > 0 && root.ActualWidth() < 1000) {
         add(body, panel(traffic));
@@ -274,7 +371,7 @@ void Shell::overview() {
         add(body, columns(panel(traffic), panel(services), 283));
     count = label(L"", 15, true);
     add(body, panel(columns(count,
-                            button(L"查看连接路径  ›",
+                            button(wstring(tr(L"View connection path")) + L"   ›",
                                    [this] {
                                        diagnostic = false;
                                        navigate(5);
@@ -289,23 +386,23 @@ void Shell::general() {
         auto entry = columns(label(title, 14, true), item, 190);
         add(body, panel(entry, 9));
     };
-    auto edit = [this] {
+    auto edit = [this, sourceSnapshot = runtime] {
         input(
-            L"网络设置", wstring(object(runtime, L"settings").Stringify()),
-            [this](wstring const &s) {
+            tr(L"Network settings"), wstring(object(sourceSnapshot, L"settings").Stringify()),
+            [this, sourceSnapshot](wstring const &s) {
                 Json args, basis;
                 args.Insert(L"settings", Json::Parse(s));
-                args.Insert(L"revision", field(runtime, L"revision"));
+                args.Insert(L"revision", field(sourceSnapshot, L"revision"));
                 for (auto k : {L"in_force", L"saved_ipv6_dns_enabled"})
-                    basis.Insert(k, field(runtime, k));
+                    basis.Insert(k, field(sourceSnapshot, k));
                 args.Insert(L"basis", basis);
                 mutate(L"write_runtime_settings_snapshot", args);
             },
             true);
     };
-    row(L"端口", button(text(effective, L"mixed_port", L"—"), edit));
-    row(L"允许局域网", button(L"访问范围…", edit));
-    row(L"日志级别", button(text(effective, L"log_level", L"—"), edit));
+    row(tr(L"Port"), button(text(effective, L"mixed_port", L"—"), [this] { editRuntime(L"mixed_port"); }));
+    row(tr(L"Allow LAN"), button(tr(L"Access scope…"), edit));
+    row(tr(L"Log level"), button(text(effective, L"log_level", L"—"), edit));
     row(L"IPv6 DNS", toggle(
                          L"IPv6", flag(effective, L"ipv6_dns_enabled"),
                          [this](bool v) {
@@ -314,24 +411,24 @@ void Shell::general() {
                              mutate(L"set_runtime_switch", a);
                          },
                          ready));
-    auto core =
-        button(connected ? L"停止" : L"启动", [this] { mutate(L"set_core_enabled", enabled(!connected)); });
+    auto core = button(connected ? tr(L"Stop") : tr(L"Start"),
+                       [this] { mutate(L"set_core_enabled", enabled(!connected)); });
     core.IsEnabled(canSwitch() && (connected || flag(caps, L"local_proxy")));
-    row(L"引擎", core);
-    row(L"TUN MTU", button(text(effective, L"tunnel_mtu", L"—"), edit));
-    row(L"主目录", button(L"打开", [this] { call(L"reveal_home_directory"); }));
-    row(L"GeoIP 数据库", button(L"更新", [this] { mutate(L"update_geoip_database"); }));
-    row(L"TUN 模式", toggle(
-                         L"TUN", tunnel, [this](bool v) { mutate(L"set_tun_enabled", enabled(v)); },
-                         canSwitch() && flag(caps, L"tunnel")));
-    row(L"Mixin", label(L"不可用", 13, false, true));
-    row(L"系统代理",
+    row(tr(L"Engine"), core);
+    row(L"TUN MTU", button(text(effective, L"tunnel_mtu", L"—"), [this] { editRuntime(L"tunnel_mtu"); }));
+    row(tr(L"Home Directory"), button(tr(L"Open"), [this] { call(L"reveal_home_directory"); }));
+    row(tr(L"GeoIP Database"), button(tr(L"Update"), [this] { mutate(L"update_geoip_database"); }));
+    row(tr(L"TUN Mode"), toggle(
+                             L"TUN", tunnel, [this](bool v) { mutate(L"set_tun_enabled", enabled(v)); },
+                             canSwitch() && flag(caps, L"tunnel")));
+    row(L"Mixin", label(tr(L"Unavailable"), 13, false, true));
+    row(tr(L"System Proxy"),
         toggle(
-            L"系统代理", proxy, [this](bool v) { mutate(L"set_system_proxy_enabled", enabled(v)); },
+            tr(L"System Proxy"), proxy, [this](bool v) { mutate(L"set_system_proxy_enabled", enabled(v)); },
             canSwitch() && flag(caps, L"system_proxy")));
-    row(L"随 Windows 启动",
+    row(tr(L"Start with Windows"),
         toggle(
-            L"开机启动", flag(object(settings, L"settings"), L"launch_at_login"),
+            tr(L"Launch at login"), flag(object(settings, L"settings"), L"launch_at_login"),
             [this](bool v) { mutate(L"set_launch_at_login_enabled", enabled(v)); }, ready));
 }
 
@@ -353,13 +450,16 @@ void Shell::check(wstring const &command) {
 }
 void Shell::diagnostics() {
     auto actions = stack(10, true);
-    add(actions, label(stale ? L"服务状态 · 已过期" : L"服务状态", 17, true));
-    add(actions, button(reveal ? L"隐藏 IP" : L"显示 IP", [this] {
+    add(actions,
+        label(stale ? wstring(tr(L"Service status")) + L" · " + tr(L"Out of date") : tr(L"Service status"),
+              17, true));
+    add(actions, button(reveal ? tr(L"Hide IP") : tr(L"Show IP"), [this] {
             reveal = !reveal;
             render();
         }));
-    auto probe =
-        button(checking ? L"取消检测" : L"重新检测", [this] { check(L"connection_diagnostics"); }, true);
+    auto probe = button(
+        checking ? tr(L"Cancel checks") : tr(L"Check again"), [this] { check(L"connection_diagnostics"); },
+        true);
     probe.IsEnabled(ready);
     add(actions, probe);
     add(body, actions);
@@ -368,46 +468,53 @@ void Shell::diagnostics() {
         auto r = object(report, key), v = object(r, L"value");
         add(values, label(title, 14, false, true));
         add(values,
-            label(checking ? L"检测中…" : text(v, L"country", L"—") + L"   " + text(v, L"colo"), 20, true));
-        add(values, label(v.HasKey(L"ip") ? (reveal ? text(v, L"ip") : L"IP 已隐藏")
-                                          : text(r, L"reason", L"尚未检测")));
+            label(checking ? tr(L"Checking…") : text(v, L"country", L"—") + L"   " + text(v, L"colo"), 20,
+                  true));
+        add(values, label(v.HasKey(L"ip") ? (reveal ? text(v, L"ip") : tr(L"IP hidden"))
+                                          : text(r, L"reason", tr(L"Not checked yet"))));
         return panel(values);
     };
-    add(body,
-        columns(path(L"system_egress", L"系统请求路径"), path(L"routed_egress", L"代理请求路径"), 310));
+    add(body, columns(path(L"system_egress", tr(L"System request path")),
+                      path(L"routed_egress", tr(L"Proxy request path")), 310));
     auto families = stack(20, true);
     for (auto key : {L"ipv4", L"ipv6"}) {
         auto r = object(report, key);
         auto detail =
-            r.HasKey(L"value") ? (reveal ? text(r, L"value") : L"已隐藏") : text(r, L"reason", L"—");
+            r.HasKey(L"value") ? (reveal ? text(r, L"value") : tr(L"Hidden")) : text(r, L"reason", L"—");
         add(families, label(wstring(key) + L" · " + detail));
     }
     add(body, families);
     auto list = stack(16);
-    add(list, label(L"服务                            HTTP 响应               服务出口                     "
-                    L" HTTP 耗时",
-                    13, false, true));
+    auto headings = stack(30, true);
+    for (auto [heading, width] :
+         {std::pair{tr(L"Service"), 140.}, std::pair{tr(L"HTTP response"), 115.},
+          std::pair{tr(L"Service exit"), 140.}, std::pair{tr(L"HTTP duration"), 105.}}) {
+        auto cell = label(heading, 13, false, true);
+        cell.Width(width);
+        add(headings, cell);
+    }
+    add(list, headings);
     for (auto const &item : array(report, L"services")) {
         auto service = item.GetObject(), r = object(service, L"response"), v = object(r, L"value"),
              e = object(service, L"egress");
         auto code = text(v, L"http_status", L"");
-        auto verdict = code == L"429"           ? L"限流 "
-                       : code == L"401"         ? L"需要认证 "
-                       : code == L"403"         ? L"拒绝访问 "
-                       : code.starts_with(L"2") ? L"可达 "
-                       : code.starts_with(L"3") ? L"重定向 "
+        auto verdict = code == L"429"           ? tr(L"Rate limited")
+                       : code == L"401"         ? tr(L"Sign-in required")
+                       : code == L"403"         ? tr(L"Access denied")
+                       : code.starts_with(L"2") ? tr(L"Reachable")
+                       : code.starts_with(L"3") ? tr(L"Redirect")
                                                 : L"";
         auto exitIP = object(e, L"value");
-        auto address = exitIP.HasKey(L"ip") ? (reveal ? text(exitIP, L"ip") : L"已隐藏")
-                                            : text(e, L"reason", L"未提供");
+        auto address = exitIP.HasKey(L"ip") ? (reveal ? text(exitIP, L"ip") : tr(L"Hidden"))
+                                            : text(e, L"reason", tr(L"Not provided"));
         auto row = stack(30, true);
         auto name = label(text(service, L"name"), 15, true);
         name.Width(140);
         add(row, name);
         if (checking)
-            add(row, label(L"等待报告"));
+            add(row, label(tr(L"Waiting for report")));
         else {
-            auto http = label(code.empty() ? text(r, L"reason") : verdict + code);
+            auto http = label(code.empty() ? text(r, L"reason") : wstring(verdict) + L" " + code);
             http.Width(115);
             add(row, http);
             auto location = label(address);
@@ -419,21 +526,22 @@ void Shell::diagnostics() {
         add(list, row);
     }
     if (!report.HasKey(L"services"))
-        add(list, label(checking ? L"等待报告" : L"尚未检测"));
+        add(list, label(checking ? tr(L"Waiting for report") : tr(L"Not checked yet")));
     add(body, panel(list));
-    auto note = label(L"手动检测将访问 Cloudflare、ipify、Claude、ChatGPT、Anthropic。系统请求也可能经过 "
-                      L"VPN 或 TUN。DNS 使用 bash.ws，UDP 使用 Cloudflare STUN。",
+    auto note = label(wstring(tr(L"Checks contact Cloudflare, ipify, Claude, ChatGPT and Anthropic. System "
+                                 L"requests may also use a VPN or TUN.")) +
+                          L" " + tr(L"DNS uses bash.ws. UDP uses Cloudflare STUN from this app."),
                       12, false, true);
     note.TextWrapping(TextWrapping::Wrap);
     add(body, note);
     auto tools = stack(14, true);
-    auto ip = button(L"IP 信息", [this] {
-        confirm(L"将这个出口地址发送至 IPQuery？", [this] { check(L"connection_ip_information"); });
+    auto ip = button(tr(L"IP information"), [this] {
+        confirm(tr(L"Send this exit IP to IPQuery?"), [this] { check(L"connection_ip_information"); });
     });
     ip.IsEnabled(!stale && object(object(report, L"routed_egress"), L"value").HasKey(L"ip"));
     add(tools, ip);
-    add(tools, button(L"检测 DNS", [this] { check(L"connection_dns_check"); }));
-    add(tools, button(L"检测 UDP", [this] { check(L"connection_udp_check"); }));
+    add(tools, button(tr(L"Check DNS"), [this] { check(L"connection_dns_check"); }));
+    add(tools, button(tr(L"Check UDP"), [this] { check(L"connection_udp_check"); }));
     for (auto const &tool : tools.Children()) {
         auto b = tool.as<Button>();
         b.IsEnabled(b.IsEnabled() && ready && !checking);
@@ -443,8 +551,8 @@ void Shell::diagnostics() {
 }
 void Shell::connections() {
     auto actions = stack(8, true);
-    add(actions, label(L"实时连接  " + text(frame, L"count", L"—"), 18, true));
-    add(actions, button(paused ? L"继续" : L"暂停", [this] {
+    add(actions, label(wstring(tr(L"Live connections")) + L"   " + text(frame, L"count", L"—"), 18, true));
+    add(actions, button(paused ? tr(L"Resume") : tr(L"Pause"), [this] {
             if (paused) {
                 paused = false;
                 refresh();
@@ -458,22 +566,32 @@ void Shell::connections() {
                 });
             }
         }));
-    add(actions, button(L"搜索", [this] {
-            input(L"搜索域名、进程或规则", query, [this](wstring q) {
+    add(actions, button(tr(L"Search"), [this] {
+            input(tr(L"Search domains, processes or rules"), query, [this](wstring q) {
                 query = q;
+                firstRow = 0;
                 render();
             });
         }));
     if (stream.HasKey(L"stream_id")) {
         Json args;
         args.Insert(L"expected", stream);
-        add(actions, button(L"关闭全部", [this, args] {
-                confirm(L"关闭所有连接？", [this, args] { mutate(L"close_all_connections", args); });
+        add(actions, button(tr(L"Close all"), [this, args] {
+                confirm(tr(L"Close all connections?"),
+                        [this, args] { mutate(L"close_all_connections", args); });
             }));
     }
     add(body, actions);
     auto list = stack(6), detail = stack(10);
-    for (auto const &value : array(frame, L"connections")) {
+    const auto all = array(frame, L"connections");
+    size_t matched = 0;
+    if (firstRow >= all.Size())
+        firstRow = 0;
+    for (auto const &value : all) {
+        if (query.empty() && (matched < firstRow || matched >= firstRow + batchSize)) {
+            ++matched;
+            continue;
+        }
         auto row = value.GetObject(), meta = object(row, L"metadata");
         auto process = text(meta, L"processPath");
         auto name = process.substr(process.find_last_of(L"\\/") + 1);
@@ -482,6 +600,9 @@ void Shell::connections() {
             host = text(meta, L"destinationIP", L"—");
         auto id = text(row, L"id");
         if (!query.empty() && (name + host + text(row, L"rule")).find(query) == wstring::npos)
+            continue;
+        ++matched;
+        if (matched <= firstRow || matched > firstRow + batchSize)
             continue;
         auto b = button(
             name + L"  " + host + L"    ↓ " + rate(object(row, L"rate"), L"down"),
@@ -499,13 +620,14 @@ void Shell::connections() {
         b.Height(54);
         add(list, b);
         if (id == selection && !id.empty()) {
-            add(detail, label(L"连接路径", 18, true));
-            add(detail, label(name.empty() ? L"未提供" : name));
+            add(detail, label(tr(L"Connection path"), 18, true));
+            add(detail, label(name.empty() ? tr(L"Not provided") : name));
             add(detail, label(host));
-            add(detail, label(L"命中规则   " + text(row, L"rule", L"—")));
+            add(detail, label(wstring(tr(L"Matched rule")) + L"   " + text(row, L"rule", L"—")));
             for (auto const &chain : array(row, L"chains"))
                 add(detail, label(L"↓   " + wstring(chain.GetString()), 15, true));
-            add(detail, label(L"最近 30 秒 · " + rate(object(row, L"rate"), L"down")));
+            add(detail,
+                label(wstring(tr(L"Last 30 seconds")) + L"   " + rate(object(row, L"rate"), L"down")));
             auto samples = array(row, L"history");
             double maxRate = 1;
             for (auto const &point : samples)
@@ -527,18 +649,27 @@ void Shell::connections() {
                                static_cast<float>(65 - 60 * sample.GetNamedNumber(L"down") / maxRate)});
             }
             add(detail, plotArea);
-            add(detail, label(L"上传   " + text(row, L"upload") + L" B"));
-            add(detail, label(L"下载   " + text(row, L"download") + L" B"));
-            add(detail, button(L"详情", [this, row] { info(L"连接详情", wstring(row.Stringify())); }));
+            add(detail, label(wstring(tr(L"Uploaded")) + L"   " + text(row, L"upload") + L" B"));
+            add(detail, label(wstring(tr(L"Downloaded")) + L"   " + text(row, L"download") + L" B"));
+            add(detail, button(tr(L"Details"),
+                               [this, row] { info(tr(L"Connection Info"), wstring(row.Stringify())); }));
+            if (!stream.HasKey(L"stream_id"))
+                continue;
             Json args = with(L"id", id);
             args.Insert(L"expected", stream);
-            add(detail, button(L"关闭此连接", [this, args] {
-                    confirm(L"关闭此连接？", [this, args] { mutate(L"close_connection", args); });
+            add(detail, button(tr(L"Close this connection"), [this, args] {
+                    confirm(tr(L"Close connection?"), [this, args] { mutate(L"close_connection", args); });
                 }));
         }
     }
+    paginate(matched);
+    if (frame.HasKey(L"count") && frame.GetNamedNumber(L"count") > all.Size())
+        add(body, label(std::format(L"{} / {}", all.Size(), text(frame, L"count")), 13, false, true));
     if (list.Children().Size() == 0)
-        add(list, label(paused ? L"已暂停" : L"暂无连接", 14, false, true));
+        add(list, label(paused                    ? tr(L"Paused")
+                        : !frame.HasKey(L"count") ? tr(L"Unavailable")
+                                                  : tr(L"No connections"),
+                        14, false, true));
     if (detail.Children().Size())
         add(body, columns(panel(list), panel(detail), 290));
     else
@@ -547,28 +678,30 @@ void Shell::connections() {
 void Shell::workspace() {
     if (page != 7 && page != 8) {
         auto actions = stack(10, true);
-        add(actions, button(L"搜索", [this] {
-                input(L"搜索", query, [this](wstring q) {
+        add(actions, button(tr(L"Search"), [this] {
+                input(tr(L"Search"), query, [this](wstring q) {
                     query = q;
+                    firstRow = 0;
                     render();
                 });
             }));
         if (page == 2) {
-            add(actions, button(L"从 URL 导入", [this] {
-                    input(L"订阅地址", L"", [this](wstring value) {
+            subscriptionInterval(actions);
+            add(actions, button(tr(L"Import from URL"), [this] {
+                    input(tr(L"Subscription URL"), L"", [this](wstring value) {
                         auto a = with(L"url", value);
                         a.Insert(L"activate", Value::CreateBooleanValue(false));
                         mutate(L"import_profile_url", a);
                     });
                 }));
-            add(actions, button(L"从文本导入", [this] {
+            add(actions, button(tr(L"Import from text"), [this] {
                     input(
-                        L"配置文本", L"",
+                        tr(L"Profile text"), L"",
                         [this](wstring value) { mutate(L"import_profile_text", with(L"body", value)); },
                         true);
                 }));
-            add(actions, button(L"从文件导入", [this] {
-                    input(L"配置文件路径", L"", [this](wstring value) {
+            add(actions, button(tr(L"Import from file"), [this] {
+                    input(tr(L"Profile file path"), L"", [this](wstring value) {
                         auto a = with(L"path", value);
                         a.Insert(L"activate", Value::CreateBooleanValue(false));
                         mutate(L"import_profile_file", a);
@@ -576,7 +709,7 @@ void Shell::workspace() {
                 }));
         }
         if (page == 4) {
-            add(actions, button(pauseLogs ? L"继续" : L"暂停", [this] {
+            add(actions, button(pauseLogs ? tr(L"Resume") : tr(L"Pause"), [this] {
                     if (pauseLogs) {
                         pauseLogs = false;
                         refresh();
@@ -590,7 +723,7 @@ void Shell::workspace() {
                         });
                     }
                 }));
-            add(actions, button(L"清空", [this] {
+            add(actions, button(tr(L"Clear"), [this] {
                     logs.clear();
                     render();
                 }));
@@ -621,13 +754,14 @@ void Shell::workspace() {
                 b.IsEnabled(_wcsicmp(text(group, L"kind").c_str(), L"selector") == 0);
                 add(rows, b);
             }
-            add(rows, button(L"测试延迟", [this, group, profile] {
+            add(rows, button(tr(L"Test latency"), [this, group, profile] {
                     Json args;
                     if (!profile.empty())
                         args.Insert(L"profile_id", Value::CreateStringValue(profile));
                     args.Insert(L"proxies", array(group, L"options"));
-                    call(L"test_proxy_delays", args,
-                         [this](auto const &data) { info(L"节点延迟", wstring(data.Stringify())); });
+                    call(L"test_proxy_delays", args, [this](auto const &data) {
+                        info(tr(L"Node latency"), wstring(data.Stringify()));
+                    });
                 }));
             add(body, panel(rows));
         }
@@ -642,11 +776,11 @@ void Shell::workspace() {
                 add(rows, label(name + L"   " + text(p, L"error"), 16, true));
                 auto actions = stack(8, true);
                 auto args = with(L"id", id);
-                auto select =
-                    button(L"选择", [this, args] { mutate(L"select_profile", args); }, flag(p, L"active"));
+                auto select = button(
+                    tr(L"Select"), [this, args] { mutate(L"select_profile", args); }, flag(p, L"active"));
                 select.IsEnabled(!p.HasKey(L"error") && !flag(p, L"active"));
                 add(actions, select);
-                add(actions, button(L"编辑", [this, args] {
+                add(actions, button(tr(L"Edit"), [this, args] {
                         call(L"read_profile_text", args, [this, args](IJsonValue const &data) {
                             auto doc = data.GetObject();
                             input(
@@ -660,12 +794,15 @@ void Shell::workspace() {
                                 true);
                         });
                     }));
-                add(actions, button(L"更新", [this, args] { mutate(L"update_profile", args); }));
-                add(actions, button(L"在文件夹中显示", [this, args] { call(L"reveal_profile", args); }));
-                add(actions, button(L"外部编辑", [this, args] { call(L"open_profile_externally", args); }));
+                add(actions, button(tr(L"Update"), [this, args] { mutate(L"update_profile", args); }));
+                add(actions,
+                    button(tr(L"Show in folder"), [this, args] { call(L"reveal_profile", args); }));
+                add(actions, button(tr(L"Edit externally"),
+                                    [this, args] { call(L"open_profile_externally", args); }));
                 if (!flag(p, L"active") && !flag(p, L"selected"))
-                    add(actions, button(L"删除", [this, args] {
-                            confirm(L"删除配置文件？", [this, args] { mutate(L"delete_profile", args); });
+                    add(actions, button(tr(L"Delete"), [this, args] {
+                            confirm(tr(L"Delete profile?"),
+                                    [this, args] { mutate(L"delete_profile", args); });
                         }));
                 add(rows, actions);
                 if (!p.HasKey(L"error"))
@@ -675,10 +812,11 @@ void Shell::workspace() {
     } else if (page == 3) {
         if (!profile.empty()) {
             auto tools = stack(8, true);
-            for (auto [title, cmd] : {std::pair{L"全部更新", L"update_all_providers"},
-                                      std::pair{L"更新代理", L"update_all_proxy_providers"},
-                                      std::pair{L"更新规则", L"update_all_rule_providers"},
-                                      std::pair{L"全部健康检查", L"health_check_all_proxy_providers"}})
+            for (auto [title, cmd] :
+                 {std::pair{tr(L"Update all"), L"update_all_providers"},
+                  std::pair{tr(L"Update proxy providers"), L"update_all_proxy_providers"},
+                  std::pair{tr(L"Update rule providers"), L"update_all_rule_providers"},
+                  std::pair{tr(L"Check all"), L"health_check_all_proxy_providers"}})
                 add(tools, button(title, [this, cmd, profile] {
                         mutate(cmd, with(L"expected_profile_id", profile));
                     }));
@@ -694,31 +832,50 @@ void Shell::workspace() {
                 add(row, label(name, 16, true));
                 auto args = with(L"expected_profile_id", profile);
                 args.Insert(L"name", Value::CreateStringValue(name));
-                add(row, button(L"更新",
+                add(row, button(tr(L"Update"),
                                 [this, args, kind] { mutate(L"update_" + kind + L"_provider", args); }));
                 if (kind == L"proxy")
-                    add(row, button(L"健康检查",
+                    add(row, button(tr(L"Health check"),
                                     [this, args] { mutate(L"health_check_proxy_provider", args); }));
                 add(body, panel(row));
             }
     } else if (page == 4) {
+        std::vector<wstring const *> matched;
         for (auto i = logs.rbegin(); i != logs.rend(); ++i)
             if (match(*i))
-                add(body, panel(label(*i, 13), 10));
+                matched.push_back(&*i);
+        paginate(matched.size());
+        for (size_t i = firstRow; i < std::min(matched.size(), firstRow + batchSize); ++i) {
+            auto line = label(*matched[i], 13);
+            line.IsTextSelectionEnabled(true);
+            line.TextWrapping(TextWrapping::Wrap);
+            add(body, panel(line, 10));
+        }
     } else if (page == 6) {
+        std::vector<wstring> matched;
         for (auto const &value : array(rules, L"rules")) {
             auto r = value.GetObject();
             auto s = text(r, L"type") + L"     " + text(r, L"payload") + L"     →     " + text(r, L"proxy");
+            if (!r.HasKey(L"type") && !r.HasKey(L"payload"))
+                s = wstring(r.Stringify());
             if (match(s))
-                add(body, panel(label(s), 12));
+                matched.push_back(std::move(s));
+        }
+        paginate(matched.size());
+        for (size_t i = firstRow; i < std::min(matched.size(), firstRow + batchSize); ++i) {
+            auto line = label(matched[i]);
+            line.IsTextSelectionEnabled(true);
+            line.TextWrapping(TextWrapping::Wrap);
+            add(body, panel(line, 12));
         }
     } else if (page == 7) {
         auto current = object(settings, L"settings");
         auto appearance = stack(12, true);
-        add(appearance, label(L"外观", 16, true));
-        for (auto mode : {L"system", L"light", L"dark"}) {
+        add(appearance, label(tr(L"Appearance"), 16, true));
+        for (auto [mode, caption] : {std::pair{L"system", tr(L"system")}, std::pair{L"light", tr(L"light")},
+                                     std::pair{L"dark", tr(L"dark")}}) {
             add(appearance, button(
-                                mode,
+                                caption,
                                 [this, mode, current] {
                                     auto updated = Json::Parse(current.Stringify());
                                     updated.Insert(L"theme", Value::CreateStringValue(mode));
@@ -732,11 +889,34 @@ void Shell::workspace() {
                                 mode == text(current, L"theme")));
         }
         add(body, panel(appearance));
+        auto languages = stack(9, true);
+        add(languages, label(tr(L"Language"), 16, true));
+        for (auto [code, caption] : {std::pair{L"system", tr(L"System")},
+                                     std::pair{L"zh-Hans", L"简体中文"}, std::pair{L"zh-Hant", L"繁體中文"},
+                                     std::pair{L"en", L"English"}, std::pair{L"ja", L"日本語"}}) {
+            auto control = button(
+                caption,
+                [this, current, code] {
+                    auto next = Json::Parse(current.Stringify());
+                    next.Insert(L"language", Value::CreateStringValue(code));
+                    Json args;
+                    args.Insert(L"settings", next);
+                    mutate(L"write_settings_snapshot", args);
+                },
+                text(current, L"language") == code);
+            control.IsEnabled(ready && current.HasKey(L"language") && !editing);
+            add(languages, control);
+        }
+        add(body, panel(languages));
+        add(body, button(tr(L"Check settings files"), [this] { settingsRepair(); }));
+        add(body, button(tr(L"Restore defaults"), [this] {
+                confirm(tr(L"Restore defaults?"), [this] { mutate(L"reset_settings_snapshot"); });
+            }));
         auto fonts = stack(12, true);
-        add(fonts, label(L"字体", 16, true));
+        add(fonts, label(tr(L"Font"), 16, true));
         for (auto name : {L"", L"Segoe UI", L"Consolas"}) {
             add(fonts, button(
-                           *name ? name : L"系统",
+                           *name ? name : tr(L"System"),
                            [this, current, name] {
                                auto updated = Json::Parse(current.Stringify());
                                updated.Insert(L"font_family", Value::CreateStringValue(name));
@@ -748,8 +928,9 @@ void Shell::workspace() {
         }
         add(body, panel(fonts));
         for (auto [key, title] :
-             {std::pair{L"retain_window_bounds", L"记住窗口大小与位置"},
-              std::pair{L"silent_start", L"静默启动"}, std::pair{L"check_for_updates", L"自动检查更新"}}) {
+             {std::pair{L"retain_window_bounds", tr(L"Remember window size and position")},
+              std::pair{L"silent_start", tr(L"Silent Start")},
+              std::pair{L"check_for_updates", tr(L"Check for updates automatically")}}) {
             add(body, panel(toggle(
                                 title, flag(current, key),
                                 [this, key, current](bool state) {
@@ -762,10 +943,10 @@ void Shell::workspace() {
                                 ready),
                             10));
         }
-        for (auto [key, title] : {std::pair{L"mainland_china_direct", L"中国大陆直连"},
-                                  std::pair{L"dns_leak_protection", L"防止 DNS 泄漏"},
-                                  std::pair{L"webrtc_leak_protection", L"防止 WebRTC 泄漏"},
-                                  std::pair{L"tcp_concurrency", L"TCP 并发"}}) {
+        for (auto [key, title] : {std::pair{L"mainland_china_direct", tr(L"Mainland China direct")},
+                                  std::pair{L"dns_leak_protection", tr(L"DNS leak protection")},
+                                  std::pair{L"webrtc_leak_protection", tr(L"WebRTC leak protection")},
+                                  std::pair{L"tcp_concurrency", tr(L"TCP concurrency")}}) {
             add(body, panel(toggle(
                                 title, flag(object(runtime, L"effective"), key),
                                 [this, key](bool state) {
@@ -776,11 +957,11 @@ void Shell::workspace() {
                                 ready),
                             10));
         }
-        add(body, button(L"快捷键和网络规则", [this] {
+        add(body, button(tr(L"Automation"), [this] {
                 call(L"read_automation_settings", Json{}, [this](IJsonValue const &v) {
                     auto doc = v.GetObject();
                     input(
-                        L"自动化", wstring(object(doc, L"settings").Stringify()),
+                        tr(L"Automation"), wstring(object(doc, L"settings").Stringify()),
                         [this, doc](wstring s) {
                             Json a;
                             a.Insert(L"revision", field(doc, L"revision"));
@@ -790,31 +971,32 @@ void Shell::workspace() {
                         true);
                 });
             }));
-        add(body, button(L"查询 DNS", [this] {
-                input(L"域名", L"", [this](wstring name) {
+        add(body, button(tr(L"DNS lookup"), [this] {
+                input(tr(L"Host"), L"", [this](wstring name) {
                     call(L"dns_query", with(L"name", name),
                          [this](auto const &data) { info(L"DNS", wstring(data.Stringify())); });
                 });
             }));
-        add(body, button(L"清除 DNS 缓存", [this] { mutate(L"flush_fake_ip_cache"); }));
-        add(body, button(L"网络诊断", [this] {
-                call(L"network_diagnostics", Json{},
-                     [this](auto const &data) { info(L"网络诊断", wstring(data.Stringify())); });
+        add(body, button(tr(L"Clear DNS cache"), [this] { mutate(L"flush_fake_ip_cache"); }));
+        add(body, button(tr(L"Network diagnostics"), [this] {
+                call(L"network_diagnostics", Json{}, [this](auto const &data) {
+                    info(tr(L"Network diagnostics"), wstring(data.Stringify()));
+                });
             }));
-        add(body, button(L"打开诊断日志", [this] { call(L"reveal_logs_directory"); }));
+        add(body, button(tr(L"Open diagnostic logs"), [this] { call(L"reveal_logs_directory"); }));
     } else if (page == 8) {
         auto row = stack(16);
         add(row, label(L"Clash for Windows", 26, true));
         add(row,
             label(L"0.6.0   ·   Windows x64   ·   WinUI 3   ·   Rust   ·   sing-box", 15, false, true));
         updateControls(row);
-        add(row, button(L"反馈", [] {
+        add(row, button(tr(L"Send feedback"), [] {
                 ShellExecuteW(nullptr, L"open", L"https://github.com/billlza/cfw-rs/issues", nullptr,
                               nullptr, SW_SHOWNORMAL);
             }));
-        add(row, button(L"退出 Clash for Windows", [this] { quit(); }));
+        add(row, button(tr(L"Quit Clash for Windows"), [this] { quit(); }));
         add(body, panel(row, 32));
     }
     if (body.Children().Size() == 2 && page < 7)
-        add(body, panel(label(ready ? L"暂无数据" : L"服务未就绪", 15, false, true)));
+        add(body, panel(label(ready ? tr(L"No data") : tr(L"Service not ready"), 15, false, true)));
 }

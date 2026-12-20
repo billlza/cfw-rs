@@ -401,7 +401,7 @@ pub(crate) fn run_packet_evidence_transaction(
 ) -> Result<(), PacketEvidenceTransportError> {
     let ticket_store = LauncherTicketStore::open(&packet_evidence_app_home()?)?;
     let (listener, guard) = bind_control_endpoint()?;
-    let listener = register_control_endpoint(listener)?;
+    let listener = register_control_endpoint(listener, crate::desktop::runtime().handle())?;
     std::mem::drop(tokio::spawn(serve_control_endpoint(
         app,
         listener,

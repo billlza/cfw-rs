@@ -60,6 +60,7 @@ struct MaintenanceActions: View {
         }.disabled(model.phase != .off)
         Button(model.t("Restore defaults")) { reset = true }
       }
+      SettingsRepair(model: model)
       if let notice { Text(notice).foregroundStyle(.secondary).textSelection(.enabled) }
     }
     .confirmationDialog(
@@ -169,6 +170,58 @@ struct UpdateActions: View {
     ) { version in
       Button(model.t("Install and restart") + " · " + version) {
         model.run("commit_update_install", ["expected_version": version])
+      }
+    }
+  }
+}
+
+private struct SettingsRepair: View {
+  let model: DesktopModel
+  @State private var files: [Record]?
+  @State private var selected: Record?
+  @State private var receipt: String?
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Button(model.t("Check settings files")) {
+        files = nil
+        model.run("read_unreadable_settings") { data in
+          guard let items = data as? [Record] else {
+            model.issue = "Invalid settings report"
+            return
+          }
+          files = items
+        }
+      }
+      if let files {
+        if files.isEmpty { Text(model.t("No unreadable settings")).foregroundStyle(.secondary) }
+        ForEach(files.indices, id: \.self) { index in
+          let row = files[index]
+          HStack {
+            Text(row.label("file") + " · " + row.label("reason")).textSelection(.enabled)
+            Spacer()
+            if row.flag("replaceable") {
+              Button(model.t("Restore defaults")) { selected = row }
+            }
+          }
+        }
+      }
+      if let receipt { Text(model.t("Backup") + " · " + receipt).textSelection(.enabled) }
+    }.confirmationDialog(
+      model.t("Keep a copy and reset this file?"),
+      isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
+      presenting: selected
+    ) { row in
+      Button(model.t("Restore defaults") + " · " + row.label("file"), role: .destructive) {
+        model.run("replace_unreadable_settings", ["file": row.string("file")]) { data in
+          guard let result = data as? Record, let kept = result["kept_as"] as? String,
+            result.string("file") == row.string("file")
+          else {
+            model.issue = "Invalid settings recovery receipt"
+            return
+          }
+          files = nil
+          receipt = kept
+        }
       }
     }
   }

@@ -33,6 +33,8 @@ $metadata=Join-Path $env:WindowsSdkDir "UnionMetadata\$($env:WindowsSDKVersion.T
 if (!(Test-Path $metadata)) {throw "No Windows SDK metadata at $metadata"}
 & "$winrt\bin\cppwinrt.exe" -in "$foundation\metadata" -in "$interactive\metadata\10.0.18362.0" -in "$winui\metadata" -in $metadata -in $winmd -out "$build\generated"
 if ($LASTEXITCODE) {throw 'WinRT projection failed'}
+python "$PSScriptRoot\localize.py" "$build\generated" --windows
+if ($LASTEXITCODE) {throw 'Native UI catalog validation failed'}
 cargo build --locked --lib -p cfw-tauri-shell
 if ($LASTEXITCODE) {throw 'Rust build failed'}
 $env:INCLUDE="$build\generated;$foundation\include;$winui\include;$env:INCLUDE"

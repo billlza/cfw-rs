@@ -150,11 +150,11 @@ pub(super) fn bind_control_endpoint()
 
 pub(super) fn register_control_endpoint(
     listener: UnixListener,
+    runtime: &tokio::runtime::Handle,
 ) -> Result<tokio::net::UnixListener, PacketEvidenceTransportError> {
-    // Tauri setup runs on the AppKit main thread, outside a Tokio reactor.
+    // The AppKit main thread does not run the Tokio reactor.
     // Enter the application runtime explicitly so Tokio can register the
     // nonblocking descriptor without panicking across the AppKit FFI boundary.
-    let runtime = crate::desktop::runtime().handle();
     let _runtime_guard = runtime.enter();
     tokio::net::UnixListener::from_std(listener)
         .map_err(|_| PacketEvidenceTransportError::EndpointUnavailable)

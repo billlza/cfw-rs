@@ -108,3 +108,67 @@ update_all_providers	全部更新	全部更新	すべて更新
 update_all_proxy_providers	更新代理提供者	更新代理提供者	プロキシプロバイダを更新
 update_all_rule_providers	更新规则提供者	更新規則提供者	ルールプロバイダを更新
 health_check_all_proxy_providers	全部健康检查	全部健康檢查	すべての接続を確認
+Network changed	网络已改变，请重新检测	網路已改變，請重新檢測	ネットワークが変更されました。再確認してください
+Saved	已保存	已儲存	保存済み
+Unconfigured	未配置	未設定	未設定
+Leave fields blank to keep credentials	凭据留空则不修改	留空則不更新憑證	空欄の認証情報は変更されません
+Copy profile	复制配置	複製設定	プロファイルを複製
+Rename	重命名	重新命名	名前を変更
+Change subscription URL	修改订阅地址	修改訂閱網址	購読先を変更
+Subscription URL	订阅地址	訂閱網址	購読先
+Reapply	重新应用	重新套用	再適用
+Missing update version	更新缺少版本号	更新缺少版本號	更新バージョンがありません
+Update available	发现新版本	有可用的更新	更新があります
+Version changed	更新版本已改变	更新版本已變更	バージョンが変わりました
+Cancel download	取消下载	取消下載	ダウンロードを中止
+In-app update unavailable	当前安装不支持应用内更新	目前無法在程式內更新	アプリ内更新は利用できません
+Unknown page	未知页面	未知頁面	不明なページ
+Cannot save navigation	无法保存页面选择	無法儲存頁面選擇	ページ選択を保存できません
+Confirm	确认	確認	確認
+Choose node	选择节点	選擇節點	ノードを選択
+Access scope…	访问范围…	存取範圍…	アクセス範囲…
+Allow LAN	允许局域网	允許區域網路	ローカルネットワークを許可
+Start	启动	啟動	開始
+Engine	引擎	引擎	エンジン
+Home Directory	主目录	主目錄	ホームディレクトリ
+Launch at login	开机启动	開機啟動	ログイン時に起動
+Cancel checks	取消检测	取消檢測	確認を中止
+Sign-in required	需要认证	需要驗證	認証が必要
+Access denied	拒绝访问	拒絕存取	アクセス拒否
+Redirect	重定向	重新導向	リダイレクト
+IP information	IP 信息	IP 資訊	IP 情報
+Close all	关闭全部	關閉全部	すべて閉じる
+Close all connections?	关闭所有连接？	關閉所有連線？	すべての接続を閉じますか？
+Matched rule	命中规则	符合規則	一致したルール
+Profile text	配置文本	設定文字	設定テキスト
+Profile file path	配置文件路径	設定檔路徑	設定ファイルのパス
+Edit externally	外部编辑	外部編輯	外部で編集
+Update proxy providers	更新代理	更新代理	プロキシを更新
+Update rule providers	更新规则	更新規則	ルールを更新
+Check for updates automatically	自动检查更新	自動檢查更新	自動的に更新を確認
+Remember window size and position	记住窗口大小与位置	記住視窗大小與位置	サイズと位置を保存
+DNS leak protection	防止 DNS 泄漏	防止 DNS 洩漏	DNS 漏洩防止
+WebRTC leak protection	防止 WebRTC 泄漏	防止 WebRTC 洩漏	WebRTC 漏洩防止
+Host	域名	網域名稱	ホスト名
+Send feedback	反馈	意見反映	フィードバック
+Quit Clash for Windows	退出 Clash for Windows	結束 Clash for Windows	Clash for Windows を終了
+No data	暂无数据	尚無資料	データなし
+Service not ready	服务未就绪	服務尚未就緒	サービス準備中
+Request not accepted	请求未被接收	請求未被接受	要求は受理されませんでした
+Service busy or unavailable	服务忙或不可用	服務忙碌或無法使用	サービスが応答できません
+Window bounds unavailable	无法读取窗口尺寸	無法讀取視窗尺寸	ウインドウのサイズを取得できません
+Displays unavailable	无法读取显示器	無法讀取顯示器	画面を取得できません
+Menu unavailable	菜单不可用	選單無法使用	メニューを利用できません
+Invalid response ID	无效的响应标识	無效的回應識別碼	応答 ID が無効です
+Cannot create tray icon	无法创建托盘图标	無法建立通知區域圖示	トレイアイコンを作成できません
+Desktop service error	桌面服务异常	桌面服務異常	デスクトップサービスエラー
+Rust startup failed	Rust 启动失败	Rust 啟動失敗	Rust の起動に失敗しました
+Switching…	正在切换	正在切換	切り替え中
+Check all	全部健康检查	全部健康檢查	すべてチェック
+Language	语言	語言	言語
+System	系统	系統	システム
+Check settings files	检查设置文件	檢查設定檔	設定ファイルを確認
+No unreadable settings	未发现无法读取的设置	沒有無法讀取的設定	読み取れない設定はありません
+Keep a copy and reset this file?	保留原文件副本并恢复此项默认设置？	保留副本並重設這項設定？	元ファイルを保存して初期設定に戻しますか？
+Backup	备份	備份	バックアップ
+Windows runtime unavailable	无法访问已安装的 Windows 网络服务。请检查安装状态。	無法存取已安裝的 Windows 網路服務。請檢查安裝。	Windows ネットワークサービスを確認できません。インストールを確認してください。

@@ -1,6 +1,17 @@
-param([Parameter(Mandatory)][int]$ProcessId,[Parameter(Mandatory)][string]$OutputPath)
+param([Parameter(Mandatory)][int]$ProcessId,[Parameter(Mandatory)][string]$OutputPath,[string]$LabelFile=(Join-Path $PSScriptRoot "expected-labels.json"))
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$expectedLabels=[IO.File]::ReadAllText($LabelFile)|ConvertFrom-Json
+$locale=switch -Regex ([Globalization.CultureInfo]::CurrentCulture.Name){
+    '^zh-(TW|HK|MO|Hant)' {2;break}
+    '^zh' {1;break}
+    '^ja' {3;break}
+    default {0}
+}
+function Get-Label([string]$Name) {
+    if(!$expectedLabels.$Name){throw "Unknown label: $Name"}
+    $expectedLabels.$Name[$locale]
+}
 New-Item -Path $OutputPath -ItemType Directory -Force | Out-Null
 $p=Get-Process -Id $ProcessId
 if($p.MainWindowTitle -ne 'Clash for Windows'){throw 'Unexpected application'}
@@ -13,27 +24,44 @@ function Get-NativeNodes {
     $root.FindAll($scope,[System.Windows.Automation.Condition]::TrueCondition)
 }
 function Invoke-NativeButton([string]$Label) {
-    $button=Get-NativeNodes|Where-Object {$_.Current.ClassName -eq 'Button' -and $_.Current.Name -ceq $Label}|Select-Object -First 1
+    $display=Get-Label $Label
+    $button=Get-NativeNodes|Where-Object {$_.Current.ClassName -eq 'Button' -and $_.Current.Name -ceq $display}|Select-Object -First 1
     if(!$button){throw "Missing button $Label"}
     $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 500
 }
 $results=@()
-$pages=@('常规','代理','配置文件','提供者','日志','连接','规则','设置','关于与反馈')
-foreach($label in @('常规','运行概览','常规设置','运行概览','代理','配置文件','提供者','日志','连接','连接诊断','实时连接','规则','设置','关于与反馈','常规','运行概览')){
+$pages=@('General','Proxies','Profiles','Providers','Logs','Connections','Rules','Settings','About & Feedback')
+foreach($label in @('General','Overview','General settings','Overview','Proxies','Profiles','Providers','Logs','Connections','Connection diagnostics','Live connections','Rules','Settings','About & Feedback','General','Overview')){
     Invoke-NativeButton $label
     $nodes=Get-NativeNodes
     $captions=@($nodes|Where-Object {$_.Current.ClassName -eq 'TextBlock'}|ForEach-Object {$_.Current.Name})
     $marker=switch($label){
-        '常规' {'Clash for Windows'}
-        '运行概览' {'Claude'}
-        '常规设置' {'TUN MTU'}
-        '连接诊断' {'系统请求路径'}
-        '实时连接' {'实时连接  *'}
-        default {$label}
+        'General' {'Clash for Windows'}
+        'Overview' {'Claude'}
+        'General settings' {'TUN MTU'}
+        'Connection diagnostics' {Get-Label 'System request path'}
+        'Live connections' { (Get-Label 'Live connections') + '  *' }
+        default {Get-Label $label}
     }
     if(!($captions -like $marker)){throw "Page not shown $label"}
-    if($pages -contains $label -and $label -ne '常规' -and @($captions|Where-Object {$_ -ceq $label}).Count -lt 2){throw "Missing page heading $label"}
+    if($pages -contains $label -and $label -ne 'General' -and @($captions|Where-Object {$_ -ceq $marker}).Count -lt 2){throw "Missing page heading $label"}
+    if ($label -ceq 'Connection diagnostics') {
+        $udp=Get-Label 'Check UDP'
+        if(!($nodes | Where-Object {$_.Current.ClassName -eq 'Button' -and $_.Current.Name -ceq $udp})){throw 'Incomplete diagnostics panel'}
+    }
+    if ($label -ceq 'Profiles') {
+        Invoke-NativeButton 'Import from text'
+        $caption=Get-Label 'Profile text'
+        $editor=Get-NativeNodes | Where-Object {$_.Current.ClassName -eq 'TextBox' -and $_.Current.Name -ceq $caption}
+        if(@($editor).Count -ne 1){throw 'Expected exactly one accessible profile editor'}
+        $text=$editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        $text.SetValue('cancelled profile editor test')
+        if ($text.Current.Value -cne 'cancelled profile editor test'){throw 'Native text editing failed'}
+        Invoke-NativeButton 'Cancel'
+        if(Get-NativeNodes | Where-Object {$_.Current.ClassName -eq 'TextBox' -and $_.Current.Name -ceq $caption}){throw 'Editor did not close'}
+        Write-Output 'Verified native text editing and cancellation'
+    }
     $results+=[ordered]@{screen=$label;elements=$nodes.Count}
 }
 $results|ConvertTo-Json|Set-Content -Encoding utf8 (Join-Path $OutputPath 'navigation.json')

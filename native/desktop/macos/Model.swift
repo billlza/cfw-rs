@@ -282,11 +282,18 @@ final class DesktopModel {
         logStream = [:]
       }
       if phase == .connected {
+        // A failed observer is not evidence that the authenticated core stopped.
+        // Keep the independent observer, and retain the actual engine state.
         if stream.isEmpty && !paused {
-          stream = try await bridge.object("start_connections_stream")
+          do { stream = try await bridge.object("start_connections_stream") } catch {
+            clearTraffic()
+            issue = error.localizedDescription
+          }
         }
         if logStream.isEmpty && !pauseLogs {
-          logStream = try await bridge.object("start_log_stream")
+          do { logStream = try await bridge.object("start_log_stream") } catch {
+            issue = error.localizedDescription
+          }
         }
       }
       if let reason = engine["unavailable_reason"] as? String { issue = reason }
@@ -467,7 +474,10 @@ final class DesktopModel {
     }
   }
   func checkFreshness() async {
-    if let dateOfSample, Date().timeIntervalSince(dateOfSample) > 3 { clearTraffic() }
+    if let dateOfSample, Date().timeIntervalSince(dateOfSample) > 3 {
+      clearTraffic()
+      detail = nil
+    }
     guard let expected = extraRevision ?? (stale ? nil : reportRevision) else { return }
     do {
       if try await bridge.invoke("connection_network_revision") as? UInt32 != expected {

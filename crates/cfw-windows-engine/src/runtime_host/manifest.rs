@@ -88,13 +88,16 @@ mod tests {
     #[test]
     fn update_observation_of_a_new_version_does_not_relax_runtime_host_admission() {
         let mut next = manifest();
-        let (newer, later) = ("0.6.0", "0.6.1");
+        let major = env!("CARGO_PKG_VERSION_MAJOR");
+        let minor = env!("CARGO_PKG_VERSION_MINOR").parse::<u32>().unwrap() + 1;
+        let newer = format!("{major}.{minor}.0");
+        let later = format!("{major}.{minor}.1");
         assert_ne!(env!("CARGO_PKG_VERSION"), newer);
         next["product_version"] = serde_json::json!(newer);
         let bytes = serde_json::to_vec(&next).unwrap();
         assert!(Manifest::decode(&bytes).is_err());
-        Manifest::decode_for_version(&bytes, newer).unwrap();
-        assert!(Manifest::decode_for_version(&bytes, later).is_err());
+        Manifest::decode_for_version(&bytes, &newer).unwrap();
+        assert!(Manifest::decode_for_version(&bytes, &later).is_err());
         for version in ["", "05.1", "0.5.01", "not-a-version"] {
             next["product_version"] = serde_json::json!(version);
             assert!(

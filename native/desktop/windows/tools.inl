@@ -12,7 +12,7 @@ void Shell::checkedProbe(wstring const &command, Json const &args) {
             auto baseline = first.GetNumber();
             if (generation != networkGeneration) {
                 failed();
-                error(L"网络已改变，请重新检测");
+                error(tr(L"Network changed"));
                 return;
             }
             call(
@@ -24,7 +24,7 @@ void Shell::checkedProbe(wstring const &command, Json const &args) {
                             checking = false;
                             if (generation != networkGeneration || baseline != after.GetNumber()) {
                                 invalidate();
-                                error(L"网络已改变，请重新检测");
+                                error(tr(L"Network changed"));
                             } else {
                                 if (command == L"connection_diagnostics") {
                                     report = value.GetObject();
@@ -48,10 +48,12 @@ void Shell::showProbe() {
     auto display = [this](Json const &v, hstring const &key) {
         if (!v.HasKey(key))
             return text(v, L"reason", L"—");
-        return reveal ? text(v, key) : L"已隐藏"s;
+        return reveal ? text(v, key) : tr(L"Hidden");
     };
     if (probeResult.HasKey(L"resolvers")) {
-        add(rows, label(L"DNS    ·    查询失败 " + text(probeResult, L"lookup_failures", L"—"), 15, true));
+        add(rows,
+            label(wstring(tr(L"Lookup failures")) + L"   " + text(probeResult, L"lookup_failures", L"—"),
+                  15, true));
         for (auto const &v : array(probeResult, L"resolvers")) {
             auto r = v.GetObject();
             add(rows, label(display(r, L"ip") + L"    " + text(r, L"country") + L"    " + text(r, L"asn")));
@@ -96,7 +98,8 @@ void Shell::savedGroups(wstring const &id) {
             auto row = with(L"name", tag);
             row.Insert(L"kind", Value::CreateStringValue(kind));
             row.Insert(L"options", array(outbound, options));
-            row.Insert(L"now", saved.HasKey(tag) ? field(saved, hstring(tag)) : field(outbound, L"default"));
+            row.Insert(L"now",
+                       saved.HasKey(tag) ? field(saved, hstring(tag)) : field(outbound, L"default"));
             groups.Append(row);
         };
         append(object(doc, L"app_selector"), L"members", L"selector");
@@ -111,7 +114,7 @@ void Shell::savedGroups(wstring const &id) {
 }
 void Shell::credentials(wstring const &id, Array const &entries) {
     if (!entries.Size()) {
-        info(L"凭据", L"此配置没有需要填写的凭据");
+        info(tr(L"Credentials"), tr(L"No credentials required"));
         return;
     }
     auto fields = stack();
@@ -119,23 +122,22 @@ void Shell::credentials(wstring const &id, Array const &entries) {
     for (auto const &item : entries) {
         auto row = item.GetObject(), reference = object(row, L"reference");
         add(fields, label(text(reference, L"id") + L"   " + text(reference, L"kind") +
-                          (flag(row, L"present") ? L"   ·   已保存" : L"   ·   未配置")));
+                          (flag(row, L"present") ? tr(L"Saved") : tr(L"Unconfigured"))));
         PasswordBox box;
         box.PasswordRevealMode(PasswordRevealMode::Hidden);
         inputs.push_back(box);
         add(fields, box);
     }
-    ContentDialog dialog;
-    dialog.XamlRoot(root.XamlRoot());
-    dialog.Title(box_value(L"凭据 · 留空则不修改"));
     ScrollViewer scrollBox;
     scrollBox.Content(fields);
     scrollBox.MaxHeight(360);
-    dialog.Content(scrollBox);
-    dialog.PrimaryButtonText(L"保存");
-    dialog.CloseButtonText(L"取消");
-    dialog.PrimaryButtonClick(
-        [this, id, entries, inputs](auto &&, ContentDialogButtonClickEventArgs const &ev) {
+    auto clear = [inputs] {
+        for (auto const &box : inputs)
+            box.Password(L"");
+    };
+    present(
+        tr(L"Leave fields blank to keep credentials"), scrollBox, tr(L"Save"),
+        [this, id, entries, inputs, clear] {
             Array updates;
             for (uint32_t i = 0; i < entries.Size(); i++) {
                 if (inputs.at(i).Password().empty())
@@ -144,30 +146,25 @@ void Shell::credentials(wstring const &id, Array const &entries) {
                 entry.Insert(L"reference", field(entries.GetAt(i).GetObject(), L"reference"));
                 updates.Append(entry);
             }
-            if (!updates.Size()) {
-                ev.Cancel(true);
-                return;
-            }
+            if (!updates.Size())
+                throw hresult_invalid_argument(tr(L"Secret"));
             auto args = with(L"profile_id", id);
             args.Insert(L"credentials", updates);
             mutate(L"provision_profile_credentials", args);
-        });
-    dialog.Closed([inputs](auto &&, auto &&) {
-        for (auto const &box : inputs)
-            box.Password(L"");
-    });
-    dialog.ShowAsync();
+            clear();
+        },
+        clear);
 }
 void Shell::profileActions(StackPanel const &rows, Json const &p) {
     auto actions = stack(8, true);
     auto name = text(p, L"name"), id = text(p, L"id");
     auto args = with(L"id", id);
-    add(actions, button(L"凭据", [this, args, id] {
+    add(actions, button(tr(L"Credentials"), [this, args, id] {
             call(L"profile_credential_presence", args,
                  [this, id](auto const &value) { credentials(id, value.GetArray()); });
         }));
-    add(actions, button(L"复制", [this, args, name] {
-            input(L"复制配置", name + L" 副本", [this, args](wstring value) {
+    add(actions, button(tr(L"Copy"), [this, args, name] {
+            input(tr(L"Copy profile"), name + (L" " + wstring(tr(L"Copy"))), [this, args](wstring value) {
                 GUID uuid{};
                 check_hresult(CoCreateGuid(&uuid));
                 auto out = with(L"name", value);
@@ -176,32 +173,33 @@ void Shell::profileActions(StackPanel const &rows, Json const &p) {
                 mutate(L"copy_profile", out);
             });
         }));
-    add(actions, button(L"重命名", [this, args, name] {
-            input(L"名称", name, [this, args](wstring title) {
+    add(actions, button(tr(L"Rename"), [this, args, name] {
+            input(tr(L"Name"), name, [this, args](wstring title) {
                 auto out = with(L"name", title);
                 out.Insert(L"id", field(args, L"id"));
                 mutate(L"update_profile_info", out);
             });
         }));
     if (text(p, L"source_kind") == L"subscription") {
-        add(actions, button(L"修改订阅地址", [this, args, name] {
+        add(actions, button(tr(L"Change subscription URL"), [this, args, name] {
                 call(L"read_profile_source_url", args, [this, args, name](auto const &value) {
-                    input(L"订阅地址", wstring(value.GetString()), [this, args, name](wstring url) {
-                        auto out = with(L"name", name);
-                        out.Insert(L"id", field(args, L"id"));
-                        out.Insert(L"url", Value::CreateStringValue(url));
-                        mutate(L"update_profile_info", out);
-                    });
+                    input(tr(L"Subscription URL"), wstring(value.GetString()),
+                          [this, args, name](wstring url) {
+                              auto out = with(L"name", name);
+                              out.Insert(L"id", field(args, L"id"));
+                              out.Insert(L"url", Value::CreateStringValue(url));
+                              mutate(L"update_profile_info", out);
+                          });
                 });
             }));
     }
     if (flag(p, L"active"))
-        add(actions, button(L"重新应用", [this] { mutate(L"apply_active_profile"); }));
+        add(actions, button(tr(L"Reapply"), [this] { mutate(L"apply_active_profile"); }));
     add(rows, actions);
 }
 void Shell::updateControls(StackPanel const &row) {
     add(row, button(
-                 L"检查更新",
+                 tr(L"Check for Updates"),
                  [this] {
                      call(L"check_for_updates", Json{}, [this](auto const &value) {
                          update = value.GetObject();
@@ -212,43 +210,163 @@ void Shell::updateControls(StackPanel const &row) {
     if (!update.HasKey(L"available"))
         return;
     if (!flag(update, L"available")) {
-        add(row, label(L"当前已是最新版本"));
+        add(row, label(tr(L"Up to date")));
         return;
     }
     auto version = text(update, L"version");
     if (version.empty()) {
-        error(L"更新缺少版本号");
+        error(tr(L"Missing update version"));
         return;
     }
     auto args = with(L"expected_version", version);
-    add(row, label(L"发现新版本   " + version, 16, true));
+    add(row, label(wstring(tr(L"Update available")) + L"   " + version, 16, true));
     auto notes = label(text(update, L"notes"));
     notes.TextWrapping(TextWrapping::Wrap);
     add(row, notes);
-    add(row, button(L"打开发布页", [this, args] { call(L"open_available_update", args); }));
+    add(row, button(tr(L"Release page"), [this, args] { call(L"open_available_update", args); }));
     if (flag(object(update, L"install"), L"supported")) {
-        add(row, button(L"下载并验证", [this, args, version] {
+        add(row, button(tr(L"Download and verify"), [this, args, version] {
                 call(L"prepare_update_install", args, [this, args, version](auto const &data) {
                     if (text(data.GetObject(), L"version") != version) {
-                        error(L"更新版本已改变");
+                        error(tr(L"Version changed"));
                         return;
                     }
-                    ContentDialog dialog;
-                    dialog.XamlRoot(root.XamlRoot());
-                    dialog.Title(box_value(hstring(L"安装 " + version + L" 并重新启动？")));
-                    dialog.PrimaryButtonText(L"安装并重新启动");
-                    dialog.CloseButtonText(L"取消");
-                    dialog.Closed([this, args](auto &&, ContentDialogClosedEventArgs const &result) {
-                        if (result.Result() == ContentDialogResult::Primary)
-                            call(L"commit_update_install", args);
-                        else
-                            call(L"cancel_update_install");
-                    });
-                    dialog.ShowAsync();
+                    present(
+                        version + L" · " + tr(L"Install and restart?"), nullptr, tr(L"Install and restart"),
+                        [this, args] { call(L"commit_update_install", args); },
+                        [this] { call(L"cancel_update_install"); });
                 });
             }));
-        add(row, button(L"取消下载", [this] { call(L"cancel_update_install"); }));
+        add(row, button(tr(L"Cancel download"), [this] { call(L"cancel_update_install"); }));
     } else
-        add(row,
-            label(text(object(update, L"install"), L"code", L"当前安装不支持应用内更新"), 13, false, true));
+        add(row, label(text(object(update, L"install"), L"code", tr(L"In-app update unavailable")), 13,
+                       false, true));
+}
+
+// Bound the number of XAML controls irrespective of traffic volume. Search
+// still examines the entire locally available stream, before pagination.
+void Shell::paginate(size_t total) {
+    if (firstRow >= total)
+        firstRow = 0;
+    if (total <= batchSize)
+        return;
+    auto controls = stack(12, true);
+    auto step = [this](size_t to) {
+        firstRow = to;
+        selection.clear();
+        if (page == 5 && stream.HasKey(L"stream_id")) {
+            Json args;
+            args.Insert(L"expected", stream);
+            call(L"inspect_connection", args);
+        }
+        scroll.ChangeView(nullptr, box_value(0.).as<IReference<double>>(), nullptr, true);
+        render();
+    };
+    auto back = button(L"‹", [this, step] {
+        if (firstRow >= batchSize)
+            step(firstRow - batchSize);
+    });
+    auto forward = button(L"›", [this, step, total] {
+        if (firstRow + batchSize < total)
+            step(firstRow + batchSize);
+    });
+    back.IsEnabled(firstRow != 0);
+    forward.IsEnabled(firstRow + batchSize < total);
+    add(controls, back);
+    add(controls,
+        label(std::format(L"{}–{} / {}", firstRow + 1, std::min(firstRow + batchSize, total), total)));
+    add(controls, forward);
+    add(body, controls);
+}
+
+void Shell::subscriptionInterval(StackPanel const &items) {
+    auto control = button(tr(L"Auto update"), [this] {
+        auto choices = stack(10);
+        for (auto [code, caption] :
+             {std::pair{L"off", tr(L"off")}, std::pair{L"six_hours", tr(L"six_hours")},
+              std::pair{L"twelve_hours", tr(L"twelve_hours")}, std::pair{L"daily", tr(L"daily")},
+              std::pair{L"weekly", tr(L"weekly")}}) {
+            add(choices, button(
+                             caption,
+                             [this, code] {
+                                 mutate(L"set_subscription_update_interval", with(L"interval", code));
+                                 dismissSheet();
+                             },
+                             text(subscriptions, L"interval") == code));
+        }
+        present(tr(L"Auto update"), choices);
+    });
+    control.IsEnabled(ready && subscriptions.HasKey(L"interval"));
+    add(items, control);
+}
+void Shell::editRuntime(hstring const &key) {
+    // Keep the exact revision the editor opened against, even if a refresh
+    // arrives before the user submits.
+    auto sourceSnapshot = runtime;
+    auto settingsKey = key == L"mixed_port" ? hstring(L"preferred_mixed_port") : key;
+    input(key == L"mixed_port" ? tr(L"Port") : L"TUN MTU",
+          text(object(sourceSnapshot, L"settings"), settingsKey),
+          [this, sourceSnapshot, settingsKey](wstring const &value) {
+              auto next = Json::Parse(object(sourceSnapshot, L"settings").Stringify());
+              if (value.empty() && settingsKey == L"preferred_mixed_port")
+                  next.Insert(settingsKey, Value::CreateNullValue());
+              else {
+                  if (value.empty() || value.size() > 5 ||
+                      value.find_first_not_of(L"0123456789") != wstring::npos)
+                      throw hresult_invalid_argument(tr(L"Invalid port or MTU"));
+                  unsigned number = 0;
+                  for (auto c : value)
+                      number = 10 * number + static_cast<unsigned>(c - L'0');
+                  if (number == 0 || number > 65535)
+                      throw hresult_invalid_argument(tr(L"Invalid port or MTU"));
+                  next.Insert(settingsKey, Value::CreateNumberValue(number));
+              }
+              Json args, basis;
+              args.Insert(L"settings", next);
+              args.Insert(L"revision", field(sourceSnapshot, L"revision"));
+              for (auto name : {L"in_force", L"saved_ipv6_dns_enabled"})
+                  basis.Insert(name, field(sourceSnapshot, name));
+              args.Insert(L"basis", basis);
+              mutate(L"write_runtime_settings_snapshot", args);
+          });
+}
+
+void Shell::settingsRepair() {
+    call(L"read_unreadable_settings", Json{}, [this](IJsonValue const &value) {
+        auto files = value.GetArray();
+        if (!files.Size()) {
+            info(tr(L"Check settings files"), tr(L"No unreadable settings"));
+            return;
+        }
+        auto rows = stack(12);
+        for (auto const &item : files) {
+            auto entry = item.GetObject();
+            auto file = text(entry, L"file");
+            auto reason = label(file + L" · " + text(entry, L"reason"));
+            reason.TextWrapping(TextWrapping::Wrap);
+            add(rows, reason);
+            if (flag(entry, L"replaceable")) {
+                add(rows, button(tr(L"Restore defaults"), [this, file] {
+                        dismissSheet();
+                        confirm(file + L" · " + tr(L"Keep a copy and reset this file?"), [this, file] {
+                            call(L"replace_unreadable_settings", with(L"file", file),
+                                 [this, file](IJsonValue const &data) {
+                                     auto result = data.GetObject();
+                                     if (text(result, L"file") != file ||
+                                         text(result, L"kept_as").empty()) {
+                                         error(tr(L"Invalid response ID"));
+                                         return;
+                                     }
+                                     info(tr(L"Backup"), text(result, L"kept_as"));
+                                     refresh();
+                                 });
+                        });
+                    }));
+            }
+        }
+        ScrollViewer view;
+        view.Content(rows);
+        view.MaxHeight(380);
+        present(tr(L"Check settings files"), view);
+    });
 }

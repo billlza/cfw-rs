@@ -1,0 +1,152 @@
+{
+  "General": [
+    "General",
+    "常规",
+    "一般",
+    "一般"
+  ],
+  "Proxies": [
+    "Proxies",
+    "代理",
+    "代理",
+    "プロキシ"
+  ],
+  "Profiles": [
+    "Profiles",
+    "配置文件",
+    "設定檔",
+    "プロファイル"
+  ],
+  "Providers": [
+    "Providers",
+    "提供者",
+    "提供者",
+    "プロバイダー"
+  ],
+  "Logs": [
+    "Logs",
+    "日志",
+    "日誌",
+    "ログ"
+  ],
+  "Connections": [
+    "Connections",
+    "连接",
+    "連線",
+    "接続"
+  ],
+  "Rules": [
+    "Rules",
+    "规则",
+    "規則",
+    "ルール"
+  ],
+  "Settings": [
+    "Settings",
+    "设置",
+    "設定",
+    "設定"
+  ],
+  "About & Feedback": [
+    "About & Feedback",
+    "关于与反馈",
+    "關於與意見反映",
+    "概要とフィードバック"
+  ],
+  "Overview": [
+    "Overview",
+    "运行概览",
+    "執行概覽",
+    "動作概要"
+  ],
+  "General settings": [
+    "General settings",
+    "常规设置",
+    "一般設定",
+    "一般設定"
+  ],
+  "Connection diagnostics": [
+    "Connection diagnostics",
+    "连接诊断",
+    "連線診斷",
+    "接続診断"
+  ],
+  "Live connections": [
+    "Live connections",
+    "实时连接",
+    "即時連線",
+    "接続一覧"
+  ],
+  "System request path": [
+    "System request path",
+    "系统请求路径",
+    "系統請求路徑",
+    "システムの経路"
+  ],
+  "Disconnected": [
+    "Disconnected",
+    "未连接",
+    "未連線",
+    "未接続"
+  ],
+  "Local proxy": [
+    "Local proxy",
+    "本地代理",
+    "本機代理",
+    "ローカルプロキシ"
+  ],
+  "Import from text": [
+    "Import from text",
+    "从文本导入",
+    "從文字匯入",
+    "テキストからインポート"
+  ],
+  "Apply": [
+    "Apply",
+    "应用",
+    "套用",
+    "適用"
+  ],
+  "Select": [
+    "Select",
+    "选择",
+    "選取",
+    "選択"
+  ],
+  "Start": [
+    "Start",
+    "启动",
+    "啟動",
+    "開始"
+  ],
+  "Stop": [
+    "Stop",
+    "停止",
+    "停止",
+    "停止"
+  ],
+  "Quit Clash for Windows": [
+    "Quit Clash for Windows",
+    "退出 Clash for Windows",
+    "結束 Clash for Windows",
+    "Clash for Windows を終了"
+  ],
+  "Check UDP": [
+    "Check UDP",
+    "检测 UDP",
+    "檢測 UDP",
+    "UDP を確認"
+  ],
+  "Cancel": [
+    "Cancel",
+    "取消",
+    "取消",
+    "キャンセル"
+  ],
+  "Profile text": [
+    "Profile text",
+    "配置文本",
+    "設定文字",
+    "設定テキスト"
+  ]
+}

@@ -373,7 +373,7 @@ pub(super) async fn serve_control_connection(
         replay,
         ticket_store,
         std::process::id(),
-        |case, stages| engine.run_packet_evidence_staged_transaction(&retirement, case, stages),
+        |case, stages| engine.run_packet_evidence_staged_transaction(retirement, case, stages),
     )
     .await
 }

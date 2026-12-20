@@ -294,9 +294,7 @@ struct EngineToggle: View {
   let model: DesktopModel
   let isTunnel: Bool
   var body: some View {
-    let caps = model.engine.obj("capabilities")
     let on = isTunnel ? model.tunnel : model.proxy
-    let combined = isTunnel ? model.proxy : model.tunnel
     if model.phase == .unknown || model.phase == .failed {
       Label(model.t(isTunnel ? "TUN Mode" : "System Proxy"), systemImage: "questionmark.circle")
         .foregroundStyle(.secondary).help(model.status)
@@ -309,12 +307,7 @@ struct EngineToggle: View {
             model.run(isTunnel ? "set_tun_enabled" : "set_system_proxy_enabled", ["enabled": next])
           })
       ).toggleStyle(.switch).fixedSize()
-        .disabled(
-          !model.canRun
-            || (!on
-              && (!caps.flag(isTunnel ? "tunnel" : "system_proxy")
-                || (combined && !caps.flag("tunnel_system_proxy"))))
-        )
+        .disabled(!model.canToggle(tun: isTunnel))
     }
   }
 }

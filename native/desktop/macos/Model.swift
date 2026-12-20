@@ -200,6 +200,47 @@ final class DesktopModel {
     } catch { issue = error.localizedDescription }
   }
   func t(_ key: String) -> String { messages[key] ?? key }
+  private static let pageKeys: [String: Page] = [
+    "1": .general, "2": .proxies, "3": .profiles, "4": .logs, "5": .connections, "6": .settings,
+  ]
+  func allowsShortcut(_ key: String) -> Bool {
+    guard !handoff, !restartRequired else { return false }
+    if Self.pageKeys[key] != nil || key == "O" { return true }
+    guard ready, !busy else { return false }
+    switch key {
+    case "p", "t": return canToggle(tun: key == "t")
+    case "g", "r", "d": return phase == .connected && mode != nil
+    case "s": return page == .settings && !loading && !settings.isEmpty
+    default: return false
+    }
+  }
+
+  func canToggle(tun: Bool) -> Bool {
+    guard canRun else { return false }
+    if tun ? tunnel : proxy { return true }
+    let capabilities = engine.obj("capabilities")
+    return capabilities.flag(tun ? "tunnel" : "system_proxy")
+      && (!(tun ? proxy : tunnel) || capabilities.flag("tunnel_system_proxy"))
+  }
+
+  func performShortcut(_ key: String) {
+    guard allowsShortcut(key) else { return }
+    if let targetPage = Self.pageKeys[key] {
+      navigate(targetPage)
+      return
+    }
+    switch key {
+    case "O":
+      overview = true
+      navigate(.general)
+    case "p": run("set_system_proxy_enabled", ["enabled": !proxy])
+    case "t": run("set_tun_enabled", ["enabled": !tunnel])
+    case "s": run("write_settings_snapshot", ["settings": settings])
+    case "g", "r", "d":
+      run("set_proxy_mode", ["mode": key == "g" ? "global" : (key == "r" ? "rule" : "direct")])
+    default: break
+    }
+  }
   func navigate(_ next: Page) {
     if next != page {
       detail = nil

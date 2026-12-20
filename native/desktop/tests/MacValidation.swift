@@ -205,6 +205,27 @@ private func checkDesktopEvents(defaults: UserDefaults) throws {
     throw DesktopError("Offline delay batches exceed their admission bounds")
   }
   let model = DesktopModel(defaults: defaults)
+  let initialPage = model.page
+  let initialOverview = model.overview
+  defer {
+    model.overview = initialOverview
+    model.navigate(initialPage)
+  }
+  for (key, page) in [
+    ("1", Page.general), ("2", .proxies), ("3", .profiles), ("4", .logs), ("5", .connections),
+    ("6", .settings),
+  ] {
+    model.performShortcut(key)
+    guard model.page == page else { throw DesktopError("Wrong shortcut destination") }
+  }
+  model.performShortcut("O")
+  guard
+    model.page == .general && model.overview && !model.allowsShortcut("p")
+      && !model.allowsShortcut("t")
+  else {
+    throw DesktopError("Unready runtime accepted network commands")
+  }
+  print("Six navigation shortcuts, overview and unavailable-network controls passed")
   let local = ["a.JsON", "b.yaml", "c.YML", "d.txt", "e.conf"].map {
     URL(fileURLWithPath: "/tmp/" + $0)
   }

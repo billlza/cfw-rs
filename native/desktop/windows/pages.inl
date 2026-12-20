@@ -12,6 +12,71 @@ static DWORD restorePage() {
         throw_hresult(E_INVALIDARG);
     return value;
 }
+void Shell::shortcuts() {
+    using winrt::Windows::System::VirtualKey;
+    using winrt::Windows::System::VirtualKeyModifiers;
+    auto bind = [this](VirtualKey key, Action command, bool shift = false) {
+        Input::KeyboardAccelerator shortcut;
+        shortcut.Key(key);
+        shortcut.Modifiers(shift ? (VirtualKeyModifiers::Control | VirtualKeyModifiers::Shift)
+                                 : VirtualKeyModifiers::Control);
+        shortcut.Invoked(
+            [this, command](auto const &, Input::KeyboardAcceleratorInvokedEventArgs const &args) {
+                if (root.Children().Size() != 1)
+                    return;
+                try {
+                    auto focused = Input::FocusManager::GetFocusedElement(root.XamlRoot());
+                    if (focused && (focused.try_as<TextBox>() || focused.try_as<PasswordBox>() ||
+                                    focused.try_as<ComboBox>()))
+                        return;
+                    args.Handled(true);
+                    command();
+                } catch (hresult_error const &e) {
+                    error(e.message());
+                } catch (std::exception const &e) {
+                    error(to_hstring(e.what()));
+                }
+            });
+        root.KeyboardAccelerators().Append(shortcut);
+    };
+    bind(VirtualKey::Number1, [this] { navigate(0); });
+    bind(VirtualKey::Number2, [this] { navigate(1); });
+    bind(VirtualKey::Number3, [this] { navigate(2); });
+    bind(VirtualKey::Number4, [this] { navigate(4); });
+    bind(VirtualKey::Number5, [this] { navigate(5); });
+    bind(VirtualKey::Number6, [this] { navigate(7); });
+    bind(
+        VirtualKey::O,
+        [this] {
+            generalSettings = false;
+            navigate(0);
+        },
+        true);
+    bind(VirtualKey::R, [this] { refresh(); }, true);
+    for (auto [key, mode] : {std::pair{VirtualKey::G, L"global"}, std::pair{VirtualKey::R, L"rule"},
+                             std::pair{VirtualKey::D, L"direct"}}) {
+        bind(key, [this, mode] {
+            if (connected && !editing && object(controller, L"config").HasKey(L"mode"))
+                mutate(L"set_proxy_mode", with(L"mode", mode));
+        });
+    }
+    bind(VirtualKey::P, [this] {
+        if (canToggle(false))
+            mutate(L"set_system_proxy_enabled", enabled(!proxy));
+    });
+    bind(VirtualKey::T, [this] {
+        if (canToggle(true))
+            mutate(L"set_tun_enabled", enabled(!tunnel));
+    });
+    bind(VirtualKey::S, [this] {
+        if (page == 7 && ready && !editing && !savingTheme && settings.HasKey(L"settings")) {
+            Json args;
+            args.Insert(L"settings", settings.GetNamedObject(L"settings"));
+            mutate(L"write_settings_snapshot", args);
+        }
+    });
+}
+
 void Shell::navigate(unsigned target) {
     if (target > 8) {
         error(tr(L"Unknown page"));
@@ -313,7 +378,6 @@ void Shell::overview() {
     add(left, label(profile, 14, false, true));
     add(hero, columns(left, orb(), 326));
     auto controls = stack(7, true);
-    auto caps = object(engine, L"capabilities");
     auto mode = text(object(controller, L"config"), L"mode");
     for (auto pair : {std::pair{tr(L"Global"), L"global"}, std::pair{tr(L"Rule"), L"rule"},
                       std::pair{tr(L"Direct"), L"direct"}}) {
@@ -327,15 +391,13 @@ void Shell::overview() {
         add(controls,
             label(wstring(tr(L"System Proxy")) + L"  —     " + tr(L"TUN Mode") + L"  —", 14, false, true));
     } else {
-        add(controls, toggle(
-                          tr(L"System Proxy"), proxy,
-                          [this](bool v) { mutate(L"set_system_proxy_enabled", enabled(v)); },
-                          canSwitch() && flag(caps, L"system_proxy") &&
-                              (!tunnel || flag(caps, L"tunnel_system_proxy"))));
         add(controls,
             toggle(
-                tr(L"TUN Mode"), tunnel, [this](bool v) { mutate(L"set_tun_enabled", enabled(v)); },
-                canSwitch() && flag(caps, L"tunnel") && (!proxy || flag(caps, L"tunnel_system_proxy"))));
+                tr(L"System Proxy"), proxy,
+                [this](bool v) { mutate(L"set_system_proxy_enabled", enabled(v)); }, canToggle(false)));
+        add(controls, toggle(
+                          tr(L"TUN Mode"), tunnel,
+                          [this](bool v) { mutate(L"set_tun_enabled", enabled(v)); }, canToggle(true)));
     }
     add(hero, controls);
     auto banner = panel(hero, 18);
@@ -428,7 +490,11 @@ void Shell::general() {
     });
     copy.IsEnabled(effective.HasKey(L"mixed_port"));
     row(L"PowerShell", copy);
-    row(tr(L"Allow LAN"), button(tr(L"Access scope…"), edit));
+    auto lan = button(tr(L"Access scope…"), edit);
+    ToolTipService::SetToolTip(lan,
+                               box_value(hstring(tr(L"LAN sharing uses a separate listener restricted to "
+                                                    L"explicitly trusted private source networks."))));
+    row(tr(L"Allow LAN"), lan);
     row(tr(L"Log level"), button(text(effective, L"log_level", L"—"), edit));
     row(L"IPv6 DNS", toggle(
                          L"IPv6", flag(effective, L"ipv6_dns_enabled"),
@@ -446,6 +512,27 @@ void Shell::general() {
             button(tr(L"Recover background services"), [this] { mutate(L"reconcile_startup_services"); }));
     else
         row(tr(L"Engine"), core);
+    auto snapshot = object(engine, L"snapshot");
+    auto engineState = object(snapshot, L"state");
+    auto desired = text(snapshot, L"desired_mode");
+    for (bool tun : {true, false}) {
+        if ((tun ? tunnel : proxy) ||
+            (desired != L"tunnel_system_proxy" && desired != (tun ? L"tunnel" : L"system_proxy")))
+            continue;
+        auto recovery = stack(8, true);
+        auto command = tun ? L"set_tun_enabled" : L"set_system_proxy_enabled";
+        add(recovery, label(tun ? tr(L"TUN Mode") : tr(L"System Proxy"), 14, true));
+        if (text(engineState, L"state") == L"failed" && !flag(engineState, L"recheck_pending") &&
+            flag(caps, tun ? L"tunnel" : L"system_proxy")) {
+            auto retry = button(tr(L"Retry"), [this, command] { mutate(command, enabled(true)); });
+            retry.IsEnabled(ready && !editing);
+            add(recovery, retry);
+        }
+        auto cancel = button(tr(L"Cancel request"), [this, command] { mutate(command, enabled(false)); });
+        cancel.IsEnabled(ready && !editing);
+        add(recovery, cancel);
+        add(body, panel(recovery));
+    }
     row(L"TUN MTU", button(text(effective, L"tunnel_mtu", L"—"), [this] { editRuntime(L"tunnel_mtu"); }));
     row(tr(L"Home Directory"), button(tr(L"Open"), [this] { call(L"reveal_home_directory"); }));
     row(tr(L"GeoIP Database"), button(tr(L"Check file"), [this] {
@@ -459,13 +546,23 @@ void Shell::general() {
         }));
     row(tr(L"TUN Mode"),
         toggle(
-            L"TUN", tunnel, [this](bool v) { mutate(L"set_tun_enabled", enabled(v)); },
-            canSwitch() && flag(caps, L"tunnel") && (!proxy || flag(caps, L"tunnel_system_proxy"))));
-    row(L"Mixin", label(tr(L"Unavailable"), 13, false, true));
+            L"TUN", tunnel, [this](bool v) { mutate(L"set_tun_enabled", enabled(v)); }, canToggle(true)));
+    row(tr(L"System DNS"), button(tr(L"System DNS"), [this] {
+            info(tr(L"TUN Mode"),
+                 wstring(tr(L"TUN Mode uses a Windows virtual network adapter to route traffic. The switch "
+                            L"is available only when Windows tunnel support is ready.")) +
+                     L"\n\n" +
+                     tr(L"This app does not change Windows network adapter DNS settings. Manage DNS for "
+                        L"each active adapter in Windows Settings → Network & internet."));
+        }));
+    row(L"Mixin", button(tr(L"Unavailable"), [this] {
+            info(L"Mixin", tr(L"Mixin is unavailable: the engine configuration is projected by the app, "
+                              L"and an imported document may only describe routing and outbound policy."));
+        }));
     row(tr(L"System Proxy"),
         toggle(
             tr(L"System Proxy"), proxy, [this](bool v) { mutate(L"set_system_proxy_enabled", enabled(v)); },
-            canSwitch() && flag(caps, L"system_proxy") && (!tunnel || flag(caps, L"tunnel_system_proxy"))));
+            canToggle(false)));
     row(tr(L"Start with Windows"),
         toggle(
             tr(L"Launch at login"), flag(object(settings, L"settings"), L"launch_at_login"),

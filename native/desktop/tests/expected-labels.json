@@ -214,5 +214,71 @@
     "已选择",
     "已選取",
     "選択中"
+  ],
+  "Rename": [
+    "Rename",
+    "重命名",
+    "重新命名",
+    "名前を変更"
+  ],
+  "Updated subscriptions": [
+    "Updated subscriptions",
+    "已更新订阅",
+    "已更新訂閱",
+    "更新済みのサブスクリプション"
+  ],
+  "Local profiles skipped": [
+    "Local profiles skipped",
+    "已略过本地配置",
+    "已略過本機設定",
+    "除外したローカルプロファイル"
+  ],
+  "Update all": [
+    "Update all",
+    "全部更新",
+    "全部更新",
+    "すべて更新"
+  ],
+  "Close": [
+    "Close",
+    "关闭",
+    "關閉",
+    "閉じる"
+  ],
+  "Credentials": [
+    "Credentials",
+    "凭据",
+    "憑證資料",
+    "認証情報"
+  ],
+  "No credentials required": [
+    "No credentials required",
+    "此配置无需凭据",
+    "這份設定不需要憑證",
+    "認証情報は不要です"
+  ],
+  "Startup apps": [
+    "Startup apps",
+    "启动应用",
+    "啟動應用程式",
+    "スタートアップ アプリ"
+  ],
+  "Force Quit": [
+    "Force Quit",
+    "强制退出",
+    "強制結束",
+    "強制終了"
+  ],
+  "Copy": [
+    "Copy",
+    "复制",
+    "複製",
+    "コピー"
+  ],
+  "Show node list": [
+    "Show node list",
+    "显示节点列表",
+    "顯示節點列表",
+    "ノード一覧を表示"
   ]
 }

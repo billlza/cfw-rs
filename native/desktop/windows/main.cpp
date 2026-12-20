@@ -178,6 +178,16 @@ struct Shell {
         probeResult = Json{};
         revision.reset();
     }
+    bool canToggle(bool tun) const {
+        if (!canSwitch())
+            return false;
+        if (tun ? tunnel : proxy)
+            return true;
+        auto caps = object(engine, L"capabilities");
+        return flag(caps, tun ? L"tunnel" : L"system_proxy") &&
+               (!(tun ? proxy : tunnel) || flag(caps, L"tunnel_system_proxy"));
+    }
+    void shortcuts();
     void checkedProbe(wstring const &command, Json const &args);
     void showProbe();
     void profileActions(StackPanel const &rows, Json const &p);
@@ -219,6 +229,18 @@ struct Shell {
     unsigned page{};
     wstring query, selection, checkId;
     size_t localeIndex{};
+    // Dashboard refresh independently reads the controller, both streams,
+    // profiles, preferences and the engine. Only rebuild General's controls
+    // when something they display or capture has changed. Retain focus and
+    // UI Automation identities through unrelated replies.
+    struct GeneralState {
+        size_t language;
+        bool dark, ready, editing, connected, proxy, tunnel, recover;
+        double width, height;
+        hstring state, desired, capabilities, runtime, preferences;
+        bool operator==(GeneralState const &) const = default;
+    };
+    std::optional<GeneralState> lastGeneral;
     // A missing translation must fail the build, including labels split
     // across multiple literal tokens. No catalog search runs on the UI thread.
     struct MessageKey {
@@ -945,6 +967,7 @@ void Shell::launch() {
             }))
             error(tr(L"Service busy or unavailable"));
     });
+    shortcuts();
     root.AllowDrop(true);
     root.DragOver([this](auto const &, DragEventArgs const &args) {
         using namespace winrt::Windows::ApplicationModel::DataTransfer;
@@ -1034,6 +1057,30 @@ void Shell::stat() {
     }
 }
 void Shell::render() {
+    std::optional<GeneralState> nextGeneral;
+    if (page == 0 && generalSettings) {
+        auto snapshot = object(engine, L"snapshot");
+        nextGeneral = GeneralState{localeIndex,
+                                   dark,
+                                   ready,
+                                   editing,
+                                   connected,
+                                   proxy,
+                                   tunnel,
+                                   flag(engine, L"startup_recovery_available"),
+                                   root.ActualWidth(),
+                                   root.ActualHeight(),
+                                   object(snapshot, L"state").Stringify(),
+                                   field(snapshot, L"desired_mode").Stringify(),
+                                   object(engine, L"capabilities").Stringify(),
+                                   runtime.Stringify(),
+                                   object(settings, L"settings").Stringify()};
+        if (nextGeneral == lastGeneral) {
+            stat();
+            return;
+        }
+    }
+    lastGeneral.reset();
     const std::vector<wstring> titles{tr(L"General"),   tr(L"Proxies"),  tr(L"Profiles"),
                                       tr(L"Providers"), tr(L"Logs"),     tr(L"Connections"),
                                       tr(L"Rules"),     tr(L"Settings"), tr(L"About & Feedback")};
@@ -1131,6 +1178,7 @@ void Shell::render() {
     } else
         workspace();
     stat();
+    lastGeneral = std::move(nextGeneral);
 }
 #include "forms.inl"
 #include "proxies.inl"

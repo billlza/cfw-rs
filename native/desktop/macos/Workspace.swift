@@ -12,6 +12,7 @@ struct GeneralSettings: View {
   let model: DesktopModel
   @State private var form = false
   @State private var geo: String?
+  @State private var geoHelp: String?
   var effective: Record { model.runtime.obj("effective") }
   var body: some View {
     ScrollView {
@@ -45,7 +46,10 @@ struct GeneralSettings: View {
               set: { enabled in
                 if enabled { form = true } else { model.run("set_allow_lan", ["enabled": false]) }
               })
-          ).labelsHidden().toggleStyle(.switch)
+          ).labelsHidden().toggleStyle(.switch).help(
+            model.t(
+              "LAN sharing uses a separate listener restricted to explicitly trusted private source networks."
+            ))
         }
         row("Log Level", "list.bullet") { Button(effective.label("log_level")) { form = true } }
         row("IPv6 DNS", "globe") { RuntimeToggle(model: model, key: "ipv6_dns_enabled") }
@@ -87,19 +91,32 @@ struct GeneralSettings: View {
           }
         }
         row("TUN Mode", "lock.shield") {
-          if model.phase == .approval || model.phase == .pending {
-            Button(model.t("Cancel")) { model.run("set_tun_enabled", ["enabled": false]) }
-          }
-          if model.state == "awaiting_approval" {
-            Button(model.t("Approve")) { model.run("set_tun_enabled", ["enabled": true]) }
-          }
-          EngineToggle(model: model, isTunnel: true).labelsHidden()
+          recovery(tun: true)
+          EngineToggle(model: model, isTunnel: true).labelsHidden().help(
+            model.t(
+              "TUN Mode runs the packet tunnel as a signed NetworkExtension System Extension. macOS asks for approval once, under System Settings › General › Login Items & Extensions; until it is approved the switch stays unavailable."
+            ))
+          Button {
+            geoHelp =
+              model.t(
+                "TUN Mode runs the packet tunnel as a signed NetworkExtension System Extension. macOS asks for approval once, under System Settings › General › Login Items & Extensions; until it is approved the switch stays unavailable."
+              ) + "\n\n"
+              + model.t(
+                "This app never writes host DNS, because the legacy restore value carries no per-service ownership identity. Clear or set custom DNS per service in System Settings › Network › Details › DNS."
+              )
+          } label: {
+            Image(systemName: "info.circle")
+          }.accessibilityLabel(model.t("System DNS"))
         }
-        row("Mixin", "square.stack") { Text(model.t("Unavailable")).foregroundStyle(.secondary) }
-        row("System Proxy", "network.badge.shield.half.filled") {
-          if model.phase == .pending && model.target.contains("proxy") {
-            Button(model.t("Cancel")) { model.run("set_system_proxy_enabled", ["enabled": false]) }
+        row("Mixin", "square.stack") {
+          Button(model.t("Unavailable")) {
+            geoHelp = model.t(
+              "Mixin is unavailable: the engine configuration is projected by the app, and an imported document may only describe routing and outbound policy."
+            )
           }
+        }
+        row("System Proxy", "network.badge.shield.half.filled") {
+          recovery(tun: false)
           EngineToggle(model: model, isTunnel: false).labelsHidden()
         }
         row("Start with macOS", "power") {
@@ -113,7 +130,31 @@ struct GeneralSettings: View {
           ).labelsHidden().toggleStyle(.switch)
         }
       }.disabled(!model.ready || model.busy).padding(.horizontal, 18).padding(.vertical, 6).card()
-    }.sheet(isPresented: $form) { NetworkForm(model: model, source: model.runtime) }
+    }.alert(
+      model.t("General"),
+      isPresented: Binding(get: { geoHelp != nil }, set: { if !$0 { geoHelp = nil } })
+    ) {
+      Button(model.t("Close")) { geoHelp = nil }
+    } message: {
+      Text(geoHelp ?? "")
+    }
+    .sheet(isPresented: $form) { NetworkForm(model: model, source: model.runtime) }
+  }
+  @ViewBuilder func recovery(tun: Bool) -> some View {
+    let requested =
+      model.target == "tunnel_system_proxy" || model.target == (tun ? "tunnel" : "system_proxy")
+    let active = tun ? model.tunnel : model.proxy
+    let command = tun ? "set_tun_enabled" : "set_system_proxy_enabled"
+    if requested && !active && model.phase != .unknown {
+      if (tun && model.state == "awaiting_approval")
+        || (model.phase == .failed && !model.snapshot.obj("state").flag("recheck_pending"))
+      {
+        Button(model.t(model.state == "awaiting_approval" ? "Approve" : "Retry")) {
+          model.run(command, ["enabled": true])
+        }.disabled(!model.engine.obj("capabilities").flag(tun ? "tunnel" : "system_proxy"))
+      }
+      Button(model.t("Cancel request")) { model.run(command, ["enabled": false]) }
+    }
   }
   func row<Content: View>(_ key: String, _ icon: String, @ViewBuilder content: () -> Content)
     -> some View

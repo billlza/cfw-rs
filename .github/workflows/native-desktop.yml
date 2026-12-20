@@ -76,7 +76,11 @@ jobs:
       - name: Verify 0.5.1 and 0.6.0 data round trips and schema refusal
         if: matrix.lane == 'upgrade'
         shell: pwsh
-        run: python native/desktop/tests/verify-data.py "$env:RUNNER_TEMP/cfw-previous/source"
+        run: |
+          python native/desktop/tests/verify-051.py "$env:RUNNER_TEMP/cfw-previous/source"
+          if ($LASTEXITCODE) {throw 'Missing 0.5.1 native binding'}
+          python native/desktop/tests/verify-data.py "$env:RUNNER_TEMP/cfw-previous/source"
+          if ($LASTEXITCODE) {throw 'Cross-version data verification failed'}
       - name: Test installation, service ownership and native user traffic
         if: matrix.lane != 'desktop'
         env:

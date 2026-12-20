@@ -2,7 +2,9 @@ import AppKit
 import SwiftUI
 
 @main @MainActor
-final class DesktopApplication: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class DesktopApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
+  NSMenuItemValidation
+{
   private let window = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
     styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -88,7 +90,7 @@ final class DesktopApplication: NSObject, NSApplicationDelegate, NSWindowDelegat
     main.addItem(withTitle: "Clash for Mac", action: nil, keyEquivalent: "").submenu = root
     for (label, id, key) in [
       ("About Clash for Mac", "about", ""), ("Check for Update…", "check-update", ""),
-      ("Reload dashboard", "reload-dashboard", "r"),
+      ("Reload dashboard", "reload-dashboard", "R"),
       ("Open diagnostic logs…", "diagnostic-logs", ""), ("Quit Clash for Mac", "quit", "q"),
     ] {
       let item = root.addItem(
@@ -104,6 +106,17 @@ final class DesktopApplication: NSObject, NSApplicationDelegate, NSWindowDelegat
     ] {
       edit.addItem(withTitle: model.t(label), action: Selector(action), keyEquivalent: key)
     }
+    let controls = NSMenu(title: model.t("General"))
+    main.addItem(withTitle: controls.title, action: nil, keyEquivalent: "").submenu = controls
+    for (label, key) in [
+      ("General", "1"), ("Proxies", "2"), ("Profiles", "3"), ("Logs", "4"),
+      ("Connections", "5"), ("Settings", "6"), ("Native Overview", "O"), ("Global", "g"),
+      ("Rule", "r"), ("Direct", "d"), ("System Proxy", "p"), ("TUN Mode", "t"), ("Save", "s"),
+    ] {
+      let item = controls.addItem(
+        withTitle: model.t(label), action: #selector(shortcut(_:)), keyEquivalent: key)
+      item.target = self
+    }
     let windows = NSMenu(title: model.t("Window"))
     main.addItem(withTitle: windows.title, action: nil, keyEquivalent: "").submenu = windows
     windows.addItem(
@@ -113,6 +126,16 @@ final class DesktopApplication: NSObject, NSApplicationDelegate, NSWindowDelegat
       withTitle: model.t("Zoom"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
     NSApp.windowsMenu = windows
     NSApp.mainMenu = main
+  }
+  func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+    guard menuItem.action == #selector(shortcut(_:)) else { return true }
+    return window.isKeyWindow && window.attachedSheet == nil
+      && !(window.firstResponder is NSTextView)
+      && model.allowsShortcut(menuItem.keyEquivalent)
+  }
+  @objc private func shortcut(_ item: NSMenuItem) {
+    guard validateMenuItem(item) else { return }
+    model.performShortcut(item.keyEquivalent)
   }
   @objc private func menuItem(_ sender: NSMenuItem) {
     guard let id = sender.representedObject as? String else { return }

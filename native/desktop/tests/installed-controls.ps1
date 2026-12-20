@@ -40,13 +40,27 @@ function Invoke-DesktopControl([string]$Title) {
 function Set-Integration([string]$Name,[bool]$On,[string]$Status){
     $pattern=[System.Windows.Automation.TogglePattern]::Pattern
     $selector='^'+[Regex]::Escape($Name)+'$'
-    $control=Find-DesktopControl 'ToggleSwitch' $selector
-    $toggle=$control.GetCurrentPattern($pattern)
-    if(!$control.Current.IsEnabled -or [int]$toggle.Current.ToggleState -ne [int](!$On)){
-        throw "Unexpected initial state for $Name"
+    # Acquire a stable element before sending the single toggle. Never replay a
+    # COM failure: the first action might already have reached the coordinator.
+    $oldId=$null
+    for ($attempt=1; $attempt -le 8; $attempt++) {
+        $control=Find-DesktopControl 'ToggleSwitch' $selector
+        $toggle=$control.GetCurrentPattern($pattern)
+        if(!$control.Current.IsEnabled -or [int]$toggle.Current.ToggleState -ne [int](!$On)){
+            throw "Unexpected initial state for $Name"
+        }
+        $currentId=($control.GetRuntimeId() -join '.')
+        if ($currentId -ceq $oldId){break}
+        $oldId=$currentId
+        Start-Sleep -Milliseconds 300
     }
-    $oldId=($control.GetRuntimeId() -join '.')
-    $toggle.Toggle()
+    if ($attempt -gt 8){throw "Unstable $Name control"}
+    try { $toggle.Toggle() }
+    catch {
+        $current=Find-DesktopControl 'ToggleSwitch' $selector
+        $replaced=(($current.GetRuntimeId() -join '.') -cne $oldId)
+        throw "Single $Name toggle failed. Control replaced=$replaced, HRESULT=$($_.Exception.HResult)"
+    }
     # Wait for the confirmed state after the Rust command has completed and
     # the dashboard has replaced the initiating control with a new snapshot.
     $until=[datetime]::UtcNow.AddSeconds(35)
@@ -170,6 +184,21 @@ public static class NativeTheme {
         if(!$matchesChoice){throw "Rendered theme mismatch for $choice, luminance $sample"}
         Write-Output "WinUI $choice luminance $([math]::Round($sample,1))"
     }
+    Invoke-DesktopControl (Get-Label 'Profiles')
+    Invoke-DesktopControl (Get-Label 'Rename')
+    $name=Find-DesktopControl 'TextBox' '.*'
+    $name.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('CFW revision check')
+    Invoke-DesktopControl (Get-Label 'Apply')
+    $null=Find-DesktopControl 'TextBlock' '^CFW revision check\s*$'
+    Invoke-DesktopControl (Get-Label 'Credentials')
+    $null=Find-DesktopControl 'TextBlock' ([regex]::Escape((Get-Label 'No credentials required')))
+    Invoke-DesktopControl (Get-Label 'Close')
+    Invoke-DesktopControl (Get-Label 'Update all')
+    $updated=[regex]::Escape((Get-Label 'Updated subscriptions'))
+    $local=[regex]::Escape((Get-Label 'Local profiles skipped'))
+    $null=Find-DesktopControl 'TextBlock' ("$updated\s+0\s+$local\s+1")
+    Invoke-DesktopControl (Get-Label 'Close')
+    Write-Output 'Verified native rename, empty credential requirements and local-only subscription update'
     Invoke-DesktopControl (Get-Label 'General')
 }elseif($Operation -eq 'system-on' -or $Operation -eq 'join'){
     Set-Integration (Get-Label 'System Proxy') $true 'Connected'

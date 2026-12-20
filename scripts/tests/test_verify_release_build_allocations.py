@@ -814,6 +814,25 @@ class ReleaseBuildAllocationTests(unittest.TestCase):
                 ):
                     allocations.validate_closed_contract(value)
 
+    def test_maintenance_reservation_cannot_be_activated_reused_or_claimed_as_published(self) -> None:
+        path = allocations.CLOSED_CONTRACT_PATHS["0.5.2"]
+        value = allocations.load_contract(path)
+        allocations.validate_closed_contract(value)
+        self.assertIsNone(value["active_ga"])
+        reserved, = value["allocations"]
+        self.assertEqual(reserved["status"], "reserved_on_maintenance_branch")
+        with self.assertRaises(allocations.ReleaseBuildAllocationError):
+            allocations.validate_contract(value, expected_ga=reserved["build"])
+        for status in ("active_ga", "published", "retired_unbuilt_policy_superseded"):
+            changed = {**value, "allocations": [{**reserved, "status": status}]}
+            if status == "active_ga":
+                changed["active_ga"] = reserved["build"]
+            with self.subTest(status=status), self.assertRaises(allocations.ReleaseBuildAllocationError):
+                allocations.validate_closed_contract(changed)
+        leaked = {**allocations.load_contract(), "allocations": [reserved]}
+        with self.assertRaises(allocations.ReleaseBuildAllocationError):
+            allocations.validate_contract(leaked, expected_ga=GA_BUILD)
+
     def test_closed_0_5_0_keeps_its_published_ga(self) -> None:
         path = allocations.CLOSED_CONTRACT_PATHS["0.5.0"]
         published, role, status = allocations.PUBLISHED_GA_V050

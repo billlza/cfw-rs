@@ -3,6 +3,7 @@ import tempfile
 import tomllib
 import unittest
 
+from scripts.tests.release_identity_fixture import next_patch
 from scripts.release_artifact_set import (
     ArtifactSetError,
     RELEASE_VERIFIER_ISOLATED_WORKSPACE,
@@ -39,7 +40,7 @@ class ReleaseVerifierLockTests(unittest.TestCase):
                     expected = ("cfw-release-verifier", version)
                     digest = _validate_isolated_release_verifier_lock(path, {"crates": []}, expected)
                     self.assertRegex(digest, "^[0-9a-f]{64}$")
-                    for wrong in (("different", version), ("cfw-release-verifier", "0.6.0")):
+                    for wrong in (("different", version), ("cfw-release-verifier", next_patch(version))):
                         with self.assertRaisesRegex(ArtifactSetError, "unexpected local package"):
                             _validate_isolated_release_verifier_lock(path, {"crates": []}, wrong)
                     with path.open("a", encoding="utf-8") as stream:

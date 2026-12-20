@@ -430,7 +430,7 @@ mod tests {
         }
         let attempt = attempt();
         assert_eq!(
-            review(attempt.home.path(), "0.6.0", 60001),
+            review(attempt.home.path(), "0.5.1", 51005),
             Ok(InstallOutcome::None)
         );
         assert_eq!(attempt.journal.load().expect("load"), None);

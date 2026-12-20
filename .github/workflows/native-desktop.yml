@@ -10,6 +10,31 @@ concurrency:
   group: native-desktop-${{ github.sha }}
   cancel-in-progress: true
 jobs:
+  macos-update-tests:
+    name: macOS upgrade and recovery contract tests
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.14.10"
+      - name: Check version ownership and predecessor recovery
+        env:
+          EXPECTED_SOURCE: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          python3 -m scripts.verify_release_build_allocations
+          python3 -m unittest \
+            scripts.tests.test_verify_release_build_allocations \
+            scripts.tests.test_ga_runtime_acceptance \
+            scripts.tests.test_validate_updater_archive \
+            scripts.tests.test_archive_install_history
+
   windows:
     strategy:
       fail-fast: false
@@ -81,7 +106,7 @@ jobs:
         if: matrix.lane != 'desktop'
         with:
           python-version: ${{ steps.engine-pins.outputs.version }}
-      - name: Verify 0.5.1 and 0.6.0 data round trips and schema refusal
+      - name: Verify data round trips with the previous release and reject incompatible schemas
         if: matrix.lane == 'upgrade'
         shell: pwsh
         run: |

@@ -4911,7 +4911,7 @@ class GARuntimeSystemExtensionTests(unittest.TestCase):
             for version in (
                 f"{next_patch(PRODUCT_VERSION)}/{TO_BUILD}",
                 f"{PRODUCT_VERSION}/{NEXT_GA_BUILD}",
-                "0.6.0/60001",
+                f"{next_patch(PRODUCT_VERSION)}/{NEXT_GA_BUILD}",
                 "0.4.0/9223372036854775807",
             )
         }

@@ -24,6 +24,7 @@ ROLES: Final = frozenset({"validation", "final", "ga"})
 STATUSES: Final = frozenset(
     {
         "active_ga",
+        "reserved_on_maintenance_branch",
         "retired_after_notarization_before_install",
         "retired_after_notarization_before_install_preflight_protocol_incompatible",
         "retired_after_notarization_before_install_runtime_preflight_failed",
@@ -395,16 +396,18 @@ POLICIES: Final = {
         published=PUBLISHED_GA_V051,
         closed=True,
     ),
-    # Opened after 0.5.1 was published, at its first GA allocation.
+    # This source line cannot activate or reuse the 0.5.2 reservation.
+    # Its original line still owns that number. No retirement, signing or
+    # publication is implied. Reconcile its receipts before integrating lines.
     "0.5.2": LedgerPolicy(
         product_version="0.5.2",
         relative_path=Path("docs/release/build-allocations-v052.json"),
         first_build=52001,
-        immutable_prefix=(),
+        immutable_prefix=(("52001", "ga", "reserved_on_maintenance_branch"),),
         superseded=None,
         retired_ga=(),
         published=None,
-        closed=False,
+        closed=True,
     ),
     # The 0.6 development line reserves a separate identity. Do not declare
     # the independent 0.5.2 line published or retired without its receipts.

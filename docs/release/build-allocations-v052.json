@@ -1,1 +1,1 @@
-{"active_ga":"52001","allocations":[{"build":"52001","role":"ga","status":"active_ga"}],"document":"cfm-release-build-allocation-v2","product_version":"0.5.2"}
+{"active_ga":null,"allocations":[{"build":"52001","role":"ga","status":"reserved_on_maintenance_branch"}],"document":"cfm-release-build-allocation-v2","product_version":"0.5.2"}

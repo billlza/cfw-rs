@@ -12,6 +12,7 @@ use automation::{read_automation_settings, request_wifi_name_access, write_autom
 use diagnostics::{Diagnostics, report_dashboard_startup};
 mod desktop;
 mod desktop_instance;
+mod desktop_search;
 mod engine;
 mod engine_controls;
 #[cfg(unix)]

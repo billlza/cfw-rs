@@ -8,6 +8,8 @@ func validateWindow(_ window: NSWindow, model: DesktopModel) async throws {
   else { throw DesktopError("Missing validation directory") }
   try checkMaintenanceAdmission()
   try checkAutomationEditor()
+  try checkSessionOptions(defaults: model.defaults)
+  try checkListSearch()
   try checkDesktopEvents(defaults: model.defaults)
   let root = URL(fileURLWithPath: output)
   func capture(_ name: String) async throws {
@@ -195,6 +197,73 @@ private func checkAutomationEditor() throws {
     throw DesktopError("Removed shortcut or Wi-Fi name survived editing")
   }
   print("Automation edits and revision round trip passed")
+}
+
+private func checkListSearch() throws {
+  let sample: [Record] = [
+    [
+      "id": "1", "metadata": ["host": "B.test", "processPath": "/Browser"], "started_ms": 1,
+      "upload": 15, "download": 500, "chains": ["London"], "rate": ["up": 2, "down": 3],
+    ],
+    [
+      "id": "2", "metadata": ["destinationIP": "10.1.2.3"], "started_ms": 2,
+      "upload": 20, "download": 90, "rate": ["up": 3, "down": 1],
+    ],
+    ["id": "3", "metadata": ["host": "A.test"], "upload": 15, "download": 700],
+  ]
+  func ids(
+    _ order: ConnectionSort, _ descending: Bool = false,
+    _ expression: String = "", show: Bool = true
+  ) -> String {
+    order.visible(sample, search: ListSearch(expression), showProcess: show, descending: descending)
+      .map { $0.string("id") }.joined()
+  }
+  guard ids(.started) == "123", ids(.started, true) == "213", ids(.host) == "231",
+    ids(.upload) == "132", ids(.download, true) == "312", ids(.speed) == "213",
+    ids(.up, true) == "213", ids(.down, true) == "123",
+    ids(.started, false, #"london|10\.1\."#) == "12",
+    ids(.started, false, "BROWSER") == "1",
+    ids(.started, false, "BROWSER", show: false).isEmpty,
+    ListSearch("[").literal, ListSearch("[").matches("log[0]")
+  else { throw DesktopError("Connection search, sorting or process visibility regressed") }
+  print("Native expression search, connection ordering and process filtering passed")
+}
+
+@MainActor
+private func checkSessionOptions(defaults: UserDefaults) throws {
+  let session = DesktopModel(defaults: defaults)
+  session.groupTimeouts["A"] = true
+  guard session.hidesTimeouts(in: "A"), !session.hidesTimeouts(in: "B") else {
+    throw DesktopError("Timeout filter escaped its proxy group")
+  }
+  session.hideTimeouts = true
+  guard session.groupTimeouts.isEmpty, session.hidesTimeouts(in: "B") else {
+    throw DesktopError("The session default did not replace group overrides")
+  }
+  session.showProcess = false
+  let original: Record = ["stream_id": 17, "stream": "connections"]
+  session.stream = original
+  guard session.cleanupBinding(for: "select_proxy") == nil else {
+    throw DesktopError("Cleanup requested for an empty stream")
+  }
+  session.traffic = ["connections": [["id": "first"]]]
+  guard session.cleanupBinding(for: "select_profile") == nil,
+    session.cleanupBinding(for: "set_proxy_mode") != nil,
+    let binding = session.cleanupBinding(for: "select_proxy"), session.canCleanUp(binding)
+  else { throw DesktopError("Unexpected routing cleanup scope") }
+  session.stream["stream_id"] = 18
+  guard !session.canCleanUp(binding) else { throw DesktopError("Stale connection cleanup") }
+  session.paused = true
+  guard session.cleanupBinding(for: "select_proxy") == nil else {
+    throw DesktopError("Cleanup requested while paused")
+  }
+  session.paused = false
+  session.breakOnProxyChange = false
+  let reopened = DesktopModel(defaults: defaults)
+  guard session.cleanupBinding(for: "set_proxy_mode") == nil,
+    !reopened.hidesTimeouts(in: "A"), reopened.showProcess, reopened.breakOnProxyChange
+  else { throw DesktopError("Session settings changed persistent preferences") }
+  print("Session filters and connection cleanup binding passed")
 }
 
 @MainActor

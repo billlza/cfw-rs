@@ -37,6 +37,25 @@ function Use-Desktop([string]$Expected,[string[]]$Clicks) {
             if(!$item){throw "Button not found: $name"}
             $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
             Start-Sleep -Milliseconds 550
+            if ($name -ceq 'Settings') {
+                $defaults=[ordered]@{
+                    'Hide timed-out nodes by default'=$false
+                    'Close connections after a node or mode change'=$true
+                    'Show process'=$true
+                }
+                foreach ($key in $defaults.Keys) {
+                    $title=Get-Label $key
+                    $controls=@(Get-Controls | Where-Object {
+                        $_.Current.ClassName -ceq 'ToggleSwitch' -and $_.Current.Name -ceq $title
+                    })
+                    if ($controls.Count -ne 1) {throw "Missing session option after restart: $key"}
+                    $switch=$controls[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+                    if ([int]$switch.Current.ToggleState -ne [int]$defaults[$key]) {
+                        throw "Session option incorrectly persisted: $key"
+                    }
+                }
+                Write-Output 'Verified session defaults after restart'
+            }
         }
         if(!$p.CloseMainWindow() -or !$p.WaitForExit(15000) -or $p.ExitCode -ne 0){throw 'Exit failed'}
     } finally {
@@ -44,7 +63,7 @@ function Use-Desktop([string]$Expected,[string[]]$Clicks) {
         $p.Dispose()
     }
 }
-Use-Desktop 'Claude' @('General settings','Connections','Connection diagnostics')
+Use-Desktop 'Claude' @('Settings','General','General settings','Connections','Connection diagnostics')
 Use-Desktop (Get-Label 'System request path') @('Live connections','General')
 Use-Desktop 'TUN MTU' @('Overview')
 Use-Desktop 'Claude' @()

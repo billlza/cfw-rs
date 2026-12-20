@@ -93,7 +93,7 @@ void Shell::navigate(unsigned target) {
         stopLatency = true;
     page = target;
     selection.clear();
-    query.clear();
+    setSearch({});
     reveal = false;
     DWORD value = page | (generalSettings ? 16u : 0u) | (diagnostic ? 32u : 0u);
     auto result =
@@ -697,6 +697,33 @@ void Shell::diagnostics() {
     add(body, tools);
     showProbe();
 }
+void Shell::connectionSortControls() {
+    auto controls = stack(10, true);
+    ComboBox order;
+    for (auto title : {tr(L"Start time"), tr(L"Host"), tr(L"Uploaded"), tr(L"Downloaded"),
+                       tr(L"Transfer speed"), tr(L"Upload speed"), tr(L"Download speed")})
+        order.Items().Append(box_value(hstring(title)));
+    order.SelectedIndex(static_cast<int32_t>(connectionOrder));
+    order.SelectionChanged([this](auto const &sender, auto const &) {
+        auto index = sender.template as<ComboBox>().SelectedIndex();
+        if (index < 0 || index > static_cast<int32_t>(Order::Down))
+            return;
+        connectionOrder = static_cast<Order>(index);
+        descending = false;
+        firstRow = 0;
+        render();
+    });
+    add(controls, order);
+    add(controls, button(descending ? tr(L"Descending order") : tr(L"Ascending order"), [this] {
+            descending = !descending;
+            firstRow = 0;
+            render();
+        }));
+    if (!query.empty() && !expression)
+        add(controls, label(tr(L"Plain text search"), 13, false, true));
+    add(body, controls);
+}
+
 void Shell::connections() {
     auto actions = stack(8, true);
     add(actions, label(wstring(tr(L"Live connections")) + L"   " + text(frame, L"count", L"—"), 18, true));
@@ -716,8 +743,7 @@ void Shell::connections() {
         }));
     add(actions, button(tr(L"Search"), [this] {
             input(tr(L"Search domains, processes or rules"), query, [this](wstring q) {
-                query = q;
-                firstRow = 0;
+                setSearch(std::move(q));
                 render();
             });
         }));
@@ -730,34 +756,94 @@ void Shell::connections() {
             }));
     }
     add(body, actions);
+    connectionSortControls();
     auto list = stack(6), detail = stack(10);
     const auto all = array(frame, L"connections");
-    size_t matched = 0;
-    if (firstRow >= all.Size())
-        firstRow = 0;
+    // Extract WinRT keys once per row, then create at most one page of controls.
+    struct Entry {
+        Json row;
+        wstring host;
+        std::optional<double> key;
+    };
+    std::vector<Entry> rows;
+    rows.reserve(all.Size());
     for (auto const &value : all) {
-        if (query.empty() && (matched < firstRow || matched >= firstRow + batchSize)) {
-            ++matched;
-            continue;
-        }
         auto row = value.GetObject(), meta = object(row, L"metadata");
-        auto process = text(meta, L"processPath");
-        auto name = process.substr(process.find_last_of(L"\\/") + 1);
         auto host = text(meta, L"host");
         if (host.empty())
             host = text(meta, L"destinationIP", L"—");
+        if (!query.empty()) {
+            auto line = host + L" " + text(meta, L"sourceIP") + L" " + text(meta, L"destinationIP") +
+                        L" " + text(meta, L"network") + L" " + text(meta, L"type") + L" " + text(row, L"rule");
+            if (showProcess)
+                line += L" " + text(meta, L"processPath");
+            for (auto const &chain : array(row, L"chains"))
+                line += L" " + wstring(chain.GetString());
+            if (!matches(line))
+                continue;
+        }
+        std::optional<double> key;
+        switch (connectionOrder) {
+        case Order::Host:
+            break;
+        case Order::Start: {
+            auto stamp = field(row, L"started_ms");
+            if (stamp.ValueType() == Kind::Number)
+                key = stamp.GetNumber();
+            break;
+        }
+        case Order::Uploaded:
+            key = row.GetNamedNumber(L"upload");
+            break;
+        case Order::Downloaded:
+            key = row.GetNamedNumber(L"download");
+            break;
+        case Order::Speed:
+        case Order::Up:
+        case Order::Down: {
+            auto sample = field(row, L"rate");
+            if (sample.ValueType() == Kind::Object) {
+                auto metrics = sample.GetObject();
+                double sent = metrics.GetNamedNumber(L"up"), received = metrics.GetNamedNumber(L"down");
+                key = connectionOrder == Order::Speed ? sent + received
+                      : connectionOrder == Order::Up  ? sent
+                                                      : received;
+            }
+            break;
+        }
+        }
+        rows.push_back({row, std::move(host), key});
+    }
+    std::stable_sort(rows.begin(), rows.end(), [this](Entry const &a, Entry const &b) {
+        if (connectionOrder == Order::Host) {
+            int cmp = CompareStringOrdinal(a.host.c_str(), -1, b.host.c_str(), -1, TRUE);
+            return cmp == (descending ? CSTR_GREATER_THAN : CSTR_LESS_THAN);
+        }
+        if (!a.key || !b.key)
+            return a.key.has_value() && !b.key.has_value();
+        return descending ? *a.key > *b.key : *a.key < *b.key;
+    });
+    paginate(rows.size());
+    for (size_t i = firstRow; i < std::min(rows.size(), firstRow + batchSize); ++i) {
+        auto const &row = rows[i].row;
+        auto const &host = rows[i].host;
+        auto process = showProcess ? text(object(row, L"metadata"), L"processPath") : wstring{};
+        auto name = process.substr(process.find_last_of(L"\\/") + 1);
         auto id = text(row, L"id");
-        if (!query.empty() && (name + host + text(row, L"rule")).find(query) == wstring::npos)
-            continue;
-        ++matched;
-        if (matched <= firstRow || matched > firstRow + batchSize)
-            continue;
+        wstring value = L"—";
+        if (connectionOrder == Order::Start || connectionOrder == Order::Host)
+            value = L"↓ " + rate(object(row, L"rate"), L"down");
+        else if (rows[i].key) {
+            value = quantity(*rows[i].key);
+            if (connectionOrder != Order::Uploaded && connectionOrder != Order::Downloaded)
+                value += L"/s";
+        }
         auto b = button(
-            name + L"  " + host + L"    ↓ " + rate(object(row, L"rate"), L"down"),
+            name + L"  " + host + L"    " + value,
             [this, id] {
-                selection = id;
+                selection = selection == id ? wstring{} : id;
                 if (stream.HasKey(L"stream_id")) {
-                    auto request = with(L"id", id);
+                    auto request = selection.empty() ? Json{} : with(L"id", id);
                     request.Insert(L"expected", stream);
                     call(L"inspect_connection", request);
                 }
@@ -769,7 +855,8 @@ void Shell::connections() {
         add(list, b);
         if (id == selection && !id.empty()) {
             add(detail, label(tr(L"Connection path"), 18, true));
-            add(detail, label(name.empty() ? tr(L"Not provided") : name));
+            if (showProcess)
+                add(detail, label(name.empty() ? tr(L"Not provided") : name));
             add(detail, label(host));
             add(detail, label(wstring(tr(L"Matched rule")) + L"   " + text(row, L"rule", L"—")));
             for (auto const &chain : array(row, L"chains"))
@@ -799,8 +886,13 @@ void Shell::connections() {
             add(detail, plotArea);
             add(detail, label(wstring(tr(L"Uploaded")) + L"   " + text(row, L"upload") + L" B"));
             add(detail, label(wstring(tr(L"Downloaded")) + L"   " + text(row, L"download") + L" B"));
-            add(detail, button(tr(L"Details"),
-                               [this, row] { info(tr(L"Connection Info"), wstring(row.Stringify())); }));
+            add(detail, button(tr(L"Details"), [this, row] {
+                    auto details = Json::Parse(row.Stringify());
+                    auto metadata = details.GetNamedObject(L"metadata");
+                    if (!showProcess && metadata.HasKey(L"processPath"))
+                        metadata.Remove(L"processPath");
+                    info(tr(L"Connection Info"), wstring(details.Stringify()));
+                }));
             if (!stream.HasKey(L"stream_id"))
                 continue;
             Json args = with(L"id", id);
@@ -810,7 +902,6 @@ void Shell::connections() {
                 }));
         }
     }
-    paginate(matched);
     if (frame.HasKey(L"count") && frame.GetNamedNumber(L"count") > all.Size())
         add(body, label(std::format(L"{} / {}", all.Size(), text(frame, L"count")), 13, false, true));
     if (list.Children().Size() == 0)
@@ -828,8 +919,7 @@ void Shell::workspace() {
         auto actions = stack(10, true);
         add(actions, button(tr(L"Search"), [this] {
                 input(tr(L"Search"), query, [this](wstring q) {
-                    query = q;
-                    firstRow = 0;
+                    setSearch(std::move(q));
                     render();
                 });
             }));
@@ -902,7 +992,7 @@ void Shell::workspace() {
                     using namespace winrt::Windows::ApplicationModel::DataTransfer;
                     wstring content;
                     for (auto const &line : logs)
-                        content += line + L"\r\n";
+                        content += line.display + L"\r\n";
                     if (content.empty())
                         return;
                     DataPackage package;
@@ -917,7 +1007,8 @@ void Shell::workspace() {
         }
         add(body, actions);
     }
-    auto match = [this](wstring const &s) { return query.empty() || s.find(query) != wstring::npos; };
+    if ((page == 4 || page == 6) && !query.empty() && !expression)
+        add(body, label(tr(L"Plain text search"), 13, false, true));
     wstring profile;
     for (auto const &p : array(profiles, L"profiles"))
         if (flag(p.GetObject(), L"active"))
@@ -929,7 +1020,7 @@ void Shell::workspace() {
             for (auto const &value : array(profiles, key)) {
                 auto p = value.GetObject();
                 auto name = text(p, L"name"), id = text(p, L"id");
-                if (!match(name))
+                if (!matches(name))
                     continue;
                 auto rows = stack();
                 add(rows, label(name + L"   " + text(p, L"error"), 16, true));
@@ -990,7 +1081,7 @@ void Shell::workspace() {
             for (auto const &value : array(providers, hstring(kind + L"_providers"))) {
                 auto p = value.GetObject();
                 auto name = text(p, L"name");
-                if (!match(name))
+                if (!matches(name))
                     continue;
                 auto row = stack(12, true);
                 add(row, label(name, 16, true));
@@ -1004,10 +1095,19 @@ void Shell::workspace() {
                 add(body, panel(row));
             }
     } else if (page == 4) {
+        auto levels = stack(8, true);
+        for (auto level : {L"all", L"info", L"debug", L"warning", L"error"}) {
+            add(levels, button(level, [this, level] {
+                    logLevel = level;
+                    firstRow = 0;
+                    render();
+                }, logLevel == level));
+        }
+        add(body, levels);
         std::vector<wstring const *> matched;
         for (auto i = logs.rbegin(); i != logs.rend(); ++i)
-            if (match(*i))
-                matched.push_back(&*i);
+            if ((logLevel == L"all" || logLevel == i->level) && matches(i->display))
+                matched.push_back(&i->display);
         paginate(matched.size());
         for (size_t i = firstRow; i < std::min(matched.size(), firstRow + batchSize); ++i) {
             auto line = label(*matched[i], 13);
@@ -1022,7 +1122,7 @@ void Shell::workspace() {
             auto s = text(r, L"type") + L"     " + text(r, L"payload") + L"     →     " + text(r, L"proxy");
             if (!r.HasKey(L"type") && !r.HasKey(L"payload"))
                 s = wstring(r.Stringify());
-            if (match(s))
+            if (query.empty() || matches(text(r, L"index") + L" " + s + L" " + text(r, L"hits")))
                 matched.push_back(std::move(s));
         }
         paginate(matched.size());
@@ -1101,6 +1201,21 @@ void Shell::workspace() {
                                 ready),
                             10));
         }
+        auto session = stack(10);
+        add(session, label(tr(L"This session only"), 16, true));
+        add(session, toggle(
+                         tr(L"Hide timed-out nodes by default"), hideTimeouts,
+                         [this](bool on) {
+                             hideTimeouts = on;
+                             groupTimeouts.clear();
+                         },
+                         true));
+        add(session, toggle(
+                         tr(L"Close connections after a node or mode change"), breakOnProxyChange,
+                         [this](bool on) { breakOnProxyChange = on; }, true));
+        add(session, toggle(
+                         tr(L"Show process"), showProcess, [this](bool on) { showProcess = on; }, true));
+        add(body, panel(session));
         for (auto [key, title] : {std::pair{L"mainland_china_direct", tr(L"Mainland China direct")},
                                   std::pair{L"dns_leak_protection", tr(L"DNS leak protection")},
                                   std::pair{L"webrtc_leak_protection", tr(L"WebRTC leak protection")},

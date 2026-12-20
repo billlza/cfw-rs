@@ -5,6 +5,14 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+// A search is owned by its native view. All input slices are borrowed UTF-8.
+// A null result indicates literal search (empty, invalid or over budget).
+// Never match after releasing the handle, or release it more than once.
+typedef struct CfwSearch CfwSearch;
+CfwSearch *cfw_search_compile(const uint8_t *pattern, size_t length);
+bool cfw_search_matches(const CfwSearch *search, const uint8_t *line, size_t length);
+void cfw_search_free(CfwSearch *search);
+
 // Call once before loading the platform UI. Installer and maintenance modes
 // terminate here, and never create an application or a window.
 void cfw_prepare_launch(void);

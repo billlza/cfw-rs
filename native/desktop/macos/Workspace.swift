@@ -353,20 +353,29 @@ struct Editor: View {
 struct Workspace: View {
   @Bindable var model: DesktopModel
   @State private var query = ""
+  @State private var listSearch = ListSearch()
   @State var editor: DocumentPanel?
   @State private var vault: VaultForm?
   @State private var automation: AutomationDraft?
   @State private var qr: SubscriptionQR?
   @State private var removal: Record?
   @State private var logLevel = "all"
-  @State private var noTimeout = false
   @State private var showNodes = true
-  @State private var breakConnections = false
+  @State private var pendingBreak: Record?
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       if model.page != .settings && model.page != .feedback {
         HStack {
-          TextField(model.t("Search"), text: $query).textFieldStyle(.roundedBorder)
+          if model.page == .rules || model.page == .logs {
+            TextField(
+              model.t("Search"),
+              text: Binding(get: { listSearch.text }, set: { listSearch = ListSearch($0) })
+            )
+            .textFieldStyle(.roundedBorder)
+            if listSearch.literal { Text(model.t("Plain text search")).font(.caption) }
+          } else {
+            TextField(model.t("Search"), text: $query).textFieldStyle(.roundedBorder)
+          }
           if model.page == .profiles {
             Button(model.t("Update all")) { updateAllProfiles() }
               .disabled(!model.ready || model.busy)
@@ -375,7 +384,7 @@ struct Workspace: View {
           }
           if model.page == .logs {
             Picker("", selection: $logLevel) {
-              ForEach(["all", "debug", "info", "warn", "error"], id: \.self) { Text($0).tag($0) }
+              ForEach(["all", "debug", "info", "warning", "error"], id: \.self) { Text($0).tag($0) }
             }.frame(width: 100)
             Button(model.t(model.pauseLogs ? "Resume" : "Pause")) { model.toggleStream(log: true) }
             Button(model.t("Copy")) {
@@ -428,6 +437,9 @@ struct Workspace: View {
           }.frame(maxWidth: .infinity, alignment: .leading)
         }
       }
+    }.onChange(of: model.page) {
+      query = ""
+      listSearch = ListSearch()
     }.sheet(item: $editor) { Editor(input: $0, model: model) }
       .sheet(item: $automation) { AutomationForm(model: model, draft: $0) }
       .sheet(item: $vault) { VaultEditor(model: model, form: $0) }
@@ -587,6 +599,7 @@ struct Workspace: View {
     if let group = model.group {
       let name = group.string("name")
       let nodes = group["options"] as? [String] ?? []
+      let noTimeout = model.hidesTimeouts(in: name)
       HStack {
         Picker("", selection: Binding(get: { name }, set: { model.groupName = $0 })) {
           ForEach(model.groups.indices, id: \.self) { i in
@@ -594,7 +607,10 @@ struct Workspace: View {
             Text(item).tag(item)
           }
         }.labelsHidden()
-        Toggle(model.t("Hide timeout"), isOn: $noTimeout)
+        Toggle(
+          model.t("Hide timeout"),
+          isOn: Binding(
+            get: { model.hidesTimeouts(in: name) }, set: { model.groupTimeouts[name] = $0 }))
         Toggle(model.t("Show node list"), isOn: $showNodes)
         Button(model.t(model.latencyTask == nil ? "Test latency" : "Cancel latency test")) {
           if let task = model.latencyTask {
@@ -612,15 +628,20 @@ struct Workspace: View {
             return
           }
           showNodes = true
-          noTimeout = false
+          model.groupTimeouts[name] = false
           query = ""
           DispatchQueue.main.async { reader.scrollTo(selected, anchor: .center) }
         }
         if !model.stream.isEmpty {
-          Button(model.t("Break connections")) { breakConnections = true }
-            .confirmationDialog(model.t("Close all connections?"), isPresented: $breakConnections) {
+          Button(model.t("Break connections")) { pendingBreak = model.stream }
+            .confirmationDialog(
+              model.t("Close all connections?"),
+              isPresented: Binding(
+                get: { pendingBreak != nil }, set: { if !$0 { pendingBreak = nil } }),
+              presenting: pendingBreak
+            ) { expected in
               Button(model.t("Close all"), role: .destructive) {
-                model.run("close_all_connections", ["expected": model.stream])
+                model.run("close_all_connections", ["expected": expected])
               }
             }
         }
@@ -680,8 +701,18 @@ struct Workspace: View {
       }
     }
   }
+  func fields(_ row: Record) -> [String] {
+    row.rows("fields").map { $0.string("key") + "=" + $0.string("value") }
+  }
   @ViewBuilder func rows(_ data: [Record]) -> some View {
-    let items = data.filter { match($0.description) }
+    let items = data.filter { row in
+      guard !listSearch.text.isEmpty else { return true }
+      let keys =
+        model.page == .rules
+        ? ["index", "type", "payload", "proxy", "hits"] : ["time", "level", "source", "message"]
+      let values = keys.compactMap { row[$0].map { String(describing: $0) } }
+      return listSearch.matches((values + fields(row)).joined(separator: " "))
+    }
     if items.isEmpty { empty(model.page == .rules ? "No rules" : "No logs") }
     ForEach(items.indices, id: \.self) { i in
       let row = items[i]
@@ -690,8 +721,12 @@ struct Workspace: View {
           .caption.monospacedDigit()
         ).foregroundStyle(.secondary)
         Text(row.string("level") + row.string("type")).foregroundStyle(.tint)
-        Text(row["message"] as? String ?? row["payload"] as? String ?? row.description)
-          .textSelection(.enabled)
+        VStack(alignment: .leading) {
+          Text(row["message"] as? String ?? row["payload"] as? String ?? row.description)
+          if !row.rows("fields").isEmpty {
+            Text(fields(row).joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+          }
+        }.textSelection(.enabled)
         Spacer()
         Text(row.string("proxy")).bold()
       }.padding(12).card(12)
@@ -752,6 +787,14 @@ struct Workspace: View {
         Button(model.t("Allow Wi-Fi name access…")) { model.run("request_wifi_name_access") }
       }
       MaintenanceActions(model: model)
+      Divider()
+      VStack(alignment: .leading, spacing: 10) {
+        Text(model.t("This session only")).font(.headline)
+        Toggle(model.t("Hide timed-out nodes by default"), isOn: $model.hideTimeouts)
+        Toggle(
+          model.t("Close connections after a node or mode change"), isOn: $model.breakOnProxyChange)
+        Toggle(model.t("Show process"), isOn: $model.showProcess)
+      }.frame(maxWidth: .infinity, alignment: .leading)
       Divider()
       MaintenanceEntry(model: model)
     }.toggleStyle(.switch).labeledContentStyle(.automatic).formStyle(.grouped).disabled(

@@ -64,6 +64,13 @@ final class DesktopModel {
   var rules: [Record] = []
   var groups: [Record] = []
   var groupName = ""
+  var showProcess = true
+  var breakOnProxyChange = true
+  var hideTimeouts = false {
+    didSet { if oldValue != hideTimeouts { groupTimeouts.removeAll() } }
+  }
+  var groupTimeouts: [String: Bool] = [:]
+  func hidesTimeouts(in group: String) -> Bool { groupTimeouts[group] ?? hideTimeouts }
   var delays: [String: String] = [:]
   var latencyTask: Task<Void, Never>?
   var savedDigest: String?
@@ -425,6 +432,8 @@ final class DesktopModel {
       records = loaded.rows("profiles")
       invalid = loaded.rows("invalid_profiles")
       if oldProfile != active?.string("id") {
+        groupTimeouts.removeAll()
+        groupName = ""
         delays = [:]
         groups = []
         rules = []
@@ -531,9 +540,23 @@ final class DesktopModel {
     return true
   }
 
+  // Only the dashboard's confirmed live mutations can request cleanup. The
+  // original binding must still match the active stream in Rust at close time.
+  func cleanupBinding(for command: String) -> Record? {
+    guard command == "set_proxy_mode" || command == "select_proxy", canCleanUp(stream)
+    else { return nil }
+    return stream
+  }
+
+  func canCleanUp(_ expected: Record) -> Bool {
+    breakOnProxyChange && !paused && !connections.isEmpty && expected["stream_id"] != nil
+      && NSDictionary(dictionary: expected).isEqual(to: stream)
+  }
+
   func run(_ command: String, _ args: Record = [:], receive: ((Any) -> Void)? = nil) {
     guard !busy else { return }
     busy = true
+    let expected = cleanupBinding(for: command)
     Task {
       if command == "prepare_update_install" {
         preparingVersion = args["expected_version"] as? String
@@ -546,6 +569,13 @@ final class DesktopModel {
       do {
         let result = try await bridge.invoke(command, args)
         receive?(result)
+        if let expected, canCleanUp(expected) {
+          do {
+            _ = try await bridge.invoke("close_all_connections", ["expected": expected])
+          } catch {
+            issue = t("Close all connections") + " · " + error.localizedDescription
+          }
+        }
         await refresh()
       } catch {
         issue = error.localizedDescription

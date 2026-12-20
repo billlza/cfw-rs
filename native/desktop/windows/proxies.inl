@@ -46,11 +46,11 @@ void Shell::proxyPage(wstring const &profile) {
             else
                 testLatency(options);
         }));
-    add(header, button(tr(L"Scroll to selected proxy"), [this, current, options] {
+    add(header, button(tr(L"Scroll to selected proxy"), [this, current, options, name] {
             for (uint32_t i = 0; i < options.Size(); ++i) {
                 if (options.GetStringAt(i) == current) {
                     query.clear();
-                    hideTimeouts = false;
+                    groupTimeouts[name] = false;
                     showNodes = true;
                     firstRow = (i / batchSize) * batchSize;
                     scroll.ChangeView(nullptr, box_value(0.).as<IReference<double>>(), nullptr, true);
@@ -61,11 +61,13 @@ void Shell::proxyPage(wstring const &profile) {
             error(tr(L"No selected proxy to scroll to"));
         }));
     add(body, header);
+    auto filter = groupTimeouts.find(name);
+    bool hide = filter == groupTimeouts.end() ? hideTimeouts : filter->second;
     auto filters = stack(10, true);
     add(filters, toggle(
-                     tr(L"Hide timeout"), hideTimeouts,
-                     [this](bool on) {
-                         hideTimeouts = on;
+                     tr(L"Hide timeout"), hide,
+                     [this, name](bool on) {
+                         groupTimeouts[name] = on;
                          firstRow = 0;
                          render();
                      },
@@ -91,10 +93,10 @@ void Shell::proxyPage(wstring const &profile) {
     std::vector<wstring> visible;
     for (auto const &value : options) {
         auto option = wstring(value.GetString());
-        if (!query.empty() && option.find(query) == wstring::npos)
+        if (!matches(option))
             continue;
         auto result = latencies.find(option);
-        if (hideTimeouts && result != latencies.end() && result->second == L"timeout")
+        if (hide && result != latencies.end() && result->second == L"timeout")
             continue;
         visible.push_back(std::move(option));
     }

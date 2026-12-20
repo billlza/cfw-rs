@@ -222,9 +222,11 @@ struct Overview: View {
                 .tint
               ).bold()
               Spacer()
-              HStack(spacing: 8) {
-                ForEach(model.icons.recent(in: model.connections), id: \.self) { path in
-                  ProcessIcon(cache: model.icons, path: path).frame(width: 26, height: 26)
+              if model.showProcess {
+                HStack(spacing: 8) {
+                  ForEach(model.icons.recent(in: model.connections), id: \.self) { path in
+                    ProcessIcon(cache: model.icons, path: path).frame(width: 26, height: 26)
+                  }
                 }
               }
               Text(model.t("View connection path")).font(.callout).foregroundStyle(.secondary)

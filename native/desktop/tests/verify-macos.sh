@@ -36,6 +36,8 @@ grep -Fx 'Partial UDP, complete, changed and unavailable HTTPS comparisons passe
 grep -Fx 'Six navigation shortcuts, overview and unavailable-network controls passed' "$out/result.log"
 grep -Fx 'Dropped file admission, update progress and routing freshness passed' "$out/result.log"
 grep -Fx 'Automation edits and revision round trip passed' "$out/result.log"
+grep -Fx 'Native expression search, connection ordering and process filtering passed' "$out/result.log"
+grep -Fx 'Session filters and connection cleanup binding passed' "$out/result.log"
 grep -Fx 'Navigation and restoration passed' "$out/result.log"
 for page in general general-dark general-settings proxies profiles providers logs connections diagnostics rules settings feedback compact component-states; do
   test -s "$out/screens/$page.png"

@@ -8,7 +8,7 @@ uses C++/WinRT and WinUI 3. Each links the Rust static library built from
 and release tooling. The library runs in process. There is no listening UI
 server, HTML renderer, WebView control, or JavaScript command bridge.
 
-`include/cfw.h` defines the two entry points. The application owns the
+`include/cfw.h` defines launch, request and list search functions. The application owns the
 notification and main-thread scheduling callbacks until process exit.
 The native caller copies response bytes before returning. Rust copies
 request bytes before returning from `cfw_call`. A rejected submission has no
@@ -26,6 +26,15 @@ rows. Only the inspected connection carries its 30-second series. The overall
 chart covers 60 seconds. Active network diagnostics require a user action.
 The optional UDP check uses application sockets and cannot measure a browser's
 WebRTC policy.
+
+Log, rule and connection search uses the same bounded Rust regular expression
+engine. Invalid or unsupported syntax, patterns above 1,024 UTF-8 bytes and
+compiled programs over budget use labeled case-insensitive literal search.
+Connection sorting uses observed rates and UTC instants. Unknown values sort
+last. Three options last for one session. The timeout filter permits group
+overrides. Hiding processes also removes them from search. After a confirmed
+live node or mode change, connection cleanup requires the same nonempty active
+stream as before the request. Paused and replacement streams are excluded.
 
 ## Build and check
 

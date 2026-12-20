@@ -2,6 +2,7 @@
 
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
+#include <memory>
 #include <optional>
 #include <bit>
 #include <set>
@@ -141,6 +142,8 @@ struct Shell {
     std::map<wstring, wstring> latencies;
     std::chrono::steady_clock::time_point latencyLimit;
     bool hideTimeouts{}, showNodes{true}, testingLatency{}, stopLatency{};
+    bool showProcess{true}, breakOnProxyChange{true};
+    std::map<wstring, bool> groupTimeouts;
     unsigned latencyGeneration{};
     wstring activeProfile() const;
     void proxyPage(wstring const &profile);
@@ -218,7 +221,34 @@ struct Shell {
         chartWidth = -1;
         selection.clear();
     }
-    std::vector<wstring> logs;
+    struct LogLine {
+        wstring level, display;
+    };
+    std::vector<LogLine> logs;
+    wstring logLevel{L"all"};
+    std::unique_ptr<CfwSearch, decltype(&cfw_search_free)> expression{nullptr, &cfw_search_free};
+    void setSearch(wstring value) {
+        query = std::move(value);
+        firstRow = 0;
+        expression.reset();
+        if (query.empty() || page < 4 || page > 6)
+            return;
+        auto bytes = to_string(hstring(query));
+        expression.reset(cfw_search_compile(reinterpret_cast<uint8_t const *>(bytes.data()), bytes.size()));
+    }
+    bool matches(wstring const &line) const {
+        if (query.empty())
+            return true;
+        if (!expression)
+            return FindStringOrdinal(FIND_FROMSTART, line.c_str(), -1, query.c_str(), -1, TRUE) >= 0;
+        auto bytes = to_string(hstring(line));
+        return cfw_search_matches(expression.get(), reinterpret_cast<uint8_t const *>(bytes.data()),
+                                  bytes.size());
+    }
+    enum class Order { Start, Host, Uploaded, Downloaded, Speed, Up, Down };
+    Order connectionOrder{Order::Start};
+    bool descending{};
+    void connectionSortControls();
     struct Pending {
         Callback complete;
         Action failed;
@@ -388,12 +418,28 @@ struct Shell {
             render();
             return;
         }
+        // Only a confirmed live switch on the original connection stream
+        // may retire connections. Rust also rechecks the binding at dispatch.
+        Json expected{nullptr};
+        if ((name == L"select_proxy" || name == L"set_proxy_mode") && breakOnProxyChange &&
+            !paused && stream.HasKey(L"stream_id") && array(frame, L"connections").Size())
+            expected = stream;
         editing = true;
         call(
             name, args,
-            [this](auto const &) {
-                editing = false;
-                refresh();
+            [this, expected](auto const &) {
+                auto finish = [this] {
+                    editing = false;
+                    refresh();
+                };
+                if (expected && breakOnProxyChange && !paused &&
+                    expected.Stringify() == stream.Stringify() && array(frame, L"connections").Size()) {
+                    Json cleanup;
+                    cleanup.Insert(L"expected", expected);
+                    call(L"close_all_connections", cleanup, [finish](auto const &) { finish(); }, finish);
+                } else {
+                    finish();
+                }
             },
             [this] {
                 editing = false;
@@ -685,8 +731,14 @@ void Shell::receive(Json const &packet) {
                object(data, L"provenance").Stringify() == logStream.Stringify()) {
         for (auto const &item : array(data, L"payload")) {
             auto row = item.GetObject();
-            logs.push_back(text(row, L"time") + L" · " + text(row, L"level") + L"  " +
-                           text(row, L"message"));
+            auto level = text(row, L"level");
+            auto line = text(row, L"time") + L" · " + level + L" · " + text(row, L"source") +
+                        L"  " + text(row, L"message");
+            for (auto const &extra : array(row, L"fields")) {
+                auto detail = extra.GetObject();
+                line += L" · " + text(detail, L"key") + L"=" + text(detail, L"value");
+            }
+            logs.push_back({std::move(level), std::move(line)});
         }
         logChanged = true;
         if (logs.size() > 1500)
@@ -787,6 +839,7 @@ void Shell::refresh() {
             invalidate();
             latencies.clear();
             proxyGroup.clear();
+            groupTimeouts.clear();
             savedDigest.clear();
             if (!connected)
                 controller = Json{};

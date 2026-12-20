@@ -41,6 +41,21 @@ function Invoke-NativeButton([string]$Label) {
     $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 500
 }
+function Get-SessionSwitch([string]$Name, [bool]$Expected) {
+    $title=Get-Label $Name
+    $controls=@(Get-NativeNodes | Where-Object {
+        $_.Current.ClassName -eq 'ToggleSwitch' -and $_.Current.Name -ceq $title
+    })
+    if ($controls.Count -ne 1 -or !$controls[0].Current.IsEnabled) {throw "Missing session option $Name"}
+    $toggle=$controls[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    if ([int]$toggle.Current.ToggleState -ne [int]$Expected) {throw "Incorrect session option $Name"}
+    return $toggle
+}
+$sessionDefaults=[ordered]@{
+    'Hide timed-out nodes by default'=$false
+    'Close connections after a node or mode change'=$true
+    'Show process'=$true
+}
 $results=@()
 $pages=@('General','Proxies','Profiles','Providers','Logs','Connections','Rules','Settings','About & Feedback')
 foreach($label in @('General','Overview','General settings','Overview','Proxies','Profiles','Providers','Logs','Connections','Connection diagnostics','Live connections','Rules','Settings','About & Feedback','General','Overview')){
@@ -60,6 +75,24 @@ foreach($label in @('General','Overview','General settings','Overview','Proxies'
     if ($label -ceq 'Connection diagnostics') {
         $udp=Get-Label 'Check UDP'
         if(!($nodes | Where-Object {$_.Current.ClassName -eq 'Button' -and $_.Current.Name -ceq $udp})){throw 'Incomplete diagnostics panel'}
+    }
+    if ($label -ceq 'Live connections') {
+        Invoke-NativeButton 'Ascending order'
+        Invoke-NativeButton 'Descending order'
+        Write-Output 'Verified bidirectional connection sort controls'
+    }
+    if ($label -ceq 'Settings') {
+        foreach ($key in $sessionDefaults.Keys) {
+            $switch=Get-SessionSwitch $key $sessionDefaults[$key]
+            $switch.Toggle()
+            Start-Sleep -Milliseconds 200
+        }
+        Invoke-NativeButton 'Logs'
+        Invoke-NativeButton 'Settings'
+        foreach ($key in $sessionDefaults.Keys) {
+            $null=Get-SessionSwitch $key (!$sessionDefaults[$key])
+        }
+        Write-Output 'Verified three session switches across page changes'
     }
     if ($label -ceq 'Profiles') {
         Invoke-NativeButton 'Import from text'

@@ -298,5 +298,35 @@
     "编辑",
     "編輯",
     "編集"
+  ],
+  "Show process": [
+    "Show process",
+    "显示进程",
+    "顯示程序",
+    "プロセスを表示"
+  ],
+  "Hide timed-out nodes by default": [
+    "Hide timed-out nodes by default",
+    "默认隐藏超时节点",
+    "預設隱藏逾時節點",
+    "タイムアウトしたノードを既定で隠す"
+  ],
+  "Close connections after a node or mode change": [
+    "Close connections after a node or mode change",
+    "切换节点或模式后断开连接",
+    "切換節點或模式後中斷連線",
+    "ノードまたはモードの変更時に接続を切断"
+  ],
+  "Ascending order": [
+    "Ascending order",
+    "升序",
+    "升冪",
+    "昇順"
+  ],
+  "Descending order": [
+    "Descending order",
+    "降序",
+    "降冪",
+    "降順"
   ]
 }

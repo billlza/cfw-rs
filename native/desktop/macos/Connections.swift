@@ -241,48 +241,50 @@ struct PathWaves: View {
 }
 struct LiveConnections: View {
   @Bindable var model: DesktopModel
-  @State private var query = ""
-  @State private var order = "download"
+  @State private var search = ListSearch()
+  @State private var order = ConnectionSort.started
+  @State private var descending = false
   @State private var close: Record?
   @State private var details = false
-  @State private var showProcess = true
   var filtered: [Record] {
-    model.connections.filter { record in
-      query.isEmpty
-        || [
-          record.obj("metadata").string("host"), record.string("rule"),
-          showProcess ? record.obj("metadata").string("processPath") : "",
-          (record["chains"] as? [String] ?? []).joined(separator: " "),
-        ].joined(separator: " ").localizedCaseInsensitiveContains(query)
-    }.sorted { a, b in
-      if order == "start" { return a.string("start") > b.string("start") }
-      return (a.obj("rate").number(order) ?? a.number(order) ?? -1)
-        > (b.obj("rate").number(order) ?? b.number(order) ?? -1)
+    order.visible(
+      model.connections, search: search, showProcess: model.showProcess, descending: descending)
+  }
+  private var controls: some View {
+    HStack {
+      Text(model.traffic.number("count").map { String(Int($0)) } ?? "—").panelTitle()
+      TextField(
+        model.t("Search domains, processes or rules"),
+        text: Binding(get: { search.text }, set: { search = ListSearch($0) })
+      )
+      .textFieldStyle(.roundedBorder)
+      if search.literal { Text(model.t("Plain text search")).font(.caption) }
+      Picker("", selection: $order) {
+        ForEach(ConnectionSort.allCases, id: \.self) { sort in
+          Text(model.t(sort.rawValue)).tag(sort)
+        }
+      }.labelsHidden().frame(width: 108).onChange(of: order) { descending = false }
+      Button {
+        descending.toggle()
+      } label: {
+        Image(systemName: descending ? "arrow.down" : "arrow.up")
+      }.accessibilityLabel(model.t(descending ? "Descending order" : "Ascending order"))
+      Button(model.t(model.paused ? "Resume" : "Pause")) { model.toggleStream(log: false) }
+      Menu {
+        Toggle(model.t("Show process"), isOn: $model.showProcess)
+        Button(model.t("Close all connections"), role: .destructive) {
+          close = ["expected": model.stream]
+        }.disabled(model.stream.isEmpty)
+      } label: {
+        Image(systemName: "ellipsis")
+      }.frame(width: 49)
     }
   }
   var body: some View {
     VStack {
-      HStack {
-        Text(model.traffic.number("count").map { String(Int($0)) } ?? "—").panelTitle()
-        TextField(model.t("Search domains, processes or rules"), text: $query).textFieldStyle(
-          .roundedBorder)
-        Picker("", selection: $order) {
-          ForEach(["down", "up", "upload", "download", "start"], id: \.self) {
-            Text(model.t($0)).tag($0)
-          }
-        }.labelsHidden().frame(width: 100)
-        Button(model.t(model.paused ? "Resume" : "Pause")) { model.toggleStream(log: false) }
-        Menu {
-          Toggle(model.t("Show process"), isOn: $showProcess)
-          Button(model.t("Close all connections"), role: .destructive) {
-            close = ["expected": model.stream]
-          }.disabled(model.stream.isEmpty)
-        } label: {
-          Image(systemName: "ellipsis")
-        }.frame(width: 49)
-      }
+      controls
       if let total = model.traffic.number("count"), Int(total) > model.connections.count {
-        Text(String(model.connections.count) + " / " + String(Int(total))).font(.caption)
+        Text("\(model.connections.count) / \(Int(total))").font(.caption)
           .foregroundStyle(.secondary)
       }
       GeometryReader { geo in
@@ -307,17 +309,15 @@ struct LiveConnections: View {
                   HStack {
                     ProcessIcon(
                       cache: model.icons,
-                      path: showProcess ? connection.obj("metadata").string("processPath") : ""
+                      path: model.showProcess
+                        ? connection.obj("metadata").string("processPath") : ""
                     ).frame(width: 33, height: 33)
                     VStack(alignment: .leading) {
                       Text(process(connection)).bold()
                       Text(host(connection)).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Text(
-                      amount(
-                        connection.obj("rate").number(order == "up" ? "up" : "down"), rate: true)
-                    ).monospacedDigit()
+                    Text(order.metric(connection)).monospacedDigit()
                   }.lineLimit(1).truncationMode(.middle).padding(.horizontal, 14).frame(height: 64)
                     .background(
                       model.detail == connection.string("id") ? Color.azure.opacity(0.22) : .clear,
@@ -350,7 +350,7 @@ struct LiveConnections: View {
   }
   func process(_ row: Record) -> String {
     let path = row.obj("metadata").string("processPath")
-    return showProcess && !path.isEmpty
+    return model.showProcess && !path.isEmpty
       ? (path as NSString).lastPathComponent : model.t("Not provided")
   }
   func inspector(_ row: Record) -> some View {
@@ -386,10 +386,10 @@ struct LiveConnections: View {
         TrafficChart(samples: row.rows("history"), window: 30).frame(height: 72)
         LabeledContent(model.t("Uploaded"), value: amount(row.number("upload")))
         LabeledContent(model.t("Downloaded"), value: amount(row.number("download")))
-        LabeledContent(model.t("Start"), value: row.label("start"))
+        LabeledContent(model.t("Start time"), value: row.label("start"))
         LabeledContent(model.t("Rule"), value: row.label("rulePayload"))
         ForEach(row.obj("metadata").keys.sorted(), id: \.self) { key in
-          if showProcess || !key.hasPrefix("process") {
+          if model.showProcess || !key.hasPrefix("process") {
             LabeledContent(key, value: row.obj("metadata").label(key)).textSelection(.enabled)
           }
         }

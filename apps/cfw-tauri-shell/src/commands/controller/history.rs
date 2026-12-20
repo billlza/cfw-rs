@@ -98,6 +98,9 @@ pub(super) struct History {
 struct Row<'a> {
     #[serde(flatten)]
     connection: &'a Connection,
+    // Sort instants, not RFC 3339 strings with different UTC offsets. A
+    // missing timestamp remains unknown and sorts after observed values.
+    started_ms: Option<i64>,
     rate: Option<Speed>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     history: Vec<Point>,
@@ -164,8 +167,15 @@ impl History {
                 if !connection.id.is_empty() {
                     self.rows.insert(key, series);
                 }
+                let started_ms = time::OffsetDateTime::parse(
+                    &connection.start,
+                    &time::format_description::well_known::Rfc3339,
+                )
+                .ok()
+                .and_then(|t| i64::try_from(t.unix_timestamp_nanos().div_euclid(1_000_000)).ok());
                 Row {
                     connection,
+                    started_ms,
                     rate,
                     history,
                 }
@@ -216,6 +226,24 @@ mod tests {
                 .len(),
             2
         );
+    }
+    #[test]
+    fn connection_start_preserves_offsets_and_unknown_dates() {
+        let mut history = History::default();
+        let mut sample = data(1);
+        for (date, expected) in [
+            ("1970-01-01T01:00:02.123456+01:00", Some(2123)),
+            ("1970-01-01T00:00:02.123Z", Some(2123)),
+            ("1969-12-31T23:59:59.999Z", Some(-1)),
+            ("", None),
+            ("invalid", None),
+        ] {
+            sample.connections[0].start = date.into();
+            assert_eq!(
+                history.record(Instant::now(), &sample).connections[0].started_ms,
+                expected
+            );
+        }
     }
     #[test]
     fn baseline_gap_rollover_and_replacement() {

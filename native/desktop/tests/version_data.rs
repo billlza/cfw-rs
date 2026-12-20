@@ -129,23 +129,48 @@ fn main() {
             }
         }
         #[cfg(not(candidate))]
-        "refuse-new-schema" => {
+        "refuse-new-schema" | "refuse-tcp" => {
             let error = store
                 .runtime_settings::<RuntimePreferences>()
                 .unwrap_err()
                 .to_string();
+            let field = if action == "refuse-tcp" {
+                "tcp_concurrency"
+            } else {
+                "webrtc_leak_protection"
+            };
             assert!(
-                error.contains("unknown field") && error.contains("webrtc_leak_protection"),
+                error.contains("unknown field") && error.contains(field),
                 "{error}"
             );
         }
         #[cfg(candidate)]
-        "reopen-extended" => {
+        "reopen-extended" | "tcp-only" | "restore-compatible" => {
             let saved = store.runtime_settings::<RuntimePreferences>().unwrap();
-            assert!(saved.settings.webrtc_leak_protection);
+            assert_eq!(
+                saved.settings.webrtc_leak_protection,
+                action != "restore-compatible"
+            );
             assert!(!saved.settings.tcp_concurrency);
             assert!(saved.settings.dns_leak_protection);
             assert_eq!(saved.settings.preferred_mixed_port, Some(17891));
+            assert_eq!(selected.record.id, LOCAL);
+            assert_eq!(store.read_or_default().unwrap(), edited);
+            if action != "reopen-extended" {
+                // Simulate *explicit* preference edits in the disposable data
+                // set only. A failure to install must never relax a policy.
+                let mut next = saved.settings;
+                if action == "tcp-only" {
+                    next.webrtc_leak_protection = false;
+                } else {
+                    next.tcp_concurrency = true;
+                    assert_eq!(next, changed);
+                }
+                next.validate().unwrap();
+                store
+                    .compare_and_swap_runtime_settings(saved.revision.as_deref(), &next)
+                    .unwrap();
+            }
         }
         _ => panic!("unexpected compatibility action"),
     }

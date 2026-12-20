@@ -1,6 +1,7 @@
 """Use two independent real storage libraries, never the account's settings."""
 import hashlib
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -47,14 +48,34 @@ def main() -> None:
         home = out / "compatibility-only"
         old = build(previous, out, False)
         new = build(ROOT, out, True)
-        for exe, action in [(old, "seed"), (new, "read"), (old, "read"), (new, "edit"),
+        def check(exe: Path, action: str, root: Path = home) -> None:
+            before = hashes(root)
+            version = "0.5.1" if exe == old else "0.6.0"
+            subprocess.run([exe, version, action, root], cwd=out, check=True, timeout=30)
+            writes = {"seed", "edit", "extend", "tcp-only", "restore-compatible"}
+            if action not in writes and before != hashes(root):
+                raise ValueError(f"Read-only {version} {action} changed the repository")
+
+        check(old, "seed")
+        backup = out / "backup" / "compatibility-only"
+        baseline = hashes(home)
+        shutil.copytree(home, backup)
+        for exe, action in [(new, "read"), (old, "read"), (new, "edit"),
                             (old, "reopen"), (new, "reopen"), (new, "extend"),
                             (old, "refuse-new-schema"), (new, "reopen-extended")]:
-            before = hashes(home)
-            version = "0.5.1" if exe == old else "0.6.0"
-            subprocess.run([exe, version, action, home], cwd=out, check=True, timeout=30)
-            if action not in ("seed", "edit", "extend") and before != hashes(home):
-                raise ValueError(f"Read-only {version} {action} changed the repository")
+            check(exe, action)
+        # Restore a separate copy without replacing or changing the newer data.
+        extended = hashes(home)
+        restored = out / "restored" / "compatibility-only"
+        shutil.copytree(backup, restored)
+        check(old, "read", restored)
+        check(new, "read", restored)
+        if hashes(restored) != baseline or hashes(home) != extended:
+            raise ValueError("Backup recovery changed the original or the restored files")
+        print("Isolated pre-upgrade backup read by both versions without changing newer data")
+        for exe, action in [(new, "tcp-only"), (old, "refuse-tcp"),
+                            (new, "restore-compatible"), (old, "reopen"), (new, "reopen")]:
+            check(exe, action)
         print("Two-version preference, profile and runtime round trip verified")
 
 

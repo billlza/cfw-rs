@@ -80,7 +80,10 @@ Run commands from the repository root. Use the pinned Rust toolchain.
 - Run `python3 native/desktop/tests/verify-data.py <previous-checkout>` with
   that exact tag checked out. The two builds share a temporary test directory
   only. The older reader must preserve newer settings it cannot interpret.
-  Reverting the desktop after using new-only policies is unsupported.
+  The test also restores the pre-upgrade files to a second directory. It
+  verifies rejection of each new setting and checks both readers after
+  explicit edits restore compatible values. Installation failure never
+  resets policies. Arbitrary desktop downgrades remain unsupported.
 - On macOS, place the GitHub application archives and matching signatures in
   `<assets>/v0.5.1/` and `<assets>/v0.5.1-build.51006/`. Run
   `bash native/desktop/tests/verify-macos-update.sh <assets>` to verify

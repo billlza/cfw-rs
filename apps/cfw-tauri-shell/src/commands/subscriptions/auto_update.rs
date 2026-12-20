@@ -9,9 +9,9 @@
 use std::future::Future;
 use std::time::{Duration, SystemTime};
 
+use crate::desktop::AppHandle;
 use cfw_application::EngineCoordinatorError;
 use cfw_profiles::{ProfileRecord, StoredProfile};
-use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::watch;
 
 use super::update_transaction::{RunningProfile, UpdatePreparationError, prepare_update};
@@ -109,19 +109,18 @@ async fn read_interval(
     store: Result<cfw_core::SettingsStore, String>,
 ) -> Result<UpdateInterval, String> {
     let store = store?;
-    tauri::async_runtime::spawn_blocking(move || UpdateInterval::stored(&store))
+    tokio::task::spawn_blocking(move || UpdateInterval::stored(&store))
         .await
         .map_err(|error| format!("subscription update preference read did not complete: {error}"))?
         .map_err(|error| error.to_string())
 }
 
 /// The interval and what the last attempts left for the stored subscriptions.
-#[tauri::command]
 pub(crate) async fn subscription_updates(
     updates: State<'_, SubscriptionUpdates>,
     profiles: State<'_, ManagedProfiles>,
 ) -> Result<UiSubscriptionUpdates, String> {
-    follow_stored_interval(&updates).await?;
+    follow_stored_interval(updates).await?;
     let listed = read_repository(profiles.repository(), |repository| {
         repository
             .snapshot()
@@ -129,7 +128,7 @@ pub(crate) async fn subscription_updates(
             .map_err(|error| error.to_string())
     })
     .await;
-    listed_view(&updates, listed)
+    listed_view(updates, listed)
 }
 
 /// What the dashboard reads once the stored interval is followed: the
@@ -151,14 +150,13 @@ fn listed_view(
 
 /// Stores the interval and hands it to the scheduler, which looks for due
 /// subscriptions at once. Turning updates off forgets what they reported.
-#[tauri::command]
 pub(crate) async fn set_subscription_update_interval(
     updates: State<'_, SubscriptionUpdates>,
     interval: UpdateInterval,
 ) -> Result<UiSubscriptionUpdates, String> {
     let _preference = updates.preference.lock().await;
     let store = settings_store()?;
-    tauri::async_runtime::spawn_blocking(move || interval.store(&store))
+    tokio::task::spawn_blocking(move || interval.store(&store))
         .await
         .map_err(|error| format!("subscription update preference write did not complete: {error}"))?
         .map_err(|error| error.to_string())?;
@@ -174,7 +172,7 @@ pub(crate) async fn replace_unreadable_update_settings(
 ) -> Result<String, String> {
     let _preference = updates.preference.lock().await;
     let store = settings_store()?;
-    let kept_as = tauri::async_runtime::spawn_blocking(move || {
+    let kept_as = tokio::task::spawn_blocking(move || {
         UpdateInterval::replace_unreadable(&store, std::time::SystemTime::now())
     })
     .await
@@ -216,9 +214,9 @@ fn publish(app: &AppHandle, updated: Vec<UiUpdatedProfile>) -> Result<(), String
 /// engine or repository state between looks; an exit in progress and exclusive
 /// maintenance are observed by every look.
 pub(crate) fn start_subscription_updates(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let updates = app.state::<SubscriptionUpdates>();
-        if let Err(error) = follow_stored_interval(&updates).await {
+        if let Err(error) = follow_stored_interval(updates).await {
             // The dashboard asks for the same and shows this reason beside
             // the setting.
             eprintln!(
@@ -344,10 +342,10 @@ async fn look(app: &AppHandle, interval: u64) -> Result<(), String> {
         due,
         // An exit in progress or a changed preference ends this look.
         || lifecycle.startup_work_allowed() && updates.followed().seconds() == Some(interval),
-        |due| download(&engine, profiles.repository(), due),
+        |due| download(engine, profiles.repository(), due),
         |downloaded| {
             let vault = profiles.credential_vault().clone();
-            save_download(&engine, profiles.repository(), vault, downloaded)
+            save_download(engine, profiles.repository(), vault, downloaded)
         },
         now,
         &mut looked,

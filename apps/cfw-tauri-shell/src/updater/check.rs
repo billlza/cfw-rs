@@ -72,7 +72,7 @@ pub(super) async fn open_available_update_inner(
     expected_version: String,
 ) -> Result<serde_json::Value> {
     let security = app.state::<UpdaterSecurityState>();
-    let update = recheck_presented_update(&security, &expected_version).await?;
+    let update = recheck_presented_update(security, &expected_version).await?;
     if security.is_rejected(&update)? {
         // Its download page offers the same release that failed authentication.
         return Err(UpdateError::ReleaseRejected);

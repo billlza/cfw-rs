@@ -49,12 +49,7 @@ pub(crate) async fn refresh_tray_from_controller(app: &AppHandle) -> Result<(), 
     {
         return Err("engine changed while the tray was being refreshed".into());
     }
-    let menu = build_tray_menu(app, &snapshot, &groups, route_mode.as_deref())
-        .map_err(|error| error.to_string())?;
-    app.tray_by_id(TRAY_ID)
-        .ok_or_else(|| "tray icon is unavailable".to_owned())?
-        .set_menu(Some(menu))
-        .map_err(|error| error.to_string())?;
+    build_tray_menu(app, &snapshot, &groups, route_mode.as_deref())?;
     match observation_error {
         Some(error) => Err(error),
         None => Ok(()),
@@ -73,7 +68,7 @@ pub(super) fn start_tray_state_updates(app: AppHandle) {
         .state::<crate::engine::ManagedEngine>()
         .coordinator
         .subscribe();
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         while snapshots.changed().await.is_ok() {
             if refresh_tray_from_controller(&app).await.is_err() {
                 // A ready snapshot can precede the controller identity commit.
@@ -104,7 +99,7 @@ pub(crate) fn handle_tray_engine_event(app: &AppHandle, action: TrayEngineAction
         return;
     }
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let result = match action {
             TrayEngineAction::StartCore | TrayEngineAction::StopCore => {
                 crate::commands::set_core_enabled(
@@ -157,11 +152,11 @@ pub(super) fn handle_tray_proxy_event(app: &AppHandle, id: &str) {
         return;
     };
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let selected = async {
             crate::commands::select_proxy_with_persistence(
-                &app.state::<crate::engine::ManagedEngine>(),
-                &app.state::<crate::commands::ManagedProfiles>(),
+                app.state::<crate::engine::ManagedEngine>(),
+                app.state::<crate::commands::ManagedProfiles>(),
                 None,
                 selection.group,
                 selection.proxy,

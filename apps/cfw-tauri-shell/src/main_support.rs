@@ -38,7 +38,7 @@ pub(super) fn migration_handoff_command_allowed(command: &str) -> bool {
     )
 }
 
-pub(super) fn emit_startup_error(app: &tauri::AppHandle, kind: &str, message: String) {
+pub(super) fn emit_startup_error(app: &crate::desktop::AppHandle, kind: &str, message: String) {
     diagnostics::record(app, cfw_core::DiagnosticTopic::Startup, kind, &message);
     if let Err(error) = app.emit(
         "cfw://engine-event",

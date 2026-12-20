@@ -42,7 +42,7 @@ impl NetworkDiagnosticsGate {
                     wait.as_secs()
                 )
             })?;
-        let task = tauri::async_runtime::spawn_blocking(move || {
+        let task = tokio::task::spawn_blocking(move || {
             let _turn = turn;
             probe()
         });

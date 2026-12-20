@@ -1,5 +1,5 @@
+use crate::desktop::AppHandle;
 use serde::Serialize;
-use tauri::AppHandle;
 
 #[derive(Serialize)]
 pub(crate) struct InstallationRecoveryOutcome {
@@ -9,7 +9,6 @@ pub(crate) struct InstallationRecoveryOutcome {
 }
 
 /// No target identity, epoch, or authorization decision is accepted from IPC.
-#[tauri::command]
 pub(crate) async fn recover_installation_identity(
     app: AppHandle,
 ) -> Result<InstallationRecoveryOutcome, String> {
@@ -17,7 +16,6 @@ pub(crate) async fn recover_installation_identity(
     {
         use cfw_apple_network::{KeychainEngineGenerationStore, NativeFrameworkBridge};
         use cfw_engine_api::EngineGenerationStore;
-        use tauri::Manager;
 
         if crate::lifecycle::identity_recovery_requires_restart(&app) {
             return Ok(InstallationRecoveryOutcome {
@@ -76,7 +74,6 @@ pub(crate) async fn recover_installation_identity(
     }
 }
 
-#[tauri::command]
 pub(crate) fn restart_after_identity_recovery(app: AppHandle) -> Result<(), String> {
     if !crate::lifecycle::identity_recovery_requires_restart(&app) {
         return Err("No installation identity recovery is awaiting restart.".into());

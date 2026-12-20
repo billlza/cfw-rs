@@ -7,13 +7,12 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
+use crate::desktop::AppHandle;
 use cfw_core::WindowBounds;
 use cfw_engine_api::EngineEvent;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
 
 use crate::settings_store;
 
-const MAIN_WINDOW_LABEL: &str = "main";
 const MIN_WINDOW_WIDTH: u32 = 850;
 const MIN_WINDOW_HEIGHT: u32 = 603;
 const WINDOW_BOUNDS_DEBOUNCE: Duration = Duration::from_millis(350);
@@ -55,7 +54,7 @@ impl RetentionState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 struct WorkArea {
     x: i32,
     y: i32,
@@ -111,7 +110,7 @@ impl WindowBoundsManager {
         };
         if start_worker {
             let mut changes = self.changes.subscribe();
-            tauri::async_runtime::spawn(async move {
+            tokio::spawn(async move {
                 loop {
                     let revision = *changes.borrow_and_update();
                     tokio::select! {
@@ -210,30 +209,13 @@ pub(crate) fn restore_initial_window_bounds(
         let Some(saved) = settings.bounds.clone()? else {
             return Ok(());
         };
-        let window = app
-            .get_webview_window(MAIN_WINDOW_LABEL)
-            .ok_or_else(|| "main window is unavailable while restoring bounds".to_owned())?;
-        let work_areas = window
-            .available_monitors()
-            .map_err(|error| format!("available monitors could not be observed: {error}"))?
-            .into_iter()
-            .map(|monitor| {
-                let area = monitor.work_area();
-                WorkArea {
-                    x: area.position.x,
-                    y: area.position.y,
-                    width: area.size.width,
-                    height: area.size.height,
-                }
-            })
-            .collect::<Vec<_>>();
-        let visible = clamp_to_visible_work_area(saved, &work_areas)?;
-        window
-            .set_size(PhysicalSize::new(visible.width, visible.height))
-            .map_err(|error| format!("restored window size was rejected: {error}"))?;
-        window
-            .set_position(PhysicalPosition::new(visible.x, visible.y))
-            .map_err(|error| format!("restored window position was rejected: {error}"))?;
+        let geometry = app
+            .state::<Mutex<Geometry>>()
+            .lock()
+            .map_err(|_| "window state unavailable")?;
+        let visible = clamp_to_visible_work_area(saved, &geometry.screens)?;
+        drop(geometry);
+        app.emit("restore", visible)?;
     }
     manager.schedule(app.clone())
 }
@@ -245,40 +227,32 @@ fn load_retained_bounds(
     if retained { load() } else { Ok(None) }
 }
 
-pub(crate) fn handle_window_bounds_event(
+#[derive(Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Geometry {
+    bounds: Option<WindowBounds>,
+    screens: Vec<WorkArea>,
+}
+pub(crate) fn observe(
     app: &AppHandle,
-    window_label: &str,
-    event: &WindowEvent,
+    args: serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), String> {
-    if window_label != MAIN_WINDOW_LABEL {
-        return Ok(());
-    }
-    if matches!(
-        event,
-        WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
-    ) {
-        app.state::<WindowBoundsManager>().schedule(app.clone())?;
-    }
-    Ok(())
+    let geometry: Geometry =
+        serde_json::from_value(serde_json::Value::Object(args)).map_err(|e| e.to_string())?;
+    let b = geometry.bounds.as_ref().ok_or("missing window bounds")?;
+    WindowBounds::new(b.x, b.y, b.width, b.height).map_err(|e| e.to_string())?;
+    *app.state::<Mutex<Geometry>>()
+        .lock()
+        .map_err(|_| "window state unavailable")? = geometry;
+    app.state::<WindowBoundsManager>().schedule(app.clone())
 }
-
 fn current_main_window_bounds(app: &AppHandle) -> Result<WindowBounds, String> {
-    let window = app
-        .get_webview_window(MAIN_WINDOW_LABEL)
-        .ok_or_else(|| "main window is unavailable while saving bounds".to_owned())?;
-    let position = window
-        .outer_position()
-        .map_err(|error| format!("main window position could not be observed: {error}"))?;
-    // Tauri's configured width/height and `set_size` both describe the inner
-    // content size. Persisting `outer_size` here would add the title-bar inset on
-    // every restore and make the window grow across launches.
-    let size = window
-        .inner_size()
-        .map_err(|error| format!("main window size could not be observed: {error}"))?;
-    WindowBounds::new(position.x, position.y, size.width, size.height)
-        .map_err(|error| error.to_string())
+    app.state::<Mutex<Geometry>>()
+        .lock()
+        .map_err(|_| "window state unavailable")?
+        .bounds
+        .ok_or_else(|| "window bounds unavailable".into())
 }
-
 fn clamp_to_visible_work_area(
     saved: WindowBounds,
     work_areas: &[WorkArea],

@@ -11,6 +11,7 @@ mod network_revision {
 }
 mod session;
 mod types;
+pub(crate) mod udp;
 
 pub(crate) use dns::{DnsReport, run_dns_check};
 pub(crate) use ip_information::lookup_ip;

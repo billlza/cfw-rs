@@ -1,11 +1,11 @@
 //! Construct the native shell immediately; initialize I/O on background workers.
-use tauri::{AppHandle, Manager};
+use crate::desktop::AppHandle;
 
 use crate::diagnostics::Diagnostics;
 use crate::startup_state::{NativeStartup, prepare_off_main};
 
 pub(crate) fn start(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let result = initialize(app.clone()).await;
         if let Err(error) = &result {
             crate::emit_startup_error(&app, "native_initialization_failed", error.clone());
@@ -63,7 +63,7 @@ async fn initialize(app: AppHandle) -> Result<(), String> {
             if !app.manage(prepared.engine) {
                 return Err("managed engine was registered twice".into());
             }
-            std::mem::drop(tauri::async_runtime::spawn(prepared.task));
+            std::mem::drop(tokio::spawn(prepared.task));
             Ok(())
         })
     })
@@ -108,7 +108,7 @@ async fn initialize(app: AppHandle) -> Result<(), String> {
         // Optional startup controls may complete after the dashboard is ready.
         // They must not hold the shell hostage to a filesystem or OS service.
         let optional = app.clone();
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             if let Err(error) = crate::automation::initialize(optional.clone()).await {
                 crate::emit_startup_error(&optional, "automation_initialization_failed", error);
             }
@@ -116,7 +116,7 @@ async fn initialize(app: AppHandle) -> Result<(), String> {
         #[cfg(feature = "physical-release-evidence")]
         {
             let evidence = app.clone();
-            tauri::async_runtime::spawn(async move {
+            tokio::spawn(async move {
                 let worker = evidence.clone();
                 let result = async {
                     worker.state::<NativeStartup>().wait().await?;

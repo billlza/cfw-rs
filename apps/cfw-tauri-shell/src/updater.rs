@@ -46,12 +46,12 @@ use std::time::Duration;
 #[cfg(target_os = "macos")]
 use std::time::Instant;
 
+use crate::desktop::AppHandle;
 use cfw_core::DiagnosticTopic;
 #[cfg(target_os = "macos")]
 use cfw_platform::ReleaseSignedComponent;
 #[cfg(target_os = "macos")]
 use cfw_platform::operating_system_version;
-use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 use crate::commands::open_trusted_external_url;
@@ -111,7 +111,6 @@ const EXIT_AFTER_HANDOFF: Duration = Duration::from_millis(250);
 /// window teardown must not be the reason, so the process ends by then.
 const EXIT_DEADLINE: Duration = Duration::from_secs(5);
 
-#[tauri::command]
 pub(crate) async fn check_for_updates(
     app: AppHandle,
 ) -> std::result::Result<serde_json::Value, String> {
@@ -125,7 +124,6 @@ pub(crate) async fn check_for_updates(
 /// This remains available beside the in-app installation: it is the only path
 /// for an installation that cannot replace itself, and always an explicit user
 /// choice.
-#[tauri::command]
 pub(crate) async fn open_available_update(
     app: AppHandle,
     expected_version: String,
@@ -137,7 +135,6 @@ pub(crate) async fn open_available_update(
 
 /// Downloads, authenticates and stages the presented release. The core keeps
 /// running; nothing changes outside the private staging area.
-#[tauri::command]
 pub(crate) async fn prepare_update_install(
     app: AppHandle,
     expected_version: String,
@@ -160,7 +157,7 @@ async fn prepare_update_install_inner(
     let authorization = tokio::select! {
         biased;
         () = lease.cancellation.cancelled() => return Err(UpdateError::DownloadCancelled),
-        rechecked = recheck_presented_update(&security, &expected_version) => rechecked?,
+        rechecked = recheck_presented_update(security, &expected_version) => rechecked?,
     };
     if security.is_rejected(&authorization)? {
         return Err(UpdateError::ReleaseRejected);
@@ -337,7 +334,6 @@ async fn prepare_windows_release(
 }
 
 /// Stops a running download or discards a staged release, and says which.
-#[tauri::command]
 pub(crate) async fn cancel_update_install(
     app: AppHandle,
 ) -> std::result::Result<serde_json::Value, UpdateFailure> {
@@ -378,7 +374,6 @@ fn cancel_update_install_inner(app: &AppHandle) -> Result<serde_json::Value> {
 /// A failure is returned only while the application still runs normally; the
 /// release then stays staged. Once the core is stopped this process ends
 /// either way.
-#[tauri::command]
 pub(crate) async fn commit_update_install(
     app: AppHandle,
     expected_version: String,
@@ -418,7 +413,7 @@ pub(crate) async fn commit_update_install(
 
 fn exit_after_handoff(app: AppHandle) {
     let exiting = app;
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         tokio::time::sleep(EXIT_AFTER_HANDOFF).await;
         exiting.exit(0);
     });
@@ -448,7 +443,6 @@ enum HandOff {
 /// middle of an installation. The previous attempt is reviewed once per
 /// process and only while nothing is being installed, so a reload can neither
 /// remove a staged release nor clear the record of a running hand-off.
-#[tauri::command]
 pub(crate) async fn resolve_update_install(
     app: AppHandle,
 ) -> std::result::Result<serde_json::Value, UpdateFailure> {
@@ -520,7 +514,7 @@ fn record_reviewed_outcome(app: &AppHandle, outcome: &InstallOutcome) {
 
 /// Runs blocking work off the async runtime's worker threads.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
-    tauri::async_runtime::spawn_blocking(work)
+    tokio::task::spawn_blocking(work)
         .await
         .map_err(|_| UpdateError::TaskFailed)
 }

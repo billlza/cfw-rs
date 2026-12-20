@@ -7,7 +7,6 @@ use super::*;
 // injected handles plus the explicit confirmation flags exceed the default
 // argument threshold without any of them being removable.
 #[allow(clippy::too_many_arguments)]
-#[tauri::command]
 pub(crate) async fn disable_service_mode(
     app: AppHandle,
     retirement: State<'_, LegacyRetirementGate>,
@@ -192,7 +191,7 @@ pub(crate) async fn disable_service_mode(
         .load()?
         .ok_or_else(|| "cutover journal disappeared before replacement start".to_owned())?;
     let active = start_replacement_with_endpoint_rebind(
-        &engine,
+        engine,
         &journal_store,
         start_journal,
         &selected.record.id,

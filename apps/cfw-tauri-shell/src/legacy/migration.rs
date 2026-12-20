@@ -1,10 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::desktop::AppHandle;
 use cfw_core::{LegacyNetworkState, SettingsStore, UiPreferences};
 use cfw_platform::{MacOsPlatformService, ServiceModeStatus};
 use cfw_profiles::ProfileRepository;
-use tauri::{AppHandle, Emitter, Manager};
 
 use super::cutover_plan::RetiredLegacyNetwork;
 use super::journal::{CutoverJournalStore, CutoverPhase};

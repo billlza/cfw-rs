@@ -4,10 +4,10 @@
 //! path. Online settings changes replace a validated projection and restore the
 //! previous runtime if start or commit fails. UI-only preferences remain local.
 
+use crate::desktop::{AppHandle, State};
 use cfw_core::UiPreferences;
 use cfw_engine_api::{EngineMode, EngineState};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
 
 use super::controller::{controller_client, ipc_error};
 use super::settings::{UiSettingsSnapshot, settings_snapshot_with_live_status};
@@ -64,7 +64,6 @@ pub(crate) struct PlatformDesign {
     tun_strategy: &'static str,
 }
 
-#[tauri::command]
 pub(crate) fn current_platform_design() -> PlatformDesign {
     #[cfg(target_os = "macos")]
     {
@@ -102,7 +101,6 @@ fn engine_state_is_ready(state: &EngineState, mode: EngineMode) -> bool {
     }
 }
 
-#[tauri::command]
 pub(crate) fn system_proxy_state(engine: State<'_, ManagedEngine>) -> SystemProxyState {
     if engine_state_is_ready(
         &engine.coordinator.snapshot().state,
@@ -114,7 +112,6 @@ pub(crate) fn system_proxy_state(engine: State<'_, ManagedEngine>) -> SystemProx
     }
 }
 
-#[tauri::command]
 pub(crate) fn tun_runtime_state(engine: State<'_, ManagedEngine>) -> TunRuntimeState {
     let snapshot = engine.coordinator.snapshot();
     let tunnel_running = matches!(
@@ -152,45 +149,41 @@ fn tunnel_authority_state(state: &EngineState) -> &'static str {
 }
 
 /// System Proxy switch, delegated to the shared admitted network controls.
-#[tauri::command]
 pub(crate) async fn set_system_proxy_enabled(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     enabled: bool,
 ) -> Result<EngineStatusPayload, String> {
-    crate::engine_controls::set_system_proxy_enabled(&engine, &retirement, &profiles, enabled).await
+    crate::engine_controls::set_system_proxy_enabled(engine, retirement, profiles, enabled).await
 }
 
 /// Packet Tunnel switch, delegated to the shared admitted network controls.
-#[tauri::command]
 pub(crate) async fn set_tun_enabled(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     enabled: bool,
 ) -> Result<EngineStatusPayload, String> {
-    crate::engine_controls::set_tun_enabled(&engine, &retirement, &profiles, enabled).await
+    crate::engine_controls::set_tun_enabled(engine, retirement, profiles, enabled).await
 }
 
 /// Core switch, delegated to the shared admitted network controls.
-#[tauri::command]
 pub(crate) async fn set_core_enabled(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     enabled: bool,
 ) -> Result<EngineStatusPayload, String> {
-    crate::engine_controls::set_core_enabled(&engine, &retirement, &profiles, enabled).await
+    crate::engine_controls::set_core_enabled(engine, retirement, profiles, enabled).await
 }
 
 /// User-requested recovery of the current background services after startup failed.
-#[tauri::command]
 pub(crate) async fn reconcile_startup_services(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
 ) -> Result<EngineStatusPayload, String> {
-    crate::engine_controls::reconcile_startup_services(&engine, &retirement).await
+    crate::engine_controls::reconcile_startup_services(engine, retirement).await
 }
 
 /// Live proxy mode of the running engine.
@@ -199,7 +192,6 @@ pub(crate) async fn reconcile_startup_services(
 /// engine accepts, so it is pushed to the engine that is actually running and
 /// fails closed when none is. `script` is rejected: this engine has no script
 /// mode.
-#[tauri::command]
 pub(crate) async fn set_proxy_mode(
     app: AppHandle,
     engine: State<'_, ManagedEngine>,
@@ -210,7 +202,7 @@ pub(crate) async fn set_proxy_mode(
         .begin_current_mode_change()
         .await
         .map_err(|error| error.to_string())?;
-    let client = controller_client(&engine).map_err(|error| error.to_ipc())?;
+    let client = controller_client(engine).map_err(|error| error.to_ipc())?;
     let (result, lease) = lease
         .run_to_completion(async move {
             let result = apply_live_proxy_mode(client, normalized).await;
@@ -263,21 +255,19 @@ fn normalize_proxy_mode(mode: &str) -> Result<&'static str, String> {
 /// The changes of one setting, which the pages send as they are made. Each
 /// counts among the changes of the network mode from its press and is made
 /// on the saved settings in force as they are read for it.
-#[tauri::command]
 pub(crate) async fn set_allow_lan(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     enabled: bool,
 ) -> Result<super::runtime_settings::RuntimeSettingsView, String> {
-    super::runtime_settings::update(&engine, &retirement, &profiles, move |settings| {
+    super::runtime_settings::update(engine, retirement, profiles, move |settings| {
         settings.allow_lan = enabled;
         settings.validate().map_err(|error| error.to_string())
     })
     .await
 }
 
-#[tauri::command]
 pub(crate) async fn set_bind_address(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
@@ -285,10 +275,9 @@ pub(crate) async fn set_bind_address(
     address: String,
 ) -> Result<super::runtime_settings::RuntimeSettingsView, String> {
     let change = super::runtime_settings::bind_address_change(address);
-    super::runtime_settings::update(&engine, &retirement, &profiles, change).await
+    super::runtime_settings::update(engine, retirement, profiles, change).await
 }
 
-#[tauri::command]
 pub(crate) async fn set_log_level(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
@@ -296,10 +285,9 @@ pub(crate) async fn set_log_level(
     level: String,
 ) -> Result<super::runtime_settings::RuntimeSettingsView, String> {
     let change = super::runtime_settings::log_level_change(level);
-    super::runtime_settings::update(&engine, &retirement, &profiles, change).await
+    super::runtime_settings::update(engine, retirement, profiles, change).await
 }
 
-#[tauri::command]
 pub(crate) async fn set_runtime_switch(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
@@ -308,13 +296,12 @@ pub(crate) async fn set_runtime_switch(
     enabled: bool,
 ) -> Result<super::runtime_settings::RuntimeSettingsView, String> {
     let change = super::runtime_settings::switch_change(setting, enabled);
-    super::runtime_settings::update(&engine, &retirement, &profiles, change).await
+    super::runtime_settings::update(engine, retirement, profiles, change).await
 }
 
 /// Profile mixin. Merging arbitrary user documents into the engine
 /// configuration is exactly what the validated projection forbids, so mixin can
 /// only be off.
-#[tauri::command]
 pub(crate) async fn set_mixin_enabled(enabled: bool) -> Result<UiSettingsSnapshot, String> {
     if enabled {
         return Err(
@@ -332,7 +319,6 @@ pub(crate) async fn set_mixin_enabled(enabled: bool) -> Result<UiSettingsSnapsho
 /// path requires an explicit manual review for the same reason. The request is
 /// still parsed so a malformed list is reported as malformed rather than as a
 /// policy refusal.
-#[tauri::command]
 pub(crate) fn apply_restore_dns_servers(servers: String) -> Result<String, String> {
     let requested = parse_restore_dns_servers(&servers)?;
     Err(match requested {
@@ -388,7 +374,6 @@ fn parse_restore_dns_servers(servers: &str) -> Result<RestoreDnsRequest, String>
 /// `launch_at_login` is deliberately preserved: it mirrors a native registration
 /// that only the transactional startup command may change, so resetting it
 /// here would leave the stored preference and the system state disagreeing.
-#[tauri::command]
 pub(crate) async fn reset_settings_snapshot(
     app: AppHandle,
     window_bounds: State<'_, WindowBoundsManager>,

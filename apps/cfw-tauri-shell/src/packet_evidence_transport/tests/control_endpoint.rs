@@ -59,7 +59,7 @@ fn synchronous_setup_registers_control_listener_inside_tauri_runtime() {
     let listener = register_control_endpoint(listener)
         .expect("Tauri runtime registration outside a current reactor");
     let client = UnixStream::connect(&path).expect("queued client");
-    let accepted = tauri::async_runtime::block_on(async {
+    let accepted = crate::desktop::runtime().block_on(async {
         tokio::time::timeout(Duration::from_secs(2), listener.accept())
             .await
             .expect("bounded accept")

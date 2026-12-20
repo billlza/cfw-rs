@@ -3,8 +3,8 @@ use super::{
     policy::{NetworkEdge, NetworkRule},
     report,
 };
+use crate::desktop::AppHandle;
 use std::{sync::atomic::Ordering, time::Duration};
-use tauri::{AppHandle, Manager};
 use tokio::sync::watch;
 
 #[derive(Clone, Default)]
@@ -33,7 +33,7 @@ pub(super) fn publish(
 
 pub(super) fn start(app: AppHandle) {
     let mut preferences = app.state::<ManagedAutomation>().network_policy.subscribe();
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let engine = app.state::<crate::engine::ManagedEngine>();
         let mut edge = NetworkEdge::default();
         let mut configuration = preferences.borrow_and_update().clone();
@@ -58,8 +58,7 @@ pub(super) fn start(app: AppHandle) {
                 continue;
             }
             let observed_revision = engine.mode_intent_revision();
-            let observed =
-                tauri::async_runtime::spawn_blocking(cfw_platform::current_network_context).await;
+            let observed = tokio::task::spawn_blocking(cfw_platform::current_network_context).await;
             let network = match observed {
                 Ok(Ok(network)) => network,
                 Ok(Err(error)) => {
@@ -101,9 +100,9 @@ pub(super) fn start(app: AppHandle) {
                     return Err("network rule was superseded by a newer user operation".to_string());
                 }
                 crate::engine::apply_admitted_engine_mode(
-                    &engine,
-                    &app.state(),
-                    &app.state(),
+                    engine,
+                    app.state(),
+                    app.state(),
                     mode,
                     lease,
                 )

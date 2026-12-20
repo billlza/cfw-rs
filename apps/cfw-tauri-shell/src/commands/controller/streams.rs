@@ -55,7 +55,7 @@ pub(super) enum StreamTask {
     },
     Running {
         binding: StreamBinding,
-        handle: tauri::async_runtime::JoinHandle<()>,
+        handle: tokio::task::JoinHandle<()>,
     },
 }
 
@@ -141,7 +141,7 @@ pub(super) fn reserve_stream(
 pub(super) fn attach_stream(
     slot: &Mutex<StreamSlot>,
     stream_id: u64,
-    handle: tauri::async_runtime::JoinHandle<()>,
+    handle: tokio::task::JoinHandle<()>,
 ) -> Result<(), String> {
     let mut slot = match lock_stream_slot(slot) {
         Ok(slot) => slot,
@@ -232,7 +232,7 @@ pub(super) fn start_stream(
     let stream_id = binding.stream_id;
     let task_app = app.clone();
     let task_binding = binding.clone();
-    let handle = tauri::async_runtime::spawn(async move {
+    let handle = tokio::spawn(async move {
         supervise_stream(&task_app, kind, &task_binding).await;
         release_stream(
             task_app.state::<LiveStreams>().slot(kind),
@@ -279,7 +279,27 @@ pub(super) fn client_for_stream(
     if !stream_binding_is_current(app, binding) {
         return Err(ControllerCommandError::EngineNotRunning.to_ipc());
     }
-    client_from_app(app)
+    let engine = app.state::<ManagedEngine>();
+    let access = engine.active_controller_access(
+        binding.runtime.context.generation,
+        &binding.runtime.config_digest,
+    )?;
+    client_for_endpoint(access.client_endpoint()).map_err(|e| e.to_ipc())
+}
+pub(super) fn for_close(
+    app: &AppHandle,
+    expected: &StreamBinding,
+) -> Result<ControllerClient, String> {
+    let slot = lock_stream_slot(&app.state::<LiveStreams>().connections)?;
+    if !slot
+        .task
+        .as_ref()
+        .is_some_and(|task| task_binding(task) == expected)
+    {
+        return Err("connection stream changed".into());
+    }
+    drop(slot);
+    client_for_stream(app, expected)
 }
 
 pub(super) async fn run_connections_stream(
@@ -287,6 +307,7 @@ pub(super) async fn run_connections_stream(
     binding: &StreamBinding,
 ) -> Result<(), String> {
     let client = client_for_stream(app, binding)?;
+    let mut history = super::history::History::default();
     let url = client.connections_stream_url().map_err(ipc_error)?;
     let (socket, _response) =
         connect_async_with_config(url, Some(controller_websocket_config()), false)
@@ -310,7 +331,7 @@ pub(super) async fn run_connections_stream(
                         CONNECTIONS_SNAPSHOT_EVENT,
                         StreamEvent {
                             provenance: binding.clone(),
-                            payload: snapshot,
+                            payload: history.record(std::time::Instant::now(),&snapshot),
                         },
                     )
                         .map_err(|error| format!("failed to publish connections snapshot: {error}"))?;

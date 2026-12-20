@@ -7,11 +7,11 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
 #[cfg(target_os = "macos")]
+use crate::desktop::AppHandle;
+use crate::desktop::{MainWindow, State};
+#[cfg(target_os = "macos")]
 use cfw_engine_api::EngineEvent;
 use serde::Serialize;
-#[cfg(target_os = "macos")]
-use tauri::{AppHandle, Emitter};
-use tauri::{Manager, State, WebviewWindow};
 
 #[cfg(target_os = "macos")]
 use crate::legacy::{
@@ -439,7 +439,7 @@ pub(crate) fn reopen_main_window(app: &AppHandle) -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 fn schedule_post_parent_window_activation(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         if let Err(error) = reactivate_window_after_parent_exit(app.clone()).await {
             eprintln!("migration post-parent window activation failed: {error}");
             if let Err(emit_error) = app.emit(
@@ -463,16 +463,14 @@ fn schedule_post_parent_window_activation(app: AppHandle) {
 
 #[derive(Clone, Serialize)]
 pub(crate) struct BootPayload {
-    native_ui: crate::native_components::NativeUiCapabilities,
     product: cfw_core::DesktopProductInfo,
     migration_handoff: bool,
     migration_handoff_status: MigrationHandoffStatus,
     migration_handoff_renderer_ready: Option<MigrationHandoffRendererReady>,
 }
 
-#[tauri::command]
 pub(crate) async fn boot_payload(
-    window: WebviewWindow,
+    window: MainWindow,
     launch: State<'_, LaunchContext>,
     lifecycle: State<'_, AppLifecycle>,
 ) -> Result<BootPayload, String> {
@@ -483,7 +481,6 @@ pub(crate) async fn boot_payload(
         .wait()
         .await?;
     Ok(BootPayload {
-        native_ui: crate::native_components::NativeUiCapabilities::current(),
         product: cfw_core::DesktopProductInfo::current(),
         migration_handoff: launch.is_migration_handoff(),
         migration_handoff_status: lifecycle.migration_handoff_status()?,
@@ -495,7 +492,7 @@ pub(crate) async fn boot_payload(
 }
 
 fn present_initial_dashboard(
-    window: &WebviewWindow,
+    window: &MainWindow,
     settings: Result<crate::window_state::InitialWindowSettings, String>,
 ) -> Result<(), String> {
     if window.label() != MAIN_WINDOW_LABEL {
@@ -543,7 +540,7 @@ fn present_initial_dashboard(
 
 /// Page load is a native event: it still occurs when main.js cannot be loaded
 /// or evaluated. Presentation must not depend exclusively on renderer IPC.
-pub(crate) async fn present_loaded_dashboard(window: &WebviewWindow) -> Result<(), String> {
+pub(crate) async fn present_loaded_dashboard(window: &MainWindow) -> Result<(), String> {
     if window
         .app_handle()
         .state::<LaunchContext>()
@@ -565,8 +562,7 @@ pub(crate) async fn present_loaded_dashboard(window: &WebviewWindow) -> Result<(
     .await
 }
 
-#[tauri::command]
-pub(crate) fn reload_dashboard(window: WebviewWindow) -> Result<(), String> {
+pub(crate) fn reload_dashboard(window: MainWindow) -> Result<(), String> {
     if window.label() != MAIN_WINDOW_LABEL {
         return Err("dashboard reload is restricted to the main window".into());
     }
@@ -574,9 +570,8 @@ pub(crate) fn reload_dashboard(window: WebviewWindow) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-#[tauri::command]
 pub(crate) fn acknowledge_migration_handoff_renderer_ready(
-    window: WebviewWindow,
+    window: MainWindow,
     launch: State<'_, LaunchContext>,
     generation: u32,
     challenge: String,

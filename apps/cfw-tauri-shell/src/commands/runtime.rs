@@ -16,12 +16,12 @@ use std::fs;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
+use crate::desktop::State;
 use cfw_engine_api::{EngineMode, EngineRuntimePlatform};
 use cfw_profiles::StoredProfile;
 use cfw_singbox_config::{EngineSettings, ProjectionMode};
 use serde::Serialize;
 use serde_json::Value;
-use tauri::State;
 
 use super::ManagedProfiles;
 use crate::engine::{ManagedEngine, apply_admitted_engine_mode};
@@ -63,7 +63,6 @@ pub(crate) struct GeoIpDatabaseStatus {
 /// configuration; with the engine Off it validates the projection and reports
 /// that nothing is running yet, instead of pretending a configuration was
 /// pushed.
-#[tauri::command]
 pub(crate) async fn apply_active_profile(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
@@ -73,7 +72,7 @@ pub(crate) async fn apply_active_profile(
         .begin_current_mode_change()
         .await
         .map_err(|error| error.to_string())?;
-    let selected = require_selected_profile(&profiles)?;
+    let selected = require_selected_profile(profiles)?;
     let settings = engine.engine_settings()?;
     let projected = project_for_mode(
         &selected,
@@ -82,7 +81,7 @@ pub(crate) async fn apply_active_profile(
         engine.coordinator.runtime_platform(),
     )?;
     if mode != EngineMode::Off {
-        apply_admitted_engine_mode(&engine, &retirement, &profiles, mode, mode_lease).await?;
+        apply_admitted_engine_mode(engine, retirement, profiles, mode, mode_lease).await?;
     } else {
         drop(mode_lease);
     }
@@ -98,7 +97,6 @@ pub(crate) async fn apply_active_profile(
 
 /// Returns the engine configuration the selected profile projects, with the
 /// app-owned controller secret redacted.
-#[tauri::command]
 pub(crate) async fn read_runtime_config_text(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
@@ -207,7 +205,6 @@ fn project_for_mode(
     Ok(bytes)
 }
 
-#[tauri::command]
 pub(crate) async fn geoip_database_status() -> Result<GeoIpDatabaseStatus, String> {
     crate::startup_state::prepare_off_main(|| {
         let store = settings_store()?;
@@ -223,7 +220,6 @@ pub(crate) async fn geoip_database_status() -> Result<GeoIpDatabaseStatus, Strin
 /// GeoIP matcher, so the engine consumes no such database. Downloading one would
 /// add an unpinnable third-party data-plane input that nothing reads, so the
 /// request fails closed and writes nothing.
-#[tauri::command]
 pub(crate) fn update_geoip_database(url: Option<String>) -> Result<GeoIpDatabaseStatus, String> {
     let requested = url
         .as_deref()

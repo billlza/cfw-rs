@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::desktop::State;
 use crate::{engine::ManagedEngine, settings_store};
 use cfw_engine_api::{
     CredentialGarbageCollectionCommitRequest, CredentialGarbageCollectionPreview,
@@ -15,7 +16,6 @@ use cfw_profiles::{
 };
 use cfw_singbox_config::{CredentialRef, CredentialSecret};
 use serde::{Deserialize, Serialize};
-use tauri::State;
 use zeroize::Zeroize;
 
 use super::legacy_profiles::LegacyProfileMigrationAuthority;
@@ -154,7 +154,6 @@ pub(crate) fn build_managed_profiles(
     ))
 }
 
-#[tauri::command]
 pub(crate) async fn profiles_snapshot(
     profiles: State<'_, ManagedProfiles>,
 ) -> Result<UiProfileSnapshot, String> {
@@ -170,7 +169,6 @@ pub(crate) async fn profiles_snapshot(
 /// Subscription URL of one stored profile, including one that fails
 /// validation, so its source can be imported again before the entry is
 /// deleted. The profile list never carries URLs; this is one explicit read.
-#[tauri::command]
 pub(crate) async fn read_profile_source_url(
     profiles: State<'_, ManagedProfiles>,
     id: String,
@@ -194,12 +192,11 @@ where
     F: FnOnce(&ProfileRepository) -> Result<T, String> + Send + 'static,
 {
     let repository = repository.clone();
-    tauri::async_runtime::spawn_blocking(move || read(&repository))
+    tokio::task::spawn_blocking(move || read(&repository))
         .await
         .map_err(|error| format!("profile read task failed: {error}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn profile_credential_requirements(
     profiles: State<'_, ManagedProfiles>,
     id: String,
@@ -210,7 +207,6 @@ pub(crate) async fn profile_credential_requirements(
     .await
 }
 
-#[tauri::command]
 pub(crate) async fn profile_credential_presence(
     profiles: State<'_, ManagedProfiles>,
     id: String,
@@ -255,7 +251,6 @@ impl Drop for UiCredentialProvision {
     }
 }
 
-#[tauri::command]
 pub(crate) async fn provision_profile_credentials(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
@@ -291,7 +286,6 @@ pub(crate) async fn provision_profile_credentials(
     Ok(receipt)
 }
 
-#[tauri::command]
 pub(crate) async fn preview_credential_gc(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
@@ -334,7 +328,6 @@ pub(crate) async fn preview_credential_gc(
     Ok(response)
 }
 
-#[tauri::command]
 pub(crate) fn cancel_credential_gc(
     profiles: State<'_, ManagedProfiles>,
     preview_id: String,
@@ -346,7 +339,6 @@ pub(crate) fn cancel_credential_gc(
     cancel_gc_authority(&mut authority, &preview_id)
 }
 
-#[tauri::command]
 pub(crate) async fn commit_credential_gc(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
@@ -382,7 +374,6 @@ fn credential_requirements(
         .map(|stored| stored.profile.credential_references())
 }
 
-#[tauri::command]
 pub(crate) async fn select_profile(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, crate::platform_maintenance::PlatformMaintenanceGate>,
@@ -390,7 +381,7 @@ pub(crate) async fn select_profile(
     id: String,
 ) -> Result<UiProfileRecord, String> {
     let repository = profiles.repository().clone();
-    crate::engine::apply_profile_change(&engine, &retirement, move |_settings| async move {
+    crate::engine::apply_profile_change(engine, retirement, move |_settings| async move {
         let mutation = repository
             .begin_credential_profile_mutation()
             .map_err(|error| error.to_string())?;
@@ -415,7 +406,6 @@ pub(crate) async fn select_profile(
     .await
 }
 
-#[tauri::command]
 pub(crate) async fn delete_profile(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,

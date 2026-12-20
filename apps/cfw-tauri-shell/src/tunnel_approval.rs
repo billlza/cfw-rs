@@ -10,9 +10,9 @@
 
 use std::sync::{Mutex, MutexGuard};
 
+use crate::desktop::AppHandle;
 use cfw_application::EngineModeCoordinator;
 use cfw_engine_api::{EngineSnapshot, EngineState, TunnelApprovalBackend, TunnelApprovalWait};
-use tauri::{AppHandle, Manager};
 
 use crate::commands::ManagedProfiles;
 use crate::engine::ManagedEngine;
@@ -110,7 +110,7 @@ pub(crate) fn start(app: AppHandle) -> Result<(), String> {
         return Err("the tunnel approval watch was registered twice".into());
     }
     let mut snapshots = app.state::<ManagedEngine>().coordinator.subscribe();
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         loop {
             let snapshot = snapshots.borrow_and_update().clone();
             watch_snapshot(&app, snapshot);
@@ -132,7 +132,7 @@ fn watch_snapshot(app: &AppHandle, snapshot: EngineSnapshot) {
         Err(error) => return record_failure(app, &error),
     }
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let outcome = continue_when_allowed(&app, snapshot).await;
         let released = app.state::<ApprovalWatch>().release(generation);
         if let Err(error) = outcome.and(released) {
@@ -152,9 +152,9 @@ async fn continue_when_allowed(app: &AppHandle, observed: EngineSnapshot) -> Res
         return Ok(());
     }
     match apply_observed_control(
-        &engine,
-        &app.state::<PlatformMaintenanceGate>(),
-        &app.state::<ManagedProfiles>(),
+        engine,
+        app.state::<PlatformMaintenanceGate>(),
+        app.state::<ManagedProfiles>(),
         EngineControl::Tunnel,
         true,
         observed.clone(),

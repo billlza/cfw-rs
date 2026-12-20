@@ -2,9 +2,9 @@
 //! unobservable SSID cannot satisfy a named-network rule.
 use cfw_engine_api::EngineMode;
 use cfw_platform::{NetworkContext, NetworkKind};
+use global_hotkey::hotkey::{HotKey as Shortcut, Modifiers};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use tauri_plugin_global_shortcut::{Modifiers, Shortcut};
 
 /// What a shortcut without one of the three keys is told. The keys carry the
 /// names the Settings dialog gives them on this platform.

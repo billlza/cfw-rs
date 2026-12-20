@@ -6,11 +6,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::desktop::State;
 use cfw_controller::{ProviderBatchFailure, ProviderBatchResult, ProviderEntry, ProvidersSnapshot};
 use cfw_profiles::StoredProfile;
 use cfw_singbox_config::{ProviderSource, sha256_hex};
 use serde_json::json;
-use tauri::State;
 
 use super::ManagedProfiles;
 use super::profiles::read_repository;
@@ -28,7 +28,7 @@ pub(crate) struct ManagedProviders {
     status: Mutex<BTreeMap<ResourceKey, ResourceStatus>>,
     update: tokio::sync::Mutex<()>,
     probe: tokio::sync::Mutex<()>,
-    refresh_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    refresh_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -247,7 +247,6 @@ async fn selected_for_request(
     Ok(stored)
 }
 
-#[tauri::command]
 pub(crate) async fn providers_snapshot(
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
@@ -272,7 +271,7 @@ pub(crate) async fn providers_snapshot(
     })
     .await?;
     match stored {
-        Some(stored) => snapshot(&stored, &providers),
+        Some(stored) => snapshot(&stored, providers),
         None => Ok(ProvidersSnapshot {
             proxy_providers: Vec::new(),
             rule_providers: Vec::new(),
@@ -359,7 +358,6 @@ async fn update_kind(
     update_resources(engine, retirement, profiles, providers, stored, requests).await
 }
 
-#[tauri::command]
 pub(crate) async fn update_proxy_provider(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
@@ -369,10 +367,10 @@ pub(crate) async fn update_proxy_provider(
     name: String,
 ) -> Result<(), String> {
     update_kind(
-        &engine,
-        &retirement,
-        &profiles,
-        &providers,
+        engine,
+        retirement,
+        profiles,
+        providers,
         &expected_profile_id,
         ProviderKind::Proxy,
         Some(&name),
@@ -380,7 +378,6 @@ pub(crate) async fn update_proxy_provider(
     .await
     .map(|_| ())
 }
-#[tauri::command]
 pub(crate) async fn update_rule_provider(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
@@ -390,10 +387,10 @@ pub(crate) async fn update_rule_provider(
     name: String,
 ) -> Result<(), String> {
     update_kind(
-        &engine,
-        &retirement,
-        &profiles,
-        &providers,
+        engine,
+        retirement,
+        profiles,
+        providers,
         &expected_profile_id,
         ProviderKind::Rule,
         Some(&name),
@@ -401,7 +398,6 @@ pub(crate) async fn update_rule_provider(
     .await
     .map(|_| ())
 }
-#[tauri::command]
 pub(crate) async fn update_all_proxy_providers(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
@@ -410,17 +406,16 @@ pub(crate) async fn update_all_proxy_providers(
     expected_profile_id: String,
 ) -> Result<ProviderBatchResult, String> {
     update_kind(
-        &engine,
-        &retirement,
-        &profiles,
-        &providers,
+        engine,
+        retirement,
+        profiles,
+        providers,
         &expected_profile_id,
         ProviderKind::Proxy,
         None,
     )
     .await
 }
-#[tauri::command]
 pub(crate) async fn update_all_rule_providers(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
@@ -429,10 +424,10 @@ pub(crate) async fn update_all_rule_providers(
     expected_profile_id: String,
 ) -> Result<ProviderBatchResult, String> {
     update_kind(
-        &engine,
-        &retirement,
-        &profiles,
-        &providers,
+        engine,
+        retirement,
+        profiles,
+        providers,
         &expected_profile_id,
         ProviderKind::Rule,
         None,
@@ -530,7 +525,6 @@ async fn health_check(
         .map_err(|_| "provider health checks exceeded their 120-second deadline".to_owned())?
 }
 
-#[tauri::command]
 pub(crate) async fn health_check_proxy_provider(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
@@ -539,9 +533,9 @@ pub(crate) async fn health_check_proxy_provider(
     name: String,
 ) -> Result<(), String> {
     let result = health_check(
-        &engine,
-        &profiles,
-        &providers,
+        engine,
+        profiles,
+        providers,
         &expected_profile_id,
         Some(&name),
     )
@@ -558,17 +552,15 @@ pub(crate) async fn health_check_proxy_provider(
     }
 }
 
-#[tauri::command]
 pub(crate) async fn health_check_all_proxy_providers(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
     expected_profile_id: String,
 ) -> Result<ProviderBatchResult, String> {
-    health_check(&engine, &profiles, &providers, &expected_profile_id, None).await
+    health_check(engine, profiles, providers, &expected_profile_id, None).await
 }
 
-#[tauri::command]
 pub(crate) async fn update_all_providers(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
@@ -576,22 +568,14 @@ pub(crate) async fn update_all_providers(
     providers: State<'_, ManagedProviders>,
     expected_profile_id: String,
 ) -> Result<ProviderBatchResult, String> {
-    let stored = selected_for_request(&profiles, &expected_profile_id).await?;
+    let stored = selected_for_request(profiles, &expected_profile_id).await?;
     let mut requests = stored_provider_requests(&stored.profile, ProviderKind::Proxy, None)?;
     requests.extend(stored_provider_requests(
         &stored.profile,
         ProviderKind::Rule,
         None,
     )?);
-    update_resources(
-        &engine,
-        &retirement,
-        &profiles,
-        &providers,
-        stored,
-        requests,
-    )
-    .await
+    update_resources(engine, retirement, profiles, providers, stored, requests).await
 }
 
 #[cfg(test)]

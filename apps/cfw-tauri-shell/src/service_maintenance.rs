@@ -114,7 +114,7 @@ fn run_native_maintenance(
         return Err("service maintenance must run on the macOS main thread".to_owned());
     }
 
-    let worker = tauri::async_runtime::spawn(async move {
+    let worker = tokio::spawn(async move {
         tokio::time::timeout(
             NATIVE_BRIDGE_OUTER_WATCHDOG,
             bridge.maintain_current_services(action),
@@ -123,7 +123,7 @@ fn run_native_maintenance(
     });
     let deadline = Instant::now() + NATIVE_BRIDGE_OUTER_WATCHDOG + MAIN_RUN_LOOP_OUTER_SLACK;
     match wait_for_worker(
-        || worker.inner().is_finished(),
+        || worker.is_finished(),
         || worker.abort(),
         deadline,
         || Instant::now() + MAIN_RUN_LOOP_ABORT_GRACE,
@@ -131,7 +131,7 @@ fn run_native_maintenance(
     ) {
         WorkerWaitOutcome::Completed => {}
         WorkerWaitOutcome::Aborted => {
-            let _ = tauri::async_runtime::block_on(worker);
+            let _ = crate::desktop::runtime().block_on(worker);
             return Err("service maintenance main-run-loop watchdog expired".to_owned());
         }
         WorkerWaitOutcome::AbortDidNotSettle => {
@@ -142,7 +142,8 @@ fn run_native_maintenance(
             );
         }
     }
-    let result = tauri::async_runtime::block_on(worker)
+    let result = crate::desktop::runtime()
+        .block_on(worker)
         .map_err(|_| "service maintenance worker terminated unexpectedly".to_owned())?;
     let result =
         result.map_err(|_| "native service maintenance exceeded its outer watchdog".to_owned())?;

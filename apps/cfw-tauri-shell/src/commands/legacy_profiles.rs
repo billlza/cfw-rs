@@ -16,12 +16,12 @@ use source::{
     read_optional_legacy_entry,
 };
 
+use crate::desktop::State;
 use cfw_engine_api::CredentialVaultProvisioner;
 use cfw_profiles::{ExactProfileImportOutcome, ProfileRepository};
 use cfw_singbox_config::ValidatedSingBoxProfile;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use tauri::State;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -127,7 +127,6 @@ struct LegacyCandidate {
     document: Zeroizing<String>,
 }
 
-#[tauri::command]
 pub(crate) fn preview_legacy_cfw_profile_migration(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
@@ -189,7 +188,6 @@ pub(crate) fn preview_legacy_cfw_profile_migration(
     }
 }
 
-#[tauri::command]
 pub(crate) async fn commit_legacy_cfw_profile_migration(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
@@ -212,7 +210,7 @@ pub(crate) async fn commit_legacy_cfw_profile_migration(
     let _maintenance = engine
         .reserve_profile_mutation()
         .map_err(|error| error.to_string())?;
-    let authority = take_preview_authority(&profiles, &preview_id)?;
+    let authority = take_preview_authority(profiles, &preview_id)?;
     let candidate = reread_preview(&authority)?;
 
     let settings = engine.engine_settings()?;

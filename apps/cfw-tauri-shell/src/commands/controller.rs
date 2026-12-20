@@ -14,6 +14,7 @@
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+use crate::desktop::{AppHandle, State};
 use cfw_controller::{
     ConnectionsSnapshot, ControllerClient, ControllerEndpoint, ControllerError, ControllerSnapshot,
     ControllerVersion, ProxyDelayResult, RulesSnapshot, StructuredLogEntry,
@@ -21,7 +22,6 @@ use cfw_controller::{
 use cfw_engine_api::{EngineRuntimePlatform, EngineSnapshot, EngineState, RuntimeIdentity};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
 use thiserror::Error;
 use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
@@ -30,6 +30,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use crate::engine::ManagedEngine;
 use crate::transport_security::ensure_tls_crypto_provider;
 
+mod history;
 mod probes;
 mod stream_messages;
 mod streams;
@@ -194,43 +195,39 @@ pub(super) fn controller_client(
 /// handle. Shared with the tray, which reads proxy groups and applies a
 /// selection the controller itself reported.
 pub(crate) fn client_from_app(app: &AppHandle) -> Result<ControllerClient, String> {
-    controller_client(&app.state::<ManagedEngine>()).map_err(|error| error.to_ipc())
+    controller_client(app.state::<ManagedEngine>()).map_err(|error| error.to_ipc())
 }
 
-#[tauri::command]
 pub(crate) async fn controller_snapshot(
     engine: State<'_, ManagedEngine>,
 ) -> Result<ControllerSnapshot, String> {
-    controller_client(&engine)
+    controller_client(engine)
         .map_err(|error| error.to_ipc())?
         .snapshot()
         .await
         .map_err(ipc_error)
 }
 
-#[tauri::command]
 pub(crate) async fn controller_version(
     engine: State<'_, ManagedEngine>,
 ) -> Result<ControllerVersion, String> {
-    controller_client(&engine)
+    controller_client(engine)
         .map_err(|error| error.to_ipc())?
         .version()
         .await
         .map_err(ipc_error)
 }
 
-#[tauri::command]
 pub(crate) async fn rules_snapshot(
     engine: State<'_, ManagedEngine>,
 ) -> Result<RulesSnapshot, String> {
-    controller_client(&engine)
+    controller_client(engine)
         .map_err(|error| error.to_ipc())?
         .rules()
         .await
         .map_err(ipc_error)
 }
 
-#[tauri::command]
 pub(crate) async fn select_proxy(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, super::ManagedProfiles>,
@@ -238,7 +235,7 @@ pub(crate) async fn select_proxy(
     group: String,
     proxy: String,
 ) -> Result<(), String> {
-    select_proxy_with_persistence(&engine, &profiles, profile_id, group, proxy).await
+    select_proxy_with_persistence(engine, profiles, profile_id, group, proxy).await
 }
 
 pub(crate) async fn select_proxy_with_persistence(
@@ -298,7 +295,6 @@ pub(crate) async fn select_proxy_with_persistence(
     result
 }
 
-#[tauri::command]
 pub(crate) async fn test_proxy_delays(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, super::ManagedProfiles>,
@@ -310,8 +306,8 @@ pub(crate) async fn test_proxy_delays(
 ) -> Result<Vec<ProxyDelayResult>, String> {
     let target_url = resolve_delay_test_url(url).map_err(|error| error.to_ipc())?;
     probe_saved_nodes(
-        &engine,
-        &profiles,
+        engine,
+        profiles,
         profile_id,
         proxies,
         ProbePolicy {
@@ -324,28 +320,27 @@ pub(crate) async fn test_proxy_delays(
     .await
 }
 
-#[tauri::command]
 pub(crate) async fn close_connection(
-    engine: State<'_, ManagedEngine>,
+    app: &AppHandle,
+    expected: StreamBinding,
     id: String,
 ) -> Result<(), String> {
-    controller_client(&engine)
-        .map_err(|error| error.to_ipc())?
+    streams::for_close(app, &expected)?
         .close_connection(&id)
         .await
         .map_err(ipc_error)
 }
 
-#[tauri::command]
-pub(crate) async fn close_all_connections(engine: State<'_, ManagedEngine>) -> Result<(), String> {
-    controller_client(&engine)
-        .map_err(|error| error.to_ipc())?
+pub(crate) async fn close_all_connections(
+    app: &AppHandle,
+    expected: StreamBinding,
+) -> Result<(), String> {
+    streams::for_close(app, &expected)?
         .close_all_connections()
         .await
         .map_err(ipc_error)
 }
 
-#[tauri::command]
 pub(crate) async fn dns_query(
     engine: State<'_, ManagedEngine>,
     name: String,
@@ -361,39 +356,35 @@ pub(crate) async fn dns_query(
         .filter(|value| !value.is_empty())
         .unwrap_or("A")
         .to_owned();
-    controller_client(&engine)
+    controller_client(engine)
         .map_err(|error| error.to_ipc())?
         .dns_query(host, &kind)
         .await
         .map_err(ipc_error)
 }
 
-#[tauri::command]
 pub(crate) async fn flush_fake_ip_cache(engine: State<'_, ManagedEngine>) -> Result<(), String> {
-    controller_client(&engine)
+    controller_client(engine)
         .map_err(|error| error.to_ipc())?
         .flush_fake_ip_cache()
         .await
         .map_err(ipc_error)
 }
 
-#[tauri::command]
 pub(crate) fn start_connections_stream(
     app: AppHandle,
     streams: State<'_, LiveStreams>,
 ) -> Result<StreamBinding, String> {
-    start_stream(app, &streams, StreamKind::Connections)
+    start_stream(app, streams, StreamKind::Connections)
 }
 
-#[tauri::command]
 pub(crate) fn start_log_stream(
     app: AppHandle,
     streams: State<'_, LiveStreams>,
 ) -> Result<StreamBinding, String> {
-    start_stream(app, &streams, StreamKind::Logs)
+    start_stream(app, streams, StreamKind::Logs)
 }
 
-#[tauri::command]
 pub(crate) fn stop_connections_stream(
     expected: StreamBinding,
     streams: State<'_, LiveStreams>,
@@ -401,7 +392,6 @@ pub(crate) fn stop_connections_stream(
     stop_stream(streams.slot(StreamKind::Connections), &expected)
 }
 
-#[tauri::command]
 pub(crate) fn stop_log_stream(
     expected: StreamBinding,
     streams: State<'_, LiveStreams>,

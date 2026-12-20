@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::desktop::AppHandle;
 use cfw_engine_api::{EngineMode, EngineOwner};
 use cfw_singbox_config::ReleasePacketEvidenceCase;
 use core_foundation::base::TCFType;
@@ -20,7 +21,6 @@ use security_framework::os::macos::code_signing::{
     Flags as CodeSigningFlags, GuestAttributes, SecCode, SecRequirement,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use tauri::{AppHandle, Manager};
 use thiserror::Error;
 use tokio::io::{AsyncWriteExt, Interest};
 use tokio::sync::Mutex;
@@ -402,7 +402,7 @@ pub(crate) fn run_packet_evidence_transaction(
     let ticket_store = LauncherTicketStore::open(&packet_evidence_app_home()?)?;
     let (listener, guard) = bind_control_endpoint()?;
     let listener = register_control_endpoint(listener)?;
-    std::mem::drop(tauri::async_runtime::spawn(serve_control_endpoint(
+    std::mem::drop(tokio::spawn(serve_control_endpoint(
         app,
         listener,
         guard,

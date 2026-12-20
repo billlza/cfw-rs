@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>clash-for-mac</string>
+<key>CFBundleName</key><string>Clash for Mac</string>
+<key>CFBundleDisplayName</key><string>Clash for Mac</string>
+<key>CFBundleIdentifier</key><string>com.bill.clashformac.development</string>
+<key>CFBundleShortVersionString</key><string>0.6.0</string>
+<key>CFBundleVersion</key><string>60000</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleIconFile</key><string>icon.icns</string>
+<key>LSMinimumSystemVersion</key><string>15.0</string>
+<key>NSLocationUsageDescription</key><string>Read the Wi-Fi network name only for configured network rules.</string>
+</dict></plist>

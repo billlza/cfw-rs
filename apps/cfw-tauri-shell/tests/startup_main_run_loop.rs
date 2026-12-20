@@ -71,7 +71,8 @@ fn main() {
     let worker_startup = startup.clone();
     let worker_finished = finished.clone();
     let worker_installations = installations.clone();
-    tauri::async_runtime::spawn(async move {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.spawn(async move {
         let result = prepare_off_main(move || {
             assert_eq!(unsafe { libc::pthread_main_np() }, 0);
             entered.store(true, Ordering::Release);

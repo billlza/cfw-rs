@@ -1,7 +1,7 @@
 use super::*;
 use crate::commands::subscriptions::prepare_subscription_update_attempt;
+use crate::desktop::AppHandle;
 use crate::subscription_import::replace_provider_resources;
-use tauri::{AppHandle, Manager};
 
 impl ManagedProviders {
     pub(crate) fn stop_refresh(&self) -> Result<(), String> {
@@ -118,7 +118,7 @@ pub(crate) fn start_provider_refresh(app: AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let handle = app.clone();
-    *task = Some(tauri::async_runtime::spawn(async move {
+    *task = Some(tokio::spawn(async move {
         let mut timer = tokio::time::interval(std::time::Duration::from_secs(30));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut previous_error = None;
@@ -127,7 +127,7 @@ pub(crate) fn start_provider_refresh(app: AppHandle) -> Result<(), String> {
             let engine = handle.state::<ManagedEngine>();
             // Remote intervals belong to a selected running profile. Stop does
             // not trigger background traffic or start a replacement runtime.
-            if super::super::controller::controller_client(&engine).is_err() {
+            if super::super::controller::controller_client(engine).is_err() {
                 continue;
             }
             let profiles = handle.state::<ManagedProfiles>();
@@ -136,16 +136,16 @@ pub(crate) fn start_provider_refresh(app: AppHandle) -> Result<(), String> {
                 continue;
             }
             let operation = async {
-                let stored = selected(&profiles).await?;
+                let stored = selected(profiles).await?;
                 let requests = providers.due_requests(&stored, now()?)?;
                 if requests.is_empty() {
                     return Ok(());
                 }
                 update_resources(
-                    &engine,
-                    &handle.state::<PlatformMaintenanceGate>(),
-                    &profiles,
-                    &providers,
+                    engine,
+                    handle.state::<PlatformMaintenanceGate>(),
+                    profiles,
+                    providers,
                     stored,
                     requests,
                 )

@@ -1,8 +1,8 @@
+use crate::desktop::{AppHandle, State};
 use cfw_core::{SettingsSnapshot, SettingsStore, UiPreferences};
 #[cfg(target_os = "macos")]
 use cfw_platform::{MacOsPlatformService, ServiceModeStatus};
 use serde::Serialize;
-use tauri::{AppHandle, State};
 
 use crate::settings_store;
 use crate::window_state::WindowBoundsManager;
@@ -166,7 +166,6 @@ pub(crate) fn sanitize_legacy_preferences(
         })
 }
 
-#[tauri::command]
 pub(crate) async fn read_settings_snapshot(
     app: AppHandle,
     include_login_item_status: Option<bool>,
@@ -201,7 +200,6 @@ pub(crate) async fn read_settings_snapshot(
     result
 }
 
-#[tauri::command]
 pub(crate) async fn write_settings_snapshot(
     app: AppHandle,
     window_bounds: State<'_, WindowBoundsManager>,
@@ -231,7 +229,6 @@ pub(crate) async fn write_settings_snapshot(
     .await
 }
 
-#[tauri::command]
 pub(crate) async fn set_launch_at_login_enabled(
     mutations: State<'_, UiSettingsMutations>,
     enabled: bool,

@@ -21,12 +21,12 @@ mod tests;
 use std::future::Future;
 use std::path::Path;
 
+use crate::desktop::{AppHandle, State};
 use cfw_application::EngineCoordinatorError;
 use cfw_engine_api::{
     CutoverPreflightOutcome, EngineEvent, EngineMode, EngineSnapshot, EngineState,
 };
 use cfw_singbox_config::EngineSettings;
-use tauri::{AppHandle, Emitter, State};
 use tokio::sync::oneshot;
 
 use crate::commands::ManagedProfiles;
@@ -59,7 +59,6 @@ pub(crate) use normal_start::{
 pub use state_gate::LegacyRetirementGate;
 pub(crate) use state_gate::LegacyRetirementStatus;
 
-#[tauri::command]
 pub(crate) fn legacy_retirement_status(
     retirement: State<'_, LegacyRetirementGate>,
 ) -> Result<LegacyRetirementStatus, String> {

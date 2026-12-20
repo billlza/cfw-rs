@@ -2,13 +2,13 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::desktop::State;
 use cfw_engine_api::{
     CutoverPreflightAttestation, CutoverPreflightBackend, CutoverPreflightOutcome,
     CutoverPreflightRequest, EngineMode,
 };
 use cfw_singbox_config::{CredentialRef, EngineSettings};
 use serde::Serialize;
-use tauri::State;
 
 use super::ManagedEngine;
 use crate::commands::ManagedProfiles;
@@ -238,7 +238,6 @@ fn validate_ready_binding(
     }
 }
 
-#[tauri::command]
 pub(crate) async fn prepare_legacy_cutover(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, LegacyRetirementGate>,

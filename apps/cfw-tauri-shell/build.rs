@@ -26,7 +26,6 @@ fn main() {
                     panic!("{feature} requires the macOS native presentation/evidence adapter");
                 }
             }
-            tauri_build::build();
         }
         _ => panic!("unsupported desktop target: {target_arch}-{target_os}"),
     }

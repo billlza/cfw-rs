@@ -3,9 +3,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
+use crate::desktop::{AppHandle, MainWindow, State};
 use cfw_core::{DiagnosticEntry, DiagnosticJournal, DiagnosticTopic};
 use serde::Deserialize;
-use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 mod worker;
 
@@ -148,9 +148,8 @@ impl DashboardStartupCode {
     }
 }
 
-#[tauri::command]
 pub(crate) async fn report_dashboard_startup(
-    window: WebviewWindow,
+    window: MainWindow,
     diagnostics: State<'_, Diagnostics>,
     code: DashboardStartupCode,
 ) -> Result<(), String> {
@@ -161,7 +160,7 @@ pub(crate) async fn report_dashboard_startup(
     // or of a later batch that might have overtaken a separate flush.
     let (reply, receive) = mpsc::sync_channel(1);
     diagnostics.enqueue(DiagnosticTopic::Startup, code.as_str(), "", Some(reply))?;
-    tauri::async_runtime::spawn_blocking(move || Diagnostics::wait_for_receipt(receive))
+    tokio::task::spawn_blocking(move || Diagnostics::wait_for_receipt(receive))
         .await
         .map_err(|error| format!("startup diagnostic task failed: {error}"))?
 }

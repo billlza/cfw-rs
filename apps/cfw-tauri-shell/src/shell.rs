@@ -1,12 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use crate::desktop::AppHandle;
 use cfw_controller::ProxiesSnapshot;
-use cfw_core::PRODUCT_NAME;
 use cfw_engine_api::{EngineEvent, EngineMode, EngineSnapshot, EngineState};
-use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, Wry};
 
 use crate::commands::controller_client_for_app;
 use crate::lifecycle::request_shutdown;
@@ -15,9 +12,9 @@ use crate::updater::check_for_updates;
 mod app_menu;
 mod tray;
 mod tray_updates;
-pub(crate) use app_menu::{build_app_menu, handle_app_menu_event};
-pub(crate) use tray::{TRAY_ID, TrayEngineAction, TrayMenuState, build_tray};
+use app_menu::handle_app_menu_event;
 use tray::{TRAY_PROXY_ID_PREFIX, build_tray_menu, tray_proxy_groups};
+pub(crate) use tray::{TrayEngineAction, TrayMenuState, build_tray};
 pub(crate) use tray_updates::{handle_tray_engine_event, refresh_tray_from_controller};
 use tray_updates::{handle_tray_proxy_event, ready_mode, start_tray_state_updates};
 
@@ -51,7 +48,7 @@ fn request_shell_shutdown(app: &AppHandle, exit_code: i32) {
 
 fn open_diagnostic_logs(app: &AppHandle) {
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let worker = app.clone();
         if let Err(error) = crate::startup_state::prepare_off_main(move || {
             worker.state::<crate::diagnostics::Diagnostics>().flush()
@@ -76,72 +73,41 @@ pub(crate) fn reload_dashboard(app: &AppHandle) -> Result<(), String> {
     if app.state::<crate::LaunchContext>().is_migration_handoff() {
         return Err("Reload is unavailable during migration handoff".into());
     }
-    app.get_webview_window("main")
-        .ok_or_else(|| "main dashboard window is unavailable".to_owned())
-        .and_then(|window| window.reload().map_err(|error| error.to_string()))
+    app.emit("window", "refresh")
 }
 
 pub(crate) fn apply_silent_start(app: &AppHandle) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        app.set_activation_policy(tauri::ActivationPolicy::Accessory)
-            .map_err(|error| error.to_string())?;
-        app.set_dock_visibility(false)
-            .map_err(|error| error.to_string())?;
-    }
-    let window = app
-        .get_webview_window("main")
-        .ok_or_else(|| "main window is unavailable during silent start".to_string())?;
-    #[cfg(windows)]
-    window
-        .set_skip_taskbar(true)
-        .map_err(|error| error.to_string())?;
-    window.hide().map_err(|error| error.to_string())
+    app.emit("window", "silent")
 }
-
-pub(crate) fn focus_main_window(app: &AppHandle) {
-    show_main_page(app, MainPage::General);
-}
-
 pub(crate) fn prepare_migration_handoff_window(app: &AppHandle) -> Result<(), String> {
-    show_main_page_result(app, MainPage::General)
+    app.emit("window", "show")
 }
-
 fn show_main_page(app: &AppHandle, page: MainPage) {
-    let result = show_main_page_result(app, page);
-    if let Err(error) = result {
-        emit_shell_error(app, "window_activation_failed", error);
-    }
-}
-
-pub(crate) fn show_dashboard(app: &AppHandle) {
-    show_main_page(app, MainPage::General);
-}
-
-fn show_main_page_result(app: &AppHandle, page: MainPage) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        app.set_activation_policy(tauri::ActivationPolicy::Regular)
-            .map_err(|error| error.to_string())?;
-        app.set_dock_visibility(true)
-            .map_err(|error| error.to_string())?;
-    }
-    let window = app
-        .get_webview_window("main")
-        .ok_or_else(|| "main window is unavailable".to_string())?;
-    #[cfg(windows)]
-    window
-        .set_skip_taskbar(false)
-        .map_err(|error| error.to_string())?;
-    window.show().map_err(|error| error.to_string())?;
-    #[cfg(windows)]
-    window.unminimize().map_err(|error| error.to_string())?;
-    window.set_focus().map_err(|error| error.to_string())?;
     app.state::<crate::LaunchContext>().note_window_presented();
-    app.emit("cfw://page", page.id())
-        .map_err(|error| error.to_string())
+    if let Err(e) = app
+        .emit("window", "show")
+        .and_then(|()| app.emit("cfw://page", page.id()))
+    {
+        emit_shell_error(app, "window_activation_failed", e)
+    }
 }
-
+pub(crate) fn show_dashboard(app: &AppHandle) {
+    show_main_page(app, MainPage::General)
+}
+pub(crate) fn menu_action(app: &AppHandle, id: &str) {
+    use tray::{TrayAction, tray_action};
+    if app_menu::app_menu_action(id).is_some() {
+        return handle_app_menu_event(app, id);
+    }
+    match tray_action(id) {
+        TrayAction::OpenPage(page) => show_main_page(app, page),
+        TrayAction::Quit => request_shell_shutdown(app, 0),
+        TrayAction::Engine(action) => handle_tray_engine_event(app, action),
+        TrayAction::ReloadDashboard => request_dashboard_reload(app),
+        TrayAction::OpenDiagnostics => open_diagnostic_logs(app),
+        TrayAction::ProxySelection => handle_tray_proxy_event(app, id),
+    }
+}
 fn emit_shell_error(app: &AppHandle, kind: &str, message: String) {
     if let Err(error) = app.emit(
         "cfw://engine-event",

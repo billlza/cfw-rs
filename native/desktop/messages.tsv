@@ -1,0 +1,81 @@
+About & Feedback	关于与反馈	關於與意見反映	概要とフィードバック
+General settings	常规设置	一般設定	一般設定
+Overview	运行概览	執行概覽	動作概要
+Live traffic	实时流量	即時流量	リアルタイム通信量
+Last 60 seconds	最近 60 秒	最近 60 秒	過去 60 秒
+Last 30 seconds	最近 30 秒	最近 30 秒	過去 30 秒
+Peak	峰值	峰值	ピーク
+Uptime	运行时间	執行時間	稼働時間
+Service status	服务状态	服務狀態	サービス状態
+Waiting for report	等待报告	等待報告	結果を待機中
+Last check	最近检测	最近檢測	前回の確認
+Last check · HTTP response time	最近一次检测 · HTTP 响应耗时	最近一次檢測 · HTTP 回應耗時	前回の確認 · HTTP 応答時間
+Live connections	实时连接	即時連線	接続一覧
+View connection path	查看连接路径	查看連線路徑	接続経路を表示
+Connection diagnostics	连接诊断	連線診斷	接続診断
+Connection path	连接路径	連線路徑	接続経路
+Connection failed	连接失败	連線失敗	接続失敗
+Node latency	节点延迟	節點延遲	ノード遅延
+Untested	未测	未測	未測定
+Rate limited	限流	流量受限	レート制限
+Not checked yet	尚未检测	尚未檢測	未確認
+Not provided	未提供	未提供	情報なし
+Now	现在	現在	現在
+Reachable	可达	可連線	到達可能
+Check again	重新检测	重新檢測	再確認
+Show IP	显示 IP	顯示 IP	IP を表示
+Hide IP	隐藏 IP	隱藏 IP	IP を隠す
+IP hidden	IP 已隐藏	IP 已隱藏	IP 非表示
+Service	服务	服務	サービス
+HTTP duration	HTTP 耗时	HTTP 耗時	HTTP 所要時間
+HTTP response	HTTP 响应	HTTP 回應	HTTP 応答
+Service exit	服务出口	服務出口	サービス出口
+System request path	系统请求路径	系統請求路徑	システムの経路
+Proxy request path	代理请求路径	代理請求路徑	プロキシの経路
+Search domains, processes or rules	搜索域名、进程或规则	搜尋網域、程序或規則	ドメイン、プロセス、ルールで検索
+Out of date	已过期	已過期	期限切れ
+Show process	显示进程	顯示程序	プロセスを表示
+Close connection?	确认关闭连接？	確認關閉連線？	接続を閉じますか？
+Close this connection	关闭此连接	關閉此連線	この接続を閉じる
+Close all connections	关闭全部连接	關閉所有連線	すべての接続を閉じる
+No connections	暂无连接	目前沒有連線	接続なし
+No profile	未选择配置文件	未選擇設定檔	プロファイル未選択
+No profiles	暂无配置文件	尚無設定檔	プロファイルなし
+No rules	暂无规则	目前沒有規則	ルールなし
+No providers	暂无提供者	尚無提供者	プロバイダーなし
+No logs	暂无日志	尚無記錄	ログなし
+No proxy groups	暂无代理组	尚無代理群組	プロキシグループなし
+Search	搜索	搜尋	検索
+Imported	已导入	已匯入	インポート済み
+Import	导入	匯入	インポート
+Import from URL	从链接导入	從連結匯入	URL からインポート
+Import from file	从文件导入	從檔案匯入	ファイルからインポート
+Import from text	从文本导入	從文字匯入	テキストからインポート
+Delete profile?	确认删除配置文件？	確認刪除設定檔？	プロファイルを削除しますか？
+Health check	健康检查	健康檢查	接続確認
+Update all	全部更新	全部更新	すべて更新
+Hide timeout	隐藏超时节点	隱藏逾時節點	タイムアウトを隠す
+Uploaded	累计上传	累計上傳	アップロード合計
+Downloaded	累计下载	累計下載	ダウンロード合計
+Bind address	监听地址	監聽位址	待受アドレス
+Approve	批准	核准	許可
+Dismiss	关闭	關閉	閉じる
+Continue	继续	繼續	続ける
+Automation	快捷键与网络规则	快速鍵與網路規則	ショートカットとネットワークルール
+Clear DNS cache	清除 DNS 缓存	清除 DNS 快取	DNS キャッシュを消去
+Network diagnostics	网络诊断	網路診斷	ネットワーク診断
+Invalid port or MTU	端口或 MTU 无效	連接埠或 MTU 無效	無効なポートまたは MTU
+Invalid LAN port	局域网端口无效	區域網路連接埠無效	無効な LAN ポート
+retain_window_bounds	记住窗口位置和大小	記住視窗位置和大小	ウインドウの位置とサイズを記憶
+silent_start	静默启动	背景啟動	バックグラウンド起動
+check_for_updates	启动时检查更新	啟動時檢查更新	起動時に更新を確認
+mainland_china_direct	中国大陆直连	中國大陸直連	中国本土へ直接接続
+dns_leak_protection	DNS 泄漏防护	DNS 洩漏防護	DNS 漏洩防止
+webrtc_leak_protection	WebRTC 泄漏防护	WebRTC 洩漏防護	WebRTC 漏洩防止
+tcp_concurrency	TCP 并发连接	TCP 並行連線	TCP 並列接続
+system	跟随系统	跟隨系統	システム設定
+light	浅色	淺色	ライト
+dark	深色	深色	ダーク
+Checks contact Cloudflare, ipify, Claude, ChatGPT and Anthropic. System requests may also use a VPN or TUN.	手动检测将联系 Cloudflare、ipify、Claude、ChatGPT 和 Anthropic。系统请求也可能经过 VPN 或 TUN。	手動檢測將聯絡 Cloudflare、ipify、Claude、ChatGPT 和 Anthropic。系統請求也可能經過 VPN 或 TUN。	手動確認では Cloudflare、ipify、Claude、ChatGPT、Anthropic に接続します。システムの通信も VPN や TUN を経由する場合があります。
+DNS uses bash.ws. UDP uses Cloudflare STUN from this app.	DNS 使用 bash.ws，UDP 检测本应用到 Cloudflare STUN 的路径。	DNS 使用 bash.ws，UDP 檢測本程式到 Cloudflare STUN 的路徑。	DNS には bash.ws、UDP にはこのアプリから Cloudflare STUN への経路を使用します。
+Send this exit IP to IPQuery?	将出口 IP 发送给 IPQuery？	將出口 IP 傳送給 IPQuery？	この出口 IP を IPQuery に送信しますか？

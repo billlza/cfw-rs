@@ -1,6 +1,6 @@
 [package]
 name = "cfw-tauri-shell"
-version = "0.5.2"
+version = "0.6.0"
 edition = "2024"
 license.workspace = true
 rust-version.workspace = true
@@ -9,12 +9,11 @@ autobins = false
 
 [features]
 physical-release-evidence = []
-native-ui = []
-native-dashboard = ["native-ui"]
 
-[[bin]]
-name = "clash-for-mac"
-path = "src/main.rs"
+[lib]
+name = "cfw_desktop"
+crate-type = ["staticlib", "rlib"]
+path = "src/lib.rs"
 
 [[test]]
 name = "service_maintenance_main_run_loop"
@@ -25,12 +24,6 @@ harness = false
 name = "startup_main_run_loop"
 path = "tests/startup_main_run_loop.rs"
 harness = false
-
-[[test]]
-name = "native_dashboard_ffi"
-path = "tests/native_dashboard_ffi.rs"
-harness = false
-required-features = ["native-dashboard"]
 
 [dependencies]
 cfw-application = { path = "../../crates/cfw-application" }
@@ -54,15 +47,10 @@ semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-# The pinned Tauri build checker reads this root dependency's feature list,
-# independently of target-specific additions. Keep it consistent with the
-# shared configuration; platform SDK dependencies remain target-selected.
-tauri = { version = "=2.12.3", features = ["macos-private-api", "tray-icon"] }
-tauri-plugin-single-instance = "=2.5.5"
-tauri-plugin-global-shortcut = "=2.4.1"
+global-hotkey = "=0.8.0"
 thiserror.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["io-util", "net"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread"] }
 tokio-tungstenite.workspace = true
 urlencoding.workspace = true
 uuid.workspace = true
@@ -73,7 +61,6 @@ cc = "=1.11.2"
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
-tauri-build = { version = "=2.7.2", features = [] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 cfw-apple-network = { path = "../../crates/cfw-apple-network" }

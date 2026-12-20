@@ -48,7 +48,7 @@ pub(crate) use settings::{
 pub(crate) use shell_ops::{
     NetworkDiagnosticsGate, force_quit_app, move_dashboard_to_nearest_monitor, network_diagnostics,
     open_login_items_settings, open_page, open_trusted_external_url, parse_deep_links,
-    refresh_tray_menu, reveal_home_directory, reveal_logs_directory, toggle_devtools,
+    refresh_tray_menu, reveal_home_directory, reveal_logs_directory,
 };
 pub(crate) use subscriptions::{
     SubscriptionUpdates, copy_profile, import_profile_file, import_profile_text,

@@ -17,7 +17,6 @@ use super::*;
 /// owned by the application lifecycle; renderer reload or cancellation can
 /// discard only the response, never the child cleanup or shutdown boundary.
 /// This command never mutates proxy, DNS, route, or legacy process state.
-#[tauri::command]
 pub(crate) async fn begin_migration_handoff(
     app: AppHandle,
     launch: State<'_, crate::LaunchContext>,
@@ -109,13 +108,13 @@ where
     C: FnOnce(Result<O, String>) -> Result<(), String> + Send + 'static,
     A: FnOnce() + Send + 'static,
 {
-    let operation = tauri::async_runtime::spawn(operation);
+    let operation = tokio::spawn(operation);
     let (sender, receiver) = oneshot::channel();
-    std::mem::drop(tauri::async_runtime::spawn(async move {
+    std::mem::drop(tokio::spawn(async move {
         let operation = operation.await.map_err(|error| {
             let reason = match error {
-                tauri::Error::JoinError(error) if error.is_panic() => "panicked",
-                tauri::Error::JoinError(error) if error.is_cancelled() => "was cancelled",
+                error if error.is_panic() => "panicked",
+                error if error.is_cancelled() => "was cancelled",
                 _ => "ended without a result",
             };
             format!("migration handoff application task {reason}")
@@ -136,7 +135,7 @@ async fn run_migration_handoff(
     lifecycle_lease: &mut crate::lifecycle::HandoffLifecycleLease,
 ) -> Result<(), String> {
     let child = pending.child_guard();
-    let readiness = tauri::async_runtime::spawn_blocking(move || child.launch_until_ready()).await;
+    let readiness = tokio::task::spawn_blocking(move || child.launch_until_ready()).await;
     let child = match readiness {
         Ok(result) => result?,
         Err(error) => {

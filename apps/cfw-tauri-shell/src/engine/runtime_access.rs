@@ -20,7 +20,7 @@ pub(crate) fn start_engine_event_forwarder(app: AppHandle) {
     ) {
         eprintln!("failed to publish initial release observation: {error}");
     }
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         while snapshots.changed().await.is_ok() {
             let snapshot = snapshots.borrow().clone();
             if let EngineState::Failed {

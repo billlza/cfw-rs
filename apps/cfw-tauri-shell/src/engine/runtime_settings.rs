@@ -139,7 +139,7 @@ pub(crate) async fn change_runtime_preferences(
     let (result, lease) = lease
         .run_to_completion(async move {
             let preparation_endpoints = endpoints.clone();
-            let prepared = tauri::async_runtime::spawn_blocking(move || {
+            let prepared = tokio::task::spawn_blocking(move || {
                 prepare_runtime_settings(
                     store,
                     &preparation_endpoints,

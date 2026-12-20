@@ -44,6 +44,7 @@ use std::sync::{Arc, RwLock};
 #[cfg(target_os = "macos")]
 use std::time::Instant;
 
+use crate::desktop::{AppHandle, State};
 use cfw_application::{EngineControllerAccess, EngineCoordinatorError, EngineModeCoordinator};
 use cfw_engine_api::{
     BackendErrorKind, CutoverPreflightBackend, EngineEvent, EngineMode, EngineRuntimePlatform,
@@ -52,7 +53,6 @@ use cfw_engine_api::{
 use cfw_profiles::{ProfileError, ProfileRepository};
 use cfw_singbox_config::{EngineSettings, ValidatedSingBoxProfile};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::ManagedProfiles;
 #[cfg(target_os = "macos")]
@@ -484,12 +484,11 @@ impl ManagedEngine {
     }
 }
 
-#[tauri::command]
 pub(crate) fn engine_snapshot(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
 ) -> Result<EngineStatusPayload, String> {
-    engine.status_payload(&retirement)
+    engine.status_payload(retirement)
 }
 
 /// What became of the macOS prompt behind a System Proxy rights request that

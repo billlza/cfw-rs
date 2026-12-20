@@ -1,8 +1,8 @@
 //! Stage newly registered keys, remove retired keys, then commit preferences.
 //! A failed operation restores only registrations changed by that operation.
 use super::policy::ShortcutAction;
-use tauri::AppHandle;
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+use crate::desktop::AppHandle;
+use global_hotkey::hotkey::HotKey as Shortcut;
 
 pub(super) trait KeyRegistry {
     fn register(&self, key: Shortcut) -> Result<(), String>;
@@ -10,13 +10,11 @@ pub(super) trait KeyRegistry {
 }
 impl KeyRegistry for AppHandle {
     fn register(&self, key: Shortcut) -> Result<(), String> {
-        self.global_shortcut()
-            .register(key)
+        super::with_keys(|manager| manager.register(key))
             .map_err(|error| format!("shortcut registration failed: {error}"))
     }
     fn unregister(&self, key: Shortcut) -> Result<(), String> {
-        self.global_shortcut()
-            .unregister(key)
+        super::with_keys(|manager| manager.unregister(key))
             .map_err(|error| format!("shortcut removal failed: {error}"))
     }
 }

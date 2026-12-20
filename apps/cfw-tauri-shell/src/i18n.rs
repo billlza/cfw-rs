@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
+use crate::desktop::AppHandle;
 use cfw_core::UiLanguage;
-use tauri::{AppHandle, Manager};
 
 type Catalog = BTreeMap<String, String>;
 static SIMPLIFIED: OnceLock<Result<Catalog, String>> = OnceLock::new();
@@ -89,7 +89,6 @@ pub(crate) fn text(app: &AppHandle, message: &str) -> String {
         .map_or_else(|| message.to_owned(), Clone::clone)
 }
 
-#[cfg(feature = "native-dashboard")]
 pub(crate) fn locale_identifier(app: &AppHandle) -> &'static str {
     match app.state::<NativeLanguage>().load() {
         UiLanguage::SimplifiedChinese => "zh-Hans",
@@ -106,17 +105,17 @@ pub(crate) async fn apply(app: &AppHandle, language: UiLanguage) -> Result<(), S
     }
     crate::startup::on_main(app, move |app| {
         app.state::<NativeLanguage>().store(resolved);
-        app.set_menu(crate::shell::build_app_menu(&app).map_err(|error| error.to_string())?)
-            .map_err(|error| error.to_string())?;
+        app.emit("locale", locale_identifier(&app))?;
         Ok(())
     })
     .await?;
-    #[cfg(feature = "native-dashboard")]
-    tauri::Emitter::emit(app, "cfm://native-overview-locale", ())
-        .map_err(|error| format!("native overview language update failed: {error}"))?;
-    if app.tray_by_id(crate::shell::TRAY_ID).is_some() {
+    if app
+        .state::<crate::startup_state::NativeStartup>()
+        .require_ready()
+        .is_ok()
+    {
         let app = app.clone();
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             if let Err(error) = crate::shell::refresh_tray_from_controller(&app).await {
                 crate::emit_startup_error(&app, "language_menu_refresh_failed", error);
             }

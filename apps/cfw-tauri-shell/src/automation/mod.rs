@@ -6,7 +6,12 @@ mod policy;
 #[cfg(test)]
 mod tests;
 use crate::checked_settings::Checked;
+use crate::desktop::AppHandle;
 use cfw_core::{RuntimeSettingsSnapshot, SettingsStore, SettingsStoreError};
+use global_hotkey::{
+    GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState as ShortcutState,
+    hotkey::HotKey as Shortcut,
+};
 pub(crate) use policy::AutomationPreferences;
 use policy::ShortcutAction;
 use serde::Serialize;
@@ -17,13 +22,18 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_global_shortcut::{Shortcut, ShortcutState};
+thread_local! {static KEYS:std::cell::OnceCell<GlobalHotKeyManager>=const{std::cell::OnceCell::new()};}
+fn with_keys(
+    f: impl FnOnce(&GlobalHotKeyManager) -> global_hotkey::Result<()>,
+) -> Result<(), String> {
+    KEYS.with(|keys| f(keys.get().ok_or(REGISTRATION_UNAVAILABLE)?).map_err(|e| e.to_string()))
+}
 
 pub(crate) struct ManagedAutomation {
     operation: tokio::sync::Mutex<()>,
     registered: RwLock<Vec<(Shortcut, ShortcutAction)>>,
     pressed: Mutex<BTreeSet<u32>>,
+    installed: AtomicBool,
     blocked: AtomicBool,
     last_error: RwLock<Option<String>>,
     network_policy: tokio::sync::watch::Sender<network::NetworkPolicy>,
@@ -34,6 +44,7 @@ impl Default for ManagedAutomation {
             operation: tokio::sync::Mutex::new(()),
             registered: RwLock::new(Vec::new()),
             pressed: Mutex::new(BTreeSet::new()),
+            installed: AtomicBool::new(false),
             blocked: AtomicBool::new(true),
             last_error: RwLock::new(None),
             network_policy: tokio::sync::watch::channel(network::NetworkPolicy::default()).0,
@@ -140,8 +151,9 @@ async fn start_saved_controls(app: &AppHandle) -> Result<(), String> {
 /// Whether the controls are installed: by the start at launch, or by a
 /// replacement of their settings made before it.
 fn controls_installed(app: &AppHandle) -> bool {
-    app.try_state::<tauri_plugin_global_shortcut::GlobalShortcut<tauri::Wry>>()
-        .is_some()
+    app.state::<ManagedAutomation>()
+        .installed
+        .load(Ordering::Acquire)
 }
 
 fn initialize_controls(
@@ -171,34 +183,41 @@ fn start_controls<S>(
 /// Installs the shortcut plugin and the watcher of the network rules, both
 /// held until the controls run settings.
 fn install_controls(app: &AppHandle) -> Result<(), String> {
-    app.plugin(
-        tauri_plugin_global_shortcut::Builder::new()
-            .with_handler(|app, key, event| {
-                let state = app.state::<ManagedAutomation>();
-                let Ok(mut pressed) = state.pressed.lock() else {
-                    report(app, "shortcut key state is unavailable".into());
-                    return;
-                };
-                if event.state() == ShortcutState::Released {
-                    pressed.remove(&key.id());
-                    return;
-                }
-                if state.blocked.load(Ordering::Acquire) || !pressed.insert(key.id()) {
-                    return;
-                }
-                drop(pressed);
-                let action = state.registered.read().ok().and_then(|keys| {
-                    keys.iter()
-                        .find(|(registered, _)| registered.id() == key.id())
-                        .map(|(_, action)| *action)
-                });
-                if let Some(action) = action {
-                    dispatch_shortcut(app, action)
-                }
-            })
-            .build(),
-    )
-    .map_err(|error| error.to_string())?;
+    let manager = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
+    KEYS.with(|keys| {
+        keys.set(manager)
+            .map_err(|_| "shortcut manager already installed")
+    })?;
+    let owner = app.clone();
+    GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
+        let _guard = crate::desktop::runtime().enter();
+        let app = &owner;
+        let key = &event;
+        let state = app.state::<ManagedAutomation>();
+        let Ok(mut pressed) = state.pressed.lock() else {
+            report(app, "shortcut key state is unavailable".into());
+            return;
+        };
+        if event.state() == ShortcutState::Released {
+            pressed.remove(&key.id());
+            return;
+        }
+        if state.blocked.load(Ordering::Acquire) || !pressed.insert(key.id()) {
+            return;
+        }
+        drop(pressed);
+        let action = state.registered.read().ok().and_then(|keys| {
+            keys.iter()
+                .find(|(registered, _)| registered.id() == key.id())
+                .map(|(_, action)| *action)
+        });
+        if let Some(action) = action {
+            dispatch_shortcut(app, action)
+        }
+    }));
+    app.state::<ManagedAutomation>()
+        .installed
+        .store(true, Ordering::Release);
     network::start(app.clone());
     Ok(())
 }
@@ -252,14 +271,13 @@ fn dispatch_shortcut(app: &AppHandle, action: ShortcutAction) {
     crate::shell::handle_tray_engine_event(app, action);
 }
 
-#[tauri::command]
 pub(crate) async fn read_automation_settings(app: AppHandle) -> Result<AutomationView, String> {
     let store = crate::settings_store()?;
-    let saved = tauri::async_runtime::spawn_blocking(move || read_saved_settings(&store))
+    let saved = tokio::task::spawn_blocking(move || read_saved_settings(&store))
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())?;
-    let observation = tauri::async_runtime::spawn_blocking(cfw_platform::current_network_context)
+    let observation = tokio::task::spawn_blocking(cfw_platform::current_network_context)
         .await
         .map_err(|error| error.to_string())?;
     let (network, network_error) = match observation {
@@ -291,7 +309,6 @@ pub(crate) async fn read_automation_settings(app: AppHandle) -> Result<Automatio
     })
 }
 
-#[tauri::command]
 pub(crate) async fn request_wifi_name_access(app: AppHandle) -> Result<(), String> {
     if app.state::<crate::LaunchContext>().is_migration_handoff() {
         return Err("Wi-Fi permission cannot be requested during migration handoff".into());
@@ -307,13 +324,12 @@ pub(crate) async fn request_wifi_name_access(app: AppHandle) -> Result<(), Strin
         .map_err(|_| "Wi-Fi permission request did not reach the main thread".to_string())?
 }
 
-#[tauri::command]
 pub(crate) async fn write_automation_settings(
     app: AppHandle,
     settings: AutomationPreferences,
     revision: Option<String>,
 ) -> Result<AutomationView, String> {
-    tauri::async_runtime::spawn(apply_settings(app, settings, revision))
+    tokio::spawn(apply_settings(app, settings, revision))
         .await
         .map_err(|error| format!("automation transaction ended without a response: {error}"))?
 }
@@ -327,7 +343,7 @@ pub(crate) async fn replace_unreadable_settings(app: AppHandle) -> Result<String
     let state = app.state::<ManagedAutomation>();
     let operation = state.operation.lock().await;
     let store = crate::settings_store()?;
-    let kept_as = tauri::async_runtime::spawn_blocking(move || {
+    let kept_as = tokio::task::spawn_blocking(move || {
         replace_unreadable_file(&store, std::time::SystemTime::now())
     })
     .await
@@ -350,7 +366,7 @@ pub(crate) async fn replace_unreadable_settings(app: AppHandle) -> Result<String
 /// Has the controls run what is saved, as a change to it would.
 async fn apply_saved_settings(app: AppHandle) -> Result<(), String> {
     let store = crate::settings_store()?;
-    let saved = tauri::async_runtime::spawn_blocking(move || read_saved_settings(&store))
+    let saved = tokio::task::spawn_blocking(move || read_saved_settings(&store))
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())?;
@@ -387,7 +403,7 @@ async fn apply_settings(
     let (store, previous): (
         SettingsStore,
         RuntimeSettingsSnapshot<AutomationPreferences>,
-    ) = tauri::async_runtime::spawn_blocking(move || {
+    ) = tokio::task::spawn_blocking(move || {
         let previous = read_saved_settings(&store)?;
         Ok::<_, SettingsStoreError>((store, previous))
     })
@@ -401,7 +417,7 @@ async fn apply_settings(
     let task_app = app.clone();
     let next = settings.clone();
     let next_keys = keys.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let result = tokio::task::spawn_blocking(move || {
         hotkeys::replace_keys(&task_app, &before, &next_keys, || {
             commit_settings(&store, &previous, &next)
         })

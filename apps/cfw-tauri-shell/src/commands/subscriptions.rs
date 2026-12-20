@@ -19,6 +19,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use crate::desktop::State;
 use cfw_engine_api::CredentialVaultProvisioner;
 use cfw_profiles::{
     ExactProfileImportOutcome, ProfileImportResult, ProfileRepository, SavedTime, StoredProfile,
@@ -27,7 +28,6 @@ use cfw_singbox_config::{AppSelector, EngineSettings, ProjectionMode, ValidatedS
 use qrcode::QrCode;
 use qrcode::render::svg;
 use serde::Serialize;
-use tauri::State;
 use uuid::Uuid;
 
 mod auto_update;
@@ -140,7 +140,6 @@ pub(crate) struct UiSubscriptionUpdateResult {
     reset_proxy_groups: Vec<String>,
 }
 
-#[tauri::command]
 pub(crate) async fn import_profile_url(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
@@ -150,12 +149,12 @@ pub(crate) async fn import_profile_url(
     activate: bool,
 ) -> Result<ProfileImportResult, String> {
     let target = validate_subscription_url(&url)?;
-    let route = SubscriptionRoute::for_engine(&engine)?;
+    let route = SubscriptionRoute::for_engine(engine)?;
     let body = fetch_remote_document(&target, &route).await?;
     import_resolved(
-        &engine,
-        &retirement,
-        &profiles,
+        engine,
+        retirement,
+        profiles,
         body,
         name,
         Some(target.to_string()),
@@ -164,7 +163,6 @@ pub(crate) async fn import_profile_url(
     .await
 }
 
-#[tauri::command]
 pub(crate) async fn import_profile_text(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
@@ -172,14 +170,13 @@ pub(crate) async fn import_profile_text(
     name: Option<String>,
     body: String,
 ) -> Result<ProfileImportResult, String> {
-    let body = resolve_provider_documents(body, || SubscriptionRoute::for_engine(&engine)).await?;
-    import_resolved(&engine, &retirement, &profiles, body, name, None, false).await
+    let body = resolve_provider_documents(body, || SubscriptionRoute::for_engine(engine)).await?;
+    import_resolved(engine, retirement, profiles, body, name, None, false).await
 }
 
 /// A copy has its own stable identity for the lifetime of the confirmation.
 /// Retrying a lost reply can replay that copy, without provisioning secrets or
 /// selecting the new local profile.
-#[tauri::command]
 pub(crate) async fn copy_profile(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
@@ -189,13 +186,12 @@ pub(crate) async fn copy_profile(
     name: String,
 ) -> Result<ProfileImportResult, String> {
     let repository = profiles.repository().clone();
-    apply_profile_change(&engine, &retirement, move |settings| async move {
+    apply_profile_change(engine, retirement, move |settings| async move {
         import_transaction::prepare_profile_copy(&repository, &id, copy_id, name, &settings)
     })
     .await
 }
 
-#[tauri::command]
 pub(crate) async fn import_profile_file(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
@@ -210,8 +206,8 @@ pub(crate) async fn import_profile_file(
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
     });
-    let body = resolve_provider_documents(body, || SubscriptionRoute::for_engine(&engine)).await?;
-    import_resolved(&engine, &retirement, &profiles, body, name, None, activate).await
+    let body = resolve_provider_documents(body, || SubscriptionRoute::for_engine(engine)).await?;
+    import_resolved(engine, retirement, profiles, body, name, None, activate).await
 }
 
 async fn import_resolved(
@@ -293,22 +289,20 @@ async fn fetch_remote_document(
 
 /// Fetch outside the engine queue, then prepare the download at admission; a
 /// running engine is restarted onto a changed document.
-#[tauri::command]
 pub(crate) async fn update_profile(
-    app: tauri::AppHandle,
+    app: crate::desktop::AppHandle,
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     id: String,
 ) -> Result<UiSubscriptionUpdateResult, String> {
-    let fetched = fetch_update(&engine, &profiles, &id).await?;
+    let fetched = fetch_update(engine, profiles, &id).await?;
     let repository = profiles.repository().clone();
     let vault = profiles.credential_vault().clone();
-    let (profile, reset_proxy_groups) =
-        apply_profile_change(&engine, &retirement, move |settings| {
-            prepare_update_by_hand(repository, vault, fetched, settings)
-        })
-        .await?;
+    let (profile, reset_proxy_groups) = apply_profile_change(engine, retirement, move |settings| {
+        prepare_update_by_hand(repository, vault, fetched, settings)
+    })
+    .await?;
     auto_update::settled_by_user(&app, &id);
     Ok(UiSubscriptionUpdateResult {
         profile,
@@ -321,9 +315,8 @@ pub(crate) async fn update_profile(
 
 /// Renames a profile and rebinds its subscription URL. The validated document
 /// is untouched, so neither the digest nor the selection changes.
-#[tauri::command]
 pub(crate) async fn update_profile_info(
-    app: tauri::AppHandle,
+    app: crate::desktop::AppHandle,
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
     id: String,
@@ -357,7 +350,6 @@ pub(crate) async fn update_profile_info(
     Ok(())
 }
 
-#[tauri::command]
 pub(crate) async fn read_profile_text(
     profiles: State<'_, ManagedProfiles>,
     id: String,
@@ -385,7 +377,6 @@ fn profile_text(repository: &ProfileRepository, id: &str) -> Result<UiProfileTex
 }
 
 /// Replaces the document of an existing profile with edited text.
-#[tauri::command]
 pub(crate) async fn save_profile_text(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
@@ -396,7 +387,7 @@ pub(crate) async fn save_profile_text(
 ) -> Result<UiProfileSaveResult, String> {
     let repository = profiles.repository().clone();
     let vault = profiles.credential_vault().clone();
-    apply_profile_change(&engine, &retirement, move |settings| async move {
+    apply_profile_change(engine, retirement, move |settings| async move {
         let mutation = repository
             .begin_credential_profile_mutation()
             .map_err(|error| error.to_string())?;
@@ -484,7 +475,6 @@ pub(crate) struct UiProfileQrCode {
     svg: String,
 }
 
-#[tauri::command]
 pub(crate) async fn profile_qrcode_svg(
     profiles: State<'_, ManagedProfiles>,
     id: String,
@@ -510,7 +500,6 @@ pub(crate) async fn profile_qrcode_svg(
     })
 }
 
-#[tauri::command]
 pub(crate) async fn reveal_profile(
     profiles: State<'_, ManagedProfiles>,
     id: String,
@@ -526,7 +515,6 @@ pub(crate) async fn reveal_profile(
 ///
 /// The envelope is integrity-checked, so an external edit is rejected on the
 /// next read; `save_profile_text` is the supported way to change a profile.
-#[tauri::command]
 pub(crate) async fn open_profile_externally(
     profiles: State<'_, ManagedProfiles>,
     id: String,

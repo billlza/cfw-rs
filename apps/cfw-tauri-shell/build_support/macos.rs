@@ -227,7 +227,6 @@ pub(super) fn build() {
         verify_release_native_artifacts(repository_root)
             .unwrap_or_else(|error| panic!("native release artifact validation failed: {error}"));
     }
-    tauri_build::build()
 }
 
 fn verify_development_native_ui(repository_root: &Path) -> Result<(), String> {
@@ -561,7 +560,7 @@ fn verify_release_native_artifacts(repository_root: &Path) -> Result<(), String>
     println!("cargo:rustc-link-lib=framework=CFWNativeBridge");
     // The host executable loads the bridge from the bundle it ships in
     // (Contents/Frameworks), never from the candidate build directory.
-    println!("cargo:rustc-link-arg-bins=-Wl,-rpath,@executable_path/../Frameworks");
+    println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
     Ok(())
 }
 

@@ -11,11 +11,11 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::Command;
 
+use crate::desktop::AppHandle;
 #[cfg(target_os = "macos")]
 use cfw_platform::MacOsPlatformService;
 use reqwest::Url;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
 
 use crate::lifecycle::request_shutdown;
 use crate::settings_store;
@@ -69,14 +69,12 @@ pub(crate) async fn open_trusted_external_url(url: &str) -> Result<(), String> {
     crate::startup_state::prepare_off_main(move || open_argument(&target)).await
 }
 
-#[tauri::command]
 pub(crate) fn open_page(app: AppHandle, page: String) -> Result<(), String> {
     let page = validate_page_name(&page)?;
     app.emit("cfw://page", page)
         .map_err(|error| error.to_string())
 }
 
-#[tauri::command]
 pub(crate) async fn reveal_home_directory() -> Result<(), String> {
     crate::startup_state::prepare_off_main(|| {
         let store = settings_store()?;
@@ -86,7 +84,6 @@ pub(crate) async fn reveal_home_directory() -> Result<(), String> {
     .await
 }
 
-#[tauri::command]
 pub(crate) async fn reveal_logs_directory() -> Result<(), String> {
     crate::startup_state::prepare_off_main(|| {
         let store = settings_store()?;
@@ -96,14 +93,12 @@ pub(crate) async fn reveal_logs_directory() -> Result<(), String> {
     .await
 }
 
-#[tauri::command]
 #[cfg(target_os = "macos")]
-pub(crate) fn open_login_items_settings() -> Result<(), String> {
+pub(crate) async fn open_login_items_settings() -> Result<(), String> {
     MacOsPlatformService.open_login_items_settings();
     Ok(())
 }
 
-#[tauri::command]
 #[cfg(windows)]
 pub(crate) async fn open_login_items_settings() -> Result<(), String> {
     crate::startup_state::prepare_off_main(|| {
@@ -112,41 +107,12 @@ pub(crate) async fn open_login_items_settings() -> Result<(), String> {
     .await
 }
 
-#[tauri::command]
 pub(crate) fn move_dashboard_to_nearest_monitor(app: AppHandle) -> Result<(), String> {
-    let window = app
-        .get_webview_window("main")
-        .ok_or_else(|| "main window is not available".to_string())?;
-    window.show().map_err(|error| error.to_string())?;
-    window.center().map_err(|error| error.to_string())?;
-    window.set_focus().map_err(|error| error.to_string())
+    app.emit("window", "center")
 }
 
-#[tauri::command]
 pub(crate) async fn refresh_tray_menu(app: AppHandle) -> Result<(), String> {
     crate::shell::refresh_tray_from_controller(&app).await
-}
-
-#[tauri::command]
-pub(crate) fn toggle_devtools(app: AppHandle) -> Result<(), String> {
-    #[cfg(debug_assertions)]
-    {
-        let window = app
-            .get_webview_window("main")
-            .ok_or_else(|| "main window is not available".to_string())?;
-        if window.is_devtools_open() {
-            window.close_devtools();
-        } else {
-            window.open_devtools();
-        }
-        Ok(())
-    }
-
-    #[cfg(not(debug_assertions))]
-    {
-        let _ = app;
-        Err("DevTools are disabled in release builds".into())
-    }
 }
 
 /// Quits with a failure exit code.
@@ -154,12 +120,10 @@ pub(crate) fn toggle_devtools(app: AppHandle) -> Result<(), String> {
 /// "Force" applies to the exit code, not to the data plane: the engine is still
 /// stopped through the coordinator, because leaving an orphaned ProxyAgent or
 /// Packet Tunnel behind is never an acceptable outcome of a user action.
-#[tauri::command]
 pub(crate) fn force_quit_app(app: AppHandle) -> Result<(), String> {
     request_shutdown(app, 1)
 }
 
-#[tauri::command]
 pub(crate) fn parse_deep_links(urls: Vec<String>) -> Result<Vec<DeepLinkParseOutcome>, String> {
     if urls.len() > MAX_DEEP_LINKS {
         return Err(format!(
@@ -171,9 +135,8 @@ pub(crate) fn parse_deep_links(urls: Vec<String>) -> Result<Vec<DeepLinkParseOut
 
 /// The network settings as the system reports them: an observation that began
 /// after this request did, one at a time (see [`NetworkDiagnosticsGate`]).
-#[tauri::command]
 pub(crate) async fn network_diagnostics(
-    gate: tauri::State<'_, NetworkDiagnosticsGate>,
+    gate: crate::desktop::State<'_, NetworkDiagnosticsGate>,
 ) -> Result<NetworkDiagnostics, String> {
     gate.observe(
         diagnostics_gate::PROBE_WAIT,
@@ -342,7 +305,7 @@ mod tests {
             .split("pub(crate) fn force_quit_app")
             .nth(1)
             .expect("force quit command")
-            .split("#[tauri::command]")
+            .split("\n}")
             .next()
             .expect("force quit boundary");
         assert!(command.starts_with("(app: AppHandle) -> Result<(), String>"));

@@ -129,7 +129,7 @@ impl NativeStartup {
 pub(crate) async fn prepare_off_main<T: Send + 'static>(
     prepare: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(prepare)
+    tokio::task::spawn_blocking(prepare)
         .await
         .map_err(|error| format!("native preparation task failed: {error}"))?
 }

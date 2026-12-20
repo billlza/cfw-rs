@@ -5,9 +5,9 @@
 //! brings them into force as a change of that file would.
 use std::time::SystemTime;
 
+use crate::desktop::{AppHandle, State};
 use cfw_core::{SettingsStore, SettingsStoreError, UiPreferences};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
 
 use super::UiSettingsMutations;
 use super::settings::{UiLoginItemLiveStatus, live_login_item_status};
@@ -79,14 +79,12 @@ fn unreadable_settings(store: &SettingsStore) -> Vec<UiUnreadableSettings> {
         .collect()
 }
 
-#[tauri::command]
 pub(crate) async fn read_unreadable_settings() -> Result<Vec<UiUnreadableSettings>, String> {
     crate::startup_state::prepare_off_main(|| Ok(unreadable_settings(&settings_store()?))).await
 }
 
 /// Replaces `file`, while what it holds still cannot be read, with its
 /// defaults.
-#[tauri::command]
 pub(crate) async fn replace_unreadable_settings(
     app: AppHandle,
     window_bounds: State<'_, WindowBoundsManager>,
@@ -96,7 +94,7 @@ pub(crate) async fn replace_unreadable_settings(
     file: SettingsFile,
 ) -> Result<UiReplacedSettings, String> {
     let kept_as = match file {
-        SettingsFile::Preferences => replace_preferences(&app, &window_bounds, &mutations).await?,
+        SettingsFile::Preferences => replace_preferences(&app, window_bounds, mutations).await?,
         SettingsFile::Network => {
             let reader = engine.saved_runtime_preferences();
             crate::startup_state::prepare_off_main(move || {
@@ -107,7 +105,7 @@ pub(crate) async fn replace_unreadable_settings(
         SettingsFile::Automation => {
             crate::automation::replace_unreadable_settings(app.clone()).await?
         }
-        SettingsFile::SubscriptionUpdates => replace_unreadable_update_settings(&updates).await?,
+        SettingsFile::SubscriptionUpdates => replace_unreadable_update_settings(updates).await?,
     };
     Ok(UiReplacedSettings { file, kept_as })
 }

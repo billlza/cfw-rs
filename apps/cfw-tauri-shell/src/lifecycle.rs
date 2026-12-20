@@ -1,9 +1,9 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::desktop::AppHandle;
 use cfw_engine_api::EngineEvent;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::LiveStreams;
 use crate::engine::{EngineMaintenanceLease, ManagedEngine};
@@ -478,7 +478,7 @@ fn start_shutdown(app: AppHandle, exit_code: i32) -> Result<(), String> {
         return Ok(());
     }
 
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         crate::diagnostics::record(
             &app,
             cfw_core::DiagnosticTopic::Startup,
@@ -543,7 +543,6 @@ pub(crate) fn request_shutdown(app: AppHandle, exit_code: i32) -> Result<(), Str
     start_shutdown(app, exit_code)
 }
 
-#[tauri::command]
 pub(crate) fn quit_app(app: AppHandle) -> Result<(), String> {
     request_shutdown(app, 0)
 }

@@ -455,7 +455,7 @@ async fn active_runtime_replacement_aborts_the_running_task() {
     let dropped = Arc::new(AtomicBool::new(false));
     let task_dropped = Arc::clone(&dropped);
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-    let handle = tauri::async_runtime::spawn(async move {
+    let handle = tokio::spawn(async move {
         let _drop_flag = DropFlag(task_dropped);
         let _started = started_tx.send(());
         std::future::pending::<()>().await;

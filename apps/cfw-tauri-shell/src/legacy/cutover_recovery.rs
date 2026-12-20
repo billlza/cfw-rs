@@ -3,7 +3,6 @@
 
 use super::*;
 
-#[tauri::command]
 pub(crate) async fn recover_legacy_cutover(
     app: AppHandle,
     retirement: State<'_, LegacyRetirementGate>,
@@ -100,7 +99,7 @@ pub(crate) async fn recover_legacy_cutover(
         if journal.phase == CutoverPhase::NetworkRetiring {
             recovery::ensure_network_retiring_gui_terminated(&journal)?;
         }
-        normalize_recovery_engine_off(&engine, &selected.record.id, &selected.profile, &settings)
+        normalize_recovery_engine_off(engine, &selected.record.id, &selected.profile, &settings)
             .await?;
         let request = engine
             .coordinator
@@ -141,7 +140,7 @@ pub(crate) async fn recover_legacy_cutover(
             ));
         }
         let (_, _, rebound_journal) = start_replacement_with_endpoint_rebind(
-            &engine,
+            engine,
             &journal_store,
             journal,
             &selected.record.id,

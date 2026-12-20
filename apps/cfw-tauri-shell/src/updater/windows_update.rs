@@ -5,6 +5,7 @@ use super::{
     HandOff, InstallOutcome, ReviewError, StagedUpdate, UpdateError, UpdateInstallLease,
     install_lease::UpdateInstallLeaseError,
 };
+use crate::desktop::AppHandle;
 use crate::process_identity::{
     ProcessIdentity, current_process_identity, exact_processes, process_identity,
     process_identity_exists,
@@ -22,7 +23,6 @@ use std::{
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
-use tauri::AppHandle;
 use uuid::Uuid;
 use windows_sys::Win32::{
     System::{

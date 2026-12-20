@@ -1,17 +1,17 @@
 //! Bind diagnostic transport to the observed runtime; never start a core or
-//! silently fall back after a proxy failure. The main WebView owns each run.
+//! silently fall back after a proxy failure. The native main window owns each run.
 use crate::connection_diagnostics::{
     self as probes, ConnectivityReport, DiagnosticsGate, DnsReport, IpInformation, Route,
 };
+use crate::desktop::{MainWindow, State};
 use crate::engine::ManagedEngine;
 use cfw_engine_api::{EngineMode, EngineSnapshot, EngineState};
 use std::future::Future;
 use std::net::IpAddr;
 use std::time::Duration;
-use tauri::{State, WebviewWindow};
 use uuid::Uuid;
 
-fn require_main(window: &WebviewWindow) -> Result<(), String> {
+fn require_main(window: &MainWindow) -> Result<(), String> {
     if window.label() == "main" {
         Ok(())
     } else {
@@ -135,6 +135,80 @@ async fn wait_for_snapshot_change(
     }
 }
 
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn connection_network_revision(
+    window: MainWindow,
+    gate: State<'_, DiagnosticsGate>,
+) -> Result<u32, String> {
+    require_main(&window)?;
+    gate.network_revision().map_err(str::to_owned)
+}
+
+pub(crate) async fn connection_diagnostics(
+    window: MainWindow,
+    engine: State<'_, ManagedEngine>,
+    gate: State<'_, DiagnosticsGate>,
+    request_id: Uuid,
+) -> Result<ConnectivityReport, String> {
+    require_main(&window)?;
+    observe(engine, gate, request_id, false, probes::run_connectivity).await
+}
+
+pub(crate) async fn connection_udp_check(
+    window: MainWindow,
+    engine: &ManagedEngine,
+    gate: &DiagnosticsGate,
+    request_id: Uuid,
+) -> Result<probes::udp::UdpReport, String> {
+    require_main(&window)?;
+    observe(engine, gate, request_id, false, |_| {
+        probes::udp::check(gate)
+    })
+    .await
+}
+
+pub(crate) async fn connection_dns_check(
+    window: MainWindow,
+    engine: State<'_, ManagedEngine>,
+    gate: State<'_, DiagnosticsGate>,
+    request_id: Uuid,
+) -> Result<DnsReport, String> {
+    require_main(&window)?;
+    observe(engine, gate, request_id, false, |route| async move {
+        probes::run_dns_check(route, gate)
+            .await
+            .map_err(str::to_owned)
+    })
+    .await
+}
+
+pub(crate) async fn connection_ip_information(
+    window: MainWindow,
+    engine: State<'_, ManagedEngine>,
+    gate: State<'_, DiagnosticsGate>,
+    request_id: Uuid,
+    ip: IpAddr,
+) -> Result<IpInformation, String> {
+    require_main(&window)?;
+    observe(engine, gate, request_id, true, |route| async move {
+        let result = probes::lookup_ip(route, ip).await;
+        if matches!(result, Err("provider_rate_limited")) {
+            gate.block_lookup()?;
+        }
+        result.map_err(str::to_owned)
+    })
+    .await
+}
+
+pub(crate) fn cancel_connection_diagnostics(
+    window: MainWindow,
+    gate: State<'_, DiagnosticsGate>,
+    request_id: Uuid,
+) -> Result<(), String> {
+    require_main(&window)?;
+    gate.cancel(request_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,72 +322,4 @@ mod tests {
             .unwrap()
             .unwrap();
     }
-}
-
-#[cfg(any(target_os = "macos", windows))]
-#[tauri::command]
-pub(crate) fn connection_network_revision(
-    window: WebviewWindow,
-    gate: State<'_, DiagnosticsGate>,
-) -> Result<u32, String> {
-    require_main(&window)?;
-    gate.network_revision().map_err(str::to_owned)
-}
-
-#[tauri::command]
-pub(crate) async fn connection_diagnostics(
-    window: WebviewWindow,
-    engine: State<'_, ManagedEngine>,
-    gate: State<'_, DiagnosticsGate>,
-    request_id: Uuid,
-) -> Result<ConnectivityReport, String> {
-    require_main(&window)?;
-    observe(&engine, &gate, request_id, false, probes::run_connectivity).await
-}
-
-#[tauri::command]
-pub(crate) async fn connection_dns_check(
-    window: WebviewWindow,
-    engine: State<'_, ManagedEngine>,
-    gate: State<'_, DiagnosticsGate>,
-    request_id: Uuid,
-) -> Result<DnsReport, String> {
-    require_main(&window)?;
-    let gate = &*gate;
-    observe(&engine, gate, request_id, false, |route| async move {
-        probes::run_dns_check(route, gate)
-            .await
-            .map_err(str::to_owned)
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn connection_ip_information(
-    window: WebviewWindow,
-    engine: State<'_, ManagedEngine>,
-    gate: State<'_, DiagnosticsGate>,
-    request_id: Uuid,
-    ip: IpAddr,
-) -> Result<IpInformation, String> {
-    require_main(&window)?;
-    let gate = &*gate;
-    observe(&engine, gate, request_id, true, |route| async move {
-        let result = probes::lookup_ip(route, ip).await;
-        if matches!(result, Err("provider_rate_limited")) {
-            gate.block_lookup()?;
-        }
-        result.map_err(str::to_owned)
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) fn cancel_connection_diagnostics(
-    window: WebviewWindow,
-    gate: State<'_, DiagnosticsGate>,
-    request_id: Uuid,
-) -> Result<(), String> {
-    require_main(&window)?;
-    gate.cancel(request_id)
 }

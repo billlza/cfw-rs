@@ -38,7 +38,7 @@ pub(crate) async fn admit_runtime_preferences_change(
         .register_reapply()
         .map_err(|error| error.to_string())?;
     let reader = engine.saved_runtime_preferences();
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let change = reader.admit(&store, &repository, request)?;
         Ok(RegisteredChange { pending, change })
     })

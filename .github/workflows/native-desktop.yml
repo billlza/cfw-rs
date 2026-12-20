@@ -1,0 +1,71 @@
+name: Native desktop
+on:
+  push:
+    branches: [feature/native-desktop-0.6]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-desktop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    name: WinUI 3 and Rust x64
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: '1.99.1'
+          components: rustfmt,clippy
+      - name: Compile Rust and native Windows desktop
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if(!$vs){throw 'MSVC missing'}
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          & ./native/desktop/build-windows.ps1
+      - name: Verify native window in the hosted desktop session
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if (!(Get-AppxPackage 'Microsoft.WindowsAppRuntime.1.8'|Where-Object Architecture -eq 'X64')) {
+            $zip=Join-Path $env:RUNNER_TEMP 'app-runtime.zip'
+            Invoke-WebRequest -UseBasicParsing 'https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.runtime/1.8.260921001/microsoft.windowsappsdk.runtime.1.8.260921001.nupkg' -OutFile $zip
+            if((Get-FileHash $zip -Algorithm SHA256).Hash -ne '7c354110e299c4854713f75c6d47b594de8c1989e5914dc72b43037ef2c6cf14'){throw 'SDK runtime digest mismatch'}
+            tar.exe -xf $zip -C $env:RUNNER_TEMP tools/MSIX/win10-x64
+            if ($LASTEXITCODE){throw 'Runtime extraction failed'}
+            $dir=Join-Path $env:RUNNER_TEMP 'tools/MSIX/win10-x64'
+            Add-AppxPackage -Path "$dir\Microsoft.WindowsAppRuntime.1.8.msix"
+            Add-AppxPackage -Path "$dir\Microsoft.WindowsAppRuntime.DDLM.1.8.msix"
+          }
+          $exe=(Resolve-Path 'target/native-dev/Clash for Windows.exe').Path
+          $p=Start-Process -FilePath $exe -PassThru
+          try {
+            $deadline=[datetime]::UtcNow.AddSeconds(40)
+            do {Start-Sleep -Milliseconds 500; $p.Refresh()} while (!$p.HasExited -and !$p.MainWindowHandle -and [datetime]::UtcNow -lt $deadline)
+            if ($p.HasExited -or !$p.MainWindowHandle){throw "Window unavailable, exit $($p.ExitCode)"}
+            Start-Sleep -Seconds 2
+            $check=[scriptblock]::Create([IO.File]::ReadAllText((Resolve-Path 'native/desktop/tests/windows-ui.ps1').Path))
+            & $check -ProcessId $p.Id -OutputPath $env:RUNNER_TEMP
+            if (!$p.CloseMainWindow() -or !$p.WaitForExit(15000) -or $p.ExitCode -ne 0) {throw 'Native shell did not exit cleanly'}
+          } finally {
+            if (!$p.HasExited) {$p.Kill()}
+            $p.Dispose()
+          }
+      - name: Native desktop tests and strict static checks
+        shell: pwsh
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE) {throw 'formatting differences'}
+          cargo clippy --locked -p cfw-tauri-shell --all-targets -- -D warnings
+          if ($LASTEXITCODE) {throw 'clippy findings'}
+          cargo test --locked -p cfw-tauri-shell --lib -- --test-threads=1
+          if ($LASTEXITCODE) {throw 'Rust tests failed'}
+          cargo test --locked -p cfw-tauri-shell --test windows_update_journal -- --test-threads=1
+          if ($LASTEXITCODE) {throw 'Windows updater tests failed'}

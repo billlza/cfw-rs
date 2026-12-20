@@ -154,8 +154,8 @@ pub(super) fn register_control_endpoint(
     // Tauri setup runs on the AppKit main thread, outside a Tokio reactor.
     // Enter the application runtime explicitly so Tokio can register the
     // nonblocking descriptor without panicking across the AppKit FFI boundary.
-    let runtime = tauri::async_runtime::handle();
-    let _runtime_guard = runtime.inner().enter();
+    let runtime = crate::desktop::runtime().handle();
+    let _runtime_guard = runtime.enter();
     tokio::net::UnixListener::from_std(listener)
         .map_err(|_| PacketEvidenceTransportError::EndpointUnavailable)
 }

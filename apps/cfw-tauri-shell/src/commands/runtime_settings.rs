@@ -1,5 +1,6 @@
 //! The settings form and the changes of one setting that the pages send
 //! share one transactional backend.
+use crate::desktop::State;
 use crate::{
     commands::ManagedProfiles,
     engine::{
@@ -16,7 +17,6 @@ use cfw_singbox_config::{
     EngineLogLevel, EngineSettings, LanProxySettings, RuntimePreferences, ValidatedSingBoxProfile,
 };
 use serde::{Deserialize, Serialize};
-use tauri::State;
 
 #[derive(Serialize)]
 pub(crate) struct RuntimeSettingsView {
@@ -184,7 +184,7 @@ pub(super) async fn snapshot(
     let repository = profiles.repository().clone();
     let reader = engine.saved_runtime_preferences();
     let tunnel_mtu_limits = engine.coordinator.runtime_platform().tunnel_mtu_limits();
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let read = reader.read(&store)?;
         let profile = selected_profile(&repository)?;
         RuntimeSettingsView::of(read, &profile, tunnel_mtu_limits, change_refused(&store))
@@ -193,12 +193,11 @@ pub(super) async fn snapshot(
     .map_err(|error| error.to_string())?
 }
 
-#[tauri::command]
 pub(crate) async fn read_runtime_settings_snapshot(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
 ) -> Result<RuntimeSettingsView, String> {
-    snapshot(&engine, &profiles).await
+    snapshot(engine, profiles).await
 }
 
 /// `revision` and `basis` are of the settings snapshot the write was built
@@ -211,7 +210,6 @@ pub(crate) async fn read_runtime_settings_snapshot(
 /// as the engine runs them, whatever the write says of them, and IPv6 DNS
 /// that the write leaves to the profile has to be what the form showed
 /// still.
-#[tauri::command]
 pub(crate) async fn write_runtime_settings_snapshot(
     engine: State<'_, ManagedEngine>,
     retirement: State<'_, PlatformMaintenanceGate>,
@@ -220,12 +218,12 @@ pub(crate) async fn write_runtime_settings_snapshot(
     revision: Option<String>,
     basis: WrittenOn,
 ) -> Result<RuntimeSettingsView, String> {
-    let change = admit(&engine, &profiles, move |_| {
+    let change = admit(engine, profiles, move |_| {
         Ok(basis.change(settings, revision))
     })
     .await?;
-    change_runtime_preferences(&engine, &retirement, &profiles, change).await?;
-    snapshot(&engine, &profiles).await
+    change_runtime_preferences(engine, retirement, profiles, change).await?;
+    snapshot(engine, profiles).await
 }
 
 pub(super) async fn update(

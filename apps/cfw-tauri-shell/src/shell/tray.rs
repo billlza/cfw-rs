@@ -3,8 +3,6 @@
 
 use super::*;
 
-pub(crate) const TRAY_ID: &str = "cfw-tray";
-
 pub(super) const TRAY_DASHBOARD_ID: &str = "dashboard";
 pub(super) const TRAY_ABOUT_ID: &str = "tray-about";
 pub(super) const TRAY_QUIT_ID: &str = "tray-quit";
@@ -128,203 +126,95 @@ pub(super) fn is_tray_label(value: &str) -> bool {
         && !value.chars().any(char::is_control)
 }
 
-pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+pub(crate) fn build_tray(app: &AppHandle) -> Result<(), String> {
     let snapshot = app
         .state::<crate::engine::ManagedEngine>()
         .coordinator
         .snapshot();
-    let menu = build_tray_menu(app, &snapshot, &[], None)?;
-
-    TrayIconBuilder::with_id(TRAY_ID)
-        .menu(&menu)
-        .tooltip(PRODUCT_NAME)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match tray_action(event.id.as_ref()) {
-            TrayAction::OpenPage(page) => show_main_page(app, page),
-            TrayAction::Quit => request_shell_shutdown(app, 0),
-            TrayAction::ProxySelection => handle_tray_proxy_event(app, event.id.as_ref()),
-            TrayAction::Engine(action) => handle_tray_engine_event(app, action),
-            TrayAction::OpenDiagnostics => open_diagnostic_logs(app),
-            TrayAction::ReloadDashboard => request_dashboard_reload(app),
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                show_main_page(tray.app_handle(), MainPage::General);
-            }
-        })
-        .build(app)?;
+    build_tray_menu(app, &snapshot, &[], None)?;
     start_tray_state_updates(app.clone());
     Ok(())
 }
-
 pub(super) fn build_tray_menu(
     app: &AppHandle,
     snapshot: &EngineSnapshot,
     groups: &[TrayProxyGroup],
     route_mode: Option<&str>,
-) -> tauri::Result<Menu<Wry>> {
-    let dashboard = MenuItem::with_id(
-        app,
-        TRAY_DASHBOARD_ID,
-        crate::i18n::text(app, "Dashboard"),
-        true,
-        None::<&str>,
-    )?;
-    let about = MenuItem::with_id(
-        app,
-        TRAY_ABOUT_ID,
-        crate::i18n::text(app, "About"),
-        true,
-        None::<&str>,
-    )?;
-    let quit = MenuItem::with_id(
-        app,
-        TRAY_QUIT_ID,
-        crate::i18n::text(app, "Quit"),
-        true,
-        None::<&str>,
-    )?;
-    let separator = PredefinedMenuItem::separator(app)?;
-
-    let mut items: Vec<Box<dyn IsMenuItem<Wry>>> = vec![
-        Box::new(dashboard),
-        Box::new(MenuItem::with_id(
-            app,
-            TRAY_RELOAD_ID,
-            crate::i18n::text(app, "Reload dashboard"),
-            true,
-            None::<&str>,
-        )?),
-        Box::new(MenuItem::with_id(
-            app,
-            TRAY_DIAGNOSTICS_ID,
-            crate::i18n::text(app, "Open diagnostic logs…"),
-            true,
-            None::<&str>,
-        )?),
-    ];
+) -> Result<(), String> {
     let ready = ready_mode(
         app.state::<crate::engine::ManagedEngine>()
             .coordinator
             .runtime_platform(),
         snapshot,
     );
-    items.push(Box::new(MenuItem::with_id(
-        app,
+    let mut items = Vec::new();
+    let mut add = |id: &str, label: &str, enabled: bool, checked: bool| {
+        items.push(serde_json::json!({"id":id,"title":crate::i18n::text(app,label),"enabled":enabled,"checked":checked}))
+    };
+    add(TRAY_DASHBOARD_ID, "Dashboard", true, false);
+    add(TRAY_RELOAD_ID, "Reload dashboard", true, false);
+    add(TRAY_DIAGNOSTICS_ID, "Open diagnostic logs…", true, false);
+    add(
         "core-start",
-        crate::i18n::text(app, "Start local core"),
+        "Start local core",
         snapshot.desired_mode == EngineMode::Off,
-        None::<&str>,
-    )?));
-    items.push(Box::new(MenuItem::with_id(
-        app,
+        false,
+    );
+    add(
         "core-stop",
-        crate::i18n::text(app, "Stop core"),
+        "Stop core",
         snapshot.desired_mode != EngineMode::Off || snapshot.state != EngineState::Off,
-        None::<&str>,
-    )?));
-    for (enabled_id, disabled_id, label, active) in [
-        (
-            "proxy-enable",
-            "proxy-disable",
-            "System Proxy",
-            ready.is_some_and(EngineMode::system_proxy_enabled),
-        ),
-        (
-            "tun-enable",
-            "tun-disable",
-            "TUN Mode",
-            ready.is_some_and(EngineMode::tunnel_enabled),
-        ),
-    ] {
-        items.push(Box::new(CheckMenuItem::with_id(
-            app,
-            if active { disabled_id } else { enabled_id },
-            crate::i18n::text(app, label),
-            true,
-            active,
-            None::<&str>,
-        )?));
-    }
-    let mut route_items: Vec<Box<dyn IsMenuItem<Wry>>> = Vec::new();
+        false,
+    );
+    let proxy = ready.is_some_and(EngineMode::system_proxy_enabled);
+    let tunnel = ready.is_some_and(EngineMode::tunnel_enabled);
+    add(
+        if proxy {
+            "proxy-disable"
+        } else {
+            "proxy-enable"
+        },
+        "System Proxy",
+        true,
+        proxy,
+    );
+    add(
+        if tunnel { "tun-disable" } else { "tun-enable" },
+        "TUN Mode",
+        true,
+        tunnel,
+    );
     for (id, label) in [
-        ("route-rule", "Rule"),
         ("route-global", "Global"),
+        ("route-rule", "Rule"),
         ("route-direct", "Direct"),
     ] {
-        route_items.push(Box::new(CheckMenuItem::with_id(
-            app,
+        add(
             id,
-            crate::i18n::text(app, label),
+            label,
             ready.is_some(),
             route_mode.is_some_and(|mode| mode.eq_ignore_ascii_case(label)),
-            None::<&str>,
-        )?));
+        );
     }
-    let route_references = route_items
-        .iter()
-        .map(AsRef::as_ref)
-        .collect::<Vec<&dyn IsMenuItem<Wry>>>();
-    items.push(Box::new(Submenu::with_items(
-        app,
-        crate::i18n::text(app, "Routing mode"),
-        ready.is_some(),
-        &route_references,
-    )?));
-    items.push(Box::new(PredefinedMenuItem::separator(app)?));
+    add(TRAY_ABOUT_ID, "About", true, false);
+    add(TRAY_QUIT_ID, "Quit", true, false);
     let mut selections = BTreeMap::new();
-    let mut next_id = 0_usize;
-    let menu_id = uuid::Uuid::new_v4();
-    for group in groups {
-        let mut options: Vec<Box<dyn IsMenuItem<Wry>>> = Vec::with_capacity(group.options.len());
-        for option in &group.options {
-            let id = format!("{TRAY_PROXY_ID_PREFIX}{menu_id}-{next_id}");
-            next_id += 1;
-            options.push(Box::new(CheckMenuItem::with_id(
-                app,
-                &id,
-                option,
-                group.selectable,
-                group.now.as_deref() == Some(option.as_str()),
-                None::<&str>,
-            )?));
+    let token = uuid::Uuid::new_v4();
+    for (i, group) in groups.iter().enumerate() {
+        for (j, name) in group.options.iter().enumerate() {
+            let id = format!("{TRAY_PROXY_ID_PREFIX}{token}-{i}-{j}");
+            items.push(serde_json::json!({"id":id,"group":group.name,"title":name,"enabled":group.selectable,"checked":group.now.as_ref()==Some(name)}));
             if group.selectable {
                 selections.insert(
                     id,
                     TrayProxySelection {
                         group: group.name.clone(),
-                        proxy: option.clone(),
+                        proxy: name.clone(),
                     },
                 );
             }
         }
-        let references = options
-            .iter()
-            .map(AsRef::as_ref)
-            .collect::<Vec<&dyn IsMenuItem<Wry>>>();
-        items.push(Box::new(Submenu::with_items(
-            app,
-            &group.name,
-            true,
-            &references,
-        )?));
     }
-    items.push(Box::new(about));
-    items.push(Box::new(separator));
-    items.push(Box::new(quit));
-
-    let references = items
-        .iter()
-        .map(AsRef::as_ref)
-        .collect::<Vec<&dyn IsMenuItem<Wry>>>();
-    let menu = Menu::with_items(app, &references)?;
-    if let Err(error) = app.state::<TrayMenuState>().replace(selections) {
-        emit_shell_error(app, "tray_menu_state_unavailable", error);
-    }
-    Ok(menu)
+    app.state::<TrayMenuState>().replace(selections)?;
+    app.emit("tray", items)
 }

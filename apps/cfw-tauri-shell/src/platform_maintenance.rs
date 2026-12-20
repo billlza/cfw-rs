@@ -43,9 +43,8 @@ pub(crate) enum PlatformMaintenanceStatus {
 }
 
 #[cfg(windows)]
-#[tauri::command]
 pub(crate) fn legacy_retirement_status(
-    gate: tauri::State<'_, PlatformMaintenanceGate>,
+    gate: crate::desktop::State<'_, PlatformMaintenanceGate>,
 ) -> PlatformMaintenanceStatus {
     match *gate {
         PlatformMaintenanceGate::FirstWindowsRelease => PlatformMaintenanceStatus::NotApplicable,

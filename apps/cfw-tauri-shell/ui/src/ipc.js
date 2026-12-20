@@ -6,7 +6,7 @@ import { listen as tauriListen } from "@tauri-apps/api/event";
 /// Every command this dashboard is allowed to invoke. The list exists so a typo
 /// or a resurrected retired command fails in the renderer instead of reaching
 /// the IPC boundary, and so `ui/tests/contract.test.mjs` can prove the whole
-/// surface against `generate_handler!` mechanically.
+/// surface against the native router and platform views mechanically.
 export const UI_COMMANDS = Object.freeze([
   "acknowledge_migration_handoff_renderer_ready",
   "apply_active_profile",

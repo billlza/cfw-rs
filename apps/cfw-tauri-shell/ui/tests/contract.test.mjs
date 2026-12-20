@@ -61,20 +61,55 @@ function readAll(files) {
 const dashboardSources = readAll(filesUnder(path.join(uiRoot, "src"), ".js"));
 const dashboardMarkup = readAll([path.join(uiRoot, "index.html")]);
 const rustSources = readAll(filesUnder(rustRoot, ".rs"));
-const mainRust = readFileSync(path.join(rustRoot, "main.rs"), "utf8");
+// This renderer is a compatibility reference. Production uses the native
+// router and never exposes a browser or its debugging command.
+const router = readFileSync(path.join(rustRoot, "router.rs"), "utf8");
+const desktop = path.join(shellRoot, "../../native/desktop");
+const swift = readAll(filesUnder(path.join(desktop, "macos"), ".swift")).map(({ source }) => source).join("\n");
+const winui = [".cpp", ".inl"].flatMap((ext) => readAll(filesUnder(path.join(desktop, "windows"), ext)))
+  .map(({ source }) => source).join("\n");
+const controls = new Map([
+  ["runtime_settings", ["struct NetworkForm:", "void Shell::networkForm("]],
+  ["general_switches", ["struct EngineToggle:", "ToggleSwitch toggle("]],
+  ["prompt_dialog", [".confirmationDialog(", "void Shell::present("]],
+  ["window_glass", ["struct DesktopView:", "workspaceFrame.Background("]],
+  ["profile_menu", [".contextMenu { profileActions", "void Shell::profileActions("]],
+]);
+const presentation = new Set();
+for (const key of controls.keys()) {
+  const names = key === "general_switches"
+    ? ["sync_native_general_switches", "focus_native_general_switch", "dismiss_native_general_switches"]
+    : ["present", "update", "dismiss"].map((verb) => verb + "_native_" + key);
+  for (const name of names) presentation.add(name);
+}
 
 function handlerCommands() {
-  const start = mainRust.indexOf("tauri::generate_handler![");
-  assert.notEqual(start, -1, "generate_handler! must exist in main.rs");
-  const end = mainRust.indexOf("])", start);
-  return new Set(
-    mainRust
-      .slice(start, end)
-      .split("\n")
-      .slice(1)
-      .map((line) => line.trim().replace(/,$/u, ""))
-      .filter((line) => /^[a-z][a-z0-9_]*$/u.test(line)),
-  );
+  const start = router.indexOf("    match cmd {");
+  const end = router.indexOf('_ => Err("unsupported native command".into())', start);
+  assert.ok(start >= 0 && end > start, "native router must have an explicit default refusal");
+  const arms = [...router.slice(start, end).matchAll(/^ {8}"([a-z0-9_]+)" =>/gmu)].map((match) => match[1]);
+  const early = [...router.matchAll(/^ {4}if cmd == "([a-z0-9_]+)" /gmu)].map((match) => match[1]);
+  assert.deepEqual(early.sort(), ["geometry", "hidden", "reopen"]);
+  return new Set([...arms, ...early]);
+}
+
+test("legacy presentation commands have native owners and no callable web shim", () => {
+  const handlers = handlerCommands();
+  for (const [key, [mac, windows]] of controls) {
+    assert.ok(swift.includes(mac), "missing SwiftUI owner for " + key);
+    assert.ok(winui.includes(windows), "missing WinUI owner for " + key);
+  }
+  assert.equal(presentation.size, 15);
+  for (const name of presentation) {
+    assert.ok(UI_COMMANDS.includes(name), "missing reference command " + name);
+    assert.equal(handlers.has(name), false, "obsolete presentation IPC " + name);
+  }
+  assert.equal(handlers.has("toggle_devtools"), false);
+  assert.equal(UI_COMMANDS.includes("toggle_devtools"), false);
+});
+
+function covered(command, handlers) {
+  return handlers.has(command) || presentation.has(command);
 }
 
 function emittedEvents() {
@@ -114,12 +149,23 @@ test("renderer pages are exactly the shared page contract", () => {
   assert.equal(new Set(PAGES.map(({ id }) => id)).size, PAGES.length);
 });
 
-test("every command the dashboard invokes exists in generate_handler!", () => {
+test("the native allowlist preserves the frozen product commands and covers the reference UI", () => {
   const handlers = handlerCommands();
   const baseline = JSON.parse(readFileSync(path.join(shellRoot, "../../docs/planning/0.5.0-command-baseline.json"), "utf8"));
-  assert.deepEqual([...handlers].sort(), [...baseline.commands, "present_native_profile_menu", "update_native_profile_menu", "dismiss_native_profile_menu", "present_native_runtime_settings", "update_native_runtime_settings", "dismiss_native_runtime_settings", "sync_native_general_switches", "focus_native_general_switch", "dismiss_native_general_switches", "present_native_prompt_dialog", "update_native_prompt_dialog", "dismiss_native_prompt_dialog", "present_native_window_glass", "update_native_window_glass", "dismiss_native_window_glass", "reconcile_startup_services", "recover_installation_identity", "restart_after_identity_recovery", "prepare_update_install", "cancel_update_install", "commit_update_install", "resolve_update_install", "read_profile_source_url", "copy_profile", "connection_diagnostics", "connection_network_revision", "connection_dns_check", "connection_ip_information", "cancel_connection_diagnostics", "subscription_updates", "set_subscription_update_interval", "set_runtime_switch", "read_unreadable_settings", "replace_unreadable_settings"].sort(),
-    "retain every frozen command and add only the admitted presentation, explicit startup and installation identity recovery, update installation, invalid-profile source, idempotent profile copy, explicit connection diagnostic, background subscription update, runtime switch and unreadable settings commands");
-  const missing = [...invoked.keys()].filter((command) => !handlers.has(command));
+  assert.ok(baseline.commands.includes("toggle_devtools"));
+  const added = [
+    "reconcile_startup_services", "recover_installation_identity", "restart_after_identity_recovery",
+    "prepare_update_install", "cancel_update_install", "commit_update_install", "resolve_update_install",
+    "read_profile_source_url", "copy_profile", "connection_diagnostics", "connection_network_revision",
+    "connection_dns_check", "connection_ip_information", "cancel_connection_diagnostics",
+    "subscription_updates", "set_subscription_update_interval", "set_runtime_switch",
+    "read_unreadable_settings", "replace_unreadable_settings", "connection_udp_check",
+    "inspect_connection", "menu", "update_all_profiles", "geometry", "hidden", "reopen",
+  ];
+  const product = baseline.commands.filter((name) => name !== "toggle_devtools");
+  assert.deepEqual([...handlers].sort(), [...product, ...added].sort(),
+    "native handlers must exactly match the reviewed command surface");
+  const missing = [...invoked.keys()].filter((command) => !covered(command, handlers));
   assert.deepEqual(missing, [], `dashboard invokes commands that do not exist: ${missing.join(", ")}`);
 });
 
@@ -137,9 +183,9 @@ test("the renderer cannot invoke internal engine transitions or arbitrary URLs",
   assert.equal(handlerCommands().has("reapply_runtime_config"), false);
 });
 
-test("every allowlisted command exists in generate_handler!", () => {
+test("every reference command has a native owner or an admitted handler", () => {
   const handlers = handlerCommands();
-  const missing = UI_COMMANDS.filter((command) => !handlers.has(command));
+  const missing = UI_COMMANDS.filter((command) => !covered(command, handlers));
   assert.deepEqual(missing, [], `allowlisted commands that do not exist: ${missing.join(", ")}`);
 });
 

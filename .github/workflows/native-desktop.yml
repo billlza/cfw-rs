@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: native-desktop-${{ github.ref }}
+  group: native-desktop-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   windows:
@@ -47,6 +47,18 @@ jobs:
             Add-AppxPackage -Path "$dir\Microsoft.WindowsAppRuntime.1.8.msix"
             Add-AppxPackage -Path "$dir\Microsoft.WindowsAppRuntime.DDLM.1.8.msix"
           }
+      - name: Resolve the project's Python version
+        if: matrix.lane == 'installed'
+        id: engine-pins
+        shell: pwsh
+        run: |
+          $pin = @(Get-Content scripts/dependency_pins.env | Select-String '^PYTHON_VERSION=([0-9.]+)$')
+          if ($pin.Count -ne 1) {throw 'Python version pin missing or ambiguous'}
+          "version=$($pin[0].Matches[0].Groups[1].Value)" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        if: matrix.lane == 'installed'
+        with:
+          python-version: ${{ steps.engine-pins.outputs.version }}
       - name: Test MSI installation and ordinary-user HTTP forwarding
         if: matrix.lane == 'installed'
         env:

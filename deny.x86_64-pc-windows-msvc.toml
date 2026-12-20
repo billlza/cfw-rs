@@ -15,13 +15,10 @@ disable-yank-checking = false
 allow = [
     "Apache-2.0",
     "BSD-3-Clause",
-    "CC0-1.0",
     "GPL-3.0-or-later",
     "ISC",
     "MIT",
-    "MPL-2.0",
     "Unicode-3.0",
-    "Zlib",
 ]
 confidence-threshold = 0.8
 

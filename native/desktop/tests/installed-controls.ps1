@@ -1,4 +1,4 @@
-param([int]$ProcessId, [ValidateSet("start","stop","quit")][string]$Operation,[string]$LabelFile=(Join-Path $PSScriptRoot "expected-labels.json"))
+param([int]$ProcessId, [ValidateSet("start","stop","quit","system-on","system-off","tun-on","tun-off","join","leave")][string]$Operation,[string]$LabelFile=(Join-Path $PSScriptRoot "expected-labels.json"))
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $expectedLabels=[IO.File]::ReadAllText($LabelFile)|ConvertFrom-Json
@@ -37,6 +37,31 @@ function Invoke-DesktopControl([string]$Title) {
     $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 600
 }
+function Set-Integration([string]$Name,[bool]$On,[string]$Status){
+    $pattern=[System.Windows.Automation.TogglePattern]::Pattern
+    $selector='^'+[Regex]::Escape($Name)+'$'
+    $control=Find-DesktopControl 'ToggleSwitch' $selector
+    $toggle=$control.GetCurrentPattern($pattern)
+    if(!$control.Current.IsEnabled -or [int]$toggle.Current.ToggleState -ne [int](!$On)){
+        throw "Unexpected initial state for $Name"
+    }
+    $oldId=($control.GetRuntimeId() -join '.')
+    $toggle.Toggle()
+    # Wait for the confirmed state after the Rust command has completed and
+    # the dashboard has replaced the initiating control with a new snapshot.
+    $until=[datetime]::UtcNow.AddSeconds(35)
+    $statusName='^●\s+'+[Regex]::Escape((Get-Label $Status))+'$'
+    do {
+        Start-Sleep -Milliseconds 350
+        $nodes=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+        $item=$nodes|Where-Object {$_.Current.ClassName -eq 'ToggleSwitch' -and $_.Current.Name -cmatch $selector}|Select-Object -First 1
+        $phase=$nodes|Where-Object {$_.Current.ClassName -eq 'TextBlock' -and $_.Current.Name -cmatch $statusName}|Select-Object -First 1
+        if($phase -and $item -and $item.Current.IsEnabled -and
+           ($item.GetRuntimeId() -join '.') -ne $oldId -and
+           [int]$item.GetCurrentPattern($pattern).Current.ToggleState -eq [int]$On){return}
+    }while([datetime]::UtcNow -lt $until)
+    throw "Timed out waiting for $Operation"
+}
 if($Operation -eq 'start'){
     $null=Find-DesktopControl 'TextBlock' (Get-Label 'Disconnected')
     Invoke-DesktopControl (Get-Label 'Profiles')
@@ -58,6 +83,16 @@ if($Operation -eq 'start'){
     $null=Find-DesktopControl 'TextBlock' (Get-Label 'Local proxy')
     $port=(Find-DesktopControl 'Button' '^[1-9][0-9]{3,4}$').Current.Name
     Write-Output $port
+}elseif($Operation -eq 'system-on' -or $Operation -eq 'join'){
+    Set-Integration (Get-Label 'System Proxy') $true 'Connected'
+}elseif($Operation -eq 'system-off'){
+    Set-Integration (Get-Label 'System Proxy') $false 'Local proxy'
+}elseif($Operation -eq 'leave'){
+    Set-Integration (Get-Label 'System Proxy') $false 'Connected'
+}elseif($Operation -eq 'tun-on'){
+    Set-Integration 'TUN' $true 'Connected'
+}elseif($Operation -eq 'tun-off'){
+    Set-Integration 'TUN' $false 'Local proxy'
 }elseif($Operation -eq 'stop'){
     Invoke-DesktopControl (Get-Label 'Stop')
     $null=Find-DesktopControl 'TextBlock' (Get-Label 'Disconnected')

@@ -63,6 +63,26 @@ function Invoke-UiStep([string]$name) {
     if($LASTEXITCODE){throw "Installed UI action failed: $name"}
     return $result
 }
+function Get-TunnelAddresses {
+    Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -ceq '198.18.64.1'
+}
+function Test-TunnelPath([string]$Phase){
+    $addresses=@(Get-TunnelAddresses)
+    if($addresses.Count -ne 1){throw 'The tunnel address is missing or ambiguous'}
+    $body=Join-Path $evidence "$Phase.txt"
+    # Use an unbound socket and no application proxy. Windows must pick the
+    # tunnel interface for the same connectivity probe as the runtime tests.
+    $route=curl.exe --noproxy '*' --ipv4 --http1.1 --silent --show-error --fail --max-time 15 --output $body --write-out '%{http_code} %{local_ip} %{remote_ip}' http://www.msftconnecttest.com/connecttest.txt
+    if($LASTEXITCODE -or $route -cnotmatch '^200 198\.18\.64\.1 ([0-9.]+)$' -or
+       [IO.File]::ReadAllText($body) -cne 'Microsoft Connect Test'){
+        throw "System-routed tunnel response failed in $Phase"
+    }
+    $selected=@(Find-NetRoute -RemoteIPAddress ($route.Split(' ')[2])|Where-Object InterfaceIndex -eq $addresses[0].InterfaceIndex)
+    if(!$selected.Count){throw "Windows selected an unexpected interface in $Phase"}
+    Write-Host "Tunnel HTTP and source interface verified in $Phase"
+    return $addresses[0].InterfaceIndex
+}
+if(@(Get-TunnelAddresses).Count){throw 'Tunnel address already in use'}
 $worker=$null
 Invoke-DesktopMsi 'i'
 try {
@@ -94,6 +114,28 @@ try {
     Invoke-UiStep 'stop'
     $closed=Invoke-NativeNetworkProbe 'closed' $port $launch
     Write-Host "Listener release verified: $($closed.listener_refused)"
+    Invoke-UiStep 'system-on'
+    $system=Invoke-NativeNetworkProbe 'system-http' $port $launch
+    Write-Host "WinINet system proxy verified: $($system.wininet_via_proxy_verified)"
+    Invoke-UiStep 'system-off'
+    $null=Invoke-NativeNetworkProbe 'http' $port $launch 'local-after-system'
+    Invoke-UiStep 'tun-on'
+    $adapter=Test-TunnelPath 'tunnel'
+    Invoke-UiStep 'join'
+    $both=Invoke-NativeNetworkProbe 'system-http' $port $launch 'combined-proxy'
+    Write-Host "Combined WinINet proxy verified: $($both.wininet_via_proxy_verified)"
+    $combinedAdapter=Test-TunnelPath 'combined'
+    Invoke-UiStep 'leave'
+    $null=Invoke-NativeNetworkProbe 'closed' $port $launch 'combined-closed'
+    $restoredAdapter=Test-TunnelPath 'restored-tunnel'
+    Invoke-UiStep 'tun-off'
+    $null=Invoke-NativeNetworkProbe 'http' $port $launch 'local-after-tun'
+    if(@(Get-TunnelAddresses).Count -or @(Get-NetAdapter -IncludeHidden | Where-Object {
+        $_.InterfaceIndex -in @($adapter,$combinedAdapter,$restoredAdapter)
+    }).Count){throw 'Tunnel interface was not released'}
+    Invoke-UiStep 'stop'
+    $null=Invoke-NativeNetworkProbe 'closed' $port $launch 'final-closed'
+    Write-Host 'Tunnel adapter, listener and original user proxy restoration verified'
     Invoke-UiStep 'quit'
     if(!$worker.WaitForExit(35000) -or $worker.ExitCode){throw 'Ordinary-user desktop exit failed'}
     $end=Get-Content "$evidence/exit.json" -Raw|ConvertFrom-Json

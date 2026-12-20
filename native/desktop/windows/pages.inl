@@ -444,14 +444,15 @@ void Shell::general() {
     row(L"TUN MTU", button(text(effective, L"tunnel_mtu", L"—"), [this] { editRuntime(L"tunnel_mtu"); }));
     row(tr(L"Home Directory"), button(tr(L"Open"), [this] { call(L"reveal_home_directory"); }));
     row(tr(L"GeoIP Database"), button(tr(L"Update"), [this] { mutate(L"update_geoip_database"); }));
-    row(tr(L"TUN Mode"), toggle(
-                             L"TUN", tunnel, [this](bool v) { mutate(L"set_tun_enabled", enabled(v)); },
-                             canSwitch() && flag(caps, L"tunnel")));
+    row(tr(L"TUN Mode"),
+        toggle(
+            L"TUN", tunnel, [this](bool v) { mutate(L"set_tun_enabled", enabled(v)); },
+            canSwitch() && flag(caps, L"tunnel") && (!proxy || flag(caps, L"tunnel_system_proxy"))));
     row(L"Mixin", label(tr(L"Unavailable"), 13, false, true));
     row(tr(L"System Proxy"),
         toggle(
             tr(L"System Proxy"), proxy, [this](bool v) { mutate(L"set_system_proxy_enabled", enabled(v)); },
-            canSwitch() && flag(caps, L"system_proxy")));
+            canSwitch() && flag(caps, L"system_proxy") && (!tunnel || flag(caps, L"tunnel_system_proxy"))));
     row(tr(L"Start with Windows"),
         toggle(
             tr(L"Launch at login"), flag(object(settings, L"settings"), L"launch_at_login"),

@@ -388,6 +388,7 @@ struct Shell {
     Canvas orb();
     ToggleSwitch toggle(wstring const &title, bool value, std::function<void(bool)> action, bool allowed) {
         ToggleSwitch sw;
+        Automation::AutomationProperties::SetName(sw, title);
         sw.IsOn(value);
         sw.IsEnabled(allowed);
         sw.OnContent(box_value(hstring(title)));

@@ -16,6 +16,19 @@ func validateWindow(_ window: NSWindow, model: DesktopModel) async throws {
     guard let content = window.contentView else { throw DesktopError("Missing view") }
     try await Task.sleep(for: .milliseconds(450))
     content.layoutSubtreeIfNeeded()
+    // AppKit can load SafariServices and WebKit for its own menu items.
+    // Check actual hosted views, including subclasses, on every page.
+    let webViews = ["WKWebView", "WebView"].compactMap { NSClassFromString($0) }
+    var pending = [content]
+    var inspected = 0
+    while let view = pending.popLast() {
+      guard !webViews.contains(where: { view.isKind(of: $0) }) else {
+        throw DesktopError("Browser control in " + name)
+      }
+      inspected += 1
+      pending.append(contentsOf: view.subviews)
+    }
+    print("Checked native view tree", name, inspected)
     guard window.isVisible, let image = content.bitmapImageRepForCachingDisplay(in: content.bounds)
     else { throw DesktopError("No visible window for " + name) }
     content.cacheDisplay(in: content.bounds, to: image)

@@ -112,6 +112,8 @@ struct RuleControls {
     ComboBox network{nullptr};
     ComboBox mode{nullptr};
     TextBox ssid{nullptr};
+    TextBlock position{nullptr};
+    Button moveUp{nullptr};
 };
 
 void Shell::automationForm(Json const &snapshot) {
@@ -181,13 +183,50 @@ void Shell::automationForm(Json const &snapshot) {
         networks.SelectionChanged([changed](auto const &sender, auto const &) {
             changed(sender.template as<ComboBox>().SelectedIndex());
         });
+        auto position = label(to_wstring(controls->size() + 1), 14, true);
+        // Reorder whole rows. Draft text, the selected mode and the visible
+        // network kind must move together. The sheet owns the row collection.
+        auto change = [weakRows = std::weak_ptr(controls), weakList = winrt::make_weak(ruleList),
+                       position](bool remove) {
+            auto items = weakRows.lock();
+            auto list = weakList.get();
+            if (!items || !list)
+                return;
+            auto it = std::find_if(items->begin(), items->end(),
+                                   [&](auto const &item) { return item.position == position; });
+            if (it == items->end() || (!remove && it == items->begin()))
+                return;
+            auto index = static_cast<uint32_t>(it - items->begin());
+            auto children = list.Children();
+            auto row = children.GetAt(index);
+            children.RemoveAt(index);
+            if (remove) {
+                items->erase(it);
+            } else {
+                children.InsertAt(index - 1, row);
+                std::iter_swap(it, it - 1);
+            }
+            for (size_t i = 0; i < items->size(); ++i) {
+                auto const &entry = items->at(i);
+                entry.position.Text(to_hstring(i + 1));
+                entry.moveUp.IsEnabled(i != 0);
+            }
+        };
+        auto upRule = button(tr(L"Move up"), [change] { change(false); });
+        upRule.IsEnabled(!controls->empty());
         auto line = stack(8, true);
-        add(line, label(to_wstring(controls->size() + 1), 14, true));
+        add(line, position);
         add(line, networks);
         add(line, action);
-        add(ruleList, line);
-        add(ruleList, ssid);
-        controls->push_back({networks, action, ssid});
+        auto edits = stack(8, true);
+        add(edits, upRule);
+        add(edits, button(tr(L"Remove rule"), [change] { change(true); }));
+        auto entry = stack(5);
+        add(entry, line);
+        add(entry, ssid);
+        add(entry, edits);
+        add(ruleList, entry);
+        controls->push_back({networks, action, ssid, position, upRule});
     };
     for (auto const &rule : savedRules)
         insert(rule.GetObject());

@@ -134,6 +134,29 @@ if($Operation -eq 'start'){
     $key.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Control+Shift+P')
     Invoke-DesktopControl (Get-Label 'Add network rule')
     $null=Find-DesktopControl 'ComboBox' '.*'
+    Invoke-DesktopControl (Get-Label 'Add network rule')
+    function Get-RuleButtons([string]$Key) {
+        $title=Get-Label $Key
+        Read-DesktopTree ([datetime]::UtcNow.AddSeconds(10)) | Where-Object {
+            $_.Current.ClassName -ceq 'Button' -and $_.Current.Name -ceq $title
+        }
+    }
+    $rows=@(Get-RuleButtons 'Remove rule')
+    $enabledMoves=@(Get-RuleButtons 'Move up' | Where-Object {$_.Current.IsEnabled})
+    if ($rows.Count -ne 2 -or $enabledMoves.Count -ne 1) { throw 'Unexpected rule editing state' }
+    $first=$rows[0].GetRuntimeId() -join '.'
+    $enabledMoves[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Start-Sleep -Milliseconds 600
+    $moved=@(Get-RuleButtons 'Remove rule')
+    if ($moved.Count -ne 2 -or ($moved[1].GetRuntimeId() -join '.') -cne $first) {
+        throw 'The first rule did not change position'
+    }
+    Invoke-DesktopControl (Get-Label 'Remove rule')
+    if (@(Get-RuleButtons 'Remove rule').Count -ne 1 -or
+        @(Get-RuleButtons 'Move up' | Where-Object {$_.Current.IsEnabled}).Count -ne 0) {
+        throw 'Removing a rule did not recalculate the remaining controls'
+    }
+    Write-Output 'Verified network rule ordering and removal before cancellation'
     Invoke-DesktopControl (Get-Label 'Cancel')
     Invoke-DesktopControl (Get-Label 'Automation')
     $key=Find-DesktopControl 'TextBox' (Get-Label 'Show dashboard')

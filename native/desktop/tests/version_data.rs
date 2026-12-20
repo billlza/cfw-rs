@@ -12,9 +12,66 @@ const REMOTE: &str = "e12a4018-78fe-45d7-8529-5cb5449dfada";
 const LOCAL: &str = "2c4a684e-c0bb-4566-8616-645cec3a3405";
 const SOURCE: &str = "https://example.invalid/test.yaml";
 
+// Windows copy primitives can leave a lock or record owned by the runner's
+// Administrators group. Restore the closed fixture through the application's
+// private transactions. They validate the source lock, create the destination
+// lock under the effective identity, and never import a lock file as data.
+#[cfg(all(windows, candidate))]
+fn copy_private_records(source: PathBuf, destination: &AppPaths) {
+    use cfw_windows_storage::{EntryKind, PrivateDirectory, ReadPolicy};
+
+    const LIMIT: usize = 1024 * 1024;
+    assert!(source.is_absolute() && source.ends_with("compatibility-only"));
+    let original = AppPaths::from_app_home(source);
+    assert_ne!(original.app_home, destination.app_home);
+    // Only the store root and the profile repository have records in this
+    // test. The logs directory is empty and must not acquire a new lock file.
+    for (from, to) in [
+        (&original.app_home, &destination.app_home),
+        (&original.profiles_dir, &destination.profiles_dir),
+    ] {
+        let reader = PrivateDirectory::open_existing(from)
+            .unwrap()
+            .unwrap()
+            .read()
+            .unwrap();
+        let mut writer = PrivateDirectory::open_existing(to)
+            .unwrap()
+            .unwrap()
+            .write()
+            .unwrap();
+        assert!(writer.entry_names(16).unwrap().iter().all(|name| {
+            let path = to.join(name);
+            path == destination.profiles_dir || path == destination.logs_dir
+        }));
+        for name in reader.entry_names(16).unwrap() {
+            let kind = reader.entry_kind(&name).unwrap();
+            if kind == EntryKind::Directory {
+                let path = from.join(&name);
+                assert!(path == original.profiles_dir || path == original.logs_dir);
+                continue;
+            }
+            assert_eq!(kind, EntryKind::File);
+            let name = name.to_str().unwrap();
+            let data = reader
+                .read(name, LIMIT, ReadPolicy::Private)
+                .unwrap()
+                .unwrap();
+            writer.publish_new(name, &data.bytes, LIMIT).unwrap();
+        }
+    }
+}
+
 fn main() {
     let args: Vec<_> = env::args().collect();
-    assert_eq!(args.len(), 4);
+    assert_eq!(
+        args.len(),
+        if cfg!(all(windows, candidate)) && args.get(2).is_some_and(|s| s == "layout") {
+            5
+        } else {
+            4
+        }
+    );
     assert_eq!(args[1], PRODUCT_VERSION);
     let action = args[2].as_str();
     let root = PathBuf::from(&args[3]);
@@ -27,6 +84,8 @@ fn main() {
     let store = SettingsStore::new(AppPaths::from_app_home(root));
     store.ensure_layout().unwrap();
     if action == "layout" {
+        #[cfg(all(windows, candidate))]
+        copy_private_records(PathBuf::from(&args[4]), store.paths());
         println!("{PRODUCT_VERSION} private destination layout verified");
         return;
     }

@@ -15,6 +15,8 @@ def build(repo: Path, out: Path, candidate: bool) -> Path:
     target = repo / "target"
     dev = target / "debug"
     libs = ("cfw-core", "cfw-profiles", "cfw-singbox-config")
+    if candidate and os.name == "nt":
+        libs += ("cfw-windows-storage",)
     env = dict(os.environ, CARGO_PROFILE_DEV_DEBUG="0", CARGO_TARGET_DIR=str(target))
     subprocess.run(["cargo", "build", "--locked", *[arg for lib in libs for arg in ("-p", lib)]],
                    check=True, cwd=repo, env=env)
@@ -48,29 +50,30 @@ def main() -> None:
         home = out / "compatibility-only"
         old = build(previous, out, False)
         new = build(ROOT, out, True)
-        def check(exe: Path, action: str, root: Path = home) -> None:
+        def check(exe: Path, action: str, root: Path = home, *extra: Path) -> None:
             before = hashes(root)
             version = "0.5.1" if exe == old else "0.6.0"
-            subprocess.run([exe, version, action, root], cwd=out, check=True, timeout=30)
+            subprocess.run([exe, version, action, root, *extra], cwd=out, check=True, timeout=30)
             writes = {"seed", "layout", "edit", "extend", "tcp-only", "restore-compatible"}
             if action not in writes and before != hashes(root):
                 raise ValueError(f"Read-only {version} {action} changed the repository")
 
         def copy_private(source: Path, destination: Path) -> None:
-            # copytree creates directories inheriting the temporary directory's
-            # ACL. Use the actual store to create every managed directory with
-            # a protected DACL, then copy only the files of this closed fixture.
-            check(new, "layout", destination)
-            for entry in source.rglob("*"):
-                target = destination / entry.relative_to(source)
-                if entry.is_symlink() or target.is_symlink():
-                    raise ValueError("Unexpected link in compatibility data")
-                if entry.is_dir() and target.is_dir():
-                    continue
-                if not entry.is_file() or not target.parent.is_dir() or target.exists():
-                    raise ValueError("Unexpected entry in private data layout")
-                shutil.copy2(entry, target)
-            if hashes(destination) != hashes(source):
+            before = hashes(source)
+            if os.name == "nt":
+                check(new, "layout", destination, source)
+            else:
+                check(new, "layout", destination)
+                for entry in source.rglob("*"):
+                    target = destination / entry.relative_to(source)
+                    if entry.is_symlink() or target.is_symlink():
+                        raise ValueError("Unexpected link in compatibility data")
+                    if entry.is_dir() and target.is_dir():
+                        continue
+                    if not entry.is_file() or not target.parent.is_dir() or target.exists():
+                        raise ValueError("Unexpected entry in private data layout")
+                    shutil.copy2(entry, target)
+            if hashes(source) != before or hashes(destination) != before:
                 raise ValueError("Backup is not an exact copy of the stored data")
 
         check(old, "seed")

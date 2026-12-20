@@ -2,6 +2,11 @@
 
 use super::*;
 
+enum SourceEdit<'a> {
+    Preserve,
+    Replace(Option<&'a str>),
+}
+
 impl ProfileRepository {
     pub fn import(
         &self,
@@ -386,13 +391,28 @@ impl ProfileRepository {
         Ok((result, stored))
     }
 
-    /// Renames a profile and/or rebinds its subscription URL without touching
-    /// the validated document, so neither the digest nor the selection changes.
+    /// A rename does not re-read the source URL in a separate transaction
+    /// or send a subscription secret through the desktop just to preserve it.
+    pub fn rename(&self, id: &str, name: &str) -> Result<ProfileRecord, ProfileError> {
+        self.edit_metadata(id, Some(name), SourceEdit::Preserve)
+    }
+
+    /// Replace the source URL (None removes it) and optionally change the
+    /// name. Neither the document digest nor the selection changes.
     pub fn update_metadata(
         &self,
         id: &str,
         name: Option<&str>,
         source_url: Option<&str>,
+    ) -> Result<ProfileRecord, ProfileError> {
+        self.edit_metadata(id, name, SourceEdit::Replace(source_url))
+    }
+
+    fn edit_metadata(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        source: SourceEdit<'_>,
     ) -> Result<ProfileRecord, ProfileError> {
         let id = validate_profile_id(id)?;
         let directory = RepositoryDirectory::open_or_create(&self.profiles_dir)?;
@@ -405,6 +425,10 @@ impl ProfileRepository {
         let name = match name {
             Some(name) => normalize_name(name)?,
             None => current.record.name.clone(),
+        };
+        let source_url = match source {
+            SourceEdit::Preserve => current.source_url.as_deref(),
+            SourceEdit::Replace(value) => value,
         };
         // The document and its creation time are preserved: renaming or
         // rebinding a subscription URL is not an update of the profile itself.

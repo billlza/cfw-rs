@@ -91,3 +91,29 @@ fn source_kind_tracks_metadata_changes_and_rollback() {
     ));
     fs::remove_dir_all(root).expect("remove test repository");
 }
+
+#[test]
+fn renaming_a_subscription_keeps_its_address_until_explicit_removal() {
+    let (root, repository) = repository("rename-source");
+    let address = "https://example.invalid/p?token=example";
+    let old = repository
+        .import_with_source(Some("A"), &profile("remote"), Some(address))
+        .unwrap();
+    repository.select(&old.id).unwrap();
+    let renamed = repository.rename(&old.id, "B").unwrap();
+    assert_eq!(renamed.source_kind, ProfileSourceKind::Subscription);
+    assert_eq!(renamed.name, "B");
+    assert_eq!(renamed.digest, old.digest);
+    let selected = repository.require_selected().unwrap();
+    assert_eq!(selected.record.id, old.id);
+    assert_eq!(selected.source_url.as_deref(), Some(address));
+    assert!(repository.rename(&old.id, "bad/name").is_err());
+    assert_eq!(
+        repository.source_url(&old.id).unwrap().as_deref(),
+        Some(address)
+    );
+    let local = repository.update_metadata(&old.id, None, None).unwrap();
+    assert_eq!(local.source_kind, ProfileSourceKind::Local);
+    assert_eq!(repository.source_url(&old.id).unwrap(), None);
+    fs::remove_dir_all(root).unwrap();
+}

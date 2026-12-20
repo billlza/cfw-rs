@@ -387,14 +387,19 @@ pub(crate) async fn update_profile_info(
     let repository = profiles.repository().clone();
     let profile_id = id.clone();
     crate::startup_state::prepare_off_main(move || {
-        repository
-            .update_metadata(
+        // Omitted URL means rename only. An explicit empty string unbinds
+        // the subscription, as requested by the source editor.
+        if url.is_none() {
+            repository.rename(&profile_id, &name)
+        } else {
+            repository.update_metadata(
                 &profile_id,
                 Some(&name),
                 source_url.as_ref().map(|url| url.as_str()),
             )
-            .map(|_record| ())
-            .map_err(|error| error.to_string())
+        }
+        .map(|_record| ())
+        .map_err(|error| error.to_string())
     })
     .await?;
     // What a background attempt reported was about the previous address.

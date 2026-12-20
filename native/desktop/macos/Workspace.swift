@@ -519,8 +519,7 @@ struct Workspace: View {
           title: model.t("Settings"), value: result as? String ?? "", name: row.string("name"),
           importKind: "url"
         ) { name, url in
-          var args: Record = ["id": id, "name": name]
-          if !url.isEmpty { args["url"] = url }
+          let args: Record = ["id": id, "name": name, "url": url]
           _ = try await model.bridge.invoke("update_profile_info", args)
         }
       }

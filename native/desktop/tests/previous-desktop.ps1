@@ -11,8 +11,6 @@ $expected='7a3ba4f18eaa50a1e8601b042a7b6b151ca9e375'
 $previous=Join-Path $env:RUNNER_TEMP 'cfw-previous'
 $repository=Join-Path $previous 'source'
 $desktop=Join-Path $previous 'desktop'
-$engine=Join-Path $previous 'engine'
-$package=Join-Path $previous 'package'
 New-Item -Type Directory $previous,$desktop | Out-Null
 git -c core.longpaths=true clone --depth 1 --branch v0.5.1-build.51006 --single-branch https://github.com/billlza/cfw-rs.git $repository
 if ($LASTEXITCODE){throw 'Cannot fetch the 0.5.1 reference'}
@@ -25,10 +23,6 @@ try {
         if ($entries.Count -ne 1){throw "Ambiguous baseline pin $Key"}
         $entries[0].Groups[1].Value
     }
-    # Preserve all checks performed by the pinned engine builder, including
-    # current vulnerability data. Never re-label new bytes as a previous build.
-    python scripts/windows_engine.py build --repository $repository --output $engine
-    if ($LASTEXITCODE){throw 'The 0.5.1 engine did not pass its build gates'}
     $version=Get-BaselinePin 'NPM_VERSION'
     $archive=Join-Path $previous 'npm.tgz'
     Invoke-WebRequest "https://registry.npmjs.org/npm/-/npm-$version.tgz" -OutFile $archive
@@ -56,6 +50,5 @@ try {
         bytes=(Get-Item $binary).Length;sha256=(Get-FileHash $binary -Algorithm SHA256).Hash.ToLowerInvariant()
         native_gui_exercised=$false;installed_runtime_exercised=$false;release_accepted=$false
     } | ConvertTo-Json | Set-Content (Join-Path $desktop 'build-receipt.json') -Encoding utf8NoBOM
-    ./scripts/windows/build_development_msi.ps1 -Runtime "$repository/target/debug/cfw-windows-runtime.exe" -DesktopDirectory $desktop -EngineDirectory "$engine/artifacts" -Source $expected -Output $package
-    Write-Host "Built 0.5.1 from $expected with its own source-pinned engine"
+    Write-Host "Built 0.5.1 desktop and service from $expected"
 } finally {Pop-Location}

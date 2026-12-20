@@ -55,10 +55,6 @@ jobs:
         if: matrix.lane == 'upgrade'
         with:
           node-version: '26.12.1'
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        if: matrix.lane == 'upgrade'
-        with:
-          python-version: '3.14.9'
       - name: Build the exact 0.5.1 desktop and service in isolation
         if: matrix.lane == 'upgrade'
         env:

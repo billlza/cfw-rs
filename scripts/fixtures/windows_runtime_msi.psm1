@@ -146,6 +146,13 @@ function Invoke-RuntimeMsi {
             }
         }
         return [pscustomobject]$result
+    } catch {
+        if (Test-Path -LiteralPath $log -PathType Leaf) {
+            # Never upload the raw log with environment and user information.
+            $pattern = 'CustomAction [A-Za-z0-9_]+ returned actual error code [0-9]+|MainEngineThread is returning [0-9]+|Action ended [0-9:]+: [A-Za-z0-9_]+\. Return value [0-9]+'
+            Select-String -LiteralPath $log -Pattern $pattern | Select-Object -Last 16 | ForEach-Object { Write-Host $_.Matches[0].Value }
+        }
+        throw
     } finally {
         $process.Dispose()
         $result | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Evidence "$Operation.json") -Encoding utf8NoBOM

@@ -53,6 +53,7 @@ function Assert-Installed($Expected) {
     }
     Write-Host "Verified $($Expected.msi_version) installation, $($hashes.Count) payloads and running authority"
 }
+& "$PSScriptRoot/previous-msi.ps1" -EngineDirectory $EngineDirectory -Candidate $Source -NewPackage "$Evidence/package"
 $old=Read-Package (Join-Path $env:RUNNER_TEMP 'cfw-previous/package') '7a3ba4f18eaa50a1e8601b042a7b6b151ca9e375' '0.5.1'
 $new=Read-Package "$Evidence/package" $Source '0.6.0'
 if ($new.build_number -le $old.build_number){throw 'Development update build must advance'}

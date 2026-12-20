@@ -5,12 +5,16 @@ void Shell::checkedProbe(wstring const &command, Json const &args) {
         checking = false;
         render();
     };
-    probeResult = Json{};
+    if (command == L"connection_udp_check")
+        udpResult = Json{};
+    else if (command != L"connection_diagnostics")
+        probeResult = Json{};
     call(
         L"connection_network_revision", Json{},
         [this, command, args, generation, failed](IJsonValue const &first) {
             auto baseline = first.GetNumber();
-            if (generation != networkGeneration) {
+            if (generation != networkGeneration || (revision && *revision != baseline)) {
+                invalidate();
                 failed();
                 error(tr(L"Network changed"));
                 return;
@@ -29,7 +33,9 @@ void Shell::checkedProbe(wstring const &command, Json const &args) {
                                 if (command == L"connection_diagnostics") {
                                     report = value.GetObject();
                                     stale = false;
-                                } else
+                                } else if (command == L"connection_udp_check")
+                                    udpResult = value.GetObject();
+                                else
                                     probeResult = value.GetObject();
                                 revision = baseline;
                             }
@@ -42,7 +48,7 @@ void Shell::checkedProbe(wstring const &command, Json const &args) {
         failed);
 }
 void Shell::showProbe() {
-    if (!probeResult.Size())
+    if (!probeResult.Size() && !udpResult.Size())
         return;
     auto rows = stack(10);
     auto display = [this](Json const &v, hstring const &key) {
@@ -50,6 +56,36 @@ void Shell::showProbe() {
             return text(v, L"reason", L"—");
         return reveal ? text(v, key) : tr(L"Hidden");
     };
+    if (udpResult.Size()) {
+        unsigned seen = 0, matched = 0;
+        bool different = false, timedOut = false;
+        for (auto family : {L"ipv4", L"ipv6"}) {
+            auto item = object(udpResult, family);
+            add(rows, label(wstring(L"UDP ") + family + L"   " + display(item, L"value")));
+            timedOut |= text(item, L"reason") == L"udp_timeout";
+            auto observed = text(item, L"value");
+            if (observed.empty())
+                continue;
+            ++seen;
+            auto reference = text(object(report, family), L"value");
+            if (!stale && !reference.empty()) {
+                if (observed != reference)
+                    different = true;
+                else
+                    ++matched;
+            }
+        }
+        auto verdict = label(
+            different ? tr(L"Different UDP and HTTPS exits observed. Review your routing and TUN settings.")
+            : !seen   ? tr(L"No public UDP candidate was observed; this does not prove protection.")
+            : seen != matched ? tr(L"No comparable HTTPS result; run connectivity checks first.")
+            : matched == 2    ? tr(L"Observed UDP and HTTPS exits match.")
+                              : tr(L"The UDP addresses gathered so far match the HTTPS exits."));
+        verdict.TextWrapping(TextWrapping::Wrap);
+        add(rows, verdict);
+        if (timedOut)
+            add(rows, label(tr(L"UDP check timed out. Verification is incomplete.")));
+    }
     if (probeResult.HasKey(L"resolvers")) {
         add(rows,
             label(wstring(tr(L"Lookup failures")) + L"   " + text(probeResult, L"lookup_failures", L"—"),
@@ -58,10 +94,7 @@ void Shell::showProbe() {
             auto r = v.GetObject();
             add(rows, label(display(r, L"ip") + L"    " + text(r, L"country") + L"    " + text(r, L"asn")));
         }
-    } else if (probeResult.HasKey(L"ipv4")) {
-        for (auto family : {L"ipv4", L"ipv6"})
-            add(rows, label(wstring(family) + L"   " + display(object(probeResult, family), L"value")));
-    } else {
+    } else if (probeResult.Size()) {
         add(rows, label(L"IPQuery    " + display(probeResult, L"ip"), 15, true));
         for (auto key : {L"country", L"region", L"city", L"company", L"isp", L"asn", L"timezone"}) {
             auto value = text(probeResult, key);

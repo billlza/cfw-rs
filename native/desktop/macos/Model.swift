@@ -74,6 +74,8 @@ final class DesktopModel {
   var preparingVersion: String?
   var updateProgress: String?
   var cancellingUpdate = false
+  var udpProbe: Record?
+  var udpRevision: UInt32?
   var extraProbe: Record?
   var extraRevision: UInt32?
   var issueMessage: String? {
@@ -88,6 +90,8 @@ final class DesktopModel {
     reveal = false
     extraProbe = nil
     extraRevision = nil
+    udpProbe = nil
+    udpRevision = nil
     latencyTask?.cancel()
     lifecycleRevision += 1
   }
@@ -595,18 +599,32 @@ final class DesktopModel {
     let id = UUID().uuidString
     requestID = id
     reveal = false
-    extraProbe = nil
-    extraRevision = nil
+    if command == "connection_udp_check" {
+      udpProbe = nil
+      udpRevision = nil
+    } else if command != "connection_diagnostics" {
+      extraProbe = nil
+      extraRevision = nil
+    }
     var args: Record = ["request_id": id]
     if let ip { args["ip"] = ip }
     let version = lifecycleRevision
     Task {
       defer { requestID = nil }
       do {
-        let first = try await bridge.invoke("connection_network_revision") as? UInt32
+        guard let first = try await bridge.invoke("connection_network_revision") as? UInt32,
+          version == lifecycleRevision,
+          [udpRevision, extraRevision, stale ? nil : reportRevision].compactMap({ $0 }).allSatisfy({
+            $0 == first
+          })
+        else {
+          invalidateChecks()
+          throw DesktopError(t("Network changed"))
+        }
         let data = try await bridge.object(command, args)
         let after = try await bridge.invoke("connection_network_revision") as? UInt32
-        guard first != nil, first == after, version == lifecycleRevision else {
+        guard first == after, version == lifecycleRevision else {
+          invalidateChecks()
           throw DesktopError(t("Network changed"))
         }
         if command == "connection_diagnostics" {
@@ -614,8 +632,13 @@ final class DesktopModel {
           stale = false
           reportRevision = after
         } else if page == .connections && diagnostics {
-          extraProbe = data
-          extraRevision = after
+          if command == "connection_udp_check" {
+            udpProbe = data
+            udpRevision = after
+          } else {
+            extraProbe = data
+            extraRevision = after
+          }
         }
         result?(data)
       } catch { issue = error.localizedDescription }
@@ -626,7 +649,9 @@ final class DesktopModel {
       clearTraffic()
       detail = nil
     }
-    guard let expected = extraRevision ?? (stale ? nil : reportRevision) else { return }
+    guard let expected = udpRevision ?? extraRevision ?? (stale ? nil : reportRevision) else {
+      return
+    }
     do {
       if try await bridge.invoke("connection_network_revision") as? UInt32 != expected {
         invalidateChecks()

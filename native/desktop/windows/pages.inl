@@ -579,11 +579,11 @@ void Shell::check(wstring const &command) {
     checkId = wstring(to_hstring(winrt::guid(id)));
     checking = true;
     reveal = false;
-    render();
     auto args = with(L"request_id", checkId);
     if (command == L"connection_ip_information")
         args.Insert(L"ip", field(object(object(report, L"routed_egress"), L"value"), L"ip"));
     checkedProbe(command, args);
+    render();
 }
 void Shell::diagnostics() {
     auto actions = stack(10, true);

@@ -162,7 +162,7 @@ struct Shell {
     Json engine{}, runtime{}, settings{}, profiles{}, controller{}, providers{}, rules{}, report{},
         stream{}, logStream{}, frame{};
     Array trayRows{};
-    Json update{}, probeResult{};
+    Json update{}, probeResult{}, udpResult{};
     std::optional<double> revision;
     unsigned networkGeneration{};
     bool pauseLogs{}, logChanged{}, refreshing{}, repeatRefresh{}, editing{}, readingRevision{};
@@ -176,6 +176,7 @@ struct Shell {
         stale = report.HasKey(L"services");
         reveal = false;
         probeResult = Json{};
+        udpResult = Json{};
         revision.reset();
     }
     bool canToggle(bool tun) const {

@@ -169,7 +169,6 @@ void Shell::latencyBatch() {
     }
     Json args;
     args.Insert(L"proxies", batch);
-    args.Insert(L"timeout_ms", Value::CreateNumberValue(5000));
     args.Insert(L"concurrency", Value::CreateNumberValue(batch.Size()));
     if (!latencyProfile.empty())
         args.Insert(L"profile_id", Value::CreateStringValue(latencyProfile));

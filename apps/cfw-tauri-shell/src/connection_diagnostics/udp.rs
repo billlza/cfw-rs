@@ -38,13 +38,20 @@ pub(crate) async fn check(gate: &DiagnosticsGate) -> Result<UdpReport, String> {
     .map_err(|_| "resolver_timeout")?
     .map_err(|_| "resolver_failed")?
     .map_err(|_| "name_resolution_failed")?;
+    let report = observe_families(&addresses).await?;
+    if start != gate.network_revision()? {
+        return Err("network_changed".into());
+    }
+    Ok(report)
+}
+
+// Keep the successful family even if the other one times out. The outer
+// network revision gate still rejects a report gathered across routes.
+async fn observe_families(addresses: &[SocketAddr]) -> Result<UdpReport, String> {
     let (v4, v6) = tokio::join!(
         probe(addresses.iter().find(|a| a.is_ipv4()).copied()),
         probe(addresses.iter().find(|a| a.is_ipv6()).copied())
     );
-    if start != gate.network_revision()? {
-        return Err("network_changed".into());
-    }
     Ok(UdpReport {
         ipv4: v4.into(),
         ipv6: v6.into(),
@@ -163,6 +170,36 @@ mod tests {
         data[3] += 1;
         assert!(decode(&data, &req).is_err());
     }
+    #[tokio::test]
+    async fn an_ipv6_timeout_does_not_discard_an_observed_ipv4_exit() {
+        let v4 = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let v6 = UdpSocket::bind("[::1]:0").await.unwrap();
+        let addresses = [v4.local_addr().unwrap(), v6.local_addr().unwrap()];
+        let reply_once = async {
+            let mut request = [0u8; 20];
+            let (size, client) = v4.recv_from(&mut request).await.unwrap();
+            assert_eq!(size, 20);
+            v4.send_to(&reply(&request), client).await.unwrap();
+            // Receive the second request but leave that socket silent.
+            assert_eq!(v6.recv_from(&mut request).await.unwrap().0, 20);
+        };
+        let report = timeout(Duration::from_secs(8), async {
+            let (result, ()) = tokio::join!(observe_families(&addresses), reply_once);
+            result.unwrap()
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(report.ipv4, Observation::Observed { value } if value == IpAddr::from([192,0,2,4]))
+        );
+        assert!(matches!(
+            report.ipv6,
+            Observation::Failed {
+                reason: "udp_timeout"
+            }
+        ));
+    }
+
     #[tokio::test]
     async fn real_loopback_binding() {
         let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();

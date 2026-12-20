@@ -199,6 +199,15 @@ private func checkAutomationEditor() throws {
 
 @MainActor
 private func checkDesktopEvents(defaults: UserDefaults) throws {
+  let partial: Record = ["ipv4": ["value": "192.0.2.4"], "ipv6": ["reason": "udp_timeout"]]
+  let complete: Record = ["ipv4": ["value": "192.0.2.4"], "ipv6": ["value": "2001:db8::4"]]
+  guard
+    udpComparison(partial, complete) == "The UDP addresses gathered so far match the HTTPS exits.",
+    udpComparison(complete, complete) == "Observed UDP and HTTPS exits match.",
+    udpComparison(partial, ["ipv4": ["value": "192.0.2.8"]]).hasPrefix("Different"),
+    udpComparison(partial, nil).hasPrefix("No comparable")
+  else { throw DesktopError("Invalid UDP verdict") }
+  print("Partial UDP, complete, changed and unavailable HTTPS comparisons passed")
   let batches = DesktopModel.delayBatches(
     ["DIRECT", "pass", "n1"] + (0..<65).map { "n" + String($0) })
   guard batches.map(\.count) == [32, 32, 1], Set(batches.flatMap { $0 }).count == 65 else {

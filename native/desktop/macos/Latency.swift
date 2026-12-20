@@ -34,7 +34,7 @@ extension DesktopModel {
           guard ContinuousClock.now < until else {
             throw DesktopError(t("Latency test time limit reached"))
           }
-          var args: Record = ["proxies": batch, "concurrency": batch.count, "timeout_ms": 5000]
+          var args: Record = ["proxies": batch, "concurrency": batch.count]
           if let profile { args["profile_id"] = profile }
           let data = try await bridge.invoke("test_proxy_delays", args)
           try Task.checkCancellation()

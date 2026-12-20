@@ -178,6 +178,9 @@ struct DiagnosticPanel: View {
         }.disabled(!model.ready || model.requestID != nil)
         Text(model.t("DNS uses bash.ws. UDP uses Cloudflare STUN from this app.")).font(.caption)
           .foregroundStyle(.secondary)
+        if let data = model.udpProbe {
+          ProbeDetails(model: model, data: data).padding().card()
+        }
         if let data = model.extraProbe {
           ProbeDetails(model: model, data: data).padding().card()
         }
@@ -186,6 +189,8 @@ struct DiagnosticPanel: View {
       model.reveal = false
       model.extraProbe = nil
       model.extraRevision = nil
+      model.udpProbe = nil
+      model.udpRevision = nil
     }
     .confirmationDialog(model.t("Send this exit IP to IPQuery?"), isPresented: $confirmIP) {
       Button(model.t("Continue")) { if let address { probe("connection_ip_information", address) } }
@@ -396,6 +401,26 @@ struct LiveConnections: View {
   }
 }
 
+// Both reports contain canonical IpAddr strings from the same Rust process.
+func udpComparison(_ udp: Record, _ https: Record?) -> String {
+  var seen = 0
+  var matched = 0
+  for family in ["ipv4", "ipv6"] {
+    guard let observed = udp.obj(family)["value"] as? String else { continue }
+    seen += 1
+    guard let reference = https?.obj(family)["value"] as? String else { continue }
+    if observed != reference {
+      return "Different UDP and HTTPS exits observed. Review your routing and TUN settings."
+    }
+    matched += 1
+  }
+  if seen == 0 { return "No public UDP candidate was observed; this does not prove protection." }
+  if seen != matched { return "No comparable HTTPS result; run connectivity checks first." }
+  return matched == 2
+    ? "Observed UDP and HTTPS exits match."
+    : "The UDP addresses gathered so far match the HTTPS exits."
+}
+
 private struct ProbeDetails: View {
   let model: DesktopModel
   let data: Record
@@ -417,6 +442,12 @@ private struct ProbeDetails: View {
       } else if data["ipv4"] != nil {
         ForEach(["ipv4", "ipv6"], id: \.self) { key in
           LabeledContent("UDP · " + key.uppercased(), value: address(data.obj(key), "value"))
+        }
+        let current =
+          !model.stale && model.udpRevision != nil && model.udpRevision == model.reportRevision
+        Text(model.t(udpComparison(data, current ? model.report : nil))).font(.callout)
+        if ["ipv4", "ipv6"].contains(where: { data.obj($0).string("reason") == "udp_timeout" }) {
+          Text(model.t("UDP check timed out. Verification is incomplete.")).foregroundStyle(.orange)
         }
       } else {
         LabeledContent("IPQuery", value: address(data, "ip"))

@@ -170,17 +170,25 @@ pub(super) fn build() {
         .ancestors()
         .nth(2)
         .expect("Tauri manifest must remain under apps/cfw-tauri-shell");
-    if std::env::var_os("CARGO_FEATURE_NATIVE_UI").is_some() {
-        if std::env::var("PROFILE").as_deref() == Ok("release") {
+    if std::env::var("PROFILE").as_deref() == Ok("release") {
+        // Swift links the application, so Cargo feature flags no longer select
+        // the extra component artifacts. Their verified lane does.
+        let products = candidate_native_products_root(repository_root)
+            .unwrap_or_else(|error| panic!("native product admission failed: {error}"));
+        if products.context != native_product_input::NativeProductContext::UnsignedValidation {
             verify_release_native_ui(repository_root).unwrap_or_else(|error| {
                 panic!("native UI release artifact validation failed: {error}")
             });
-        } else {
-            verify_development_native_ui(repository_root).unwrap_or_else(|error| {
-                panic!("native UI development inputs failed: {error}; run scripts/prepare_development_native_ui.py before Cargo")
-            });
         }
+    } else if std::env::var_os(development_native_ui::OUTPUT_ENV).is_some() {
+        verify_development_native_ui(repository_root).unwrap_or_else(|error| {
+            panic!("native UI development inputs failed: {error}; run scripts/prepare_development_native_ui.py before Cargo")
+        });
     }
+    println!(
+        "cargo:rerun-if-env-changed={}",
+        development_native_ui::OUTPUT_ENV
+    );
     println!(
         "cargo:rerun-if-changed={}",
         repository_root
@@ -230,10 +238,6 @@ pub(super) fn build() {
 }
 
 fn verify_development_native_ui(repository_root: &Path) -> Result<(), String> {
-    println!(
-        "cargo:rerun-if-env-changed={}",
-        development_native_ui::OUTPUT_ENV
-    );
     for relative in development_native_ui::SOURCE_PATHS {
         println!(
             "cargo:rerun-if-changed={}",

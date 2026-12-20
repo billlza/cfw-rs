@@ -171,7 +171,7 @@ class PreviewShellOptionalArgumentsTests(unittest.TestCase):
                 tauri = [event["argv"] for event in events if event["kind"] == "tauri"]
                 self.assertEqual(len(tauri), 1)
                 self.assertEqual(len(tauri[0]), 4 if preview else 3)
-                self.assertEqual(tauri[0][:2], [str(root / "apps/cfw-tauri-shell"), str(root / "target/toolchains/tauri-cli-2.11.4/bin/cargo-tauri")])
+                self.assertEqual(tauri[0][:2], [str(root / "apps/cfw-tauri-shell"), str(root / "scripts/build_native_host.sh")])
                 self.assertEqual(tauri[0][3:], ["--native-ui-unsigned-preview"] if preview else [])
                 version = PRODUCT_VERSION
                 build = "50000" if preview else "40000"

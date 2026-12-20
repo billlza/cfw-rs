@@ -434,7 +434,7 @@ CARGO_HOME="$candidate_cargo_home" \
   MACOSX_DEPLOYMENT_TARGET="$MACOS_DEPLOYMENT_TARGET" \
   cfw_build_tauri_host_skeleton \
   "$repo_root/apps/cfw-tauri-shell" \
-  "$tauri_bin" \
+  "$repo_root/scripts/build_native_host.sh" \
   "$tauri_override" \
   --native-ui-release
 cfw_verify_release_cargo_runtime "$repo_root" "$candidate_cargo_home"

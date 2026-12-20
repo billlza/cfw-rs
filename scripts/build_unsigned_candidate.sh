@@ -228,7 +228,7 @@ print(json.dumps(override, separators=(",", ":")))
 PY
 )"
 tauri_host_command=(
-  cfw_build_tauri_host_skeleton "$repo_root/apps/cfw-tauri-shell" "$tauri_bin" "$tauri_override"
+  cfw_build_tauri_host_skeleton "$repo_root/apps/cfw-tauri-shell" "$repo_root/scripts/build_native_host.sh" "$tauri_override"
 )
 if [[ $preview_validation -eq 1 ]]; then
   tauri_host_command+=(--native-ui-unsigned-preview)

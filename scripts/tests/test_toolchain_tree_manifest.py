@@ -788,7 +788,7 @@ class ReleaseConsumerContractTests(unittest.TestCase):
                     command_definition = source.index(
                         'tauri_host_command=(\n'
                         '  cfw_build_tauri_host_skeleton "$repo_root/apps/cfw-tauri-shell" '
-                        '"$tauri_bin" "$tauri_override"\n)'
+                        '"$repo_root/scripts/build_native_host.sh" "$tauri_override"\n)'
                     )
                     self.assertLess(runtime_create, command_definition)
                 scoped_host_environment = (

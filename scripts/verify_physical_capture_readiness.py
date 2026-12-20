@@ -58,6 +58,12 @@ HOST_CARGO_PATH: Final = "apps/cfw-tauri-shell/Cargo.toml"
 HOST_BUILD_PATH: Final = "scripts/tauri_host_skeleton.sh"
 HOST_SOURCE_ROOT: Final = "apps/cfw-tauri-shell/src"
 HOST_MAIN_PATH: Final = f"{HOST_SOURCE_ROOT}/main.rs"
+HOST_LIB_PATH: Final = f"{HOST_SOURCE_ROOT}/lib.rs"
+HOST_DESKTOP_PATH: Final = f"{HOST_SOURCE_ROOT}/desktop.rs"
+NATIVE_BUILD_PATH: Final = "scripts/build_native_host.sh"
+SWIFT_MAIN_PATH: Final = "native/desktop/macos/Main.swift"
+SWIFT_BRIDGE_PATH: Final = "native/desktop/macos/Bridge.swift"
+C_HEADER_PATH: Final = "native/desktop/include/cfw.h"
 HOST_STARTUP_PATH: Final = f"{HOST_SOURCE_ROOT}/startup.rs"
 HOST_PACKET_TRANSPORT_PATH: Final = f"{HOST_SOURCE_ROOT}/packet_evidence_transport.rs"
 HOST_PACKET_ENGINE_PATH: Final = f"{HOST_SOURCE_ROOT}/engine/packet_evidence.rs"
@@ -1099,6 +1105,11 @@ def _logical_shell_lines(source: str) -> tuple[str, ...]:
         current = f"{current} {stripped}".strip()
         if continued:
             continue
+        # The two candidate callers read a single quoted variable via a
+        # here-string. It has no body and cannot contain build commands.
+        if re.fullmatch(r'read -r [\w ]+ <<<"\$\w+"', current.removeprefix("IFS=$'\\t' ")):
+            current = ""
+            continue
         if "<<" in current:
             heredocs = list(re.finditer(r"<<(-?)(?:'([A-Za-z_][A-Za-z0-9_]*)'|([A-Za-z_][A-Za-z0-9_]*))(?=\s|$)", current))
             if len(heredocs) != 1 or current.count("<<") != 1:
@@ -1307,23 +1318,107 @@ def _rust_reachable_calls(functions: Mapping[str, set[str]], root: str) -> set[s
     }
 
 
-def _host_control_path_ready(rust_sources: Mapping[str, str]) -> bool:
-    required_paths = {
-        HOST_MAIN_PATH,
-        HOST_PACKET_TRANSPORT_PATH,
-        HOST_PACKET_ENGINE_PATH,
-    }
+def _exported_start_calls(source: str) -> set[str]:
+    """Accept one unconditional top-level C export. Do not merge namesakes."""
+    clean = _rust_sanitized(source)
+    definitions = list(re.finditer(r"\bfn\s+cfw_start\s*\(", clean))
+    if len(definitions) != 1:
+        return set()
+    offset = definitions[0].start()
+    before = clean[:offset]
+    boundary = max(before.rfind("}"), before.rfind(";")) + 1
+    if before.count("{") != before.count("}") or not re.fullmatch(
+        r"\s*#\[unsafe\(no_mangle\)\]\s+pub\s+extern\s+", before[boundary:]
+    ) or not source[:offset].rstrip().endswith('extern "C"'):
+        return set()
+    return _rust_module_calls(_rust_functions(source), "cfw_start", "desktop")
+
+
+def _swift_body(source: str, declaration: str) -> str:
+    # These entry points use the ordinary string and comment subset common
+    # to Rust and Swift. Braces in comments and quoted text are not calls.
+    clean = _rust_sanitized(source)
+    matches = list(re.finditer(declaration + r"\s*\{", clean))
+    if len(matches) != 1:
+        return ""
+    opening = matches[0].end() - 1
+    before = clean[:opening]
+    if before.count("#if") != before.count("#endif"):
+        return ""
+    end = _matching_brace(clean, opening)
+    return "" if end is None else clean[opening + 1:end].split("#if")[0]
+
+
+def _native_invocation_ready(repository: Path) -> bool:
+    main = _read_text(repository, SWIFT_MAIN_PATH)
+    bridge = _read_text(repository, SWIFT_BRIDGE_PATH)
+    header = _read_text(repository, C_HEADER_PATH)
+    start = _swift_body(main, r"static func main\(\)")
+    setup = _swift_body(main, r"func applicationDidFinishLaunching\(_ note: Notification\)")
+    claim = _swift_body(bridge, r"func claimWindow\(\) throws -> Bool")
+    if not (
+        re.search(r"@main\s+@MainActor\s+final class DesktopApplication:", _rust_sanitized(main))
+        and re.search(r"let delegate = DesktopApplication\(\)\s+app.delegate = delegate\s+"
+                      r"withExtendedLifetime\(delegate\) \{ app.run\(\) \}", start)
+        and "guard try bridge.claimWindow() else {" in setup
+        and "switch Int(cfw_start(receiveNative, schedule))" in claim
+        and "uint8_t cfw_start(cfw_notify notify, cfw_schedule schedule);" in _rust_sanitized(header)
+    ):
+        return False
+    try:
+        builder = _logical_shell_lines(_read_text(repository, NATIVE_BUILD_PATH))
+        signed = _logical_shell_lines(_read_text(repository, "scripts/build_signed_candidate.sh"))
+        unsigned = _logical_shell_lines(_read_text(repository, "scripts/build_unsigned_candidate.sh"))
+    except ValueError:
+        return False
+    invocation = ('cfw_build_tauri_host_skeleton "$repo_root/apps/cfw-tauri-shell" '
+                  '"$repo_root/scripts/build_native_host.sh" "$tauri_override"')
+    if (not any(line.endswith(invocation + ' --native-ui-release') for line in signed)
+            or invocation not in unsigned
+            or not any(line.endswith('"${tauri_host_command[@]}"') for line in unsigned)):
+        return False
+    cargo = 'cargo build --locked --offline --release --lib --features physical-release-evidence -p cfw-tauri-shell'
+    archive = 'archive="$CARGO_TARGET_DIR/release/libcfw_desktop.a"'
+    compilers = [line for line in builder if line.startswith('swiftc ')]
+    if ([line for line in builder if line.startswith('cargo ')] != [cargo]
+            or [line for line in builder if line.startswith('archive=')] != [archive]
+            or len(compilers) != 1):
+        return False
+    swift = compilers[0]
+    return (builder.index(cargo) < builder.index(archive) < builder.index(swift)
+            and '-import-objc-header native/desktop/include/cfw.h native/desktop/macos/*.swift "$archive"' in swift
+            and swift.endswith('-o "$CARGO_TARGET_DIR/release/clash-for-mac"')
+            and ' -D' not in swift and ' -Xswiftc' not in swift
+            and builder[-1] == 'cfw_run_release_python_script "$repo_root" "$repo_root/scripts/assemble_native_host.py" assemble "$6" "$8"')
+
+
+def _host_control_path_ready(rust_sources: Mapping[str, str], *, native: bool = False) -> bool:
+    root_path = HOST_LIB_PATH if native else HOST_MAIN_PATH
+    required_paths = {root_path, HOST_PACKET_TRANSPORT_PATH, HOST_PACKET_ENGINE_PATH}
     if not required_paths <= set(rust_sources):
         return False
 
-    main_functions = _rust_functions(rust_sources[HOST_MAIN_PATH])
-    main_calls = _rust_module_calls(main_functions, "main", "")
+    root = rust_sources[root_path]
+    main_functions = _rust_functions(root)
+    if native:
+        main_calls = _exported_start_calls(rust_sources.get(HOST_DESKTOP_PATH, ""))
+        if not (
+            _rust_unconditional_module(root, "desktop")
+            and _rust_unconditional_module(root, "startup")
+            and "launch_context" in main_calls
+            and "startup::start" in main_calls
+            and "packet_evidence_transport::run_packet_evidence_proxy"
+            in _rust_module_calls(main_functions, "launch_context", "")
+        ):
+            return False
+    else:
+        main_calls = _rust_module_calls(main_functions, "main", "")
     entrypoint = f"packet_evidence_transport::{HOST_PACKET_ENTRYPOINT}"
     production_calls = set(main_calls)
     if (
         {"startup::start", "crate::startup::start"} & main_calls
         and HOST_STARTUP_PATH in rust_sources
-        and _rust_unconditional_module(rust_sources[HOST_MAIN_PATH], "startup")
+        and _rust_unconditional_module(root, "startup")
     ):
         production_calls.update(
             _rust_module_calls(_rust_functions(rust_sources[HOST_STARTUP_PATH]), "start", "startup")
@@ -1431,6 +1526,7 @@ def _host_issues(
     cargo_source: str,
     build_source: str,
     rust_sources: Mapping[str, str],
+    *, repository: Path | None = None,
 ) -> tuple[int, list[str]]:
     issues: list[str] = []
     try:
@@ -1441,9 +1537,19 @@ def _host_issues(
     if not isinstance(features, dict) or HOST_FEATURE not in features:
         issues.append(f"Host Cargo feature {HOST_FEATURE!r} is absent")
     if not _host_build_has_feature(build_source):
-        issues.append("final Tauri Host build argv does not enable physical-release-evidence")
+        issues.append("final Host build argv does not enable physical-release-evidence")
 
-    if not _host_control_path_ready(rust_sources):
+    native = repository is not None or "lib" in cargo or HOST_LIB_PATH in rust_sources
+    if native:
+        package = cargo.get("package")
+        if (not isinstance(package, dict) or package.get("autobins") is not False
+                or package.get("name") != "cfw-tauri-shell" or "bin" in cargo
+                or cargo.get("lib") != {"name": "cfw_desktop", "path": "src/lib.rs",
+                                        "crate-type": ["staticlib", "rlib"]}):
+            issues.append("Host must export the fixed Rust desktop static library")
+        if repository is None or not _native_invocation_ready(repository):
+            issues.append("SwiftUI entry point or candidate build does not reach the native archive")
+    if not _host_control_path_ready(rust_sources, native=native):
         issues.append(
             "Host main has no exact production transport path to the staged Packet evidence transaction"
         )
@@ -1632,7 +1738,7 @@ def analyze_repository(repository: Path) -> tuple[Blocker, ...]:
         cargo_source = _read_text(repository, HOST_CARGO_PATH)
         build_source = _read_text(repository, HOST_BUILD_PATH)
         rust_sources = _load_rust_sources(repository)
-        line, issues = _host_issues(cargo_source, build_source, rust_sources)
+        line, issues = _host_issues(cargo_source, build_source, rust_sources, repository=repository)
     except PhysicalCaptureReadinessError as error:
         line, issues = 1, [str(error)]
     blocker = _blocker(

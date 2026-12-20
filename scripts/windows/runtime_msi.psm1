@@ -6,10 +6,14 @@ function New-WindowsRuntimeMsi {
     param([string]$Runtime, [string]$Desktop, [string]$Engine, [string]$Wintun, [string]$Manifest,
           [string]$ProductCode, [string]$Source, [string]$Evidence,
           [string]$EngineNotices, [string]$EngineNoticesSha256, [string]$WixBinDirectory,
-          [switch]$QualificationFixture)
+          [switch]$QualificationFixture, [switch]$UpgradeRollbackProbe)
     if (-not $IsWindows) { throw 'Windows MSI authoring requires Windows' }
     if ($Source -cnotmatch '^[0-9a-f]{40}$' -or (git rev-parse HEAD) -cne $Source -or $LASTEXITCODE -ne 0) {
         throw 'Runtime MSI source identity mismatch'
+    }
+    if ($UpgradeRollbackProbe -and ($QualificationFixture -or $env:GITHUB_ACTIONS -cne 'true' -or
+        $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:CFW_NATIVE_SERVICE_MUTATION_TESTS -cne '1')) {
+        throw 'Rollback probe authoring requires an isolated desktop CI transaction'
     }
     $inputManifest = Get-Content -LiteralPath $Manifest -Raw | ConvertFrom-Json
     $build = $inputManifest.build_number
@@ -89,6 +93,9 @@ function New-WindowsRuntimeMsi {
             throw 'Unexpected WinUI bootstrap payload'
         }
         $arguments = @("-dEngineNotices=$EngineNotices", "-dWinUiBootstrap=$bootstrap") + $arguments
+    }
+    if ($UpgradeRollbackProbe) {
+        $arguments = @('-dIncludeRollbackCases=1') + $arguments
     }
     & $candle @arguments 2>&1 | Tee-Object -FilePath (Join-Path $Evidence 'compile.log') | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Windows MSI compilation failed' }

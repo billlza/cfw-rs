@@ -61,8 +61,13 @@ function Invoke-RuntimeMsi {
     param([Parameter(Mandatory)]$Fixture,
           [ValidateSet('failed-install','failed-fresh-commit','install','failed-maintenance','failed-stopped-maintenance','failed-commit','upgrade','reinstall','uninstall','uninstall-reinstalled')][string]$Operation,
           [string]$Evidence, [string]$ExpectedProductCode, [string]$ExpectedPackageCode, [string]$ExpectedMsiVersion,
-          [string]$PreviousProductCode)
+          [string]$PreviousProductCode, [switch]$DesktopUpgrade)
     Assert-RuntimeMsiOptIn
+    $productName = 'CFW Runtime Installation Fixture'
+    if ($DesktopUpgrade) {
+        if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $Fixture.desktop_is_fixture) { throw 'Desktop upgrade requires a real development package on a hosted runner' }
+        $productName = 'Clash for Windows'
+    }
     if ((Get-FileHash -LiteralPath $Fixture.path -Algorithm SHA256).Hash.ToLowerInvariant() -cne $Fixture.package_sha256) {
         throw 'Runtime MSI fixture bytes changed after authoring'
     }
@@ -100,7 +105,7 @@ function Invoke-RuntimeMsi {
             if ([string]::IsNullOrEmpty($ExpectedMsiVersion)) { $ExpectedMsiVersion = $Fixture.msi_version }
             if ($result.registration.PackageCode -cne $ExpectedPackageCode -or
                 $result.registration.VersionString -cne $ExpectedMsiVersion -or
-                $result.registration.ProductName -cne 'CFW Runtime Installation Fixture' -or
+                $result.registration.ProductName -cne $productName -or
                 $result.registration.AssignmentType -cne '1') { throw 'Machine MSI registration does not match the original installed package' }
         }
         if ($Operation -in @('failed-maintenance', 'failed-stopped-maintenance', 'failed-commit')) {

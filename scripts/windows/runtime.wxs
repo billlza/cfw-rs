@@ -3,6 +3,7 @@
      only in a qualification build; the desktop package has mandatory update
      maintenance and carries the actual application identity. -->
 <?if $(var.QualificationFixture) = 1 ?>
+  <?define IncludeRollbackCases = "1" ?>
   <?define ProductName = "CFW Runtime Installation Fixture" ?>
   <?define Manufacturer = "CFW validation fixture" ?>
   <?define ServiceStart = "demand" ?>
@@ -137,7 +138,7 @@
                   Execute="rollback" Impersonate="no" Return="check" />
     <CustomAction Id="ValidateInstalledRuntime" FileKey="RuntimeFile" ExeCommand="--check-installation"
                   Execute="deferred" Impersonate="no" Return="check" />
-    <?if $(var.QualificationFixture) = 1 ?>
+    <?ifdef IncludeRollbackCases ?>
     <!-- A real rejected runtime command supplies a nonzero deferred-action
          result after files and the service have been installed. No product
          error path or compiler check is bypassed to inject this failure. -->
@@ -154,14 +155,14 @@
       <Custom Action="CommitRuntimeMaintenance" After="ValidateInstalledRuntime">$(var.UpdateCondition)</Custom>
       <Custom Action="ActivateRuntimeUpdate" After="CommitRuntimeMaintenance">$(var.UpdateCondition)</Custom>
       <Custom Action="ActivateFreshRuntime" After="ActivateRuntimeUpdate">NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT REMOVE~="ALL"</Custom>
-      <?if $(var.QualificationFixture) = 1 ?>
+      <?ifdef IncludeRollbackCases ?>
       <Custom Action="FailAfterCommit" After="ActivateFreshRuntime">NOT REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE AND CFW_FIXTURE_FAIL_COMMIT = 1</Custom>
       <?endif ?>
       <!-- Queue retirement after validated target files and old-product removal,
            so rollback runs it before restoring any original executable. -->
       <Custom Action="RetireRuntimeTarget" After="RemoveExistingProducts">$(var.UpdateCondition)</Custom>
       <Custom Action="RetireFreshRuntime" After="RetireRuntimeTarget">NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT REMOVE~="ALL"</Custom>
-      <?if $(var.QualificationFixture) = 1 ?>
+      <?ifdef IncludeRollbackCases ?>
       <Custom Action="FailAfterReplacement" After="RetireFreshRuntime">NOT REMOVE~="ALL" AND CFW_FIXTURE_FAIL = 1</Custom>
       <?endif ?>
     </InstallExecuteSequence>

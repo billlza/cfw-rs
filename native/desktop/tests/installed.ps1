@@ -1,4 +1,5 @@
 # The service, MSI and proxy checks run only on the disposable hosted worker.
+param([switch]$UpgradeFrom051)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:CFW_NATIVE_SERVICE_MUTATION_TESTS -cne '1'){throw 'Disposable GitHub-hosted Windows worker required'}
 $root=(Resolve-Path "$PSScriptRoot/../../..").Path
@@ -84,7 +85,11 @@ function Test-TunnelPath([string]$Phase){
 }
 if(@(Get-TunnelAddresses).Count){throw 'Tunnel address already in use'}
 $worker=$null
-Invoke-DesktopMsi 'i'
+if($UpgradeFrom051){
+    & "$PSScriptRoot/upgrade.ps1" -Runtime "$root/target/debug/cfw-windows-runtime.exe" -DesktopDirectory "$root/target/native-dev" -EngineDirectory "$engine/artifacts" -Evidence $evidence -Source $source -Installed $installed
+}else{
+    Invoke-DesktopMsi 'i'
+}
 try {
     $admission = & "$installed/cfw-windows-runtime.exe" --check-installation $package.manifest_sha256
     if ($LASTEXITCODE){throw 'Installation identity check failed'}

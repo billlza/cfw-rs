@@ -13,10 +13,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [desktop, installed]
+        lane: [desktop, installed, upgrade]
     name: WinUI 3 and Rust x64 (${{ matrix.lane }})
     runs-on: windows-2025
-    timeout-minutes: 35
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -47,8 +47,22 @@ jobs:
             Add-AppxPackage -Path "$dir\Microsoft.WindowsAppRuntime.1.8.msix"
             Add-AppxPackage -Path "$dir\Microsoft.WindowsAppRuntime.DDLM.1.8.msix"
           }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: matrix.lane == 'upgrade'
+        with:
+          node-version: '26.12.1'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        if: matrix.lane == 'upgrade'
+        with:
+          python-version: '3.14.9'
+      - name: Build the exact 0.5.1 desktop and service in isolation
+        if: matrix.lane == 'upgrade'
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        shell: pwsh
+        run: ./native/desktop/tests/previous-desktop.ps1
       - name: Resolve the project's Python version
-        if: matrix.lane == 'installed'
+        if: matrix.lane != 'desktop'
         id: engine-pins
         shell: pwsh
         run: |
@@ -56,16 +70,21 @@ jobs:
           if ($pin.Count -ne 1) {throw 'Python version pin missing or ambiguous'}
           "version=$($pin[0].Matches[0].Groups[1].Value)" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        if: matrix.lane == 'installed'
+        if: matrix.lane != 'desktop'
         with:
           python-version: ${{ steps.engine-pins.outputs.version }}
-      - name: Test MSI installation and ordinary-user HTTP forwarding
-        if: matrix.lane == 'installed'
+      - name: Test installation, service ownership and native user traffic
+        if: matrix.lane != 'desktop'
         env:
           CFW_NATIVE_SERVICE_MUTATION_TESTS: '1'
           CARGO_PROFILE_DEV_DEBUG: '0'
         shell: pwsh
-        run: ./native/desktop/tests/installed.ps1
+        run: |
+          if ('${{ matrix.lane }}' -eq 'upgrade') {
+            ./native/desktop/tests/installed.ps1 -UpgradeFrom051
+          } else {
+            ./native/desktop/tests/installed.ps1
+          }
       - name: Verify native window in the hosted desktop session
         if: matrix.lane == 'desktop'
         shell: powershell
@@ -102,3 +121,38 @@ jobs:
           if ($LASTEXITCODE) {throw 'Rust tests failed'}
           cargo test --locked -p cfw-tauri-shell --test windows_update_journal -- --test-threads=1
           if ($LASTEXITCODE) {throw 'Windows updater tests failed'}
+
+  package-inspection:
+    name: Windows native update package inspection
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify package source and Rust pin
+        id: pins
+        env:
+          EXPECTED_SOURCE: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          $source = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $source -cne $env:EXPECTED_SOURCE) { throw 'Source identity mismatch' }
+          $pins = Get-Content scripts/dependency_pins.env -Raw
+          $pinMatches = [regex]::Matches($pins, '(?m)^RUST_VERSION=([0-9.]+)\r?$')
+          if ($pinMatches.Count -ne 1) { throw 'Missing or ambiguous Rust pin' }
+          "RUST_VERSION=$($pinMatches[0].Groups[1].Value)" >> $env:GITHUB_OUTPUT
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: ${{ steps.pins.outputs.RUST_VERSION }}
+          components: clippy,rustfmt
+      - name: Verify native signed MSI inspection
+        timeout-minutes: 15
+        env:
+          CFW_NATIVE_PACKAGE_TESTS: '1'
+          CFW_PACKAGE_SOURCE: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          ./scripts/fixtures/windows_update_package.ps1 -Source $env:CFW_PACKAGE_SOURCE -Evidence (Join-Path $env:RUNNER_TEMP 'cfw-package-evidence')

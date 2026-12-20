@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$EngineDirectory,
     [Parameter(Mandatory)][string]$Source,
     [Parameter(Mandatory)][string]$Output,
-    [string]$WixBinDirectory
+    [string]$WixBinDirectory,
+    [switch]$UpgradeRollbackProbe
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -47,7 +48,7 @@ if ($version.ProductName -cne 'Clash for Windows' -or $version.ProductVersion -c
 }
 New-Item -ItemType Directory -Path $Output -ErrorAction Stop | Out-Null
 $manifest = [ordered]@{
-    schema_version = 2; product_version = $config.version; build_number = 1
+    schema_version = 2; product_version = $config.version; build_number = 2
     msi_product_code = [guid]::NewGuid().ToString('B').ToUpperInvariant()
     msi_package_code = '{00000000-0000-0000-0000-000000000000}'
     architecture = 'x86_64'; engine_version = $engineReceipt.engine_version.TrimStart('v')
@@ -59,13 +60,13 @@ $manifest | ConvertTo-Json | Set-Content -LiteralPath $manifestPath -Encoding ut
 Import-Module (Join-Path $PSScriptRoot 'runtime_msi.psm1') -Force
 $package = New-WindowsRuntimeMsi -Runtime $Runtime -Desktop $desktop -Engine $engine -Wintun $wintun -Manifest $manifestPath `
     -ProductCode $manifest.msi_product_code -Source $Source -Evidence $Output `
-    -EngineNotices $noticeArchive -EngineNoticesSha256 $notices.sha256 -WixBinDirectory $WixBinDirectory
+    -EngineNotices $noticeArchive -EngineNoticesSha256 $notices.sha256 -WixBinDirectory $WixBinDirectory -UpgradeRollbackProbe:$UpgradeRollbackProbe
 [ordered]@{
     source=$Source; profile='debug'; desktop_sha256=$manifest.desktop_sha256
     runtime_sha256=$manifest.runtime_sha256; engine_sha256=$manifest.engine_sha256
     engine_notices_sha256=$package.engine_notices_sha256
     wintun_sha256=$package.wintun_sha256
     package_sha256=$package.package_sha256; manifest_sha256=$package.manifest_sha256
-    development_build_number=1; production_build_allocated=$false
+    development_build_number=$manifest.build_number; production_build_allocated=$false
     installed=$false; gui_exercised=$false; signed=$false; release_accepted=$false
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Output 'development-receipt.json') -Encoding utf8NoBOM

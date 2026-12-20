@@ -158,7 +158,7 @@ public struct ReleaseObservationJournalDecision: Codable, Equatable, Sendable {
 }
 
 public struct ReleaseObservationCandidate: Codable, Equatable, Sendable {
-  static let releaseProductVersion = "0.5.2"
+  static let releaseProductVersion = "0.6.0"
   /// Product versions whose observations stay admitted after their release.
   static let historicalProductVersions: Set<String> = ["0.4.0", "0.5.0", "0.5.1"]
 

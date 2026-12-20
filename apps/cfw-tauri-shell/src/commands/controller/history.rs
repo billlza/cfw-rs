@@ -91,6 +91,7 @@ impl Series {
 pub(super) struct History {
     previous: Option<Instant>,
     total: Series,
+    pub(super) inspected: Option<String>,
     rows: HashMap<(String, String), Series>,
 }
 #[derive(Serialize)]
@@ -98,6 +99,7 @@ struct Row<'a> {
     #[serde(flatten)]
     connection: &'a Connection,
     rate: Option<Speed>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     history: Vec<Point>,
 }
 #[derive(Serialize)]
@@ -134,6 +136,7 @@ impl History {
             .total
             .sample(now, elapsed, total, Duration::from_secs(60), MAX_SAMPLES);
         let mut previous = std::mem::take(&mut self.rows);
+        self.rows.reserve(snapshot.connections.len().min(MAX_ROWS));
         let connections = snapshot
             .connections
             .iter()
@@ -151,7 +154,13 @@ impl History {
                     Duration::from_secs(30),
                     64,
                 );
-                let history = series.frame(now);
+                // Never serialize thousands of individual 30-second histories into
+                // a single UI event. Only the open inspector consumes these points.
+                let history = if self.inspected.as_deref() == Some(connection.id.as_str()) {
+                    series.frame(now)
+                } else {
+                    Vec::new()
+                };
                 if !connection.id.is_empty() {
                     self.rows.insert(key, series);
                 }
@@ -188,8 +197,32 @@ mod tests {
         }
     }
     #[test]
+    fn projection_omits_unselected_series_without_losing_earlier_samples() {
+        let mut history = History::default();
+        let now = Instant::now();
+        history.record(now, &data(1));
+        let sample = data(2);
+        let frame = history.record(now + Duration::from_secs(1), &sample);
+        let json = serde_json::to_value(frame).unwrap();
+        assert!(json["connections"][0].get("history").is_none());
+        assert_eq!(json["connections"][0]["rate"]["down"], 1.0);
+        history.inspected = Some("a".into());
+        let next = data(3);
+        assert_eq!(
+            history
+                .record(now + Duration::from_secs(2), &next)
+                .connections[0]
+                .history
+                .len(),
+            2
+        );
+    }
+    #[test]
     fn baseline_gap_rollover_and_replacement() {
-        let mut h = History::default();
+        let mut h = History {
+            inspected: Some("a".into()),
+            ..Default::default()
+        };
         let t = Instant::now();
         let at = |n| t + Duration::from_secs(n);
         assert!(h.record(t, &data(1)).rate.is_none());
@@ -206,7 +239,10 @@ mod tests {
     }
     #[test]
     fn windows_expire_and_socket_replacement_resets() {
-        let mut h = History::default();
+        let mut h = History {
+            inspected: Some("a".into()),
+            ..Default::default()
+        };
         let t = Instant::now();
         for i in 0..100 {
             h.record(t + Duration::from_secs(i), &data(i));

@@ -47,6 +47,7 @@ pub(super) struct StreamEvent<T> {
 pub(super) struct StreamSlot {
     next_id: u64,
     task: Option<StreamTask>,
+    inspected: Option<String>,
 }
 
 pub(super) enum StreamTask {
@@ -72,6 +73,28 @@ impl LiveStreams {
         }
     }
 
+    pub(crate) fn inspect(
+        &self,
+        expected: StreamBinding,
+        id: Option<String>,
+    ) -> Result<(), String> {
+        let mut slot = lock_stream_slot(&self.connections)?;
+        if !slot
+            .task
+            .as_ref()
+            .is_some_and(|task| task_binding(task) == &expected)
+        {
+            return Err("connection stream changed".into());
+        }
+        if id
+            .as_ref()
+            .is_some_and(|id| id.is_empty() || id.len() > 1024)
+        {
+            return Err("invalid connection id".into());
+        }
+        slot.inspected = id;
+        Ok(())
+    }
     pub(crate) fn stop_all(&self) {
         stop_stream_silently(&self.connections);
         stop_stream_silently(&self.logs);
@@ -124,6 +147,7 @@ pub(super) fn reserve_stream(
         handle.abort();
     }
     slot.next_id = next_id;
+    slot.inspected = None;
     let binding = StreamBinding {
         stream: kind.name().to_owned(),
         stream_id: slot.next_id,
@@ -327,6 +351,11 @@ pub(super) async fn run_connections_stream(
                     if !stream_binding_is_current(app, binding) {
                         return Ok(());
                     }
+                    history.inspected = {
+                        let slot = lock_stream_slot(&app.state::<LiveStreams>().connections)?;
+                        if !slot.task.as_ref().is_some_and(|t|task_binding(t)==binding){return Ok(())}
+                        slot.inspected.clone()
+                    };
                     app.emit(
                         CONNECTIONS_SNAPSHOT_EVENT,
                         StreamEvent {

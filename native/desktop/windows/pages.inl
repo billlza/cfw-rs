@@ -10,6 +10,9 @@ static DWORD restorePage(){
 }
 void Shell::navigate(unsigned target){
     if(target>8){error(L"未知页面");return;}
+    if(!selection.empty()&&stream.HasKey(L"stream_id")){
+        Json args;args.Insert(L"expected",stream);call(L"inspect_connection",args);
+    }
     page=target;selection.clear();query.clear();reveal=false;
     DWORD value=page|(generalSettings?16u:0u)|(diagnostic?32u:0u);
     auto result=RegSetKeyValueW(HKEY_CURRENT_USER,navigationKey,L"Navigation",REG_DWORD,&value,sizeof(value));
@@ -137,7 +140,9 @@ void Shell::overview(){
         add(services,columns(label(name,14,true),label(ms,13,false,true),102));
     }
     add(services,label(stale?L"结果已过期":report.HasKey(L"services")?L"最近一次检测 · HTTP 响应耗时":L"尚未检测",12,false,true));
-    add(body,columns(panel(traffic),panel(services),283));
+    if(root.ActualWidth()>0 && root.ActualWidth()<1000){
+        add(body,panel(traffic));add(body,panel(services));
+    }else add(body,columns(panel(traffic),panel(services),283));
     count=label(L"",15,true);
     add(body,panel(columns(count,button(L"查看连接路径  ›",[this]{diagnostic=false;navigate(5);}),160),12));
 }
@@ -172,6 +177,7 @@ void Shell::check(wstring const& command){
     checking=true;reveal=false;render();
     auto args=with(L"request_id",checkId);
     if(command==L"connection_ip_information")args.Insert(L"ip",field(object(object(report,L"routed_egress"),L"value"),L"ip"));
+    diagnosticRequest=sequence+1;
     call(command,args,[this,command](IJsonValue const& value){
         checking=false;
         if(command==L"connection_diagnostics"){report=value.GetObject();stale=false;}
@@ -248,7 +254,9 @@ void Shell::connections(){
         auto host=text(meta,L"host");if(host.empty())host=text(meta,L"destinationIP",L"—");
         auto id=text(row,L"id");
         if(!query.empty()&&(name+host+text(row,L"rule")).find(query)==wstring::npos)continue;
-        auto b=button(name+L"  "+host+L"    ↓ "+rate(object(row,L"rate"),L"down"),[this,id]{selection=id;render();},selection==id);
+        auto b=button(name+L"  "+host+L"    ↓ "+rate(object(row,L"rate"),L"down"),[this,id]{selection=id;if(stream.HasKey(L"stream_id")){
+                auto request=with(L"id",id);request.Insert(L"expected",stream);call(L"inspect_connection",request);
+            }render();},selection==id);
         b.HorizontalAlignment(HorizontalAlignment::Stretch);b.Height(54);add(list,b);
         if(id==selection&&!id.empty()){
             add(detail,label(L"连接路径",18,true));add(detail,label(name.empty()?L"未提供":name));add(detail,label(host));
@@ -346,7 +354,7 @@ void Shell::workspace(){
         for(auto mode:{L"system",L"light",L"dark"}){
             add(appearance,button(mode,[this,mode,current]{
                 auto updated=Json::Parse(current.Stringify());updated.Insert(L"theme",Value::CreateStringValue(mode));Json args;args.Insert(L"settings",updated);
-                call(L"write_settings_snapshot",args,[this](IJsonValue const& v){settings=v.GetObject();render();});
+                call(L"write_settings_snapshot",args,[this](IJsonValue const& v){settings=v.GetObject();refresh();});
             },mode==text(current,L"theme")));
         }
         add(body,panel(appearance));
@@ -373,7 +381,7 @@ void Shell::workspace(){
         add(row,label(L"0.6.0   ·   Windows x64   ·   WinUI 3   ·   Rust   ·   sing-box",15,false,true));
         add(row,button(L"检查更新",[this]{call(L"check_for_updates",Json{},[this](auto const& data){info(L"检查更新",wstring(data.Stringify()));});},true));
         add(row,button(L"反馈",[]{ShellExecuteW(nullptr,L"open",L"https://github.com/billlza/cfw-rs/issues",nullptr,nullptr,SW_SHOWNORMAL);}));
-        add(body,panel(row,32));
+        add(row,button(L"退出 Clash for Windows",[this]{quit();}));add(body,panel(row,32));
     }
     if(body.Children().Size()==2 && page<7)add(body,panel(label(ready?L"暂无数据":L"服务未就绪",15,false,true)));
 }

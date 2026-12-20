@@ -406,6 +406,18 @@ POLICIES: Final = {
         published=None,
         closed=False,
     ),
+    # The 0.6 development line reserves a separate identity. Do not declare
+    # the independent 0.5.2 line published or retired without its receipts.
+    "0.6.0": LedgerPolicy(
+        product_version="0.6.0",
+        relative_path=Path("docs/release/build-allocations-v060.json"),
+        first_build=60001,
+        immutable_prefix=(),
+        superseded=None,
+        retired_ga=(),
+        published=None,
+        closed=False,
+    ),
 }
 ACTIVE_POLICY: Final = POLICIES[PRODUCT_VERSION]
 CONTRACT_RELATIVE_PATH: Final = ACTIVE_POLICY.relative_path

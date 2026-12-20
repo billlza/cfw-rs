@@ -83,7 +83,13 @@ function New-WindowsRuntimeMsi {
         "-dRuntime=$Runtime", "-dDesktop=$Desktop", "-dEngine=$Engine", "-dWintun=$Wintun", "-dManifest=$Manifest",
         "-dQualificationFixture=$([int]$QualificationFixture.IsPresent)", "-dBuildNumber=$build",
         "-dProductCode=$ProductCode", "-dMsiVersion=$msiVersion", "-dMaintenanceTransaction=$transaction", $definition)
-    if (-not $QualificationFixture) { $arguments = @("-dEngineNotices=$EngineNotices") + $arguments }
+    if (-not $QualificationFixture) {
+        $bootstrap = Join-Path (Split-Path -Parent $Desktop) 'Microsoft.WindowsAppRuntime.Bootstrap.dll'
+        if ((Get-FileHash $bootstrap -Algorithm SHA256).Hash -ne '280275d5c4d509e85e394ff99bfb271fb0d6426718b1fa0913dce5888f847d14') {
+            throw 'Unexpected WinUI bootstrap payload'
+        }
+        $arguments = @("-dEngineNotices=$EngineNotices", "-dWinUiBootstrap=$bootstrap") + $arguments
+    }
     & $candle @arguments 2>&1 | Tee-Object -FilePath (Join-Path $Evidence 'compile.log') | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Windows MSI compilation failed' }
     & $light -nologo -wx -ext $binder -ext $wixUtil -out $package $object 2>&1 | Tee-Object -FilePath (Join-Path $Evidence 'link.log') | Out-Host

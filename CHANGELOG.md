@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0 — In development
+
+- Introduce SwiftUI and WinUI 3 desktop windows backed by the shared Rust coordinator.
+- Open the overview by default and restore the last selected page.
+- Add time-bounded traffic history and connection path inspection.
+- Measure UDP egress from the native client on demand.
+
 ## 0.5.2 — 2026-12-03
 
 ### Profile import and desktop recovery

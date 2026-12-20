@@ -62,7 +62,19 @@ final class DesktopModel {
     var requestID: String?
     var reveal = false
     var reportRevision: UInt32?
-    var detail: String?
+    var detail: String? {
+        didSet {
+            guard detail != oldValue,!stream.isEmpty else {return}
+            let expected=stream,selected=detail
+            Task{
+                do {
+                    var args:Record=["expected":expected]
+                    if let selected{args["id"]=selected}
+                    _ = try await bridge.invoke("inspect_connection",args)
+                }catch{if NSDictionary(dictionary:expected).isEqual(to:stream){issue=error.localizedDescription}}
+            }
+        }
+    }
     var stream: Record = [:]
     var logStream: Record = [:]
     var traffic: Record = [:]
@@ -125,7 +137,7 @@ final class DesktopModel {
         guard ["en","zh-Hans","zh-Hant","ja"].contains(name) else { issue = "Unknown language"; return }
         locale = name
         do {
-            let url = Bundle.main.resourceURL!.appendingPathComponent(name + ".json")
+            guard let url=Bundle.main.url(forResource:name,withExtension:"json") else{throw DesktopError("Language catalog missing · "+name)}
             messages = try JSONDecoder().decode([String:String].self, from: Data(contentsOf:url))
         } catch { issue = error.localizedDescription }
     }
@@ -143,7 +155,7 @@ final class DesktopModel {
         case "locale": if let locale = data as? String { setLocale(locale) }
         case "cfw://page": if let value = data as? String, let page = Page(rawValue:value){ navigate(page) }
         case "cfw://connections-snapshot":
-            if !paused && haveStream(event,stream) {
+            if !paused && phase == .connected && haveStream(event,stream) {
                 traffic = event.obj("payload")
                 dateOfSample = Date()
                 if let detail, !connections.contains(where:{$0.string("id")==detail}) { self.detail = nil }
@@ -212,6 +224,11 @@ final class DesktopModel {
                 let controller=try await bridge.object("controller_snapshot")
                 groups=controller.obj("proxies").rows("groups")
                 mode=controller.obj("config")["mode"] as? String
+                for proxy in controller.obj("proxies").rows("proxies") {
+                    if let delay=proxy.rows("history").last?.number("delay"),delay>0 {
+                        delays[proxy.string("name")]=String(Int(delay))+" ms"
+                    }
+                }
                 if page == .rules {rules=try await bridge.object("rules_snapshot").rows("rules")}
             } else if phase == .off, let profile=active {
                 try await loadSaved(profile.string("id"))

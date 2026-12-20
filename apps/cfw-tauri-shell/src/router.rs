@@ -499,6 +499,12 @@ pub(crate) async fn invoke(
                 app.state(),
             )?)
         }
+        "inspect_connection" => {
+            check_keys(&args, &["id", "expected"])?;
+            app.state::<LiveStreams>()
+                .inspect(take(&mut args, "expected")?, take(&mut args, "id")?)?;
+            Ok(Value::Null)
+        }
         "close_connection" => {
             check_keys(&args, &["id", "expected"])?;
             value(

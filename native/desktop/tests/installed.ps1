@@ -1,0 +1,73 @@
+# The service, MSI and proxy checks run only on the disposable hosted worker.
+$ErrorActionPreference='Stop'
+if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:CFW_NATIVE_SERVICE_MUTATION_TESTS -cne '1'){throw 'Disposable GitHub-hosted Windows worker required'}
+$root=(Resolve-Path "$PSScriptRoot/../../..").Path
+Set-Location $root
+$source=git rev-parse HEAD
+if($source -cne $env:GITHUB_SHA){throw 'Checkout differs from event'}
+$evidence=Join-Path $env:RUNNER_TEMP 'native-installed'
+$installed=Join-Path $env:ProgramFiles 'Clash for Windows'
+foreach ($location in @($installed,"$env:LOCALAPPDATA\Clash for Windows","$env:ProgramData\Clash for Windows")) {
+    if(Test-Path -LiteralPath $location){throw 'A preexisting deployment must not be changed'}
+}
+if(Get-Service -Name 'CFWAuthority' -ErrorAction SilentlyContinue){throw 'Existing service'}
+New-Item -ItemType Directory -Path $evidence | Out-Null
+$engine=Join-Path $env:RUNNER_TEMP 'native-engine'
+python scripts/windows_engine.py build --repository $root --output $engine
+if($LASTEXITCODE){throw 'Pinned engine preparation failed'}
+cargo build --locked -p cfw-windows-engine --bin cfw-windows-runtime
+if($LASTEXITCODE){throw 'Runtime build failed'}
+cargo build --locked -p cfw-windows-engine --features native-service-validation --example native-service-fixture
+if($LASTEXITCODE){throw 'Launcher build failed'}
+$launcher="$root/target/debug/examples/native-service-fixture.exe"
+$packageRoot=Join-Path $evidence 'package'
+./scripts/windows/build_development_msi.ps1 -Runtime "$root/target/debug/cfw-windows-runtime.exe" -DesktopDirectory "$root/target/native-dev" -EngineDirectory "$engine/artifacts" -Source $source -Output $packageRoot
+$package=Get-Content "$packageRoot/package.json" -Raw|ConvertFrom-Json
+$msi="$packageRoot/CFW-development-windows-x64.msi"
+if ($package.source -cne $source -or $package.desktop_is_fixture -or $package.release_accepted -or (Get-FileHash $msi).Hash -ne $package.package_sha256){throw 'MSI verification failed'}
+function Invoke-DesktopMsi([string]$action){
+    $setup=Start-Process -FilePath "$env:SystemRoot/System32/msiexec.exe" -PassThru -ArgumentList @("/$action","`"$msi`"",'/qn','/norestart','REBOOT=ReallySuppress','/l*vx',"`"$evidence/$action.log`"")
+    if(!$setup.WaitForExit(180000)){throw 'Unknown MSI transaction state'}
+    if($setup.ExitCode){throw "MSI failed: $($setup.ExitCode)"}
+}
+function Invoke-UiStep([string]$name) {
+    $env:CFW_UI_OPERATION=$name
+    $env:CFW_CHECK_PROCESS_ID=$launch.process_id
+    $env:CFW_UI_STEP_SCRIPT="$PSScriptRoot/installed-controls.ps1"
+    $command='& ([scriptblock]::Create([IO.File]::ReadAllText($env:CFW_UI_STEP_SCRIPT))) $env:CFW_CHECK_PROCESS_ID $env:CFW_UI_OPERATION'
+    $result=powershell.exe -NoProfile -NonInteractive -Command $command
+    if($LASTEXITCODE){throw "Installed UI action failed: $name"}
+    return $result
+}
+Invoke-DesktopMsi 'i'
+try {
+    & "$installed/cfw-windows-runtime.exe" --check-installation $package.manifest_sha256
+    if ($LASTEXITCODE){throw 'Installation identity check failed'}
+    if ((Get-Service CFWAuthority).Status -ne 'Running'){throw 'Service unavailable'}
+    $env:CFW_NATIVE_SERVICE_SOURCE=$source
+    $env:CFW_NATIVE_SERVICE_RECEIPTS=$evidence
+    $worker=Start-Process -FilePath $launcher -ArgumentList '--installed-gui-validation' -PassThru
+    $deadline=[datetime]::UtcNow.AddSeconds(45)
+    while(!(Test-Path "$evidence/resume.json")){
+        if($worker.HasExited -or [datetime]::UtcNow -gt $deadline){throw 'Launcher did not resume the ordinary-user application'}
+        Start-Sleep -Milliseconds 300
+    }
+    $launch=Get-Content "$evidence/launch.json" -Raw|ConvertFrom-Json
+    if($launch.source -cne $source -or $launch.integrity_rid -ne 8192 -or $launch.administrator_member -or $launch.desktop_is_fixture -or $launch.image_sha256 -cne $package.desktop_sha256){throw 'Desktop launch admission failed'}
+    Import-Module "$root/scripts/windows/installed_gui_probes.psm1" -ArgumentList $launcher,$source,$evidence -Force
+    $port=[int](Invoke-UiStep 'start')
+    if($port -lt 1 -or $port -gt 65535){throw 'Mixed port missing'}
+    $http=Invoke-NativeNetworkProbe 'http' $port $launch
+    Write-Host "Installed HTTP forwarding verified: $($http.http_forwarding_verified)"
+    Invoke-UiStep 'stop'
+    $closed=Invoke-NativeNetworkProbe 'closed' $port $launch
+    Write-Host "Listener release verified: $($closed.listener_refused)"
+    Invoke-UiStep 'quit'
+    if(!$worker.WaitForExit(35000) -or $worker.ExitCode){throw 'Ordinary-user desktop exit failed'}
+    $end=Get-Content "$evidence/exit.json" -Raw|ConvertFrom-Json
+    if($end.exit_code -ne 0 -or !$end.user_proxy_unchanged -or $end.process_creation_time -ne $launch.process_creation_time){throw 'Incorrect exit or user proxy state'}
+} finally {
+    if($worker -and !$worker.HasExited -and !$worker.WaitForExit(190000)){throw 'Cannot safely uninstall with the session still open'}
+    Invoke-DesktopMsi 'x'
+    if((Test-Path $installed) -or (Get-Service CFWAuthority -ErrorAction SilentlyContinue)){throw 'Incomplete service cleanup'}
+}

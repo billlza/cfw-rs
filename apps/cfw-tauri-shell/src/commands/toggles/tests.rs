@@ -264,7 +264,7 @@ fn switch_commands_reach_the_data_plane_only_through_the_shared_transition() {
         "set_tun_enabled",
     ] {
         let delegate = format!(
-            "crate::engine_controls::{command}(&engine, &retirement, &profiles, enabled).await"
+            "crate::engine_controls::{command}(engine, retirement, profiles, enabled).await"
         );
         assert!(
             source.contains(&delegate),

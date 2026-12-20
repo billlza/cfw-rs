@@ -39,6 +39,10 @@ $env:INCLUDE="$build\generated;$foundation\include;$winui\include;$env:INCLUDE"
 $env:LIB="$foundation\lib\native\x64;$env:LIB"
 Copy-Item -LiteralPath "$foundation\runtimes\win-x64\native\Microsoft.WindowsAppRuntime.Bootstrap.dll" -Destination $build
 Set-Location $build
+Copy-Item "$PSScriptRoot\windows\desktop.manifest" .
+Copy-Item "$source\apps\cfw-tauri-shell\icons\platforms\windows\icon.ico" desktop.ico -Force
+rc.exe /nologo /fo desktop.res "$PSScriptRoot\windows\desktop.rc"
+if ($LASTEXITCODE) {throw 'Version resource compilation failed'}
 $flags=@('/nologo','/std:c++20','/utf-8','/EHsc','/MD','/permissive-','/bigobj','/Zc:__cplusplus','/W4','/WX','/external:anglebrackets','/external:W0','/Fpui.pch','/c')
 cl.exe @flags /Ycplatform.h "$PSScriptRoot\windows\platform.cpp"
 if ($LASTEXITCODE) { throw 'C++ platform headers failed' }
@@ -49,3 +53,14 @@ if ($LASTEXITCODE) { throw 'Native link failed' }
 $imports=dumpbin.exe /dependents 'Clash for Windows.exe'
 if ($LASTEXITCODE -or $imports -match 'WebView|msedge') { throw 'Unexpected browser dependency or inspection failure' }
 $imports
+
+$image=Join-Path $build 'Clash for Windows.exe'
+[ordered]@{
+  source=(git -C $source rev-parse HEAD)
+  profile='debug'
+  target='x86_64-pc-windows-msvc'
+  filename='Clash for Windows.exe'
+  bytes=(Get-Item -LiteralPath $image).Length
+  sha256=(Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash.ToLowerInvariant()
+  release_accepted=$false
+} | ConvertTo-Json | Set-Content (Join-Path $build 'build-receipt.json') -Encoding utf8NoBOM

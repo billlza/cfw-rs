@@ -88,7 +88,7 @@ struct Shell {
     std::map<uint64_t,Callback> pending;
     std::chrono::steady_clock::time_point started=std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point lastFrame{};
-    uint64_t sequence{};
+    uint64_t sequence{},diagnosticRequest{};
     bool dark{},ready{},connected{},tunnel{},proxy{},diagnostic{},generalSettings{},checking{},reveal{},stale{},closing{},paused{};
     unsigned page{};
     wstring query,selection,checkId;
@@ -201,6 +201,11 @@ static LRESULT CALLBACK message(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(lp==WM_RBUTTONUP)owner->showTray();
         return 0;
     }
+    if(msg==WM_GETMINMAXINFO){
+        const auto minSize=reinterpret_cast<MINMAXINFO*>(lp);
+        const auto dpi=GetDpiForWindow(hwnd);
+        minSize->ptMinTrackSize={MulDiv(850,dpi,96),MulDiv(640,dpi,96)};return 0;
+    }
     if((msg==WM_EXITSIZEMOVE||msg==WM_DPICHANGED)&&owner->ready)owner->observe();
     return CallWindowProcW(owner->original,hwnd,msg,wp,lp);
 }
@@ -237,6 +242,7 @@ void Shell::receive(Json const& packet){
         if(node.empty()){error(L"无效的响应标识");return;}
         if(packet.HasKey(L"error")){
             error(packet.GetNamedString(L"error"));closing=false;
+            if(id==diagnosticRequest){checking=false;render();}
             if(id==1||!ready){window.Activate();ShowWindow(hwnd,SW_SHOW);}
             return;
         }
@@ -244,7 +250,7 @@ void Shell::receive(Json const& packet){
         return;
     }
     auto name=text(packet,L"event");auto data=object(packet,L"data");
-    if(name==L"exit"){dispose();Application::Current().Exit();return;}
+    if(name==L"exit"){auto statusCode=packet.GetNamedNumber(L"data");dispose();Application::Current().Exit();if(statusCode!=0)ExitProcess(static_cast<UINT>(statusCode));return;}
     if(name==L"window"){
         auto op=text(packet,L"data");
         if(op==L"hide"||op==L"silent")ShowWindow(hwnd,SW_HIDE);
@@ -264,7 +270,7 @@ void Shell::receive(Json const& packet){
     }else if(name==L"cfw://page"){navigate(text(packet,L"data")==L"feedback"?8:0);}
     else if(name==L"cfw://engine-event"||name==L"cfw://settings-changed"){
         if(data.HasKey(L"snapshot")){stream=Json{};logStream=Json{};frame=Json{};stale=true;selection.clear();}
-        if(data.HasKey(L"message"))error(data.GetNamedString(L"message"));
+        if(data.HasKey(L"message")){error(data.GetNamedString(L"message"));closing=false;}
         if(ready)refresh();
     }else if(name==L"cfw://connections-snapshot"&&!paused&&stream.HasKey(L"stream_id")&&object(data,L"provenance").Stringify()==stream.Stringify()){
         frame=object(data,L"payload");lastFrame=std::chrono::steady_clock::now();stat();if(page==5&&!diagnostic)render();
@@ -277,6 +283,7 @@ void Shell::receive(Json const& packet){
 }
 void Shell::refresh(){
     if(!ready)return;
+    warning.Visibility(Visibility::Collapsed);
     call(L"engine_snapshot",Json{},[this](IJsonValue const& result){
         engine=result.GetObject();auto state=object(object(engine,L"snapshot"),L"state");
         auto mode=text(state,L"state");
@@ -291,7 +298,11 @@ void Shell::refresh(){
         render();loadPage();
     });
     read(L"read_runtime_settings_snapshot",runtime);
-    read(L"read_settings_snapshot",settings);
+    call(L"read_settings_snapshot",Json{},[this](IJsonValue const& value){
+        settings=value.GetObject();auto themeValue=text(object(settings,L"settings"),L"theme");
+        root.RequestedTheme(themeValue==L"dark"?ElementTheme::Dark:themeValue==L"light"?ElementTheme::Light:ElementTheme::Default);
+        render();
+    });
     call(L"profiles_snapshot",Json{},[this](IJsonValue const& value){profiles=value.GetObject();loadPage();render();});
 }
 void Shell::loadPage(){
@@ -315,9 +326,10 @@ void Shell::launch(){
     check_hresult(window.as<IWindowNative>()->get_WindowHandle(&hwnd));
     original=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(hwnd,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(message)));
     if(!original)throw_last_error();
-    window.AppWindow().ResizeClient({1100,760});
+    auto dpi=GetDpiForWindow(hwnd);
+    window.AppWindow().ResizeClient({MulDiv(1100,dpi,96),MulDiv(760,dpi,96)});
     root.Padding(Thickness{14,12,14,14});
-    auto main=stack(10);
+    body.Spacing(14);auto main=stack(10);
     warning=label(L"",13);warning.TextWrapping(TextWrapping::Wrap);warning.Visibility(Visibility::Collapsed);
     warning.Foreground(Brush(rgb(0xd07828)));add(main,warning);
     add(main,body);scroll.Content(main);scroll.VerticalScrollBarVisibility(ScrollBarVisibility::Auto);
@@ -344,7 +356,7 @@ void Shell::stat(){
 void Shell::render(){
     body.Children().Clear();nav.Children().Clear();readDown=nullptr;chart=nullptr;
     auto speeds=stack(6);speeds.Margin(Thickness{24,12,0,16});
-    up=label(L"",15);down=label(L"",15);add(speeds,up);add(speeds,down);add(nav,speeds);nav.Spacing(8);
+    up=label(L"",15);down=label(L"",15);add(speeds,up);add(speeds,down);add(nav,speeds);nav.Spacing(10);
     for(unsigned i=0;i<titles.size();i++){
         auto b=button(L"",[this,i]{navigate(i);},page==i);
         auto row=stack(14,true);auto icon=label(symbols[i],17);icon.FontFamily(Media::FontFamily(L"Segoe Fluent Icons"));
@@ -367,7 +379,9 @@ void Shell::render(){
         add(head,button(page==0?L"常规设置":L"实时连接",[this]{generalSettings=page==0 || generalSettings; if(page==5)diagnostic=false;navigate(page);},choice));
         add(head,button(page==0?L"运行概览":L"连接诊断",[this]{if(page==0)generalSettings=false;else diagnostic=true;navigate(page);},!choice));
     }
-    add(head,button(L"重新加载",[this]{refresh();}));add(body,head);
+    auto reload=button(L"重新加载",[this]{refresh();});
+    reload.IsEnabled(ready);
+    add(body,columns(head,reload,88));
     if(page==0){if(generalSettings)general();else overview();}
     else if(page==5){if(diagnostic)diagnostics();else connections();}
     else workspace();

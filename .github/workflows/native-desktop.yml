@@ -10,7 +10,11 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    name: WinUI 3 and Rust x64
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [desktop, installed]
+    name: WinUI 3 and Rust x64 (${{ matrix.lane }})
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
@@ -28,13 +32,14 @@ jobs:
           if(!$vs){throw 'MSVC missing'}
           & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           & ./native/desktop/build-windows.ps1
-      - name: Verify native window in the hosted desktop session
+      - name: Prepare the user-scoped Windows App Runtime
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
           if (!(Get-AppxPackage 'Microsoft.WindowsAppRuntime.1.8'|Where-Object Architecture -eq 'X64')) {
             $zip=Join-Path $env:RUNNER_TEMP 'app-runtime.zip'
-            Invoke-WebRequest -UseBasicParsing 'https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.runtime/1.8.260921001/microsoft.windowsappsdk.runtime.1.8.260921001.nupkg' -OutFile $zip
+            curl.exe -fLsS --max-time 120 'https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.runtime/1.8.260921001/microsoft.windowsappsdk.runtime.1.8.260921001.nupkg' -o $zip
+            if($LASTEXITCODE){throw 'Runtime download failed'}
             if((Get-FileHash $zip -Algorithm SHA256).Hash -ne '7c354110e299c4854713f75c6d47b594de8c1989e5914dc72b43037ef2c6cf14'){throw 'SDK runtime digest mismatch'}
             tar.exe -xf $zip -C $env:RUNNER_TEMP tools/MSIX/win10-x64
             if ($LASTEXITCODE){throw 'Runtime extraction failed'}
@@ -42,6 +47,18 @@ jobs:
             Add-AppxPackage -Path "$dir\Microsoft.WindowsAppRuntime.1.8.msix"
             Add-AppxPackage -Path "$dir\Microsoft.WindowsAppRuntime.DDLM.1.8.msix"
           }
+      - name: Test MSI installation and ordinary-user HTTP forwarding
+        if: matrix.lane == 'installed'
+        env:
+          CFW_NATIVE_SERVICE_MUTATION_TESTS: '1'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        shell: pwsh
+        run: ./native/desktop/tests/installed.ps1
+      - name: Verify native window in the hosted desktop session
+        if: matrix.lane == 'desktop'
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
           $exe=(Resolve-Path 'target/native-dev/Clash for Windows.exe').Path
           $p=Start-Process -FilePath $exe -PassThru
           try {
@@ -57,6 +74,7 @@ jobs:
             $p.Dispose()
           }
       - name: Native desktop tests and strict static checks
+        if: matrix.lane == 'desktop'
         shell: pwsh
         env:
           CARGO_PROFILE_DEV_DEBUG: 0

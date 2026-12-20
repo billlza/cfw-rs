@@ -75,6 +75,11 @@
             </File>
           </Component>
           <?if $(var.QualificationFixture) = 0 ?>
+          <Component Id="WinUiBootstrap" Guid="{74520B25-84A1-4DF4-B27A-3AB1162A309C}" Win64="yes">
+            <File Id="WinUiBootstrapFile" Name="Microsoft.WindowsAppRuntime.Bootstrap.dll" Source="$(var.WinUiBootstrap)" KeyPath="yes">
+              <PermissionEx Id="WinUiBootstrapAcl" Sddl="O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)" />
+            </File>
+          </Component>
           <Component Id="EngineNotices" Guid="{F06D6DD3-5216-5FB2-8956-F4D0FB35B5A1}" Win64="yes">
             <File Id="EngineNoticesFile" Name="EngineThirdPartyNotices.zip" Source="$(var.EngineNotices)" KeyPath="yes">
               <PermissionEx Id="EngineNoticesAcl" Sddl="O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)" />
@@ -89,7 +94,7 @@
       <ComponentRef Id="Engine" /><ComponentRef Id="Manifest" />
       <ComponentRef Id="Wintun" />
       <?if $(var.QualificationFixture) = 0 ?>
-      <ComponentRef Id="EngineNotices" />
+      <ComponentRef Id="EngineNotices" /><ComponentRef Id="WinUiBootstrap" />
       <?endif ?>
     </Feature>
     <!-- These installed-image entrypoints retain their ordinary exact-path

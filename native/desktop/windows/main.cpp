@@ -1,6 +1,7 @@
 #include "platform.h"
 
 #include <winrt/Windows.UI.ViewManagement.h>
+#include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <optional>
 #include <winrt/Microsoft.UI.Xaml.Markup.h>
 #include <winrt/Microsoft.UI.Xaml.XamlTypeInfo.h>
@@ -133,6 +134,9 @@ struct Shell {
     void paginate(size_t total);
     void subscriptionInterval(StackPanel const &items);
     void editRuntime(hstring const &key);
+    void networkForm();
+    void automationForm(Json const &snapshot);
+    void saveRuntime(Json const &source, Json const &next);
     double chartWidth = -1;
     std::chrono::steady_clock::time_point lastPlot{};
 
@@ -163,6 +167,11 @@ struct Shell {
     void profileActions(StackPanel const &rows, Json const &p);
     void credentials(wstring const &id, Array const &entries);
     void updateControls(StackPanel const &row);
+    void reviewUpdates(bool check);
+    void credentialCleanup();
+    void migrateSubscription();
+    bool updateReviewed{};
+    wstring updateNotice, stagedVersion;
     void settingsRepair();
     static fire_and_forget showCode(Shell *requestor, hstring svg);
     void savedGroups(wstring const &id);
@@ -393,8 +402,9 @@ struct Shell {
         sw.IsEnabled(allowed);
         sw.OnContent(box_value(hstring(title)));
         sw.OffContent(box_value(hstring(title)));
-        sw.Toggled([action = std::move(action)](winrt::Windows::Foundation::IInspectable const &source,
-                                                auto &&) { action(source.as<ToggleSwitch>().IsOn()); });
+        if (action)
+            sw.Toggled([action = std::move(action)](winrt::Windows::Foundation::IInspectable const &source,
+                                                    auto &&) { action(source.as<ToggleSwitch>().IsOn()); });
         return sw;
     }
     void quit() {
@@ -586,6 +596,10 @@ void Shell::receive(Json const &packet) {
             render();
     } else if (name == L"cfw://shell-error") {
         error(text(data, L"message", tr(L"Desktop service error")));
+    } else if (name == L"cfw://subscription-updates" || name == L"cfw://profiles-changed" ||
+               name == L"cfw://proxy-selected") {
+        if (ready)
+            refresh();
     } else if (name == L"cfw://engine-event" || name == L"cfw://settings-changed" ||
                name == L"cfw://engine-snapshot") {
         if (data.HasKey(L"snapshot")) {
@@ -696,6 +710,8 @@ void Shell::refresh() {
     call(L"read_settings_snapshot", Json{}, [this](IJsonValue const &value) {
         settings = value.GetObject();
         setLanguage(text(settings, L"resolved_locale"));
+        if (!std::exchange(updateReviewed, true))
+            reviewUpdates(flag(object(settings, L"settings"), L"check_for_updates"));
         auto themeValue = text(object(settings, L"settings"), L"theme");
         root.RequestedTheme(themeValue == L"dark"    ? ElementTheme::Dark
                             : themeValue == L"light" ? ElementTheme::Light
@@ -1004,6 +1020,7 @@ void Shell::render() {
         workspace();
     stat();
 }
+#include "forms.inl"
 #include "pages.inl"
 #include "tools.inl"
 

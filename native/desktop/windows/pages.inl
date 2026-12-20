@@ -412,21 +412,20 @@ void Shell::general() {
         auto entry = columns(label(title, 14, true), item, 190);
         add(body, panel(entry, 9));
     };
-    auto edit = [this, sourceSnapshot = runtime] {
-        input(
-            tr(L"Network settings"), wstring(object(sourceSnapshot, L"settings").Stringify()),
-            [this, sourceSnapshot](wstring const &s) {
-                Json args, basis;
-                args.Insert(L"settings", Json::Parse(s));
-                args.Insert(L"revision", field(sourceSnapshot, L"revision"));
-                for (auto k : {L"in_force", L"saved_ipv6_dns_enabled"})
-                    basis.Insert(k, field(sourceSnapshot, k));
-                args.Insert(L"basis", basis);
-                mutate(L"write_runtime_settings_snapshot", args);
-            },
-            true);
-    };
+    auto edit = [this] { networkForm(); };
     row(tr(L"Port"), button(text(effective, L"mixed_port", L"—"), [this] { editRuntime(L"mixed_port"); }));
+    auto copy = button(tr(L"Copy proxy commands for PowerShell"), [this, effective] {
+        using namespace winrt::Windows::ApplicationModel::DataTransfer;
+        auto port = to_wstring(portNumber(text(effective, L"mixed_port"), tr(L"Invalid port or MTU")));
+        DataPackage package;
+        package.SetText(L"$env:https_proxy = \"http://127.0.0.1:" + port +
+                        L"\"\r\n$env:http_proxy = \"http://127.0.0.1:" + port +
+                        L"\"\r\n$env:all_proxy = \"socks5://127.0.0.1:" + port + L"\"");
+        Clipboard::SetContent(package);
+        Clipboard::Flush();
+    });
+    copy.IsEnabled(effective.HasKey(L"mixed_port"));
+    row(L"PowerShell", copy);
     row(tr(L"Allow LAN"), button(tr(L"Access scope…"), edit));
     row(tr(L"Log level"), button(text(effective, L"log_level", L"—"), edit));
     row(L"IPv6 DNS", toggle(
@@ -440,10 +439,22 @@ void Shell::general() {
     auto core = button(connected ? tr(L"Stop") : tr(L"Start"),
                        [this] { mutate(L"set_core_enabled", enabled(!connected)); });
     core.IsEnabled(canSwitch() && (connected || flag(caps, L"local_proxy")));
-    row(tr(L"Engine"), core);
+    if (flag(engine, L"startup_recovery_available"))
+        row(tr(L"Engine"),
+            button(tr(L"Recover background services"), [this] { mutate(L"reconcile_startup_services"); }));
+    else
+        row(tr(L"Engine"), core);
     row(L"TUN MTU", button(text(effective, L"tunnel_mtu", L"—"), [this] { editRuntime(L"tunnel_mtu"); }));
     row(tr(L"Home Directory"), button(tr(L"Open"), [this] { call(L"reveal_home_directory"); }));
-    row(tr(L"GeoIP Database"), button(tr(L"Update"), [this] { mutate(L"update_geoip_database"); }));
+    row(tr(L"GeoIP Database"), button(tr(L"Check file"), [this] {
+            call(L"geoip_database_status", Json{}, [this](auto const &data) {
+                auto status = data.GetObject();
+                auto found = status.GetNamedBoolean(L"present");
+                info(tr(L"GeoIP Database"),
+                     (found ? text(status, L"file_name") : wstring(tr(L"Database not found"))) + L"\n" +
+                         text(status, L"path"));
+            });
+        }));
     row(tr(L"TUN Mode"),
         toggle(
             L"TUN", tunnel, [this](bool v) { mutate(L"set_tun_enabled", enabled(v)); },
@@ -985,18 +996,8 @@ void Shell::workspace() {
                             10));
         }
         add(body, button(tr(L"Automation"), [this] {
-                call(L"read_automation_settings", Json{}, [this](IJsonValue const &v) {
-                    auto doc = v.GetObject();
-                    input(
-                        tr(L"Automation"), wstring(object(doc, L"settings").Stringify()),
-                        [this, doc](wstring s) {
-                            Json a;
-                            a.Insert(L"revision", field(doc, L"revision"));
-                            a.Insert(L"settings", Json::Parse(s));
-                            mutate(L"write_automation_settings", a);
-                        },
-                        true);
-                });
+                call(L"read_automation_settings", Json{},
+                     [this](IJsonValue const &v) { automationForm(v.GetObject()); });
             }));
         add(body, button(tr(L"DNS lookup"), [this] {
                 input(tr(L"Host"), L"", [this](wstring name) {
@@ -1010,6 +1011,27 @@ void Shell::workspace() {
                     info(tr(L"Network diagnostics"), wstring(data.Stringify()));
                 });
             }));
+        add(body, button(tr(L"Runtime configuration"), [this] {
+                call(L"read_runtime_config_text", Json{}, [this](auto const &value) {
+                    info(tr(L"Runtime configuration"), wstring(value.GetString()));
+                });
+            }));
+        auto versionButton = button(tr(L"Controller"), [this] {
+            call(L"controller_version", Json{},
+                 [this](auto const &value) { info(tr(L"Controller"), wstring(value.Stringify())); });
+        });
+        versionButton.IsEnabled(connected);
+        add(body, versionButton);
+        add(body, button(tr(L"Review location access"), [this] { call(L"request_wifi_name_access"); }));
+        auto maintenance = stack(12, true);
+        auto cleanup = button(tr(L"Clean up credentials"), [this] { credentialCleanup(); });
+        auto migrate = button(tr(L"Migrate subscription"), [this] { migrateSubscription(); });
+        const bool stopped = canSwitch() && !connected;
+        cleanup.IsEnabled(stopped);
+        migrate.IsEnabled(stopped);
+        add(maintenance, cleanup);
+        add(maintenance, migrate);
+        add(body, panel(maintenance));
         add(body, button(tr(L"Open diagnostic logs"), [this] { call(L"reveal_logs_directory"); }));
     } else if (page == 8) {
         auto row = stack(16);

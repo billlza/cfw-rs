@@ -44,6 +44,13 @@ final class DesktopModel {
   var issue: String?
   var busy = false
   var ready = false
+  var handoff = false
+  var pendingChallenge: HandoffChallenge?
+  var acknowledging = false
+  var retirement: Retirement?
+  var retirementMessage: String?
+  var restartRequired = false
+  var updateNotice: String?
   var foreground = false
   let icons = ProcessIcons()
   var locale = "en"
@@ -157,7 +164,9 @@ final class DesktopModel {
     "\(snapshot.number("generation") ?? -1)|\(snapshot.string("config_digest"))|\(state)"
   }
   var connections: [Record] { traffic.rows("connections") }
-  var canRun: Bool { ready && !busy && (phase == .off || phase == .connected) }
+  var canRun: Bool {
+    ready && !busy && !handoff && !restartRequired && (phase == .off || phase == .connected)
+  }
   private var reloadAgain = false
   private var lifecycleRevision = 0
 
@@ -229,7 +238,8 @@ final class DesktopModel {
     case "cfw://update-available":
       if event["available"] is Bool && stagedVersion == nil { update = event }
     case "cfw://shell-error": issue = event.label("message")
-    case "cfw://engine-event", "cfw://engine-snapshot", "cfw://settings-changed",
+    case "cfw://subscription-updates", "cfw://engine-event", "cfw://engine-snapshot",
+      "cfw://settings-changed",
       "cfw://profiles-changed", "cfw://proxy-selected":
       if let error = event["message"] as? String { issue = error }
       if name == "cfw://engine-event" && event["snapshot"] != nil {
@@ -248,12 +258,21 @@ final class DesktopModel {
   func connect() async {
     do {
       let boot = try await bridge.object("boot_payload")
-      if let auth = boot["migration_handoff_renderer_ready"] as? Record {
-        _ = try await bridge.invoke("acknowledge_migration_handoff_renderer_ready", auth)
+      let challenge = try HandoffChallenge.parse(boot: boot)
+      handoff = boot.flag("migration_handoff")
+      if handoff {
+        await readRetirement()
+        guard retirement?.actionable == true || challenge == nil else {
+          throw DesktopError(t("Legacy CFM maintenance state cannot be verified"))
+        }
+        pendingChallenge = challenge
       }
       ready = true
       await refresh()
       _ = try await bridge.invoke("report_dashboard_startup", ["code": "ready"])
+      if !handoff {
+        await reviewUpdate()
+      }
     } catch { issue = error.localizedDescription }
   }
   func refresh() async {
@@ -283,7 +302,7 @@ final class DesktopModel {
         stream = [:]
         logStream = [:]
       }
-      if phase == .connected {
+      if phase == .connected && !handoff {
         // A failed observer is not evidence that the authenticated core stopped.
         // Keep the independent observer, and retain the actual engine state.
         if stream.isEmpty && !paused {
@@ -310,6 +329,7 @@ final class DesktopModel {
       invalidateChecks()
       issue = error.localizedDescription
     }
+    await readRetirement()
     do {
       preferences = try await bridge.object(
         "read_settings_snapshot", ["include_login_item_status": true])
@@ -400,7 +420,10 @@ final class DesktopModel {
         let result = try await bridge.invoke(command, args)
         receive?(result)
         await refresh()
-      } catch { issue = error.localizedDescription }
+      } catch {
+        issue = error.localizedDescription
+        if handoff { await readRetirement() }
+      }
     }
   }
 

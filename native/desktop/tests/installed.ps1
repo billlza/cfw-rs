@@ -136,6 +136,7 @@ try {
     Invoke-UiStep 'stop'
     $null=Invoke-NativeNetworkProbe 'closed' $port $launch 'final-closed'
     Write-Host 'Tunnel adapter, listener and original user proxy restoration verified'
+    Invoke-UiStep 'preferences'
     Invoke-UiStep 'quit'
     if(!$worker.WaitForExit(35000) -or $worker.ExitCode){throw 'Ordinary-user desktop exit failed'}
     $end=Get-Content "$evidence/exit.json" -Raw|ConvertFrom-Json

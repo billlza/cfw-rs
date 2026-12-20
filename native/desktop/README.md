@@ -34,9 +34,10 @@ Run commands from the repository root. Use the pinned Rust toolchain.
 - On Apple Silicon, run `bash native/desktop/tests/verify-macos.sh`. This builds
   a development app, launches real windows with a separate preferences domain
   and home, checks missing-service rejection, captures the pages, and checks
-  navigation restoration. Run `bash native/desktop/build-macos.sh` afterwards
-  for a normal development host without UI test code. Both use a development
-  identifier. They cannot operate the installed production services.
+  navigation restoration. The script also builds the regular app in
+  `target/native-dev` and checks that validation leaves its binary unchanged.
+  Use `bash native/desktop/build-macos.sh` to build that app on its own.
+  Both hosts use a development identifier. They cannot operate the installed production services.
 - To run the linked HTTP test, build the source-pinned Libbox dependency, then
   run the CFWNativeTests scheme of `native/macos/CFWNative.xcodeproj` on macOS.
   The linked test sends an HTTP request into a live mixed listener. The loopback
@@ -53,16 +54,27 @@ Run commands from the repository root. Use the pinned Rust toolchain.
 - The [native workflow](../../.github/workflows/native-desktop.yml) separates
   window checks from the installed runtime test. The installed test builds
   a development MSI, verifies the package and ordinary-user process identity,
-  drives the native profile editor, checks HTTP forwarding and listener
-  release, verifies the original proxy state, and uninstalls the MSI. Run this
-  lane only on an empty, disposable hosted worker. A green desktop job alone
-  does not establish that the installed lane has passed.
+  drives the native profile editor and tests the local listener, WinINet,
+  TUN, and combined operation. The route check requires a fresh interface,
+  the expected connection source and the Microsoft connectivity response.
+  The script verifies restoration of the proxy and listener, opens native
+  settings editors, samples light, dark and system appearance in the client,
+  and uninstalls the MSI. Run this lane only on an empty, disposable hosted
+  worker. The window job alone does not exercise installed services.
 
 ## Release boundary
 
-The existing release scripts, historical UI sources and browser-driven
-qualification scenarios remain in the repository. They are outside the new
-desktop build path. The old release workflows still need migration and
-equivalent native scenarios, including upgrades, identity recovery, system
-proxy and tunnel combinations, background automation and rollback. Neither
-a standalone host nor development CI qualifies an installation for release.
+Both macOS candidate builders use the existing offline Cargo and immutable
+product checks. The admitted builder (`scripts/build_native_host.sh`) links
+SwiftUI, the Rust archive with physical evidence enabled, and the verified
+frameworks. It stages the app without signing. The original bundle verifier
+remains mandatory. The historical package configuration supplies version,
+identifier and pinned signing inputs. The four localization resources are
+data files. No frontend assets are copied into the executable or app bundle.
+
+The earlier browser-based qualification scripts and UI history remain as
+migration references. The old Windows desktop qualification workflow still
+targets the previous shell. It needs native counterparts for its full set
+of scenarios, including upgrades, service recovery, background automation,
+leak protection and rollback. Development checks do not constitute release
+qualification on either platform.

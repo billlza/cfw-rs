@@ -236,7 +236,130 @@ void Shell::profileActions(StackPanel const &rows, Json const &p) {
         add(actions, button(tr(L"Reapply"), [this] { mutate(L"apply_active_profile"); }));
     add(rows, actions);
 }
+void Shell::credentialCleanup() {
+    call(L"preview_credential_gc", Json{}, [this](auto const &value) {
+        auto snapshot = value.GetObject();
+        auto count = snapshot.GetNamedNumber(L"orphan_count");
+        auto refs = snapshot.GetNamedArray(L"orphan_references");
+        auto id = text(snapshot, L"preview_id");
+        if (id.empty() || count != refs.Size())
+            throw hresult_invalid_argument(tr(L"Invalid service response"));
+        if (refs.Size() == 0) {
+            info(tr(L"Unused credentials"), L"0");
+            return;
+        }
+        auto args = with(L"preview_id", id);
+        wstring items = wstring(tr(L"Unused credentials")) + L" · " + to_wstring(refs.Size());
+        for (auto const &entry : refs) {
+            auto reference = entry.GetObject().GetNamedString(L"id");
+            if (reference.empty())
+                throw hresult_invalid_argument(tr(L"Invalid service response"));
+            items += L"\n" + wstring(reference);
+        }
+        auto block = label(items);
+        block.TextWrapping(TextWrapping::Wrap);
+        ScrollViewer box;
+        box.MaxHeight(320);
+        box.Content(block);
+        present(
+            tr(L"Remove unused credentials?"), box, tr(L"Delete"),
+            [this, args, count] {
+                call(L"commit_credential_gc", args, [this, count](auto const &receipt) {
+                    auto result = receipt.GetObject();
+                    if (result.GetNamedNumber(L"removed_count") != count)
+                        throw hresult_invalid_argument(tr(L"Invalid service response"));
+                    info(tr(L"Removed"), text(result, L"removed_count"));
+                });
+            },
+            [this, args] { call(L"cancel_credential_gc", args); });
+    });
+}
+
+void Shell::migrateSubscription() {
+    input(tr(L"Legacy folder path"), L"", [this](wstring folder) {
+        if (folder.empty())
+            throw hresult_invalid_argument(tr(L"Legacy folder path"));
+        call(L"preview_legacy_cfw_profile_migration", with(L"source_directory", folder),
+             [this](auto const &data) {
+                 auto item = data.GetObject();
+                 auto status = text(item, L"status");
+                 if (status == L"no_active_profile" || status == L"not_subscription") {
+                     info(tr(L"Migrate subscription"),
+                          text(item, L"reason", tr(L"No active subscription")));
+                     return;
+                 }
+                 auto id = text(item, L"preview_id"), name = text(item, L"name"),
+                      host = text(item, L"source_host");
+                 if (status != L"ready" || !flag(item, L"active") || id.empty() || name.empty() ||
+                     host.empty())
+                     throw hresult_invalid_argument(tr(L"Invalid service response"));
+                 auto args = with(L"preview_id", id);
+                 args.Insert(L"confirmed", Value::CreateBooleanValue(true));
+                 auto summary = label(name + L"\n" + host + L"  ·  " + text(item, L"legacy_bytes") + L" B");
+                 summary.TextWrapping(TextWrapping::Wrap);
+                 present(tr(L"Migrate selected legacy subscription"), summary, tr(L"Apply"),
+                         [this, args] { mutate(L"commit_legacy_cfw_profile_migration", args); });
+             });
+    });
+}
+
+void Shell::reviewUpdates(bool check) {
+    call(L"resolve_update_install", Json{}, [this, check](auto const &data) {
+        auto result = data.GetObject();
+        auto outcome = result.GetNamedObject(L"outcome");
+        auto state = text(outcome, L"state");
+        auto version = text(outcome, L"version");
+        if (state == L"installed" && !version.empty())
+            updateNotice = wstring(tr(L"Installed")) + L" · " + version;
+        else if (state == L"failed" && !version.empty() && !text(outcome, L"code").empty()) {
+            updateNotice =
+                wstring(tr(L"Update failed")) + L" · " + version + L" · " + text(outcome, L"code");
+            error(updateNotice);
+        } else if (state != L"none")
+            throw hresult_invalid_argument(tr(L"Invalid service response"));
+        auto active = result.GetNamedValue(L"pending");
+        if (active.ValueType() != Kind::Null) {
+            auto job = active.GetObject();
+            auto phase = text(job, L"phase");
+            auto requested = text(job, L"version");
+            if (requested.empty() ||
+                (phase != L"staged" && phase != L"preparing" && phase != L"committing"))
+                throw hresult_invalid_argument(tr(L"Invalid service response"));
+            if (phase == L"staged")
+                stagedVersion = requested;
+            else
+                updateNotice = requested + L" · " + phase;
+        } else if (check) {
+            call(L"check_for_updates", Json{}, [this](auto const &value) {
+                update = value.GetObject();
+                if (page == 8)
+                    render();
+            });
+        }
+        if (page == 8)
+            render();
+    });
+}
+
 void Shell::updateControls(StackPanel const &row) {
+    if (!updateNotice.empty())
+        add(row, label(updateNotice));
+    if (!stagedVersion.empty()) {
+        auto args = with(L"expected_version", stagedVersion);
+        add(row, button(wstring(tr(L"Install and restart")) + L" · " + stagedVersion, [this, args] {
+                confirm(tr(L"Install and restart?"),
+                        [this, args] { call(L"commit_update_install", args); });
+            }));
+        add(row, button(tr(L"Cancel download"), [this] {
+                call(L"cancel_update_install", Json{}, [this](auto const &data) {
+                    if (text(data.GetObject(), L"cancelled").empty())
+                        throw hresult_invalid_argument(tr(L"Invalid service response"));
+                    stagedVersion.clear();
+                    render();
+                });
+            }));
+        return;
+    }
     add(row, button(
                  tr(L"Check for Updates"),
                  [this] {
@@ -349,24 +472,10 @@ void Shell::editRuntime(hstring const &key) {
               auto next = Json::Parse(object(sourceSnapshot, L"settings").Stringify());
               if (value.empty() && settingsKey == L"preferred_mixed_port")
                   next.Insert(settingsKey, Value::CreateNullValue());
-              else {
-                  if (value.empty() || value.size() > 5 ||
-                      value.find_first_not_of(L"0123456789") != wstring::npos)
-                      throw hresult_invalid_argument(tr(L"Invalid port or MTU"));
-                  unsigned number = 0;
-                  for (auto c : value)
-                      number = 10 * number + static_cast<unsigned>(c - L'0');
-                  if (number == 0 || number > 65535)
-                      throw hresult_invalid_argument(tr(L"Invalid port or MTU"));
-                  next.Insert(settingsKey, Value::CreateNumberValue(number));
-              }
-              Json args, basis;
-              args.Insert(L"settings", next);
-              args.Insert(L"revision", field(sourceSnapshot, L"revision"));
-              for (auto name : {L"in_force", L"saved_ipv6_dns_enabled"})
-                  basis.Insert(name, field(sourceSnapshot, name));
-              args.Insert(L"basis", basis);
-              mutate(L"write_runtime_settings_snapshot", args);
+              else
+                  next.Insert(settingsKey,
+                              Value::CreateNumberValue(portNumber(value, tr(L"Invalid port or MTU"))));
+              saveRuntime(sourceSnapshot, next);
           });
 }
 

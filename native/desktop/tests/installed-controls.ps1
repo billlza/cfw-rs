@@ -1,4 +1,4 @@
-param([int]$ProcessId, [ValidateSet("start","stop","quit","system-on","system-off","tun-on","tun-off","join","leave")][string]$Operation,[string]$LabelFile=(Join-Path $PSScriptRoot "expected-labels.json"))
+param([int]$ProcessId, [ValidateSet("start","stop","quit","system-on","system-off","tun-on","tun-off","join","leave","preferences")][string]$Operation,[string]$LabelFile=(Join-Path $PSScriptRoot "expected-labels.json"))
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $expectedLabels=[IO.File]::ReadAllText($LabelFile)|ConvertFrom-Json
@@ -83,6 +83,78 @@ if($Operation -eq 'start'){
     $null=Find-DesktopControl 'TextBlock' (Get-Label 'Local proxy')
     $port=(Find-DesktopControl 'Button' '^[1-9][0-9]{3,4}$').Current.Name
     Write-Output $port
+}elseif($Operation -eq 'preferences'){
+    Invoke-DesktopControl (Get-Label 'Access scope…')
+    $null=Find-DesktopControl 'TextBlock' (Get-Label 'Network settings')
+    Invoke-DesktopControl (Get-Label 'Cancel')
+    Invoke-DesktopControl (Get-Label 'Settings')
+    Invoke-DesktopControl (Get-Label 'Automation')
+    $key=Find-DesktopControl 'TextBox' (Get-Label 'Show dashboard')
+    $key.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Control+Shift+P')
+    Invoke-DesktopControl (Get-Label 'Add network rule')
+    $null=Find-DesktopControl 'ComboBox' '.*'
+    Invoke-DesktopControl (Get-Label 'Cancel')
+    Invoke-DesktopControl (Get-Label 'Automation')
+    $key=Find-DesktopControl 'TextBox' (Get-Label 'Show dashboard')
+    if($key.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value){
+        throw 'Cancelled shortcut change was persisted'
+    }
+    Invoke-DesktopControl (Get-Label 'Cancel')
+    # Inspect the rendered client, never the desktop. Keep only numeric
+    # samples in memory. A solid black, empty or unchanged frame cannot pass.
+    Add-Type -AssemblyName System.Drawing
+    Add-Type -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+public static class NativeTheme {
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out Rectangle r);
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint options);
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    public static double Luminance(IntPtr h) {
+        var previous = SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try {
+            Rectangle area;
+            if(!GetClientRect(h,out area) || area.Width<500 || area.Height<300)
+                throw new InvalidOperationException("No usable WinUI client");
+            using(var bmp=new Bitmap(area.Width,area.Height)){
+                using(var g=Graphics.FromImage(bmp)){
+                    IntPtr dc = g.GetHdc();
+                    try {
+                        if(!PrintWindow(h,dc,3)) throw new InvalidOperationException("WinUI read failed");
+                    } finally { g.ReleaseHdc(dc); }
+                }
+                double sum = 0;
+                int count = 0;
+                for(int x=16; x<area.Width-16; x+=19)
+                    for(int y=16; y<area.Height-16; y+=19){
+                        var c=bmp.GetPixel(x,y);
+                        sum += .21*c.R+.72*c.G+.07*c.B;
+                        count++;
+                    }
+                return sum/count;
+            }
+        } finally { SetThreadDpiAwarenessContext(previous); }
+    }
+}
+'@ -ReferencedAssemblies System.Drawing
+    $system=[NativeTheme]::Luminance($process.MainWindowHandle)
+    foreach($choice in @('light','dark','system')){
+        Invoke-DesktopControl (Get-Label $choice)
+        $until=[datetime]::UtcNow.AddSeconds(8)
+        do {
+            Start-Sleep -Milliseconds 350
+            $sample=[NativeTheme]::Luminance($process.MainWindowHandle)
+            $matchesChoice=switch($choice){
+                'dark' { $sample -gt 10 -and $sample -lt 130 }
+                'light' { $sample -gt 175 }
+                'system' { [math]::Abs($sample-$system) -lt 20 }
+            }
+        }while(!$matchesChoice -and [datetime]::UtcNow -lt $until)
+        if(!$matchesChoice){throw "Rendered theme mismatch for $choice, luminance $sample"}
+        Write-Output "WinUI $choice luminance $([math]::Round($sample,1))"
+    }
+    Invoke-DesktopControl (Get-Label 'General')
 }elseif($Operation -eq 'system-on' -or $Operation -eq 'join'){
     Set-Integration (Get-Label 'System Proxy') $true 'Connected'
 }elseif($Operation -eq 'system-off'){

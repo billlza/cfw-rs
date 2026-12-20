@@ -10,7 +10,8 @@ struct DesktopView: View {
   var body: some View {
     VStack(spacing: 0) {
       HStack {
-        Text(model.t(model.page.label)).padding(.leading, 78).foregroundStyle(.secondary)
+        Text(model.t(model.handoff ? "Legacy maintenance" : model.page.label)).padding(.leading, 78)
+          .foregroundStyle(.secondary)
         Spacer()
         if model.loading || model.busy { ProgressView().controlSize(.small) }
         Button(model.t("Reload")) {
@@ -19,7 +20,7 @@ struct DesktopView: View {
         .controlSize(.small).disabled(model.loading)
       }.padding(.horizontal, 14).frame(height: 36)
       HStack(spacing: 14) {
-        sidebar.frame(width: 196).card(22)
+        sidebar.frame(width: 196).card(22).disabled(model.handoff || model.restartRequired)
         VStack(spacing: 0) {
           if let error = model.issueMessage {
             HStack {
@@ -33,17 +34,34 @@ struct DesktopView: View {
               }.buttonStyle(.plain).accessibilityLabel(model.t("Dismiss"))
             }.padding(10).background(.orange.opacity(0.12)).padding(.top, 10)
           }
-          header.frame(height: 70)
-          switch model.page {
-          case .general:
-            if model.overview { Overview(model: model) } else { GeneralSettings(model: model) }
-          case .connections:
-            if model.diagnostics {
-              DiagnosticPanel(model: model)
-            } else {
-              LiveConnections(model: model)
+          if model.restartRequired {
+            VStack(spacing: 16) {
+              Text(
+                model.t("Restart the app to reload its installation identity before connecting."))
+              Button(model.t("Restart app")) { model.run("restart_after_identity_recovery") }
+                .disabled(model.busy)
+            }.padding(28)
+          } else if model.handoff {
+            MaintenanceSession(model: model).padding(.top, 20)
+          } else {
+            if model.retirement == .recover, model.page != .settings {
+              HStack {
+                Text(model.t("The unfinished legacy transaction requires explicit recovery."))
+                Button(model.t("Settings")) { model.navigate(.settings) }
+              }.padding(.top, 10)
             }
-          default: Workspace(model: model).id(model.page)
+            header.frame(height: 70)
+            switch model.page {
+            case .general:
+              if model.overview { Overview(model: model) } else { GeneralSettings(model: model) }
+            case .connections:
+              if model.diagnostics {
+                DiagnosticPanel(model: model)
+              } else {
+                LiveConnections(model: model)
+              }
+            default: Workspace(model: model).id(model.page)
+            }
           }
         }.padding(.horizontal, 18).padding(.bottom, 18)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

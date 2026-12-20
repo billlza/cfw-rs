@@ -11,11 +11,30 @@ func formatted(_ value: Any) throws -> String {
 struct GeneralSettings: View {
   let model: DesktopModel
   @State private var form = false
+  @State private var geo: String?
   var effective: Record { model.runtime.obj("effective") }
   var body: some View {
     ScrollView {
       VStack(spacing: 0) {
         row("Port", "network") {
+          if let raw = effective.number("mixed_port"), let port = UInt16(exactly: raw), port > 0 {
+            Button {
+              let commands = [
+                "export https_proxy=http://127.0.0.1:\(port)",
+                "export http_proxy=http://127.0.0.1:\(port)",
+                "export all_proxy=socks5://127.0.0.1:\(port)",
+              ].joined(separator: "\n")
+              let pasteboard = NSPasteboard.general
+              pasteboard.clearContents()
+              if !pasteboard.setString(commands, forType: .string) {
+                model.issue = model.t("Unable to copy proxy commands")
+              }
+            } label: {
+              Image(systemName: "terminal")
+            }
+            .help(model.t("Copy proxy export commands for Terminal"))
+            .accessibilityLabel(model.t("Copy proxy export commands for Terminal"))
+          }
           Button(effective.number("mixed_port").map { String(Int($0)) } ?? "—") { form = true }
         }
         row("Allow LAN", "desktopcomputer") {
@@ -53,7 +72,19 @@ struct GeneralSettings: View {
           Button(model.t("Open")) { model.run("reveal_home_directory") }
         }
         row("GeoIP Database", "globe.asia.australia") {
-          Button(model.t("Update")) { model.run("update_geoip_database") }
+          if let geo { Text(geo).textSelection(.enabled) }
+          Button(model.t("Check file")) {
+            model.run("geoip_database_status") { value in
+              guard let result = value as? Record, let present = result["present"] as? Bool else {
+                model.issue = model.t("Invalid service response")
+                return
+              }
+              geo =
+                present
+                ? result.label("file_name") + " · " + amount(result.number("size_bytes"))
+                : model.t("Database not found")
+            }
+          }
         }
         row("TUN Mode", "lock.shield") {
           if model.phase == .approval || model.phase == .pending {
@@ -133,7 +164,7 @@ private struct NetworkForm: View {
       Form {
         TextField(model.t("Port"), text: $port)
         Picker(model.t("Log Level"), selection: $level) {
-          ForEach(["trace", "debug", "info", "warn", "error", "fatal"], id: \.self) {
+          ForEach(["trace", "debug", "info", "warn", "error", "fatal", "silent"], id: \.self) {
             Text($0).tag($0)
           }
         }
@@ -154,14 +185,13 @@ private struct NetworkForm: View {
       }
       .disabled(saving)
     }.padding(24).frame(width: 510).interactiveDismissDisabled(saving).onAppear {
-      let effective = source.obj("effective")
       let current = source.obj("settings")
       port = current.number("preferred_mixed_port").map { String(Int($0)) } ?? ""
       level = current.string("log_level")
       mtu = current.number("tunnel_mtu").map { String(Int($0)) } ?? ""
       ipv6 = source.flag("saved_ipv6_dns_enabled")
       lan = current.flag("allow_lan")
-      let info = effective.obj("lan_proxy")
+      let info = current.obj("lan_proxy")
       address = info.string("listen")
       lanPort = info.number("port").map { String(Int($0)) } ?? ""
       ranges = (info["allowed_source_cidrs"] as? [String] ?? []).joined(separator: ", ")
@@ -269,6 +299,7 @@ struct Workspace: View {
   @State private var query = ""
   @State var editor: DocumentPanel?
   @State private var vault: VaultForm?
+  @State private var automation: AutomationDraft?
   @State private var qr: SubscriptionQR?
   @State private var removal: Record?
   @State private var logLevel = "all"
@@ -322,6 +353,7 @@ struct Workspace: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
       }
     }.sheet(item: $editor) { Editor(input: $0, model: model) }
+      .sheet(item: $automation) { AutomationForm(model: model, draft: $0) }
       .sheet(item: $vault) { VaultEditor(model: model, form: $0) }
       .sheet(item: $qr) { result in
         VStack {
@@ -574,14 +606,7 @@ struct Workspace: View {
               return
             }
             do {
-              editor = DocumentPanel(
-                title: model.t("Automation"), value: try formatted(response.obj("settings"))
-              ) { _, text in
-                let settings = try JSONSerialization.jsonObject(with: Data(text.utf8))
-                _ = try await model.bridge.invoke(
-                  "write_automation_settings",
-                  ["settings": settings, "revision": response["revision"] ?? NSNull()])
-              }
+              automation = try AutomationDraft(response)
             } catch { model.issue = error.localizedDescription }
           }
         }
@@ -592,7 +617,18 @@ struct Workspace: View {
         Button(model.t("Open diagnostic logs…")) { model.run("reveal_logs_directory") }
       }
       Divider()
+      HStack {
+        Button(model.t("Runtime configuration")) {
+          model.run("read_runtime_config_text") { show("Runtime configuration", $0) }
+        }.disabled(model.active == nil)
+        Button(model.t("Controller")) {
+          model.run("controller_version") { show("Controller", $0) }
+        }.disabled(model.phase != .connected)
+        Button(model.t("Allow Wi-Fi name access…")) { model.run("request_wifi_name_access") }
+      }
       MaintenanceActions(model: model)
+      Divider()
+      MaintenanceEntry(model: model)
     }.toggleStyle(.switch).labeledContentStyle(.automatic).formStyle(.grouped).disabled(
       model.busy || !model.ready
     ).padding(20).card()

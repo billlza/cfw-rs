@@ -175,3 +175,18 @@ Windows runtime unavailable	无法访问已安装的 Windows 网络服务。请�
 Another session is running	另一个客户端正在运行，请从托盘或菜单栏打开。	另一個用戶端正在執行，請從選單列或通知區域開啟。	別のセッションが実行中です。トレイまたはメニューバーから開いてください。
 Subscription QR code	订阅二维码	訂閱行動條碼	購読用 QR コード
 Cannot display this QR code	无法显示此二维码	無法顯示此行動條碼	この QR コードは表示できません
+Installed	已安装	已安裝	インストール済み
+Invalid service response	服务响应格式错误	服務回應格式錯誤	サービスの応答形式が不正です
+Update failed	更新失败	更新失敗	更新に失敗しました
+Review location access	检查定位权限	檢查定位權限	位置情報の許可を確認
+Check file	检查文件	檢查檔案	ファイルを確認
+Database not found	未找到数据库	找不到資料庫	データベースが見つかりません
+Automatic network switching	根据网络自动切换	依網路自動切換	ネットワークに応じて自動で切り替え
+Move up	上移	上移	上に移動
+Move down	下移	下移	下に移動
+Network	网络	網路	ネットワーク
+First match wins. Leave unused rows empty.	按顺序匹配，选择「未使用」可移除该行。	依序比對，選擇「未使用」可移除該列。	上から最初に一致したルールを使います。不要な行には「未使用」を選びます。
+Maximum 16 rules	最多 16 条规则	最多 16 條規則	ルールは最大16件です
+Unused	未使用	未使用	未使用
+Runtime configuration	运行配置	執行中設定	実行時の設定
+Unable to copy proxy commands	无法复制代理命令	無法複製代理指令	プロキシコマンドをコピーできません

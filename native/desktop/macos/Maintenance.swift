@@ -30,13 +30,20 @@ struct MaintenanceActions: View {
       HStack {
         Button(model.t("Clean up credentials")) {
           model.run("preview_credential_gc") { value in
-            guard let item = value as? Record, item["preview_id"] is String,
-              item["orphan_count"] is NSNumber
+            guard let item = value as? Record, let id = item["preview_id"] as? String,
+              UUID(uuidString: id) != nil,
+              let count = item["orphan_count"] as? UInt32,
+              let references = item["orphan_references"] as? [Record], count == references.count
             else {
               model.issue = "Invalid credential preview"
               return
             }
-            unused = item
+            if count == 0 {
+              // No cleanup authority is retained for an empty preview.
+              notice = model.t("Unused credentials") + " · 0"
+            } else {
+              unused = item
+            }
           }
         }
         Button(model.t("Migrate subscription")) {
@@ -111,11 +118,54 @@ struct MaintenanceActions: View {
   }
 }
 
+extension DesktopModel {
+  func reviewUpdate() async {
+    do {
+      let resolution = try await bridge.object("resolve_update_install")
+      let outcome = resolution.obj("outcome")
+      let version = outcome.string("version")
+      switch outcome.string("state") {
+      case "installed" where !version.isEmpty:
+        updateNotice = t("Installed") + " · " + version
+      case "failed" where !version.isEmpty && !outcome.string("code").isEmpty:
+        updateNotice =
+          t("Update v{version} was not installed").replacingOccurrences(
+            of: "{version}", with: version)
+          + " · " + outcome.string("code")
+        issue = updateNotice
+      case "none": break
+      default: throw DesktopError("Unexpected update outcome")
+      }
+      if let pending = resolution["pending"] as? Record {
+        guard !pending.string("version").isEmpty,
+          ["staged", "preparing", "committing"].contains(pending.string("phase"))
+        else {
+          throw DesktopError("Invalid pending update")
+        }
+        if pending.string("phase") == "staged" {
+          stagedVersion = pending.string("version")
+        } else {
+          updateNotice = pending.label("version") + " · " + pending.label("phase")
+        }
+      } else if resolution["pending"] is NSNull {
+        if settings.flag("check_for_updates") {
+          let result = try await bridge.object("check_for_updates")
+          guard result["available"] is Bool else { throw DesktopError("Invalid update response") }
+          update = result
+        }
+      } else {
+        throw DesktopError("Missing pending update state")
+      }
+    } catch { issue = error.localizedDescription }
+  }
+}
+
 struct UpdateActions: View {
   @Bindable var model: DesktopModel
   @State private var confirm = false
   var body: some View {
     VStack(spacing: 12) {
+      if let note = model.updateNotice { Text(note).textSelection(.enabled) }
       Button(model.t("Check for Update…")) {
         model.run("check_for_updates") { value in
           guard let update = value as? Record, update["available"] is Bool else {

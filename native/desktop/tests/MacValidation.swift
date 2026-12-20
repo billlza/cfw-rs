@@ -6,6 +6,8 @@ func validateWindow(_ window: NSWindow, model: DesktopModel) async throws {
   guard let output = ProcessInfo.processInfo.environment["CFW_CAPTURE_DIR"],
     let content = window.contentView
   else { throw DesktopError("Missing validation directory") }
+  try checkMaintenanceAdmission()
+  try checkAutomationEditor()
   let root = URL(fileURLWithPath: output)
   func capture(_ name: String) async throws {
     guard let content = window.contentView else { throw DesktopError("Missing view") }
@@ -108,4 +110,88 @@ private struct GlassStates: View {
     }.padding(26).frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Color(red: 0.05, green: 0.10, blue: 0.18)).ignoresSafeArea()
   }
+}
+
+private func checkMaintenanceAdmission() throws {
+  let id = UUID().uuidString.lowercased()
+  let profile = UUID().uuidString.lowercased()
+  let raw: Record = ["state": "challenge", "challenge": id, "generation": 19]
+  func challenge(_ payload: Record, handoff: Bool = true) throws -> HandoffChallenge? {
+    try HandoffChallenge.parse(boot: [
+      "migration_handoff": handoff, "migration_handoff_renderer_ready": payload,
+    ])
+  }
+  let issued = try challenge(raw)
+  guard let issued, Set(issued.arguments.keys) == ["generation", "challenge"],
+    issued.generation == 19, issued.challenge == id,
+    try challenge(["state": "published"]) == nil
+  else { throw DesktopError("Incorrect handoff dispatch") }
+  func mustReject(_ action: () throws -> Void) throws {
+    do { try action() } catch is DesktopError { return }
+    throw DesktopError("Invalid maintenance input was accepted")
+  }
+  try mustReject { _ = try challenge(raw, handoff: false) }
+  for bad: Any in [0, -1, true, 1.2, 4_294_967_296, "19"] {
+    var row = raw
+    row["generation"] = bad
+    try mustReject { _ = try challenge(row) }
+  }
+  try mustReject {
+    _ = try Retirement([
+      "state": "manual_cleanup_required", "action": "ignore", "message": "Unsupported",
+    ])
+  }
+  guard
+    try Retirement([
+      "state": "manual_cleanup_required", "action": "review_dns", "message": "Review DNS",
+    ]) == .dnsReview,
+    try Retirement(["state": "post_cutover_cleanup_required", "message": "Interrupted"]) == .recover
+  else { throw DesktopError("Incorrect maintenance action") }
+  let initial = ContinuousClock.now
+  var row: Record = [
+    "status": "ready", "target": "tunnel", "profile_id": profile, "receipt_id": id,
+    "valid_for_millis": 1000,
+  ]
+  func prepared() throws -> CutoverReceipt {
+    try CutoverReceipt(row, target: "tunnel", profile: profile, requested: initial)
+  }
+  let proof = try prepared()
+  guard proof.current(target: "tunnel", profile: profile, now: initial),
+    !proof.current(target: "system_proxy", profile: profile, now: initial),
+    !proof.current(target: "tunnel", profile: id, now: initial),
+    !proof.current(target: "tunnel", profile: profile, now: initial.advanced(by: .seconds(1)))
+  else { throw DesktopError("Cutover receipt binding failed") }
+  for bad: Any in [false, 0, 1.5, 300001] {
+    row["valid_for_millis"] = bad
+    try mustReject { _ = try prepared() }
+  }
+  row["valid_for_millis"] = 1000
+  row["profile_id"] = id
+  try mustReject { _ = try prepared() }
+  print("Maintenance challenge, recovery routing and receipt expiry passed")
+}
+
+private func checkAutomationEditor() throws {
+  let settings: Record = [
+    "shortcuts": [["action": "toggle_tunnel", "shortcut": "Control+Shift+T"]],
+    "network_enabled": true,
+    "network_rules": [
+      ["network": ["type": "ssid", "name": "校园"], "mode": "tunnel"],
+      ["network": ["type": "wifi"], "mode": "off"],
+    ],
+  ]
+  let snapshot: Record = ["settings": settings, "revision": "prior"]
+  var draft = try AutomationDraft(snapshot)
+  guard NSDictionary(dictionary: snapshot).isEqual(to: draft.arguments) else {
+    throw DesktopError("Automation editor did not preserve the source revision or ordered rules")
+  }
+  draft.keys["toggle_tunnel"] = " "
+  draft.rules[0].kind = "wired"
+  let edited = draft.arguments.obj("settings")
+  guard edited.rows("shortcuts").isEmpty,
+    edited.rows("network_rules").first?.obj("network")["name"] == nil
+  else {
+    throw DesktopError("Removed shortcut or Wi-Fi name survived editing")
+  }
+  print("Automation edits and revision round trip passed")
 }

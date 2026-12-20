@@ -126,6 +126,19 @@ impl AppHandle {
         }
     }
     pub(crate) fn restart(&self) -> ! {
+        // A replacement macOS process must not race the previous dashboard's
+        // lock. exec closes the non-inheritable instance lease before startup.
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::process::CommandExt;
+            let error = match std::env::current_exe() {
+                Ok(exe) => std::process::Command::new(exe).exec(),
+                Err(error) => error,
+            };
+            eprintln!("restart failed: {error}");
+            std::process::exit(1)
+        }
+        #[cfg(windows)]
         match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn()) {
             Ok(_) => std::process::exit(0),
             Err(error) => {

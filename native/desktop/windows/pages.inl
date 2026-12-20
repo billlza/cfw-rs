@@ -912,19 +912,12 @@ void Shell::workspace() {
         add(appearance, label(tr(L"Appearance"), 16, true));
         for (auto [mode, caption] : {std::pair{L"system", tr(L"system")}, std::pair{L"light", tr(L"light")},
                                      std::pair{L"dark", tr(L"dark")}}) {
-            add(appearance, button(
-                                caption,
-                                [this, mode, current] {
-                                    auto updated = Json::Parse(current.Stringify());
-                                    updated.Insert(L"theme", Value::CreateStringValue(mode));
-                                    Json args;
-                                    args.Insert(L"settings", updated);
-                                    call(L"write_settings_snapshot", args, [this](IJsonValue const &v) {
-                                        settings = v.GetObject();
-                                        refresh();
-                                    });
-                                },
-                                mode == text(current, L"theme")));
+            auto selected = mode == text(current, L"theme");
+            auto option = button(caption, [this, mode] { chooseTheme(mode); }, selected);
+            option.IsEnabled(ready && current.HasKey(L"theme") && !savingTheme);
+            if (selected)
+                Automation::AutomationProperties::SetItemStatus(option, tr(L"Selected"));
+            add(appearance, option);
         }
         add(body, panel(appearance));
         auto languages = stack(9, true);

@@ -144,13 +144,29 @@ public static class NativeTheme {
         $until=[datetime]::UtcNow.AddSeconds(8)
         do {
             Start-Sleep -Milliseconds 350
+            $caption=[regex]::Escape((Get-Label $choice))
+            $entry=Find-DesktopControl 'Button' "^$caption$"
+            $selected=$entry.Current.ItemStatus -ceq (Get-Label 'Selected')
             $sample=[NativeTheme]::Luminance($process.MainWindowHandle)
             $matchesChoice=switch($choice){
                 'dark' { $sample -gt 10 -and $sample -lt 130 }
                 'light' { $sample -gt 175 }
                 'system' { [math]::Abs($sample-$system) -lt 20 }
             }
-        }while(!$matchesChoice -and [datetime]::UtcNow -lt $until)
+        }while((!$matchesChoice -or !$selected) -and [datetime]::UtcNow -lt $until)
+        if(!$selected){
+            $warning=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) |
+                Where-Object {$_.Current.AutomationId -ceq 'DesktopWarning'} | Select-Object -First 1
+            $reason=switch -Regex ([string]$warning.Current.Name) {
+                'launch_at_login|registration|Login Item|display status' {'registration';break}
+                'preference|settings|access denied' {'settings I/O';break}
+                'invalid or missing|unknown command' {'command arguments';break}
+                'busy|unavailable' {'not ready';break}
+                '^$' {'no visible error';break}
+                default {'other UI error'}
+            }
+            throw "The native preference snapshot did not confirm $choice ($reason)"
+        }
         if(!$matchesChoice){throw "Rendered theme mismatch for $choice, luminance $sample"}
         Write-Output "WinUI $choice luminance $([math]::Round($sample,1))"
     }

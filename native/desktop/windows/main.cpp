@@ -372,6 +372,10 @@ struct Shell {
     void receive(Json const &packet);
     void launch();
     void theme();
+    void applyPreferences(Json const &snapshot);
+    void chooseTheme(wstring const &mode);
+    uint64_t preferencesRevision{};
+    bool savingTheme{};
     void navigate(unsigned target);
     void refresh();
     void render();
@@ -707,17 +711,18 @@ void Shell::refresh() {
             runtime = Json{};
             render();
         });
-    call(L"read_settings_snapshot", Json{}, [this](IJsonValue const &value) {
-        settings = value.GetObject();
-        setLanguage(text(settings, L"resolved_locale"));
-        if (!std::exchange(updateReviewed, true))
-            reviewUpdates(flag(object(settings, L"settings"), L"check_for_updates"));
-        auto themeValue = text(object(settings, L"settings"), L"theme");
-        root.RequestedTheme(themeValue == L"dark"    ? ElementTheme::Dark
-                            : themeValue == L"light" ? ElementTheme::Light
-                                                     : ElementTheme::Default);
-        render();
-    });
+    // A slow observation of a previous revision must not repaint a newer
+    // user choice. The login registration is queried on its own page.
+    if (!savingTheme) {
+        auto revisionAtRead = ++preferencesRevision;
+        Json options;
+        options.Insert(L"include_login_item_status",
+                       Value::CreateBooleanValue(page == 0 && generalSettings));
+        call(L"read_settings_snapshot", options, [this, revisionAtRead](IJsonValue const &value) {
+            if (revisionAtRead == preferencesRevision)
+                applyPreferences(value.GetObject());
+        });
+    }
     call(L"profiles_snapshot", Json{}, [this](IJsonValue const &value) {
         profiles = value.GetObject();
         loadPage();
@@ -748,8 +753,53 @@ void Shell::loadPage() {
             }
     }
 }
+void Shell::applyPreferences(Json const &snapshot) {
+    auto saved = snapshot.GetNamedObject(L"settings");
+    auto selected = saved.GetNamedString(L"theme");
+    if (selected != L"dark" && selected != L"light" && selected != L"system")
+        throw hresult_invalid_argument(tr(L"Invalid service response"));
+    setLanguage(text(snapshot, L"resolved_locale"));
+    settings = snapshot;
+    auto requested = selected == L"dark"    ? ElementTheme::Dark
+                     : selected == L"light" ? ElementTheme::Light
+                                            : ElementTheme::Default;
+    if (root.RequestedTheme() != requested)
+        root.RequestedTheme(requested);
+    // Programmatic brushes are not ThemeResource bindings. Apply the full
+    // confirmed palette even when WinUI delivers no ActualThemeChanged event.
+    theme();
+    if (!std::exchange(updateReviewed, true))
+        reviewUpdates(saved.GetNamedBoolean(L"check_for_updates"));
+}
+void Shell::chooseTheme(wstring const &mode) {
+    if (savingTheme || !ready || !settings.HasKey(L"settings")) {
+        error(tr(L"Service busy or unavailable"));
+        return;
+    }
+    auto next = Json::Parse(settings.GetNamedObject(L"settings").Stringify());
+    next.Insert(L"theme", Value::CreateStringValue(mode));
+    Json args;
+    args.Insert(L"settings", next);
+    savingTheme = true;
+    ++preferencesRevision;
+    call(
+        L"write_settings_snapshot", args,
+        [this, mode](auto const &result) {
+            savingTheme = false;
+            auto confirmed = result.GetObject();
+            if (!confirmed.GetNamedBoolean(L"persisted") ||
+                text(confirmed.GetNamedObject(L"settings"), L"theme") != mode)
+                throw hresult_invalid_argument(tr(L"Invalid service response"));
+            applyPreferences(confirmed);
+        },
+        [this] {
+            savingTheme = false;
+            render();
+        });
+}
 void Shell::theme() {
-    dark = root.ActualTheme() == ElementTheme::Dark;
+    auto requested = root.RequestedTheme();
+    dark = (requested == ElementTheme::Default ? root.ActualTheme() : requested) == ElementTheme::Dark;
     root.Background(dark ? blend(rgb(0x19395a), rgb(0x091729)) : blend(rgb(0xe1efff), rgb(0xf7fbff)));
     rail.Background(Brush(dark ? rgb(0x1a3048, 215) : rgb(0xffffff, 155)));
     workspaceFrame.Background(Brush(dark ? rgb(0x09182b, 195) : rgb(0xffffff, 172)));
@@ -828,6 +878,7 @@ void Shell::launch() {
     body.Spacing(14);
     auto main = stack(10);
     warning = label(L"", 13);
+    Automation::AutomationProperties::SetAutomationId(warning, L"DesktopWarning");
     warning.TextWrapping(TextWrapping::Wrap);
     warning.Visibility(Visibility::Collapsed);
     warning.Foreground(Brush(rgb(0xd07828)));
@@ -844,7 +895,16 @@ void Shell::launch() {
         if ((change.PreviousSize().Width < 1000) != (change.NewSize().Width < 1000))
             render();
     });
-    root.ActualThemeChanged([this](auto &&, auto &&) { theme(); });
+    root.ActualThemeChanged([this](auto &&, auto &&) {
+        // Let WinUI finish updating the inherited theme before rebuilding
+        // children. Explicit choices are applied by applyPreferences.
+        if (!queue.TryEnqueue([this] {
+                if (owner == this && root.RequestedTheme() == ElementTheme::Default &&
+                    dark != (root.ActualTheme() == ElementTheme::Dark))
+                    theme();
+            }))
+            error(tr(L"Service busy or unavailable"));
+    });
     window.Content(root);
     theme();
     timer.Interval(1s);

@@ -3,6 +3,7 @@ on:
   push:
     branches: [feature/native-desktop-0.6]
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 concurrency:
@@ -20,7 +21,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Verify native source identity
+        shell: pwsh
+        env:
+          EXPECTED_SOURCE: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if ((git rev-parse HEAD) -cne $env:EXPECTED_SOURCE -or $LASTEXITCODE) {throw 'Unexpected native source'}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: '1.99.1'
@@ -129,6 +137,132 @@ jobs:
           if ($LASTEXITCODE) {throw 'Rust tests failed'}
           cargo test --locked -p cfw-tauri-shell --test windows_update_journal -- --test-threads=1
           if ($LASTEXITCODE) {throw 'Windows updater tests failed'}
+
+  platform:
+    name: Windows shell, storage and process boundaries
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    runs-on: windows-2025
+    timeout-minutes: 70
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify source and read toolchain pins
+        id: pins
+        env:
+          EXPECTED_SOURCE: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          $source = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $source -cne $env:EXPECTED_SOURCE) { throw 'Source identity mismatch' }
+          $pins = Get-Content scripts/dependency_pins.env -Raw
+          foreach ($name in @('RUST_VERSION', 'NODE_VERSION', 'NPM_VERSION', 'NPM_ARCHIVE_SHA256', 'PYTHON_VERSION')) {
+            $pinMatches = [regex]::Matches($pins, "(?m)^${name}=([A-Za-z0-9.]+)\r?`$")
+            if ($pinMatches.Count -ne 1) { throw "Missing or ambiguous pin: $name" }
+            "$name=$($pinMatches[0].Groups[1].Value)" >> $env:GITHUB_OUTPUT
+          }
+          New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence') -ErrorAction Stop | Out-Null
+          [ordered]@{ source=$source; phase='initialized'; release_accepted=$false } |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/run-receipt.json') -Encoding utf8NoBOM
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: ${{ steps.pins.outputs.RUST_VERSION }}
+          components: clippy,rustfmt
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.pins.outputs.NODE_VERSION }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ steps.pins.outputs.PYTHON_VERSION }}
+      - name: Verify historical probe parser without launching any WebView
+        run: |
+          python -m unittest discover -s scripts/windows/tests -p test_webview_probe.py -v 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/webview-probe-tests.log')
+          if ($LASTEXITCODE -ne 0) { throw 'WebView2 readiness boundary tests failed' }
+      - name: Verify installed GUI probe receipt checks
+        run: |
+          python -m unittest discover -s scripts/windows/tests -p test_installed_gui_probes.py -v 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/installed-gui-probe-tests.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Installed GUI probe receipt tests failed' }
+      - name: Verify the providers session's health-check stand-in
+        run: |
+          python -m unittest discover -s scripts/windows/tests -p test_provider_stand_in.py -v 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/provider-stand-in-tests.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Provider stand-in tests failed' }
+      - name: Verify native desktop file boundaries
+        run: |
+          cargo clippy --locked -p cfw-windows-storage --all-targets -- -D warnings 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/native-storage-clippy.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows desktop storage Clippy failed' }
+          cargo test --locked -p cfw-windows-storage --all-targets 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/native-storage-tests.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows desktop native storage tests failed' }
+      - name: Verify Windows launch admission
+        run: |
+          $tests = Join-Path $env:RUNNER_TEMP 'cfw-desktop-launch-tests.exe'
+          New-Item -ItemType File -Path (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/native-launch-build.log') -ErrorAction Stop | Out-Null
+          rustc --edition=2024 --test apps/cfw-tauri-shell/src/launch.rs -D warnings -o $tests 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/native-launch-build.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows desktop launch test build failed' }
+          & $tests 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/native-launch-tests.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows desktop launch admission tests failed' }
+      - name: Verify native desktop build identity
+        run: |
+          cargo clippy --locked -p cfw-core --all-targets -- -D warnings 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/native-product-clippy.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows desktop product identity Clippy failed' }
+          cargo test --locked -p cfw-core product::tests 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/native-product-tests.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows desktop product identity test failed' }
+          cargo test --locked -p cfw-core update:: 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/native-update-contract-tests.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows desktop release target contract tests failed' }
+      - name: Verify native desktop process observations
+        env:
+          CFW_NATIVE_PROCESS_OBSERVATION_TESTS: '1'
+          CFW_NATIVE_SERVICE_SOURCE: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          cargo clippy --locked -p cfw-windows-engine --all-targets --features native-engine-validation,native-service-validation -- -D warnings 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/native-process-clippy.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows desktop process Clippy failed' }
+          cargo test --locked -p cfw-windows-engine --test desktop_process_observation 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/native-process-tests.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows desktop native process tests failed' }
+          cargo test --locked -p cfw-windows-engine --lib peer::observation::tests 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/native-process-error-tests.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows desktop process error classification failed' }
+          cargo run --locked -p cfw-windows-engine --features native-service-validation --example native-service-fixture -- --desktop-process-validation 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/native-medium-process-tests.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows medium-integrity desktop process observation failed' }
+      - name: Verify native shell dispatch
+        env:
+          CFW_NATIVE_SHELL_TESTS: '1'
+          CFW_NATIVE_SHELL_SOURCE: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          cargo clippy --locked -p cfw-platform --all-targets --features native-shell-validation -- -D warnings 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/native-shell-clippy.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows native shell Clippy failed' }
+          cargo build --locked -p cfw-platform --example native-shell-dispatch-fixture --features native-shell-validation 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/native-shell-build.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows native shell recipient build failed' }
+          $env:CFW_NATIVE_SHELL_FIXTURE = Join-Path $PWD 'target/debug/examples/native-shell-dispatch-fixture.exe'
+          cargo test --locked -p cfw-platform --test native_shell_dispatch --features native-shell-validation -- --test-threads=1 --nocapture 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/native-shell-tests.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows native shell dispatch validation failed' }
+      - name: Check the complete Windows desktop target
+        run: |
+          cargo check --locked -p cfw-tauri-shell --lib 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'cfw-desktop-evidence/check.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows desktop type check failed' }
+      - name: Verify that native validation did not modify the checkout
+        run: |
+          $changes = @(git status --porcelain=v1 --untracked-files=all)
+          if ($LASTEXITCODE -ne 0 -or $changes.Count) {throw 'Native validation changed the checkout'}
 
   package-inspection:
     name: Windows native update package inspection

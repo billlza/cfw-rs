@@ -7,7 +7,7 @@ param([string]$Runtime,[string]$DesktopDirectory,[string]$EngineDirectory,
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true' -or
-    $env:CFW_NATIVE_SERVICE_MUTATION_TESTS -cne '1' -or $Source -cne $env:GITHUB_SHA -or
+    $env:CFW_NATIVE_SERVICE_MUTATION_TESTS -cne '1' -or $Source -cne (& "$PSScriptRoot/desktop-source.ps1") -or
     $Installed -cne (Join-Path $env:ProgramFiles 'Clash for Windows') -or (Test-Path $Installed)) {
     throw 'Expected a clean upgrade runner'
 }

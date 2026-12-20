@@ -62,6 +62,35 @@ Run commands from the repository root. Use the pinned Rust toolchain.
   and uninstalls the MSI. Run this lane only on an empty, disposable hosted
   worker. The window job alone does not exercise installed services.
 
+## Compatibility and update verification
+
+- Run `python3 native/desktop/tests/verify-051.py <previous-checkout> [report.csv]`
+  against a checkout containing tag `v0.5.1-build.51006`. The script binds
+  each identifier to its native source location. It cannot verify the
+  semantics of a live command.
+- Run `python3 native/desktop/tests/verify-data.py <previous-checkout>` with
+  that exact tag checked out. The two builds share a temporary test directory
+  only. The older reader must preserve newer settings it cannot interpret.
+  Reverting the desktop after using new-only policies is unsupported.
+- On macOS, place the GitHub application archives and matching signatures in
+  `<assets>/v0.5.1/` and `<assets>/v0.5.1-build.51006/`. Run
+  `bash native/desktop/tests/verify-macos-update.sh <assets>` to verify
+  historical hashes, signatures, atomic exchange and compensation in a
+  temporary directory. This never launches those apps or operates services.
+  Historical archives lack the additional ML-DSA signature now required.
+- The Windows upgrade lane builds the old desktop, authority and WiX layout
+  from the previous tag. Both sides use the same checked engine and Wintun
+  payloads because the historical engine failed vulnerability scanning.
+  Separate source identities are recorded for the engine and desktop.
+  Qualification-only MSI copies inject failures during maintenance and
+  after activation. The successful upgrade uses the ordinary development
+  package. A subsequent lower-version install must be refused.
+- The copied Windows finisher runs before any GUI initialization, without
+  the adjacent bootstrap DLL. The macOS finisher can restore only its own
+  still-pinned, signed bundle following three explicit launch refusals.
+  Uncertain startup, an active lease, a changed journal, a running dashboard
+  or registered services prevent compensation.
+
 ## Release boundary
 
 Both macOS candidate builders use the existing offline Cargo and immutable
@@ -73,8 +102,8 @@ identifier and pinned signing inputs. The four localization resources are
 data files. No frontend assets are copied into the executable or app bundle.
 
 The earlier browser-based qualification scripts and UI history remain as
-migration references. The old Windows desktop qualification workflow still
-targets the previous shell. It needs native counterparts for its full set
-of scenarios, including upgrades, service recovery, background automation,
-leak protection and rollback. Development checks do not constitute release
-qualification on either platform.
+migration references. The Windows desktop workflow calls the native workflow
+and retains the platform checks. Validate any remaining production scenarios
+on installed, signed applications, including background automation, leak
+protection and service recovery. The development lanes do not attest to a
+released package.

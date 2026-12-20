@@ -4,8 +4,7 @@ $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:CFW_NATIVE_SERVICE_MUTATION_TESTS -cne '1'){throw 'Disposable GitHub-hosted Windows worker required'}
 $root=(Resolve-Path "$PSScriptRoot/../../..").Path
 Set-Location $root
-$source=git rev-parse HEAD
-if($source -cne $env:GITHUB_SHA){throw 'Checkout differs from event'}
+$source=& "$PSScriptRoot/desktop-source.ps1"
 $evidence=Join-Path $env:RUNNER_TEMP 'native-installed'
 $installed=Join-Path $env:ProgramFiles 'Clash for Windows'
 foreach ($location in @($installed,"$env:LOCALAPPDATA\Clash for Windows","$env:ProgramData\Clash for Windows")) {

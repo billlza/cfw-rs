@@ -15,7 +15,7 @@ $old=Get-Content "$previous/desktop/build-receipt.json" -Raw|ConvertFrom-Json
 $engine=Get-Content "$EngineDirectory/build-receipt.json" -Raw|ConvertFrom-Json
 $new=Get-Content "$NewPackage/development-receipt.json" -Raw|ConvertFrom-Json
 $info=[Diagnostics.FileVersionInfo]::GetVersionInfo($desktop)
-if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $Candidate -cne $env:GITHUB_SHA -or
+if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $Candidate -cne (& "$PSScriptRoot/desktop-source.ps1") -or
     $Candidate -cne $engine.product_source -or $Candidate -cne $new.source -or
     $engine.engine_version.TrimStart('v') -cne '1.14.4' -or $new.engine_sha256 -cne $engine.host_artifact.sha256 -or
     $new.engine_notices_sha256 -cne $engine.source_notices.archive.sha256 -or

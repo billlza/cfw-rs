@@ -192,6 +192,8 @@ struct Shell {
     void checkedProbe(wstring const &command, Json const &args);
     void showProbe();
     void profileActions(StackPanel const &rows, Json const &p);
+    void editProfile(Json const &args, wstring section);
+    bool savingProfile{};
     void credentials(wstring const &id, Array const &entries);
     void updateControls(StackPanel const &row);
     void reviewUpdates(bool check);
@@ -375,9 +377,9 @@ struct Shell {
         pending.emplace(id, Pending{std::move(result), std::move(failure)});
         if (!cfw_call(id, reinterpret_cast<uint8_t const *>(bytes.data()), bytes.size())) {
             auto entry = pending.extract(id);
+            error(wstring(tr(L"Request not accepted")) + L"   " + name);
             if (entry.mapped().failed)
                 entry.mapped().failed();
-            error(wstring(tr(L"Request not accepted")) + L"   " + name);
         }
     }
     void mutate(wstring const &name, Json const &args = Json{}) {
@@ -434,7 +436,8 @@ struct Shell {
     void observe();
     void showTray();
     void present(wstring const &title, UIElement const &content, wstring const &primary = {},
-                 Action submit = {}, Action cancel = {});
+                 Action submit = {}, Action cancel = {},
+                 std::function<void(TextBlock const &)> submitProfile = {});
     void dismissSheet();
     Action sheetCancel;
     void loadPage();

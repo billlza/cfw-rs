@@ -113,7 +113,7 @@ void Shell::dismissSheet() {
     root.Children().GetAt(0).Visibility(Visibility::Visible);
 }
 void Shell::present(wstring const &title, UIElement const &content, wstring const &primary, Action submit,
-                    Action cancel) {
+                    Action cancel, std::function<void(TextBlock const &)> submitProfile) {
     if (root.Children().Size() != 1)
         throw hresult_illegal_method_call(tr(L"Service busy or unavailable"));
     auto rows = stack(16);
@@ -123,20 +123,31 @@ void Shell::present(wstring const &title, UIElement const &content, wstring cons
     if (content)
         add(rows, content);
     auto validation = label(L"", 13);
+    Automation::AutomationProperties::SetAutomationId(validation, L"SheetValidation");
     validation.Foreground(Brush(rgb(0xcc5522)));
     validation.TextWrapping(TextWrapping::Wrap);
     validation.Visibility(Visibility::Collapsed);
     add(rows, validation);
     auto controls = stack(12, true);
     auto abort = [this] {
+        if (savingProfile)
+            return;
         auto closeAction = std::move(sheetCancel);
         dismissSheet();
         if (closeAction)
             closeAction();
     };
-    auto cancelButton = button(submit ? tr(L"Cancel") : tr(L"Close"), abort);
+    auto cancelButton = button((submit || submitProfile) ? tr(L"Cancel") : tr(L"Close"), abort);
     add(controls, cancelButton);
-    if (submit) {
+    if (submitProfile) {
+        add(controls, button(
+                          primary,
+                          [this, submitProfile, validation] {
+                              if (!savingProfile)
+                                  submitProfile(validation);
+                          },
+                          true));
+    } else if (submit) {
         add(controls, button(
                           primary,
                           [this, submit, validation] {
@@ -928,20 +939,8 @@ void Shell::workspace() {
                     tr(L"Select"), [this, args] { mutate(L"select_profile", args); }, flag(p, L"active"));
                 select.IsEnabled(!p.HasKey(L"error") && !flag(p, L"active"));
                 add(actions, select);
-                add(actions, button(tr(L"Edit"), [this, args] {
-                        call(L"read_profile_text", args, [this, args](IJsonValue const &data) {
-                            auto doc = data.GetObject();
-                            input(
-                                text(doc, L"name"), text(doc, L"body"),
-                                [this, args, doc](wstring content) {
-                                    auto out = with(L"body", content);
-                                    out.Insert(L"expected_digest", field(doc, L"digest"));
-                                    out.Insert(L"id", field(args, L"id"));
-                                    mutate(L"save_profile_text", out);
-                                },
-                                true);
-                        });
-                    }));
+                if (!p.HasKey(L"error"))
+                    add(actions, button(tr(L"Edit"), [this, args] { editProfile(args, L""); }));
                 if (text(p, L"source_kind") == L"subscription") {
                     if (!p.HasKey(L"error"))
                         add(actions,
@@ -963,8 +962,15 @@ void Shell::workspace() {
                                     [this, args] { mutate(L"delete_profile", args); });
                         }));
                 add(rows, actions);
-                if (!p.HasKey(L"error"))
+                if (!p.HasKey(L"error")) {
+                    auto sections = stack(8, true);
+                    add(sections, button(tr(L"Edit outbounds section"),
+                                         [this, args] { editProfile(args, L"outbounds"); }));
+                    add(sections,
+                        button(tr(L"Edit route section"), [this, args] { editProfile(args, L"route"); }));
+                    add(rows, sections);
                     profileActions(rows, p);
+                }
                 add(body, panel(rows));
             }
     } else if (page == 3) {

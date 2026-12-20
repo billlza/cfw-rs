@@ -100,36 +100,18 @@ struct ProfileOptions: View {
 extension Workspace {
   func edit(_ id: String, section: String? = nil) {
     model.run("read_profile_text", ["id": id]) { value in
-      guard let text = value as? Record else {
-        model.issue = "Invalid profile"
+      guard let text = value as? Record, let body = text["body"] as? String,
+        let digest = text["digest"] as? String
+      else {
+        model.issue = model.t("Invalid service response")
         return
       }
-      do {
-        var body = text.string("body")
-        if let section {
-          guard let document = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? Record,
-            let field = document[section]
-          else { throw DesktopError(model.t("Not provided")) }
-          body = String(
-            decoding: try JSONSerialization.data(
-              withJSONObject: field, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self)
-        }
-        editor = DocumentPanel(title: text.label("name"), value: body) { _, input in
-          var next = input
-          if let section {
-            guard
-              var document = try JSONSerialization.jsonObject(with: Data(text.string("body").utf8))
-                as? Record
-            else { throw DesktopError("Invalid profile") }
-            document[section] = try JSONSerialization.jsonObject(with: Data(input.utf8))
-            next = String(
-              decoding: try JSONSerialization.data(
-                withJSONObject: document, options: [.sortedKeys]), as: UTF8.self)
-          }
-          _ = try await model.bridge.invoke(
-            "save_profile_text", ["id": id, "body": next, "expected_digest": text.string("digest")])
-        }
-      } catch { model.issue = error.localizedDescription }
+      // Focusing a section must not parse and reserialize the document.
+      // The Rust save path validates the original draft and checks its digest.
+      editor = DocumentPanel(title: text.label("name"), value: body, section: section) { _, input in
+        _ = try await model.bridge.invoke(
+          "save_profile_text", ["id": id, "body": input, "expected_digest": digest])
+      }
     }
   }
 }

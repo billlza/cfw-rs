@@ -280,5 +280,23 @@
     "显示节点列表",
     "顯示節點列表",
     "ノード一覧を表示"
+  ],
+  "Edit outbounds section": [
+    "Edit outbounds section",
+    "编辑出站配置",
+    "編輯輸出設定",
+    "アウトバウンド設定を編集"
+  ],
+  "Edit route section": [
+    "Edit route section",
+    "编辑路由配置",
+    "編輯路由設定",
+    "ルーティング設定を編集"
+  ],
+  "Edit": [
+    "Edit",
+    "编辑",
+    "編輯",
+    "編集"
   ]
 }

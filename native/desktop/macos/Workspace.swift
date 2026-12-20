@@ -289,10 +289,13 @@ struct DocumentPanel: Identifiable {
   var value: String = ""
   var name: String = ""
   var importKind: String?
+  var section: String?
   var submit: ((String, String) async throws -> Void)?
 }
 struct Editor: View {
   @State var input: DocumentPanel
+  @State private var selection: TextSelection?
+  @FocusState private var editingBody: Bool
   @Environment(\.dismiss) var dismiss
   let model: DesktopModel
   @State private var error: String?
@@ -310,7 +313,19 @@ struct Editor: View {
               maxWidth: .infinity, alignment: .leading)
           }.frame(minHeight: 220, maxHeight: 450)
         } else {
-          TextEditor(text: $input.value).font(.body.monospaced()).frame(minHeight: 250)
+          TextEditor(text: $input.value, selection: $selection).font(.body.monospaced()).frame(
+            minHeight: 250
+          )
+          .focused($editingBody)
+          .task {
+            guard let key = input.section else { return }
+            editingBody = true
+            if let match = input.value.range(
+              of: "\"" + key + "\"\\s*:", options: .regularExpression)
+            {
+              selection = TextSelection(range: match)
+            }
+          }
         }
       }
       if let error { Text(error).foregroundStyle(.red) }

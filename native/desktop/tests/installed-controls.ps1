@@ -185,6 +185,30 @@ public static class NativeTheme {
         Write-Output "WinUI $choice luminance $([math]::Round($sample,1))"
     }
     Invoke-DesktopControl (Get-Label 'Profiles')
+    Invoke-DesktopControl (Get-Label 'Edit outbounds section')
+    $field=Find-DesktopControl 'TextBox' ([regex]::Escape((Get-Label 'Profile text')))
+    $pattern=[System.Windows.Automation.ValuePattern]::Pattern
+    $originalText=$field.GetCurrentPattern($pattern).Current.Value
+    if($originalText -notmatch '"outbounds"'){throw 'The selected profile did not open'}
+    $invalid='{"outbounds":['
+    $field.GetCurrentPattern($pattern).SetValue($invalid)
+    Invoke-DesktopControl (Get-Label 'Apply')
+    $until=[datetime]::UtcNow.AddSeconds(15)
+    do {
+        Start-Sleep -Milliseconds 250
+        $message=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) |
+            Where-Object {$_.Current.AutomationId -ceq 'SheetValidation' -and $_.Current.Name.Length -gt 0} | Select-Object -First 1
+    }while(!$message -and [datetime]::UtcNow -lt $until)
+    if(!$message){throw 'The invalid document must produce a visible validation error'}
+    $field=Find-DesktopControl 'TextBox' ([regex]::Escape((Get-Label 'Profile text')))
+    $draft=$field.GetCurrentPattern($pattern).Current
+    if($draft.IsReadOnly -or $draft.Value -cne $invalid){throw 'A rejected profile must stay editable'}
+    Invoke-DesktopControl (Get-Label 'Cancel')
+    Invoke-DesktopControl (Get-Label 'Edit route section')
+    $field=Find-DesktopControl 'TextBox' ([regex]::Escape((Get-Label 'Profile text')))
+    if($field.GetCurrentPattern($pattern).Current.Value -cne $originalText){throw 'The rejected edit changed the stored profile'}
+    Invoke-DesktopControl (Get-Label 'Cancel')
+    Write-Output 'Verified section editors, rejected draft retention and unchanged saved profile'
     Invoke-DesktopControl (Get-Label 'Rename')
     $name=Find-DesktopControl 'TextBox' '.*'
     $name.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('CFW revision check')

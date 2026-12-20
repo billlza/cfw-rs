@@ -236,6 +236,69 @@ fire_and_forget Shell::showCode(Shell *requestor, hstring svg) {
                          wstring(e.message()));
     }
 }
+// Select the requested section in the original text. Keep a rejected
+// draft open until the user cancels or Rust accepts a digest-checked save.
+void Shell::editProfile(Json const &args, wstring section) {
+    call(L"read_profile_text", args, [this, args, section](auto const &value) {
+        if (page != 2)
+            return;
+        auto doc = value.GetObject();
+        auto digest = doc.GetNamedString(L"digest");
+        auto bodyText = wstring(doc.GetNamedString(L"body"));
+        TextBox box;
+        box.Text(bodyText);
+        box.AcceptsReturn(true);
+        box.TextWrapping(TextWrapping::Wrap);
+        box.MinHeight(220);
+        box.MaxHeight(365);
+        Automation::AutomationProperties::SetName(box, tr(L"Profile text"));
+        present(text(doc, L"name"), box, tr(L"Apply"), {}, {},
+                [this, args, digest, box](TextBlock const &validation) {
+                    if (!ready || editing) {
+                        validation.Text(tr(L"Service busy or unavailable"));
+                        validation.Visibility(Visibility::Visible);
+                        return;
+                    }
+                    auto out = with(L"body", box.Text());
+                    out.Insert(L"id", field(args, L"id"));
+                    out.Insert(L"expected_digest", Value::CreateStringValue(digest));
+                    savingProfile = true;
+                    box.IsReadOnly(true);
+                    validation.Visibility(Visibility::Collapsed);
+                    auto rejected = [this, box, validation] {
+                        savingProfile = false;
+                        box.IsReadOnly(false);
+                        validation.Text(warning.Text());
+                        validation.Visibility(Visibility::Visible);
+                        box.Focus(FocusState::Programmatic);
+                    };
+                    try {
+                        call(
+                            L"save_profile_text", out,
+                            [this](auto const &) {
+                                savingProfile = false;
+                                dismissSheet();
+                                refresh();
+                            },
+                            rejected);
+                    } catch (...) {
+                        savingProfile = false;
+                        box.IsReadOnly(false);
+                        throw;
+                    }
+                });
+        if (!section.empty()) {
+            auto fieldName = L"\"" + section + L"\"";
+            auto pos = bodyText.find(fieldName);
+            if (pos != wstring::npos) {
+                auto end = bodyText.find_first_not_of(L" \r\n\t", pos + fieldName.size());
+                if (end != wstring::npos && bodyText[end] == L':')
+                    box.Select(static_cast<int32_t>(pos), static_cast<int32_t>(end - pos + 1));
+            }
+        }
+    });
+}
+
 void Shell::profileActions(StackPanel const &rows, Json const &p) {
     auto actions = stack(8, true);
     auto name = text(p, L"name"), id = text(p, L"id");

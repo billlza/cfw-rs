@@ -191,3 +191,8 @@ Unused	未使用	未使用	未使用
 Runtime configuration	运行配置	執行中設定	実行時の設定
 Unable to copy proxy commands	无法复制代理命令	無法複製代理指令	プロキシコマンドをコピーできません
 Selected	已选择	已選取	選択中
+Updated subscriptions	已更新订阅	已更新訂閱	更新済みのサブスクリプション
+Local profiles skipped	已略过本地配置	已略過本機設定	除外したローカルプロファイル
+Credential cleanup pending	待清理旧凭据	待清理舊憑證	認証情報の整理待ち
+Show node list	显示节点列表	顯示節點列表	ノード一覧を表示
+Latency test time limit reached	测速达到时间上限	測速達到時間上限	遅延テストが制限時間に達しました

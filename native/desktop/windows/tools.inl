@@ -88,6 +88,11 @@ void Shell::savedGroups(wstring const &id) {
         if (!active)
             return;
         auto doc = value.GetObject(), saved = object(doc, L"proxy_selections");
+        if (savedDigest != text(doc, L"digest")) {
+            stopLatency = true;
+            latencies.clear();
+            savedDigest = text(doc, L"digest");
+        }
         auto source = Json::Parse(text(doc, L"body"));
         Json proxies;
         Array groups;
@@ -105,6 +110,15 @@ void Shell::savedGroups(wstring const &id) {
         append(object(doc, L"app_selector"), L"members", L"selector");
         for (auto const &v : array(source, L"outbounds"))
             append(v.GetObject(), L"outbounds", text(v.GetObject(), L"type"));
+        if (!groups.Size()) {
+            Array nodes;
+            for (auto const &v : array(source, L"outbounds"))
+                nodes.Append(v.GetObject().GetNamedValue(L"tag"));
+            auto section = with(L"name", tr(L"Configured nodes"));
+            section.Insert(L"kind", Value::CreateStringValue(L"readonly"));
+            section.Insert(L"options", nodes);
+            groups.Append(section);
+        }
         proxies.Insert(L"groups", groups);
         controller = Json{};
         controller.Insert(L"proxies", proxies);
@@ -303,6 +317,125 @@ void Shell::migrateSubscription() {
     });
 }
 
+fire_and_forget Shell::dropFiles(Shell *requestor, DragEventArgs args) {
+    using namespace winrt::Windows::ApplicationModel::DataTransfer;
+    using namespace winrt::Windows::Storage;
+    auto deferral = args.GetDeferral();
+    try {
+        auto items = co_await args.DataView().GetStorageItemsAsync();
+        std::vector<wstring> paths;
+        for (auto const &item : items) {
+            if (!item.IsOfType(StorageItemTypes::File))
+                continue;
+            auto path = wstring(item.Path());
+            auto pos = path.rfind(L'.');
+            if (pos == wstring::npos)
+                continue;
+            auto ext = path.c_str() + pos;
+            if (!_wcsicmp(ext, L".yaml") || !_wcsicmp(ext, L".yml") || !_wcsicmp(ext, L".json") ||
+                !_wcsicmp(ext, L".conf") || !_wcsicmp(ext, L".txt"))
+                paths.push_back(std::move(path));
+        }
+        if (owner == requestor) {
+            if (!owner->ready || owner->editing || owner->root.Children().Size() != 1)
+                owner->error(owner->tr(L"Service busy or unavailable"));
+            else if (paths.empty())
+                owner->error(owner->tr(L"Drag-drop requires a JSON, YAML, or node-link text profile"));
+            else {
+                args.AcceptedOperation(DataPackageOperation::Copy);
+                owner->navigate(2);
+                std::reverse(paths.begin(), paths.end());
+                owner->editing = true;
+                owner->importFiles(std::move(paths));
+            }
+        }
+    } catch (hresult_error const &e) {
+        if (owner == requestor)
+            owner->error(e.message());
+    } catch (std::exception const &e) {
+        if (owner == requestor)
+            owner->error(to_hstring(e.what()));
+    }
+    deferral.Complete();
+}
+
+void Shell::importFiles(std::vector<wstring> paths) {
+    auto args = with(L"path", paths.back());
+    paths.pop_back();
+    args.Insert(L"activate", Value::CreateBooleanValue(true));
+    call(
+        L"import_profile_file", args,
+        [this, pendingFiles = std::move(paths)](auto const &) mutable {
+            if (!pendingFiles.empty())
+                return importFiles(std::move(pendingFiles));
+            editing = false;
+            refresh();
+        },
+        [this] {
+            editing = false;
+            loadPage();
+            render();
+        });
+}
+
+void Shell::progress(Json const &data) {
+    if (preparingVersion.empty() || text(data, L"version") != preparingVersion)
+        return;
+    auto phase = text(data, L"phase");
+    if (phase == L"verifying")
+        updateProgress = tr(L"Verifying update…");
+    else if (phase == L"downloading") {
+        auto bytes = data.GetNamedNumber(L"downloaded");
+        auto total = data.GetNamedValue(L"total");
+        if (bytes < 0)
+            throw hresult_invalid_argument(tr(L"Invalid service response"));
+        updateProgress = tr(L"Downloading update…");
+        if (total.ValueType() == Kind::Null)
+            updateProgress += std::format(L"  {:.1f} MiB", bytes / 1048576.);
+        else if (total.GetNumber() > 0 && bytes <= total.GetNumber())
+            updateProgress += std::format(L"  {}%", static_cast<unsigned>(bytes * 100 / total.GetNumber()));
+        else
+            throw hresult_invalid_argument(tr(L"Invalid service response"));
+    } else
+        throw hresult_invalid_argument(tr(L"Invalid service response"));
+    if (progressLabel)
+        progressLabel.Text(updateProgress);
+}
+
+void Shell::cancelUpdate() {
+    if (cancellingUpdate || committingUpdate)
+        return;
+    cancellingUpdate = true;
+    call(
+        L"cancel_update_install", Json{},
+        [this](auto const &data) {
+            cancellingUpdate = false;
+            auto cancelled = text(data.GetObject(), L"cancelled");
+            if (cancelled == L"staged" || cancelled == L"preparation")
+                stagedVersion.clear();
+            else if (cancelled == L"nothing")
+                reviewUpdates(false);
+            else
+                throw hresult_invalid_argument(tr(L"Invalid service response"));
+            render();
+        },
+        [this] {
+            cancellingUpdate = false;
+            render();
+        });
+}
+
+void Shell::commitUpdate(Json const &args) {
+    if (committingUpdate || cancellingUpdate || stagedVersion.empty() ||
+        stagedVersion != text(args, L"expected_version"))
+        return;
+    committingUpdate = true;
+    call(L"commit_update_install", args, {}, [this] {
+        committingUpdate = false;
+        reviewUpdates(false);
+    });
+}
+
 void Shell::reviewUpdates(bool check) {
     call(L"resolve_update_install", Json{}, [this, check](auto const &data) {
         auto result = data.GetObject();
@@ -329,12 +462,14 @@ void Shell::reviewUpdates(bool check) {
                 stagedVersion = requested;
             else
                 updateNotice = requested + L" · " + phase;
-        } else if (check) {
-            call(L"check_for_updates", Json{}, [this](auto const &value) {
-                update = value.GetObject();
-                if (page == 8)
-                    render();
-            });
+        } else {
+            stagedVersion.clear();
+            if (check)
+                call(L"check_for_updates", Json{}, [this](auto const &value) {
+                    update = value.GetObject();
+                    if (page == 8)
+                        render();
+                });
         }
         if (page == 8)
             render();
@@ -344,20 +479,18 @@ void Shell::reviewUpdates(bool check) {
 void Shell::updateControls(StackPanel const &row) {
     if (!updateNotice.empty())
         add(row, label(updateNotice));
+    if (!preparingVersion.empty()) {
+        progressLabel = label(updateProgress);
+        add(row, progressLabel);
+        add(row, button(tr(L"Cancel download"), [this] { cancelUpdate(); }));
+        return;
+    }
     if (!stagedVersion.empty()) {
         auto args = with(L"expected_version", stagedVersion);
         add(row, button(wstring(tr(L"Install and restart")) + L" · " + stagedVersion, [this, args] {
-                confirm(tr(L"Install and restart?"),
-                        [this, args] { call(L"commit_update_install", args); });
+                confirm(tr(L"Install and restart?"), [this, args] { commitUpdate(args); });
             }));
-        add(row, button(tr(L"Cancel download"), [this] {
-                call(L"cancel_update_install", Json{}, [this](auto const &data) {
-                    if (text(data.GetObject(), L"cancelled").empty())
-                        throw hresult_invalid_argument(tr(L"Invalid service response"));
-                    stagedVersion.clear();
-                    render();
-                });
-            }));
+        add(row, button(tr(L"Cancel download"), [this] { cancelUpdate(); }));
         return;
     }
     add(row, button(
@@ -388,18 +521,36 @@ void Shell::updateControls(StackPanel const &row) {
     add(row, button(tr(L"Release page"), [this, args] { call(L"open_available_update", args); }));
     if (flag(object(update, L"install"), L"supported")) {
         add(row, button(tr(L"Download and verify"), [this, args, version] {
-                call(L"prepare_update_install", args, [this, args, version](auto const &data) {
-                    if (text(data.GetObject(), L"version") != version) {
-                        error(tr(L"Version changed"));
-                        return;
-                    }
-                    present(
-                        version + L" · " + tr(L"Install and restart?"), nullptr, tr(L"Install and restart"),
-                        [this, args] { call(L"commit_update_install", args); },
-                        [this] { call(L"cancel_update_install"); });
-                });
+                if (!preparingVersion.empty() || !stagedVersion.empty() || cancellingUpdate)
+                    return;
+                preparingVersion = version;
+                updateProgress = tr(L"Downloading update…");
+                render();
+                auto finished = [this] {
+                    preparingVersion.clear();
+                    updateProgress.clear();
+                    render();
+                };
+                call(
+                    L"prepare_update_install", args,
+                    [this, args, version, finished](auto const &data) {
+                        if (data.ValueType() != Kind::Object ||
+                            text(data.GetObject(), L"version") != version) {
+                            finished();
+                            error(tr(L"Version changed"));
+                            reviewUpdates(false);
+                            return;
+                        }
+                        stagedVersion = version;
+                        finished();
+                        if (page == 8 && !cancellingUpdate && root.Children().Size() == 1)
+                            present(
+                                version + L" · " + tr(L"Install and restart?"), nullptr,
+                                tr(L"Install and restart"), [this, args] { commitUpdate(args); },
+                                [this] { cancelUpdate(); });
+                    },
+                    finished);
             }));
-        add(row, button(tr(L"Cancel download"), [this] { call(L"cancel_update_install"); }));
     } else
         add(row, label(text(object(update, L"install"), L"code", tr(L"In-app update unavailable")), 13,
                        false, true));

@@ -148,6 +148,7 @@ extension DesktopModel {
           updateNotice = pending.label("version") + " · " + pending.label("phase")
         }
       } else if resolution["pending"] is NSNull {
+        stagedVersion = nil
         if settings.flag("check_for_updates") {
           let result = try await bridge.object("check_for_updates")
           guard result["available"] is Bool else { throw DesktopError("Invalid update response") }
@@ -203,17 +204,29 @@ struct UpdateActions: View {
       }
       if let version = model.stagedVersion {
         Button(model.t("Install and restart") + " · " + version) { confirm = true }.disabled(
-          model.busy)
+          model.busy || model.cancellingUpdate)
       }
-      if model.preparing || model.stagedVersion != nil {
+      if let progress = model.updateProgress {
+        HStack {
+          ProgressView().controlSize(.small)
+          Text(progress).monospacedDigit()
+        }
+      }
+      if model.preparingVersion != nil || model.stagedVersion != nil {
         Button(model.t("Cancel")) {
+          model.cancellingUpdate = true
           Task {
+            defer { model.cancellingUpdate = false }
             do {
               let result = try await model.bridge.object("cancel_update_install")
-              if result["cancelled"] is String { model.stagedVersion = nil }
+              switch result.string("cancelled") {
+              case "staged", "preparation": model.stagedVersion = nil
+              case "nothing": await model.reviewUpdate()
+              default: model.issue = model.t("Invalid service response")
+              }
             } catch { model.issue = error.localizedDescription }
           }
-        }
+        }.disabled(model.cancellingUpdate || (model.busy && model.preparingVersion == nil))
       }
     }.confirmationDialog(
       model.t("Install and restart?"), isPresented: $confirm, presenting: model.stagedVersion

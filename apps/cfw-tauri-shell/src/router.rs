@@ -659,6 +659,13 @@ pub(crate) async fn invoke(
                 .await?,
             )
         }
+        "update_all_profiles" => {
+            check_keys(&args, &[])?;
+            value(
+                commands::update_all_profiles(app.clone(), app.state(), app.state(), app.state())
+                    .await?,
+            )
+        }
         "update_profile" => {
             check_keys(&args, &["id"])?;
             value(

@@ -24,6 +24,8 @@ void Shell::navigate(unsigned target) {
     }
     firstRow = 0;
     scroll.ChangeView(nullptr, box_value(0.).as<IReference<double>>(), nullptr, true);
+    if (target != 1)
+        stopLatency = true;
     page = target;
     selection.clear();
     query.clear();
@@ -725,10 +727,37 @@ void Shell::workspace() {
             }));
         if (page == 2) {
             subscriptionInterval(actions);
+            add(actions, button(tr(L"Update all"), [this] {
+                    if (editing || !ready) {
+                        error(tr(L"Service busy or unavailable"));
+                        return;
+                    }
+                    editing = true;
+                    call(
+                        L"update_all_profiles", Json{},
+                        [this](auto const &value) {
+                            editing = false;
+                            auto result = value.GetObject();
+                            auto messageText =
+                                wstring(tr(L"Updated subscriptions")) + L"  " + text(result, L"updated") +
+                                L"\n" + tr(L"Local profiles skipped") + L"  " + text(result, L"local") +
+                                L"\n" + tr(L"Credential cleanup pending") + L"  " +
+                                text(result, L"cleanup_pending");
+                            for (auto const &failure : result.GetNamedArray(L"failures"))
+                                messageText += L"\n" + text(failure.GetObject(), L"name") + L" · " +
+                                               text(failure.GetObject(), L"reason");
+                            refresh();
+                            info(tr(L"Update all"), messageText);
+                        },
+                        [this] {
+                            editing = false;
+                            render();
+                        });
+                }));
             add(actions, button(tr(L"Import from URL"), [this] {
                     input(tr(L"Subscription URL"), L"", [this](wstring value) {
                         auto a = with(L"url", value);
-                        a.Insert(L"activate", Value::CreateBooleanValue(false));
+                        a.Insert(L"activate", Value::CreateBooleanValue(true));
                         mutate(L"import_profile_url", a);
                     });
                 }));
@@ -741,7 +770,7 @@ void Shell::workspace() {
             add(actions, button(tr(L"Import from file"), [this] {
                     input(tr(L"Profile file path"), L"", [this](wstring value) {
                         auto a = with(L"path", value);
-                        a.Insert(L"activate", Value::CreateBooleanValue(false));
+                        a.Insert(L"activate", Value::CreateBooleanValue(true));
                         mutate(L"import_profile_file", a);
                     });
                 }));
@@ -761,6 +790,18 @@ void Shell::workspace() {
                         });
                     }
                 }));
+            add(actions, button(tr(L"Copy"), [this] {
+                    using namespace winrt::Windows::ApplicationModel::DataTransfer;
+                    wstring content;
+                    for (auto const &line : logs)
+                        content += line + L"\r\n";
+                    if (content.empty())
+                        return;
+                    DataPackage package;
+                    package.SetText(content);
+                    Clipboard::SetContent(package);
+                    Clipboard::Flush();
+                }));
             add(actions, button(tr(L"Clear"), [this] {
                     logs.clear();
                     render();
@@ -774,35 +815,7 @@ void Shell::workspace() {
         if (flag(p.GetObject(), L"active"))
             profile = text(p.GetObject(), L"id");
     if (page == 1) {
-        for (auto const &value : array(object(controller, L"proxies"), L"groups")) {
-            auto group = value.GetObject();
-            auto name = text(group, L"name");
-            auto rows = stack();
-            add(rows, label(name, 16, true));
-            for (auto const &node : array(group, L"options")) {
-                auto option = wstring(node.GetString());
-                if (!match(option))
-                    continue;
-                auto args = with(L"group", name);
-                args.Insert(L"proxy", node);
-                if (!profile.empty())
-                    args.Insert(L"profile_id", Value::CreateStringValue(profile));
-                auto b = button(
-                    option, [this, args] { mutate(L"select_proxy", args); }, text(group, L"now") == option);
-                b.IsEnabled(_wcsicmp(text(group, L"kind").c_str(), L"selector") == 0);
-                add(rows, b);
-            }
-            add(rows, button(tr(L"Test latency"), [this, group, profile] {
-                    Json args;
-                    if (!profile.empty())
-                        args.Insert(L"profile_id", Value::CreateStringValue(profile));
-                    args.Insert(L"proxies", array(group, L"options"));
-                    call(L"test_proxy_delays", args, [this](auto const &data) {
-                        info(tr(L"Node latency"), wstring(data.Stringify()));
-                    });
-                }));
-            add(body, panel(rows));
-        }
+        proxyPage(profile);
     } else if (page == 2) {
         for (auto key : {L"profiles", L"invalid_profiles"})
             for (auto const &value : array(profiles, key)) {
@@ -832,7 +845,17 @@ void Shell::workspace() {
                                 true);
                         });
                     }));
-                add(actions, button(tr(L"Update"), [this, args] { mutate(L"update_profile", args); }));
+                if (text(p, L"source_kind") == L"subscription") {
+                    if (!p.HasKey(L"error"))
+                        add(actions,
+                            button(tr(L"Update"), [this, args] { mutate(L"update_profile", args); }));
+                    else
+                        add(actions, button(tr(L"Show subscription URL"), [this, args] {
+                                call(L"read_profile_source_url", args, [this](auto const &value) {
+                                    info(tr(L"Show subscription URL"), wstring(value.GetString()));
+                                });
+                            }));
+                }
                 add(actions,
                     button(tr(L"Show in folder"), [this, args] { call(L"reveal_profile", args); }));
                 add(actions, button(tr(L"Edit externally"),
@@ -939,6 +962,7 @@ void Shell::workspace() {
             add(languages, control);
         }
         add(body, panel(languages));
+        add(body, button(tr(L"Startup apps"), [this] { call(L"open_login_items_settings"); }));
         add(body, button(tr(L"Check settings files"), [this] { settingsRepair(); }));
         add(body, button(tr(L"Restore defaults"), [this] {
                 confirm(tr(L"Restore defaults?"), [this] { mutate(L"reset_settings_snapshot"); });
@@ -1037,6 +1061,8 @@ void Shell::workspace() {
                               nullptr, SW_SHOWNORMAL);
             }));
         add(row, button(tr(L"Quit Clash for Windows"), [this] { quit(); }));
+        add(row, button(tr(L"Force Quit"),
+                        [this] { confirm(tr(L"Force Quit"), [this] { call(L"force_quit_app"); }); }));
         add(body, panel(row, 32));
     }
     if (body.Children().Size() == 2 && page < 7)

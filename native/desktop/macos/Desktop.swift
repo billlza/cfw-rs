@@ -87,6 +87,7 @@ struct DesktopView: View {
     .foregroundStyle(
       dark ? Color(red: 0.93, green: 0.96, blue: 1) : Color(red: 0.1, green: 0.17, blue: 0.29)
     )
+    .dropDestination(for: URL.self) { files, _ in model.importDroppedProfiles(files) }
     .environment(\.colorScheme, dark ? .dark : .light)
     .font(
       model.settings.string("font_family").isEmpty

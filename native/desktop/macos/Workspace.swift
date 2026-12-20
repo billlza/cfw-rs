@@ -304,12 +304,16 @@ struct Workspace: View {
   @State private var removal: Record?
   @State private var logLevel = "all"
   @State private var noTimeout = false
+  @State private var showNodes = true
+  @State private var breakConnections = false
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       if model.page != .settings && model.page != .feedback {
         HStack {
           TextField(model.t("Search"), text: $query).textFieldStyle(.roundedBorder)
           if model.page == .profiles {
+            Button(model.t("Update all")) { updateAllProfiles() }
+              .disabled(!model.ready || model.busy)
             ProfileOptions(model: model)
             importMenu
           }
@@ -318,6 +322,18 @@ struct Workspace: View {
               ForEach(["all", "debug", "info", "warn", "error"], id: \.self) { Text($0).tag($0) }
             }.frame(width: 100)
             Button(model.t(model.pauseLogs ? "Resume" : "Pause")) { model.toggleStream(log: true) }
+            Button(model.t("Copy")) {
+              let content = model.lines.map { record in
+                let time = record.string("time")
+                let level = record.string("level")
+                return "[" + time + "] " + level + " " + record.string("message")
+              }.joined(separator: "\n")
+              NSPasteboard.general.clearContents()
+              if !NSPasteboard.general.setString(content, forType: .string) {
+                model.issue = model.t("Copy logs refused: {error}").replacingOccurrences(
+                  of: "{error}", with: "NSPasteboard")
+              }
+            }.disabled(model.lines.isEmpty)
             Button(model.t("Clear")) { model.lines = [] }
           }
           if model.page == .providers, let profile = model.active {
@@ -336,21 +352,25 @@ struct Workspace: View {
           }
         }
       }
-      ScrollView {
-        LazyVStack(alignment: .leading, spacing: 10) {
-          switch model.page {
-          case .profiles: profiles
-          case .proxies: proxies
-          case .providers: providers
-          case .rules: rows(model.rules)
-          case .logs:
-            rows(
-              model.lines.reversed().filter { logLevel == "all" || $0.string("level") == logLevel })
-          case .settings: settings
-          case .feedback: about
-          default: EmptyView()
-          }
-        }.frame(maxWidth: .infinity, alignment: .leading)
+      ScrollViewReader { reader in
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 10) {
+            switch model.page {
+            case .profiles: profiles
+            case .proxies: proxyGrid(reader)
+            case .providers: providers
+            case .rules: rows(model.rules)
+            case .logs:
+              rows(
+                model.lines.reversed().filter {
+                  logLevel == "all" || $0.string("level") == logLevel
+                })
+            case .settings: settings
+            case .feedback: about
+            default: EmptyView()
+            }
+          }.frame(maxWidth: .infinity, alignment: .leading)
+        }
       }
     }.sheet(item: $editor) { Editor(input: $0, model: model) }
       .sheet(item: $automation) { AutomationForm(model: model, draft: $0) }
@@ -380,6 +400,24 @@ struct Workspace: View {
       model.issue = error.localizedDescription
     }
   }
+  func updateAllProfiles() {
+    model.run("update_all_profiles") { value in
+      guard let result = value as? Record, let updated = result["updated"] as? Int,
+        let local = result["local"] as? Int, let cleanup = result["cleanup_pending"] as? Int,
+        let failed = result["failures"] as? [Record]
+      else {
+        model.issue = model.t("Invalid service response")
+        return
+      }
+      var lines = [
+        model.t("Updated subscriptions") + "  " + String(updated),
+        model.t("Local profiles skipped") + "  " + String(local),
+        model.t("Credential cleanup pending") + "  " + String(cleanup),
+      ]
+      lines += failed.map { $0.label("name") + " · " + $0.label("reason") }
+      editor = DocumentPanel(title: model.t("Update all"), value: lines.joined(separator: "\n"))
+    }
+  }
   var importMenu: some View {
     Menu(model.t("Import")) {
       ForEach(["url", "text"], id: \.self) { kind in
@@ -387,7 +425,7 @@ struct Workspace: View {
           editor = DocumentPanel(title: model.t("Import"), importKind: kind) { name, value in
             var args: Record = [kind == "url" ? "url" : "body": value]
             if !name.isEmpty { args["name"] = name }
-            if kind == "url" { args["activate"] = false }
+            if kind == "url" { args["activate"] = true }
             _ = try await model.bridge.invoke("import_profile_" + kind, args)
           }
         }
@@ -396,7 +434,7 @@ struct Workspace: View {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         if panel.runModal() == .OK, let url = panel.url {
-          model.run("import_profile_file", ["path": url.path, "activate": false])
+          model.run("import_profile_file", ["path": url.path, "activate": true])
         }
       }
     }.fixedSize().disabled(!model.ready || model.busy)
@@ -427,14 +465,24 @@ struct Workspace: View {
   @ViewBuilder func profileActions(_ row: Record) -> some View {
     let id = row.string("id")
     Button(model.t("Select")) { model.run("select_profile", ["id": id]) }.disabled(
-      row.flag("active"))
+      row.flag("active") || row["error"] != nil)
     Button(model.t("Edit")) { edit(id) }
     Button(model.t("Edit outbounds section")) { edit(id, section: "outbounds") }
     Button(model.t("Edit route section")) { edit(id, section: "route") }
     if row.flag("active") { Button(model.t("Apply")) { model.run("apply_active_profile") } }
     Button(model.t("Edit externally")) { model.run("open_profile_externally", ["id": id]) }
     if row.string("source_kind").lowercased() == "subscription" {
-      Button(model.t("Update")) { model.run("update_profile", ["id": id]) }
+      Button(model.t("Show subscription URL")) {
+        model.run("read_profile_source_url", ["id": id]) { data in
+          guard let source = data as? String else {
+            model.issue = model.t("Invalid service response")
+            return
+          }
+          editor = DocumentPanel(title: model.t("Show subscription URL"), value: source)
+        }
+      }
+      Button(model.t("Update")) { model.run("update_profile", ["id": id]) }.disabled(
+        row["error"] != nil)
       Button(model.t("QRCode")) {
         model.run("profile_qrcode_svg", ["id": id]) { result in
           guard let url = (result as? Record)?["source_url"] as? String else {
@@ -480,7 +528,7 @@ struct Workspace: View {
     Button(model.t("Delete"), role: .destructive) { removal = row }.disabled(
       row.flag("active") || row.flag("selected"))
   }
-  @ViewBuilder var proxies: some View {
+  @ViewBuilder func proxyGrid(_ reader: ScrollViewProxy) -> some View {
     if let group = model.group {
       let name = group.string("name")
       let nodes = group["options"] as? [String] ?? []
@@ -492,38 +540,60 @@ struct Workspace: View {
           }
         }.labelsHidden()
         Toggle(model.t("Hide timeout"), isOn: $noTimeout)
-        Button(model.t("Test latency")) {
-          model.run(
-            "test_proxy_delays", ["profile_id": model.active?["id"] ?? NSNull(), "proxies": nodes]
-          ) { data in
-            for result in data as? [Record] ?? [] {
-              model.delays[result.string("name")] =
-                result.number("delay").map { String(Int($0)) + " ms" } ?? result.label("error_kind")
-            }
+        Toggle(model.t("Show node list"), isOn: $showNodes)
+        Button(model.t(model.latencyTask == nil ? "Test latency" : "Cancel latency test")) {
+          if let task = model.latencyTask {
+            task.cancel()
+          } else {
+            showNodes = true
+            model.measure(nodes)
           }
-        }.disabled(model.busy)
+        }.disabled(model.busy && model.latencyTask == nil)
       }
-      LazyVGrid(columns: [GridItem(.adaptive(minimum: 193), spacing: 12)], spacing: 12) {
-        ForEach(
-          nodes.filter { match($0) && (!noTimeout || model.delays[$0] != "timeout") }, id: \.self
-        ) { node in
-          Button {
-            model.run(
-              "select_proxy",
-              ["profile_id": model.active?["id"] ?? NSNull(), "group": name, "proxy": node])
-          } label: {
-            VStack(alignment: .leading, spacing: 12) {
-              HStack {
-                Text(node).font(.headline).lineLimit(1)
-                Spacer()
-                if group.string("now") == node {
-                  Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
-                }
+      HStack {
+        Button(model.t("Scroll to selected proxy")) {
+          guard let selected = group["now"] as? String, nodes.contains(selected) else {
+            model.issue = model.t("No selected proxy to scroll to")
+            return
+          }
+          showNodes = true
+          noTimeout = false
+          query = ""
+          DispatchQueue.main.async { reader.scrollTo(selected, anchor: .center) }
+        }
+        if !model.stream.isEmpty {
+          Button(model.t("Break connections")) { breakConnections = true }
+            .confirmationDialog(model.t("Close all connections?"), isPresented: $breakConnections) {
+              Button(model.t("Close all"), role: .destructive) {
+                model.run("close_all_connections", ["expected": model.stream])
               }
-              Text(model.delays[node] ?? model.t("Untested")).foregroundStyle(.secondary)
-            }.padding(16).card()
-          }.buttonStyle(.plain).disabled(
-            group.string("kind").lowercased() != "selector" || model.busy)
+            }
+        }
+      }
+      if showNodes {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 193), spacing: 12)], spacing: 12) {
+          ForEach(
+            nodes.filter { match($0) && (!noTimeout || model.delays[$0] != "timeout") }, id: \.self
+          ) { node in
+            Button {
+              model.run(
+                "select_proxy",
+                ["profile_id": model.active?["id"] ?? NSNull(), "group": name, "proxy": node])
+            } label: {
+              VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                  Text(node).font(.headline).lineLimit(1)
+                  Spacer()
+                  if group.string("now") == node {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
+                  }
+                }
+                Text(model.delays[node] ?? model.t("Untested")).foregroundStyle(.secondary)
+              }.padding(16).card()
+            }.buttonStyle(.plain).disabled(
+              group.string("kind").lowercased() != "selector" || model.busy
+            ).id(node)
+          }
         }
       }
     } else {

@@ -65,11 +65,15 @@ final class DesktopModel {
   var groups: [Record] = []
   var groupName = ""
   var delays: [String: String] = [:]
+  var latencyTask: Task<Void, Never>?
+  var savedDigest: String?
   var mode: String?
   var report: Record?
   var update: Record?
   var stagedVersion: String?
-  var preparing = false
+  var preparingVersion: String?
+  var updateProgress: String?
+  var cancellingUpdate = false
   var extraProbe: Record?
   var extraRevision: UInt32?
   var issueMessage: String? {
@@ -84,6 +88,7 @@ final class DesktopModel {
     reveal = false
     extraProbe = nil
     extraRevision = nil
+    latencyTask?.cancel()
     lifecycleRevision += 1
   }
   var stale = false
@@ -200,6 +205,7 @@ final class DesktopModel {
       detail = nil
       reveal = false
     }
+    if next != .proxies { latencyTask?.cancel() }
     page = next
   }
   func haveStream(_ event: Record, _ expected: Record) -> Bool {
@@ -235,12 +241,40 @@ final class DesktopModel {
         return
       }
       issue = event.obj("payload").label("message")
+    case "cfw://routing-mode-changed":
+      invalidateChecks()
+      Task { await refresh() }
+    case "cfw://update-progress":
+      guard let version = preparingVersion, version == event.string("version") else { return }
+      switch event.string("phase") {
+      case "downloading":
+        guard let bytes = event["downloaded"] as? UInt64 else {
+          issue = t("Invalid service response")
+          return
+        }
+        if let total = event["total"] as? UInt64, bytes <= total, total > 0 {
+          let percent = Int(Double(bytes) * 100 / Double(total))
+          updateProgress = t("Downloading update… {percent}%").replacingOccurrences(
+            of: "{percent}", with: String(percent))
+        } else if event["total"] is NSNull {
+          updateProgress =
+            t("Downloading update…") + " "
+            + ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
+        } else {
+          issue = t("Invalid service response")
+        }
+      case "verifying": updateProgress = t("Verifying update…")
+      default: issue = t("Invalid service response")
+      }
     case "cfw://update-available":
       if event["available"] is Bool && stagedVersion == nil { update = event }
     case "cfw://shell-error": issue = event.label("message")
     case "cfw://subscription-updates", "cfw://engine-event", "cfw://engine-snapshot",
       "cfw://settings-changed",
       "cfw://profiles-changed", "cfw://proxy-selected":
+      if name == "cfw://profiles-changed" || name == "cfw://subscription-updates" {
+        latencyTask?.cancel()
+      }
       if let error = event["message"] as? String { issue = error }
       if name == "cfw://engine-event" && event["snapshot"] != nil {
         invalidateChecks()
@@ -378,6 +412,12 @@ final class DesktopModel {
     guard
       let doc = try JSONSerialization.jsonObject(with: Data(text.string("body").utf8)) as? Record
     else { throw DesktopError("Invalid profile document") }
+    let digest = text.string("digest")
+    if digest != savedDigest {
+      latencyTask?.cancel()
+      delays.removeAll()
+      savedDigest = digest
+    }
     rules = doc.obj("route").rows("rules")
     let selector = text.obj("app_selector")
     var result = doc.rows("outbounds").compactMap { row -> Record? in
@@ -407,14 +447,56 @@ final class DesktopModel {
     groups = result
   }
 
+  static func droppedProfiles(_ urls: [URL]) -> [URL] {
+    urls.filter {
+      $0.isFileURL
+        && ["json", "yml", "yaml", "conf", "txt"].contains($0.pathExtension.lowercased())
+    }
+  }
+
+  func importDroppedProfiles(_ urls: [URL]) -> Bool {
+    guard ready, !busy, !handoff, !restartRequired else {
+      issue = t("Service busy or unavailable")
+      return false
+    }
+    let files = Self.droppedProfiles(urls)
+    guard !files.isEmpty else {
+      issue = t("Drag-drop requires a JSON, YAML, or node-link text profile")
+      return false
+    }
+    busy = true
+    navigate(.profiles)
+    Task {
+      defer { busy = false }
+      do {
+        for url in files {
+          guard ready, !handoff, !restartRequired else {
+            throw DesktopError(t("Service busy or unavailable"))
+          }
+          let scoped = url.startAccessingSecurityScopedResource()
+          defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+          _ = try await bridge.invoke("import_profile_file", ["path": url.path, "activate": true])
+        }
+      } catch {
+        issue = t("Drag-drop import failed: {error}").replacingOccurrences(
+          of: "{error}", with: error.localizedDescription)
+      }
+      await refresh()
+    }
+    return true
+  }
+
   func run(_ command: String, _ args: Record = [:], receive: ((Any) -> Void)? = nil) {
     guard !busy else { return }
     busy = true
     Task {
-      preparing = command == "prepare_update_install"
+      if command == "prepare_update_install" {
+        preparingVersion = args["expected_version"] as? String
+      }
       defer {
         busy = false
-        preparing = false
+        preparingVersion = nil
+        updateProgress = nil
       }
       do {
         let result = try await bridge.invoke(command, args)

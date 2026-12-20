@@ -4,10 +4,13 @@
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <optional>
 #include <bit>
+#include <set>
+#include <algorithm>
 #include <winrt/Microsoft.UI.Xaml.Markup.h>
 #include <winrt/Microsoft.UI.Xaml.XamlTypeInfo.h>
 #include <winrt/Windows.UI.Xaml.Interop.h>
 #include <winrt/Windows.System.h>
+#include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 namespace desktop {
@@ -133,6 +136,17 @@ struct Shell {
     size_t firstRow{};
     static constexpr size_t batchSize = 48;
     void paginate(size_t total);
+    wstring proxyGroup, savedDigest, latencyProfile;
+    std::vector<wstring> latencyNames;
+    std::map<wstring, wstring> latencies;
+    std::chrono::steady_clock::time_point latencyLimit;
+    bool hideTimeouts{}, showNodes{true}, testingLatency{}, stopLatency{};
+    unsigned latencyGeneration{};
+    wstring activeProfile() const;
+    void proxyPage(wstring const &profile);
+    void testLatency(Array const &options);
+    void latencyBatch();
+    void stopTesting();
     void subscriptionInterval(StackPanel const &items);
     void editRuntime(hstring const &key);
     void networkForm();
@@ -158,6 +172,7 @@ struct Shell {
     }
     void invalidate() {
         ++networkGeneration;
+        stopLatency = true;
         stale = report.HasKey(L"services");
         reveal = false;
         probeResult = Json{};
@@ -172,7 +187,14 @@ struct Shell {
     void credentialCleanup();
     void migrateSubscription();
     bool updateReviewed{};
-    wstring updateNotice, stagedVersion;
+    wstring updateNotice, stagedVersion, preparingVersion, updateProgress;
+    TextBlock progressLabel{nullptr};
+    bool cancellingUpdate{}, committingUpdate{};
+    void progress(Json const &data);
+    void cancelUpdate();
+    void commitUpdate(Json const &args);
+    static fire_and_forget dropFiles(Shell *requestor, DragEventArgs args);
+    void importFiles(std::vector<wstring> paths);
     void settingsRepair();
     static fire_and_forget showCode(Shell *requestor, hstring svg);
     void savedGroups(wstring const &id);
@@ -595,6 +617,12 @@ void Shell::receive(Json const &packet) {
             navigate(static_cast<unsigned>(it - names.begin()));
         else
             error(tr(L"Unknown page"));
+    } else if (name == L"cfw://routing-mode-changed") {
+        invalidate();
+        refresh();
+        render();
+    } else if (name == L"cfw://update-progress") {
+        progress(data);
     } else if (name == L"cfw://update-available") {
         update = data;
         if (page == 8)
@@ -603,6 +631,7 @@ void Shell::receive(Json const &packet) {
         error(text(data, L"message", tr(L"Desktop service error")));
     } else if (name == L"cfw://subscription-updates" || name == L"cfw://profiles-changed" ||
                name == L"cfw://proxy-selected") {
+        stopLatency = true;
         if (ready)
             refresh();
     } else if (name == L"cfw://engine-event" || name == L"cfw://settings-changed" ||
@@ -669,6 +698,7 @@ void Shell::refresh() {
                 text(old, L"config_digest") != text(next, L"config_digest")) {
                 clearStreams();
                 invalidate();
+                latencies.clear();
                 controller = Json{};
                 rules = Json{};
             }
@@ -725,7 +755,16 @@ void Shell::refresh() {
         });
     }
     call(L"profiles_snapshot", Json{}, [this](IJsonValue const &value) {
+        auto previousProfile = activeProfile();
         profiles = value.GetObject();
+        if (activeProfile() != previousProfile) {
+            invalidate();
+            latencies.clear();
+            proxyGroup.clear();
+            savedDigest.clear();
+            if (!connected)
+                controller = Json{};
+        }
         loadPage();
         render();
     });
@@ -906,6 +945,17 @@ void Shell::launch() {
             }))
             error(tr(L"Service busy or unavailable"));
     });
+    root.AllowDrop(true);
+    root.DragOver([this](auto const &, DragEventArgs const &args) {
+        using namespace winrt::Windows::ApplicationModel::DataTransfer;
+        if (ready && !editing && root.Children().Size() == 1 &&
+            args.DataView().Contains(StandardDataFormats::StorageItems()))
+            args.AcceptedOperation(DataPackageOperation::Copy);
+    });
+    root.Drop([this](auto const &, DragEventArgs const &args) {
+        if (ready && !editing && root.Children().Size() == 1)
+            dropFiles(this, args);
+    });
     window.Content(root);
     theme();
     timer.Interval(1s);
@@ -989,6 +1039,7 @@ void Shell::render() {
                                       tr(L"Rules"),     tr(L"Settings"), tr(L"About & Feedback")};
 
     body.Children().Clear();
+    progressLabel = nullptr;
     nav.Children().Clear();
     readDown = nullptr;
     chart = nullptr;
@@ -1082,6 +1133,7 @@ void Shell::render() {
     stat();
 }
 #include "forms.inl"
+#include "proxies.inl"
 #include "pages.inl"
 #include "tools.inl"
 

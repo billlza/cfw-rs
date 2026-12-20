@@ -8,6 +8,7 @@ func validateWindow(_ window: NSWindow, model: DesktopModel) async throws {
   else { throw DesktopError("Missing validation directory") }
   try checkMaintenanceAdmission()
   try checkAutomationEditor()
+  try checkDesktopEvents(defaults: model.defaults)
   let root = URL(fileURLWithPath: output)
   func capture(_ name: String) async throws {
     guard let content = window.contentView else { throw DesktopError("Missing view") }
@@ -194,4 +195,43 @@ private func checkAutomationEditor() throws {
     throw DesktopError("Removed shortcut or Wi-Fi name survived editing")
   }
   print("Automation edits and revision round trip passed")
+}
+
+@MainActor
+private func checkDesktopEvents(defaults: UserDefaults) throws {
+  let batches = DesktopModel.delayBatches(
+    ["DIRECT", "pass", "n1"] + (0..<65).map { "n" + String($0) })
+  guard batches.map(\.count) == [32, 32, 1], Set(batches.flatMap { $0 }).count == 65 else {
+    throw DesktopError("Offline delay batches exceed their admission bounds")
+  }
+  let model = DesktopModel(defaults: defaults)
+  let local = ["a.JsON", "b.yaml", "c.YML", "d.txt", "e.conf"].map {
+    URL(fileURLWithPath: "/tmp/" + $0)
+  }
+  guard let remote = URL(string: "https://example.invalid/private.yaml"),
+    DesktopModel.droppedProfiles(local + [remote, URL(fileURLWithPath: "/tmp/wrong.xlsx")]) == local
+  else { throw DesktopError("Incorrect drop admission") }
+  model.preparingVersion = "0.6.1"
+  func progress(_ version: String, _ phase: String) {
+    model.event(
+      "cfw://update-progress",
+      ["version": version, "phase": phase, "downloaded": UInt64(4), "total": UInt64(10)] as Record)
+  }
+  progress("0.6.0", "downloading")
+  guard model.updateProgress == nil else { throw DesktopError("Stale update progress") }
+  progress("0.6.1", "downloading")
+  guard model.updateProgress?.contains("40%") == true else {
+    throw DesktopError("Download percentage")
+  }
+  progress("0.6.1", "verifying")
+  guard model.updateProgress == model.t("Verifying update…") else {
+    throw DesktopError("Verification phase")
+  }
+  model.report = ["services": []]
+  model.reveal = true
+  model.event("cfw://routing-mode-changed", NSNull())
+  guard model.stale, !model.reveal else {
+    throw DesktopError("Routing changes retained a current report")
+  }
+  print("Dropped file admission, update progress and routing freshness passed")
 }

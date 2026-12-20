@@ -289,6 +289,58 @@ async fn fetch_remote_document(
 
 /// Fetch outside the engine queue, then prepare the download at admission; a
 /// running engine is restarted onto a changed document.
+#[derive(Serialize)]
+pub(crate) struct ProfileUpdateBatch {
+    updated: usize,
+    local: usize,
+    cleanup_pending: usize,
+    failures: Vec<ProfileUpdateFailure>,
+}
+
+#[derive(Serialize)]
+struct ProfileUpdateFailure {
+    name: String,
+    reason: String,
+}
+
+/// Keep the URL inside the repository. Each subscription uses the regular
+/// per-profile validation and replacement transaction. A partial success is
+/// explicit and never retries profiles that have already been replaced.
+pub(crate) async fn update_all_profiles(
+    app: crate::desktop::AppHandle,
+    engine: &ManagedEngine,
+    retirement: &PlatformMaintenanceGate,
+    profiles: &ManagedProfiles,
+) -> Result<ProfileUpdateBatch, String> {
+    let snapshot = super::profiles::read_repository(profiles.repository(), |repository| {
+        repository.snapshot().map_err(|error| error.to_string())
+    })
+    .await?;
+    let mut batch = ProfileUpdateBatch {
+        updated: 0,
+        local: 0,
+        cleanup_pending: 0,
+        failures: Vec::new(),
+    };
+    for record in snapshot.profiles {
+        if record.source_kind == cfw_profiles::ProfileSourceKind::Local {
+            batch.local += 1;
+            continue;
+        }
+        match update_profile(app.clone(), engine, retirement, profiles, record.id).await {
+            Ok(result) => {
+                batch.updated += 1;
+                batch.cleanup_pending += usize::from(result.credential_cleanup_pending);
+            }
+            Err(reason) => batch.failures.push(ProfileUpdateFailure {
+                name: record.name,
+                reason,
+            }),
+        }
+    }
+    Ok(batch)
+}
+
 pub(crate) async fn update_profile(
     app: crate::desktop::AppHandle,
     engine: State<'_, ManagedEngine>,

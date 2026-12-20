@@ -54,7 +54,8 @@ pub(crate) use subscriptions::{
     SubscriptionUpdates, copy_profile, import_profile_file, import_profile_text,
     import_profile_url, open_profile_externally, profile_qrcode_svg, read_profile_text,
     reveal_profile, save_profile_text, set_subscription_update_interval,
-    start_subscription_updates, subscription_updates, update_profile, update_profile_info,
+    start_subscription_updates, subscription_updates, update_all_profiles, update_profile,
+    update_profile_info,
 };
 pub(crate) use toggles::{
     apply_restore_dns_servers, current_platform_design, reconcile_startup_services,

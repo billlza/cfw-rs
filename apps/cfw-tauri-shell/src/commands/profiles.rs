@@ -221,6 +221,11 @@ pub(crate) async fn profile_credential_presence(
     .await?;
     let request =
         CredentialPresenceRequest::new(&id, &stored.profile).map_err(|error| error.to_string())?;
+    // The references and the audience come from one repository read. Avoid
+    // asking a locked vault for credentials the selected profile doesn't use.
+    if request.references().is_empty() {
+        return Ok(Vec::new());
+    }
     let vault = profiles.credential_vault.clone();
     vault
         .query_profile_credentials(request)

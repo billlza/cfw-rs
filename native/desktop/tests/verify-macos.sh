@@ -32,6 +32,7 @@ HOME="$out/home" CFFIXED_USER_HOME="$out/home" CFW_CAPTURE_DIR="$out/screens" \
   "$app/Contents/MacOS/clash-for-mac" | tee "$out/result.log"
 grep -Fx 'Rejected missing native bridge before initializing network services' "$out/result.log"
 grep -Fx 'Maintenance challenge, recovery routing and receipt expiry passed' "$out/result.log"
+grep -Fx 'Dropped file admission, update progress and routing freshness passed' "$out/result.log"
 grep -Fx 'Automation edits and revision round trip passed' "$out/result.log"
 grep -Fx 'Navigation and restoration passed' "$out/result.log"
 for page in general general-dark general-settings proxies profiles providers logs connections diagnostics rules settings feedback compact component-states; do

@@ -182,6 +182,53 @@ impl ObservedGui {
     }
 }
 
+/// A tunnel changes the UDP route source to its own non-private address.
+/// For the WinINet origin, use the private interface that already served a
+/// successful standalone proxy probe for this GUI. Never bind to the tunnel,
+/// accept a caller-selected destination, or substitute a direct HTTP fetch.
+fn wininet_origin(
+    source: &str,
+    receipts: &Path,
+    gui: &ObservedGui,
+    port: u16,
+) -> Result<(std::net::Ipv4Addr, bool)> {
+    let local = super::super::user_agent::fixture_route_address()?;
+    if local != super::super::tunnel_probe::adapter_address()? {
+        return Ok((local, false));
+    }
+    let file = std::fs::File::open(receipts.join("system-http-probe.json"))
+        .map_err(|e| format!("missing pre-tunnel proxy observation: {e}"))?;
+    let mut data = Vec::new();
+    file.take(16 * 1024 + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
+    if data.len() > 16 * 1024 {
+        return Err("pre-tunnel proxy observation exceeds its bound".into());
+    }
+    let prior: serde_json::Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+    if prior["document"] != "cfw-installed-gui-network-probe-v1"
+        || prior["source"] != source
+        || prior["operation"] != "system-http"
+        || prior["gui_process_id"] != gui.pid
+        || prior["gui_process_creation_time"] != gui.process.identity().process_creation_time()
+        || prior["original_user_proxy_sha256"] != gui.original_proxy_digest()?
+        || prior["proxy_address"] != format!("127.0.0.1:{port}")
+        || prior["wininet_via_proxy_verified"] != true
+        || prior["wininet_request_flags"]
+            .as_u64()
+            .is_none_or(|flags| flags & 4 == 0)
+        || prior["tunnel_route_observed"] != false
+    {
+        return Err("pre-tunnel proxy observation is not bound to the live GUI".into());
+    }
+    let origin = prior["wininet_origin"]
+        .as_str()
+        .ok_or("missing pre-tunnel HTTP origin")?
+        .parse()
+        .map_err(|_| "invalid pre-tunnel HTTP origin")?;
+    Ok((origin, true))
+}
+
 pub(super) fn probe(operation: &str, port: &str, label: Option<&str>) -> Result<()> {
     if !["http", "closed", "system-http"].contains(&operation) {
         return Err("unknown GUI network probe".into());
@@ -226,8 +273,13 @@ pub(super) fn probe(operation: &str, port: &str, label: Option<&str>) -> Result<
         None
     };
     let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let mut wininet_origin_address = None;
+    let mut tunnel_route_observed = false;
     let wininet_request_flags = if system_proxy {
-        Some(super::super::user_agent::system_proxy_traffic()?)
+        let (local, through_tunnel) = wininet_origin(&source, &receipts, &observed, port)?;
+        wininet_origin_address = Some(local);
+        tunnel_route_observed = through_tunnel;
+        Some(super::super::user_agent::system_proxy_traffic(local)?)
     } else if operation == "http" {
         super::super::user_agent::traffic(address)?;
         None
@@ -254,6 +306,7 @@ pub(super) fn probe(operation: &str, port: &str, label: Option<&str>) -> Result<
             "user_proxy_unchanged": !system_proxy, "original_user_proxy_sha256":original_digest,
             "system_proxy_applied":system_proxy,"applied_user_proxy_unchanged":system_proxy,
             "native_user_proxy":native_user_proxy,
+            "wininet_origin": wininet_origin_address, "tunnel_route_observed": tunnel_route_observed,
             "wininet_request_flags":wininet_request_flags,"wininet_via_proxy_verified":system_proxy,
             "release_accepted": false
         }),

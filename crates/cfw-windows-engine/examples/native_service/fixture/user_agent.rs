@@ -531,7 +531,7 @@ pub(super) fn traffic(proxy: std::net::SocketAddr) -> Result<()> {
 /// Uses a private interface so the product's intentional localhost bypass
 /// does not turn the WinINet request into direct traffic. UDP connect selects
 /// the local route without transmitting a packet to the reserved destination.
-pub(super) fn system_proxy_traffic() -> Result<u32> {
+pub(super) fn fixture_route_address() -> Result<Ipv4Addr> {
     let route =
         std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|error| error.to_string())?;
     route
@@ -541,6 +541,12 @@ pub(super) fn system_proxy_traffic() -> Result<u32> {
     else {
         return Err("native system proxy fixture requires an IPv4 interface".into());
     };
+    Ok(local)
+}
+
+/// Bind only to an IPv4 address of this host and retain WinINet's
+/// via-proxy flag and the full origin response checks for every mode.
+pub(super) fn system_proxy_traffic(local: Ipv4Addr) -> Result<u32> {
     if !local.is_private() {
         return Err("native system proxy fixture requires a private interface".into());
     }

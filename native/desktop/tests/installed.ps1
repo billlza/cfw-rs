@@ -123,7 +123,12 @@ try {
     $adapter=Test-TunnelPath 'tunnel'
     Invoke-UiStep 'join'
     $both=Invoke-NativeNetworkProbe 'system-http' $port $launch 'combined-proxy'
+    if ($system.tunnel_route_observed -ne $false -or $both.tunnel_route_observed -ne $true -or
+        !$system.wininet_origin -or $both.wininet_origin -cne $system.wininet_origin) {
+        throw 'The combined probe must observe the new tunnel route and retain the pre-tunnel private origin'
+    }
     Write-Host "Combined WinINet proxy verified: $($both.wininet_via_proxy_verified)"
+    Write-Host 'Confirmed tunnel route selection and original private WinINet origin'
     $combinedAdapter=Test-TunnelPath 'combined'
     Invoke-UiStep 'leave'
     $null=Invoke-NativeNetworkProbe 'closed' $port $launch 'combined-closed'
@@ -141,6 +146,25 @@ try {
     if(!$worker.WaitForExit(35000) -or $worker.ExitCode){throw 'Ordinary-user desktop exit failed'}
     $end=Get-Content "$evidence/exit.json" -Raw|ConvertFrom-Json
     if($end.exit_code -ne 0 -or !$end.user_proxy_unchanged -or $end.process_creation_time -ne $launch.process_creation_time){throw 'Incorrect exit or user proxy state'}
+} catch {
+    # Keep the failed assertion and report only a fixed diagnostic category.
+    # Probe stderr can contain addresses and must stay on the runner.
+    foreach($logFile in Get-ChildItem -LiteralPath $evidence -Filter '*-probe-stderr.log'){
+        if(!$logFile.Length){continue}
+        $category=switch -Regex ([IO.File]::ReadAllText($logFile.FullName)){
+            'private interface|pre-tunnel' {'private origin';break}
+            'manual proxy endpoint' {'proxy settings';break}
+            'WinINet|fixture response' {'WinINet forwarding';break}
+            'listener' {'listener state';break}
+            default {'network observation'}
+        }
+        Write-Host "Native probe failed ($category)"
+    }
+    if($launch -and $worker -and !$worker.HasExited){
+        try {Invoke-UiStep 'quit'}
+        catch {Write-Warning 'The failed UI session could not be closed through its Quit control'}
+    }
+    throw
 } finally {
     if($worker -and !$worker.HasExited -and !$worker.WaitForExit(190000)){throw 'Cannot safely uninstall with the session still open'}
     Invoke-DesktopMsi 'x'

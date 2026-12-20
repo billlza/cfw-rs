@@ -19,11 +19,38 @@ do {
     Start-Sleep -Milliseconds 350
 } while ([datetime]::UtcNow -lt $deadline)
 if ($process.MainWindowHandle -eq [IntPtr]::Zero -or $process.MainWindowTitle -cne 'Clash for Windows'){throw 'Installed main window never appeared'}
-$root=[System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+$windowHandle=$process.MainWindowHandle
+function Read-DesktopTree([DateTime]$Until) {
+    # A theme change may replace an automation peer during FindAll. Only
+    # retry that read, on the same process and window, within the caller's
+    # deadline. Never repeat a button invocation, toggle, or field edit.
+    for ($attempt=1; $attempt -le 3; $attempt++) {
+        $process.Refresh()
+        if ($process.HasExited -or $process.MainWindowHandle -ne $windowHandle -or
+            $process.MainWindowTitle -cne 'Clash for Windows') {
+            throw 'Installed window identity changed during observation'
+        }
+        $root=[System.Windows.Automation.AutomationElement]::FromHandle($windowHandle)
+        if (!$root -or $root.Current.ProcessId -ne $ProcessId) {
+            throw 'Installed automation peer belongs to a different process'
+        }
+        try {
+            $tree=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+            return $tree
+        } catch {
+            if ($_.Exception.GetBaseException() -isnot [System.Windows.Automation.ElementNotAvailableException] -or
+                $attempt -ge 3 -or [DateTime]::UtcNow.AddMilliseconds(100) -ge $Until) {
+                throw
+            }
+            [Console]::Error.WriteLine("Retrying stale WinUI tree observation $attempt during $Operation")
+            Start-Sleep -Milliseconds 100
+        }
+    }
+}
 function Find-DesktopControl([string]$Class,[string]$Value) {
     $until=[datetime]::UtcNow.AddSeconds(15)
     do {
-        $nodes=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+        $nodes=Read-DesktopTree $until
         $item=$nodes|Where-Object {$_.Current.ClassName -eq $Class -and $_.Current.Name -cmatch $Value}|Select-Object -First 1
         if($item){return $item}
         Start-Sleep -Milliseconds 250
@@ -67,7 +94,7 @@ function Set-Integration([string]$Name,[bool]$On,[string]$Status){
     $statusName='^●\s+'+[Regex]::Escape((Get-Label $Status))+'$'
     do {
         Start-Sleep -Milliseconds 350
-        $nodes=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+        $nodes=Read-DesktopTree $until
         $item=$nodes|Where-Object {$_.Current.ClassName -eq 'ToggleSwitch' -and $_.Current.Name -cmatch $selector}|Select-Object -First 1
         $phase=$nodes|Where-Object {$_.Current.ClassName -eq 'TextBlock' -and $_.Current.Name -cmatch $statusName}|Select-Object -First 1
         if($phase -and $item -and $item.Current.IsEnabled -and
@@ -169,7 +196,7 @@ public static class NativeTheme {
             }
         }while((!$matchesChoice -or !$selected) -and [datetime]::UtcNow -lt $until)
         if(!$selected){
-            $warning=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) |
+            $warning=Read-DesktopTree $until |
                 Where-Object {$_.Current.AutomationId -ceq 'DesktopWarning'} | Select-Object -First 1
             $reason=switch -Regex ([string]$warning.Current.Name) {
                 'launch_at_login|registration|Login Item|display status' {'registration';break}
@@ -196,7 +223,7 @@ public static class NativeTheme {
     $until=[datetime]::UtcNow.AddSeconds(15)
     do {
         Start-Sleep -Milliseconds 250
-        $message=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) |
+        $message=Read-DesktopTree $until |
             Where-Object {$_.Current.AutomationId -ceq 'SheetValidation' -and $_.Current.Name.Length -gt 0} | Select-Object -First 1
     }while(!$message -and [datetime]::UtcNow -lt $until)
     if(!$message){throw 'The invalid document must produce a visible validation error'}

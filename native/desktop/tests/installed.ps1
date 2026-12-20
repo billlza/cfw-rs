@@ -19,19 +19,39 @@ cargo build --locked -p cfw-windows-engine --bin cfw-windows-runtime
 if($LASTEXITCODE){throw 'Runtime build failed'}
 cargo build --locked -p cfw-windows-engine --features native-service-validation --example native-service-fixture
 if($LASTEXITCODE){throw 'Launcher build failed'}
-$launcher="$root/target/debug/examples/native-service-fixture.exe"
+$launcher=(Resolve-Path -LiteralPath (Join-Path $root 'target/debug/examples/native-service-fixture.exe')).ProviderPath
 $packageRoot=Join-Path $evidence 'package'
 ./scripts/windows/build_development_msi.ps1 -Runtime "$root/target/debug/cfw-windows-runtime.exe" -DesktopDirectory "$root/target/native-dev" -EngineDirectory "$engine/artifacts" -Source $source -Output $packageRoot
 $package=Get-Content "$packageRoot/package.json" -Raw|ConvertFrom-Json
 $build=Get-Content "$packageRoot/development-receipt.json" -Raw|ConvertFrom-Json
 $expected=(Get-FileHash "$root/target/native-dev/Clash for Windows.exe").Hash.ToLowerInvariant()
 if($build.source -cne $source -or $build.desktop_sha256 -cne $expected -or $build.package_sha256 -cne $package.package_sha256 -or $build.manifest_sha256 -cne $package.manifest_sha256){throw 'Desktop receipt mismatch'}
-$msi="$packageRoot/CFW-development-windows-x64.msi"
-if ($package.source -cne $source -or $package.desktop_is_fixture -or $package.release_accepted -or (Get-FileHash $msi).Hash -ne $package.package_sha256){throw 'MSI verification failed'}
-function Invoke-DesktopMsi([string]$action){
-    $setup=Start-Process -FilePath "$env:SystemRoot/System32/msiexec.exe" -PassThru -ArgumentList @("/$action","`"$msi`"",'/qn','/norestart','REBOOT=ReallySuppress','/l*vx',"`"$evidence/$action.log`"")
-    if(!$setup.WaitForExit(180000)){throw 'Unknown MSI transaction state'}
-    if($setup.ExitCode){throw "MSI failed: $($setup.ExitCode)"}
+$msi=(Resolve-Path -LiteralPath (Join-Path $packageRoot 'CFW-development-windows-x64.msi')).ProviderPath
+if ($package.source -cne $source -or $package.desktop_is_fixture -or $package.signed -or $package.release_accepted -or (Get-FileHash -LiteralPath $msi).Hash -ne $package.package_sha256){throw 'MSI verification failed'}
+function Invoke-DesktopMsi([ValidateSet('i','x')][string]$action){
+    $log=Join-Path $evidence "$action.log"
+    Write-Host "Starting MSI /$action for $((Get-Item -LiteralPath $msi).Length) verified bytes"
+    $start=[Diagnostics.ProcessStartInfo]::new((Join-Path ([Environment]::GetFolderPath('System')) 'msiexec.exe'))
+    $start.UseShellExecute=$false
+    foreach($arg in @("/$action",$msi,'/qn','/norestart','REBOOT=ReallySuppress','/l*vx',$log)){
+        $start.ArgumentList.Add($arg)
+    }
+    $setup=[Diagnostics.Process]::Start($start)
+    try{
+        if(!$setup.WaitForExit(180000)){throw 'Unknown MSI transaction state'}
+        if($setup.ExitCode){
+            if(Test-Path -LiteralPath $log){
+                # Log only installer operation names and codes, never environment or property values.
+                Get-Content -LiteralPath $log | ForEach-Object {
+                    if($_ -match '(Note: 1: [0-9]+|MainEngineThread is returning [0-9]+|Action ended [^: ]+:[^ ]+ [a-zA-Z0-9_.]+\. Return value [0-9]+)'){
+                        $Matches[0]
+                    }
+                } | Select-Object -Last 15 | Write-Host
+            }
+            throw "MSI /$action failed: $($setup.ExitCode)"
+        }
+        Write-Host "Completed MSI /$action"
+    }finally{$setup.Dispose()}
 }
 function Invoke-UiStep([string]$name) {
     $env:CFW_UI_OPERATION=$name
@@ -42,6 +62,7 @@ function Invoke-UiStep([string]$name) {
     if($LASTEXITCODE){throw "Installed UI action failed: $name"}
     return $result
 }
+$worker=$null
 Invoke-DesktopMsi 'i'
 try {
     $admission = & "$installed/cfw-windows-runtime.exe" --check-installation $package.manifest_sha256
@@ -52,7 +73,10 @@ try {
     if ((Get-Service CFWAuthority).Status -ne 'Running'){throw 'Service unavailable'}
     $env:CFW_NATIVE_SERVICE_SOURCE=$source
     $env:CFW_NATIVE_SERVICE_RECEIPTS=$evidence
-    $worker=Start-Process -FilePath $launcher -ArgumentList '--installed-gui-validation' -PassThru
+    $start=[Diagnostics.ProcessStartInfo]::new($launcher)
+    $start.UseShellExecute=$false
+    $start.ArgumentList.Add('--installed-gui-validation')
+    $worker=[Diagnostics.Process]::Start($start)
     $deadline=[datetime]::UtcNow.AddSeconds(45)
     while(!(Test-Path "$evidence/resume.json")){
         if($worker.HasExited -or [datetime]::UtcNow -gt $deadline){throw 'Launcher did not resume the ordinary-user application'}

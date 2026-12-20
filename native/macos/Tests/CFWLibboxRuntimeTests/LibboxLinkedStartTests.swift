@@ -156,6 +156,11 @@ import Testing
         _ = try probeLoopbackPort(port)
       }
     }
+    do {
+      try verifyLinkedHTTPForwarding(mixedPort: endpoints.mixedPort)
+    } catch {
+      Issue.record(error, "the real mixed listener did not forward an HTTP request")
+    }
     try runtime.stop()
     for port in [endpoints.mixedPort, endpoints.controllerPort] {
       #expect(throws: Never.self, "libbox still listens on \(port)") {

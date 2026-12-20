@@ -48,6 +48,69 @@ import Testing
     return try bindLoopback(descriptor, port: port)
   }
 
+  /// Send an absolute-form HTTP request to the *mixed* listener, never
+  /// directly to the origin. A system proxy setting or loopback bypass cannot
+  /// make a broken listener pass. Only a fresh origin knows the response.
+  func verifyLinkedHTTPForwarding(mixedPort: UInt16) throws {
+    let nonce = UUID().uuidString
+    let response =
+      "HTTP/1.1 200 OK\r\nContent-Length: \(nonce.utf8.count)\r\nConnection: close\r\n\r\n\(nonce)"
+    let server = try LoopbackServer(response: Data(response.utf8))
+    defer { server.cancel() }
+    let client = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+    guard client >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    defer { Darwin.close(client) }
+    var timeout = timeval(tv_sec: 4, tv_usec: 0)
+    var noSignal: Int32 = 1
+    let length = socklen_t(MemoryLayout<timeval>.size)
+    guard setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, length) == 0,
+      setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, length) == 0,
+      setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+        == 0
+    else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_port = mixedPort.bigEndian
+    address.sin_addr.s_addr = inet_addr("127.0.0.1")
+    let connected = withUnsafePointer(to: &address) { pointer in
+      pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        Darwin.connect(client, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+      }
+    }
+    guard connected == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    let host = "127.0.0.1:\(server.port)"
+    let request =
+      "GET http://\(host)/desktop HTTP/1.1\r\nHost: \(host)\r\nConnection: close\r\n\r\n"
+    try Data(request.utf8).withUnsafeBytes { bytes in
+      guard let start = bytes.baseAddress else { throw POSIXError(.EINVAL) }
+      var sent = 0
+      while sent < bytes.count {
+        let count = Darwin.write(client, start + sent, bytes.count - sent)
+        guard count > 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        sent += count
+      }
+    }
+    var result = Data()
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while result.count < 16384, ContinuousClock.now < deadline {
+      let count = Darwin.read(client, &buffer, buffer.count)
+      guard count >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+      if count == 0 { break }
+      result.append(contentsOf: buffer[..<count])
+      if let header = result.range(of: Data("\r\n\r\n".utf8)),
+        result.count - header.upperBound >= nonce.utf8.count
+      {
+        break
+      }
+    }
+    let headers = try #require(result.range(of: Data("\r\n\r\n".utf8)))
+    #expect(result.starts(with: "HTTP/1.1 200 ".utf8))
+    #expect(result[headers.upperBound...] == Data(nonce.utf8))
+    #expect(server.acceptedConnections == 1)
+  }
+
   /// A loopback TCP server for linked starts, on plain sockets so that tearing
   /// down its connections logs nothing. It counts the connections it accepts
   /// and either holds them unanswered, so a download from it stalls until the

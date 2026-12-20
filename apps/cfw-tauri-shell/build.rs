@@ -4,6 +4,11 @@
 mod macos;
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(cfw_signed_archives)");
+    println!("cargo:rerun-if-env-changed=CFW_TEST_RELEASE_ARCHIVES");
+    if std::env::var_os("CFW_TEST_RELEASE_ARCHIVES").is_some() {
+        println!("cargo:rustc-cfg=cfw_signed_archives");
+    }
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").expect("Cargo target OS is required");
     let target_arch =
         std::env::var("CARGO_CFG_TARGET_ARCH").expect("Cargo target architecture is required");

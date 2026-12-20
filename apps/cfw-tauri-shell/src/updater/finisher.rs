@@ -7,6 +7,9 @@
 //! release tooling uses, exchanges the bundles atomically, and starts the new
 //! application. Whatever ends the attempt, the user gets an application back.
 
+mod recovery;
+
+use recovery::{Exchange, LaunchRefusals};
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
@@ -120,8 +123,8 @@ pub(super) fn finish_installation(
         let code = "exchange_failed";
         return abort_installation(journal, transaction, code, lease, dashboard, ports);
     }
-    // The exchange is done and cannot be undone here. If this write fails,
-    // the next launch still recognizes the outcome by the version it runs.
+    // Without a durable Swapped record no compensation is permitted. The
+    // next launch can still recognize the outcome by the version it runs.
     if let Err(error) = journal.advance(
         transaction,
         InstallPhase::Decommissioned,
@@ -341,10 +344,33 @@ pub(crate) fn run(transaction: &str) -> i32 {
     let journal = InstallJournal::new(&app_home);
     let mut ports = InstalledApplication {
         staging: StagingArea::path(&app_home, &transaction),
+        exchange: None,
+        refusals: LaunchRefusals::default(),
     };
     match finish_installation(&journal, &transaction, lease, &mut ports) {
         FinishOutcome::Installed => 0,
-        FinishOutcome::InstalledNotStarted => EXIT_INSTALLED_NOT_STARTED,
+        FinishOutcome::InstalledNotStarted => {
+            let Some(exchange) = ports.exchange.take() else {
+                return EXIT_INSTALLED_NOT_STARTED;
+            };
+            let refusals = std::mem::take(&mut ports.refusals);
+            match exchange.restore(&app_home, &refusals, || {
+                Ok((
+                    ports.service_status()?,
+                    !observe_dashboards(&mut ports)?.is_empty(),
+                ))
+            }) {
+                Ok(()) => {
+                    eprintln!("launch refused, restored the original application");
+                    restart_unchanged_application(None, &mut ports);
+                    EXIT_ABORTED
+                }
+                Err(reason) => {
+                    eprintln!("cannot confirm restoration of previous application: {reason}");
+                    EXIT_INSTALLED_NOT_STARTED
+                }
+            }
+        }
         FinishOutcome::Aborted(code) => {
             eprintln!("update installation was aborted: {code}");
             EXIT_ABORTED
@@ -378,6 +404,8 @@ fn acquire_lease(
 /// staging area of this transaction.
 struct InstalledApplication {
     staging: StagingArea,
+    exchange: Option<Exchange>,
+    refusals: LaunchRefusals,
 }
 
 impl FinisherPorts for InstalledApplication {
@@ -399,6 +427,10 @@ impl FinisherPorts for InstalledApplication {
         if installed != from {
             return Err("installed_application_changed");
         }
+        let installed_path = ReleaseSignedComponent::Application.path();
+        let exchange = Exchange::capture(installed_path, &self.staging.bundle(), record)?;
+        cfw_platform::verify_update_application_signature(installed_path)
+            .map_err(|_| "installed_signature_invalid")?;
         let system_version =
             operating_system_version().map_err(|_| "system_version_unavailable")?;
         verify_staged_bundle(
@@ -411,6 +443,7 @@ impl FinisherPorts for InstalledApplication {
             },
         )
         .map_err(|error| error.code())?;
+        self.exchange = Some(exchange);
         Ok(())
     }
 
@@ -436,14 +469,16 @@ impl FinisherPorts for InstalledApplication {
     }
 
     fn exchange_bundles(&mut self) -> Result<(), std::io::ErrorKind> {
-        exchange_directories(
-            &self.staging.bundle(),
-            ReleaseSignedComponent::Application.path(),
-        )
+        self.exchange
+            .as_ref()
+            .ok_or(std::io::ErrorKind::InvalidData)?
+            .replace()
     }
 
     fn start_application(&mut self) -> Result<(), String> {
-        open_installed_application().map_err(|error| error.to_string())
+        let result = open_installed_application();
+        self.refusals.observe(&result);
+        result.map_err(|error| error.to_string())
     }
 }
 

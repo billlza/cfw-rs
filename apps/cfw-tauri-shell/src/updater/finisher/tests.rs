@@ -1,3 +1,6 @@
+#[cfg(cfw_signed_archives)]
+mod signed_archives;
+
 use std::fs;
 use std::path::PathBuf;
 

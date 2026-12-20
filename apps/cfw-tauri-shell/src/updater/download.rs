@@ -519,3 +519,27 @@ fn decode_base64_utf8(encoded: &str) -> Option<String> {
 mod ml_dsa;
 #[cfg(test)]
 mod tests;
+
+// The historical archives are offline test inputs, never authorizations for
+// a current update. Also demonstrate why they cannot pass the new gate.
+#[cfg(all(test, target_os = "macos", cfw_signed_archives))]
+pub(super) fn check_historical_archive(archive: &Path, expected: &str) {
+    use sha2::{Digest as _, Sha256};
+    let name = archive.file_name().unwrap().to_str().unwrap();
+    let bytes = fs::read(archive).unwrap();
+    use std::fmt::Write as _;
+    let mut digest = String::new();
+    for byte in Sha256::digest(&bytes) {
+        write!(digest, "{byte:02x}").unwrap();
+    }
+    assert_eq!(digest, expected);
+    let envelope = fs::read_to_string(archive.with_file_name(format!("{name}.sig"))).unwrap();
+    let signature = decode_signature(envelope.trim()).unwrap();
+    validate_signature_archive(&signature, name).unwrap();
+    embedded_keys()
+        .unwrap()
+        .minisign
+        .verify(&bytes, &signature, false)
+        .unwrap();
+    assert!(MlDsaSignature::from_untrusted_comment(&signature).is_err());
+}

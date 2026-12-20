@@ -172,3 +172,6 @@ No unreadable settings	未发现无法读取的设置	沒有無法讀取的設�
 Keep a copy and reset this file?	保留原文件副本并恢复此项默认设置？	保留副本並重設這項設定？	元ファイルを保存して初期設定に戻しますか？
 Backup	备份	備份	バックアップ
 Windows runtime unavailable	无法访问已安装的 Windows 网络服务。请检查安装状态。	無法存取已安裝的 Windows 網路服務。請檢查安裝。	Windows ネットワークサービスを確認できません。インストールを確認してください。
+Another session is running	另一个客户端正在运行，请从托盘或菜单栏打开。	另一個用戶端正在執行，請從選單列或通知區域開啟。	別のセッションが実行中です。トレイまたはメニューバーから開いてください。
+Subscription QR code	订阅二维码	訂閱行動條碼	購読用 QR コード
+Cannot display this QR code	无法显示此二维码	無法顯示此行動條碼	この QR コードは表示できません

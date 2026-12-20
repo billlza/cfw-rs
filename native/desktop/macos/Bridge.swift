@@ -44,9 +44,11 @@ final class Bridge {
   }
   private var pending: [UInt64: (Result<Reply, Error>) -> Void] = [:]
 
-  func start() throws {
-    guard cfw_start(receiveNative, schedule) else {
-      throw DesktopError("Unable to start Rust runtime")
+  func claimWindow() throws -> Bool {
+    switch Int(cfw_start(receiveNative, schedule)) {
+    case CFW_START_PRIMARY: return true
+    case CFW_START_EXISTING: return false
+    default: throw DesktopError("Unable to start Rust runtime")
     }
   }
 

@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 @MainActor
 func validateWindow(_ window: NSWindow, model: DesktopModel) async throws {
@@ -7,6 +8,7 @@ func validateWindow(_ window: NSWindow, model: DesktopModel) async throws {
   else { throw DesktopError("Missing validation directory") }
   let root = URL(fileURLWithPath: output)
   func capture(_ name: String) async throws {
+    guard let content = window.contentView else { throw DesktopError("Missing view") }
     try await Task.sleep(for: .milliseconds(450))
     content.layoutSubtreeIfNeeded()
     guard window.isVisible, let image = content.bitmapImageRepForCachingDisplay(in: content.bounds)
@@ -59,4 +61,51 @@ func validateWindow(_ window: NSWindow, model: DesktopModel) async throws {
     throw DesktopError("Reset failed")
   }
   print("Navigation and restoration passed")
+  // Isolated visual states, independent of engine state and traffic.
+  // The status model stays untouched. No endpoint is contacted.
+  let phases = NSHostingView(rootView: GlassStates())
+  phases.sizingOptions = []
+  window.contentView = phases
+  defer { window.contentView = content }
+  window.setContentSize(NSSize(width: 1100, height: 605))
+  try await capture("component-states")
+}
+
+private struct GlassStates: View {
+  private let states: [(String, Phase)] = [
+    ("未连接", .off), ("连接中", .pending), ("等待批准", .approval), ("已连接", .connected), ("连接失败", .failed),
+  ]
+  var body: some View {
+    VStack(alignment: .leading, spacing: 23) {
+      VStack(alignment: .leading, spacing: 6) {
+        Text("Clash for Mac").font(.system(size: 26, weight: .semibold))
+        Text("玻璃猫 · SwiftUI 组件状态预览").foregroundStyle(.secondary)
+      }.padding(.leading, 7)
+      ForEach([false, true], id: \.self) { dark in
+        HStack(spacing: 0) {
+          ForEach(states.indices, id: \.self) { index in
+            let state = states[index]
+            VStack(spacing: 12) {
+              GlassCat(phase: state.1, foreground: false).frame(width: 360, height: 152)
+                .offset(x: -54).frame(width: 198).clipped()
+              Text(state.0).font(.system(size: 14, weight: .medium))
+            }
+          }
+        }.padding(.vertical, 15)
+          .frame(maxWidth: .infinity)
+          .background(
+            LinearGradient(
+              colors: dark
+                ? [
+                  Color(red: 0.08, green: 0.17, blue: 0.28),
+                  Color(red: 0.12, green: 0.25, blue: 0.42),
+                ] : [.white, Color(red: 0.77, green: 0.89, blue: 1)], startPoint: .topLeading,
+              endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 22)
+          )
+          .foregroundStyle(dark ? Color.white : Color(red: 0.09, green: 0.16, blue: 0.25))
+          .environment(\.colorScheme, dark ? .dark : .light)
+      }
+    }.padding(26).frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(Color(red: 0.05, green: 0.10, blue: 0.18)).ignoresSafeArea()
+  }
 }

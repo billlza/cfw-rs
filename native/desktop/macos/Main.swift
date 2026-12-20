@@ -45,7 +45,22 @@ final class DesktopApplication: NSObject, NSApplicationDelegate, NSWindowDelegat
     bridge.event = { [weak self] in self?.event($0, $1) }
     bridge.issue = { [weak self] in self?.model.issue = $0 }
     do {
-      try bridge.start()
+      guard try bridge.claimWindow() else {
+        guard let bundle = Bundle.main.bundleIdentifier, let executable = Bundle.main.executableURL,
+          let existing = NSRunningApplication.runningApplications(withBundleIdentifier: bundle)
+            .first(where: {
+              $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
+                && $0.executableURL?.resolvingSymlinksInPath()
+                  == executable.resolvingSymlinksInPath()
+            })
+        else { throw DesktopError(model.t("Another session is running")) }
+        NSApp.yieldActivation(to: existing)
+        guard existing.activate(options: [.activateAllWindows]) else {
+          throw DesktopError(model.t("Another session is running"))
+        }
+        NSApp.terminate(nil)
+        return
+      }
       started = true
       Task {
         await geometry()
@@ -174,6 +189,22 @@ final class DesktopApplication: NSObject, NSApplicationDelegate, NSWindowDelegat
         model.issue = error.localizedDescription
         show()
       }
+    }
+  }
+  private func updateWindowActivity() {
+    model.foreground =
+      NSApp.isActive && window.isKeyWindow && window.isVisible
+      && window.occlusionState.contains(.visible)
+    if !model.foreground { model.reveal = false }
+  }
+  func windowDidBecomeKey(_ notification: Notification) { updateWindowActivity() }
+  func windowDidResignKey(_ notification: Notification) { updateWindowActivity() }
+  func windowDidChangeOcclusionState(_ notification: Notification) { updateWindowActivity() }
+  func applicationDidResignActive(_ notification: Notification) { updateWindowActivity() }
+  func applicationDidBecomeActive(_ notification: Notification) {
+    updateWindowActivity()
+    if started && model.ready && !window.isVisible && NSApp.activationPolicy() == .regular {
+      command("reopen")
     }
   }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool

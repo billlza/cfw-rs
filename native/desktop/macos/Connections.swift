@@ -134,7 +134,8 @@ struct DiagnosticPanel: View {
         }
         HStack {
           path("system_egress", "System request path", "laptopcomputer")
-          PathWaves(active: model.requestID != nil).frame(minWidth: 40, maxWidth: .infinity)
+          PathWaves(active: model.foreground && model.requestID != nil).frame(
+            minWidth: 40, maxWidth: .infinity)
           path("routed_egress", "Proxy request path", "cat.fill")
         }.padding(22).frame(height: 130).card()
         HStack(spacing: 20) {
@@ -275,6 +276,10 @@ struct LiveConnections: View {
           Image(systemName: "ellipsis")
         }.frame(width: 49)
       }
+      if let total = model.traffic.number("count"), Int(total) > model.connections.count {
+        Text(String(model.connections.count) + " / " + String(Int(total))).font(.caption)
+          .foregroundStyle(.secondary)
+      }
       GeometryReader { geo in
         let narrow = geo.size.width < 760
         let items = filtered
@@ -295,7 +300,10 @@ struct LiveConnections: View {
                   withAnimation(.smooth(duration: 0.4)) { model.detail = connection.string("id") }
                 } label: {
                   HStack {
-                    Image(systemName: "app.fill").font(.title2).foregroundStyle(.tint)
+                    ProcessIcon(
+                      cache: model.icons,
+                      path: showProcess ? connection.obj("metadata").string("processPath") : ""
+                    ).frame(width: 33, height: 33)
                     VStack(alignment: .leading) {
                       Text(process(connection)).bold()
                       Text(host(connection)).foregroundStyle(.secondary)

@@ -6,6 +6,8 @@
 #include <winrt/Microsoft.UI.Xaml.XamlTypeInfo.h>
 #include <winrt/Windows.UI.Xaml.Interop.h>
 #include <winrt/Windows.System.h>
+#include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 namespace desktop {
 using namespace winrt;
 using namespace winrt::Microsoft::UI::Xaml;
@@ -162,6 +164,7 @@ struct Shell {
     void credentials(wstring const &id, Array const &entries);
     void updateControls(StackPanel const &row);
     void settingsRepair();
+    static fire_and_forget showCode(Shell *requestor, hstring svg);
     void savedGroups(wstring const &id);
     void clearStreams() {
         stream = Json{};
@@ -738,6 +741,49 @@ void Shell::theme() {
     render();
 }
 static DWORD restorePage();
+// A second launch may only raise a window from this executable. Never
+// forward command lines, subscription URLs or mutable state between processes.
+static bool raiseExisting() {
+    struct Target {
+        wchar_t path[32768]{};
+        HWND window{};
+    } target;
+    auto length = GetModuleFileNameW(nullptr, target.path, static_cast<DWORD>(std::size(target.path)));
+    if (length == 0 || length >= std::size(target.path))
+        return false;
+    EnumWindows(
+        [](HWND window, LPARAM context) -> BOOL {
+            auto &match = *reinterpret_cast<Target *>(context);
+            DWORD process{};
+            if (!GetWindowThreadProcessId(window, &process) || process == GetCurrentProcessId())
+                return TRUE;
+            wchar_t name[64]{};
+            if (!GetClassNameW(window, name, 64) || wcscmp(name, L"WinUIDesktopWin32WindowClass") != 0)
+                return TRUE;
+            auto handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process);
+            if (!handle)
+                return TRUE;
+            wchar_t image[32768]{};
+            DWORD capacity = static_cast<DWORD>(std::size(image));
+            bool same =
+                QueryFullProcessImageNameW(handle, 0, image, &capacity) && _wcsicmp(image, match.path) == 0;
+            CloseHandle(handle);
+            if (!same)
+                return TRUE;
+            match.window = window;
+            return FALSE;
+        },
+        reinterpret_cast<LPARAM>(&target));
+    if (!target.window)
+        return false;
+    ShowWindowAsync(target.window, SW_RESTORE);
+    if (!SetForegroundWindow(target.window)) {
+        // Windows may decline foreground activation for a background launch.
+        FLASHWINFO signal{sizeof(FLASHWINFO), target.window, FLASHW_TRAY, 2, 0};
+        FlashWindowEx(&signal);
+    }
+    return true;
+}
 void Shell::launch() {
     wchar_t tag[LOCALE_NAME_MAX_LENGTH]{};
     if (!GetUserDefaultLocaleName(tag, LOCALE_NAME_MAX_LENGTH))
@@ -812,11 +858,17 @@ void Shell::launch() {
         }
     });
     timer.Start();
-    if (!cfw_start(notify, schedule)) {
-        error(tr(L"Rust startup failed"));
-        window.Activate();
+    auto admission = cfw_start(notify, schedule);
+    if (admission == CFW_START_EXISTING) {
+        if (!raiseExisting())
+            MessageBoxW(hwnd, tr(L"Another session is running"), L"Clash for Windows",
+                        MB_OK | MB_ICONINFORMATION);
+        dispose();
+        Application::Current().Exit();
         return;
     }
+    if (admission != CFW_START_PRIMARY)
+        throw hresult_error(E_FAIL, tr(L"Rust startup failed"));
     observe();
     call(L"boot_payload", Json{}, [this](auto const &) {
         ready = true;

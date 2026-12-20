@@ -80,7 +80,7 @@ struct DesktopView: View {
     .task {
       while !Task.isCancelled {
         do { try await Task.sleep(for: .seconds(2)) } catch { return }
-        if NSApp.isActive { await model.checkFreshness() }
+        if model.foreground { await model.checkFreshness() }
       }
     }
   }
@@ -203,6 +203,11 @@ struct Overview: View {
                 .tint
               ).bold()
               Spacer()
+              HStack(spacing: 8) {
+                ForEach(model.icons.recent(in: model.connections), id: \.self) { path in
+                  ProcessIcon(cache: model.icons, path: path).frame(width: 26, height: 26)
+                }
+              }
               Text(model.t("View connection path")).font(.callout).foregroundStyle(.secondary)
               Image(systemName: "chevron.right")
             }.padding(.horizontal, 20).frame(height: 71).card()
@@ -214,7 +219,7 @@ struct Overview: View {
   private var hero: some View {
     VStack(spacing: 0) {
       ZStack(alignment: .leading) {
-        GlassCat(phase: model.phase).padding(.leading, 195)
+        GlassCat(phase: model.phase, foreground: model.foreground).padding(.leading, 195)
         VStack(alignment: .leading, spacing: 12) {
           Status(model: model).bold()
           Button {
@@ -227,7 +232,11 @@ struct Overview: View {
             }
           }.buttonStyle(.plain)
           HStack {
-            Text(model.active?.string("name") ?? model.t("No profile")).lineLimit(1)
+            Text(
+              model.ready
+                ? model.active?.string("name") ?? model.t("No profile")
+                : model.t("Service not ready")
+            ).lineLimit(1)
             if model.groups.count > 1 { Text(model.group?.string("name") ?? "").lineLimit(1) }
             Divider().frame(height: 16)
             Text(

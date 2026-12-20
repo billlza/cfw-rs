@@ -155,6 +155,40 @@ void Shell::credentials(wstring const &id, Array const &entries) {
         },
         clear);
 }
+// The QR is rendered by Rust from the subscription URL. Keep the generated
+// vector in memory and detach the stream before decoding it on the UI thread.
+fire_and_forget Shell::showCode(Shell *requestor, hstring svg) {
+    using namespace winrt::Windows::Storage::Streams;
+    try {
+        InMemoryRandomAccessStream bytes;
+        DataWriter writer(bytes);
+        const auto length = writer.WriteString(svg);
+        if (length == 0 || co_await writer.StoreAsync() != length)
+            throw hresult_error(E_FAIL);
+        writer.DetachStream();
+        bytes.Seek(0);
+        Media::Imaging::SvgImageSource source;
+        source.RasterizePixelHeight(660);
+        source.RasterizePixelWidth(660);
+        auto status = co_await source.SetSourceAsync(bytes);
+        if (status != Media::Imaging::SvgImageSourceLoadStatus::Success)
+            throw hresult_error(E_FAIL);
+        if (owner != requestor || owner->page != 2)
+            co_return;
+        Image code;
+        code.Width(330);
+        code.Height(330);
+        code.Source(source);
+        auto group = stack();
+        add(group, code);
+        add(group, owner->label(owner->tr(L"Keep this subscription code private."), 13, false, true));
+        owner->present(owner->tr(L"Subscription QR code"), group);
+    } catch (hresult_error const &e) {
+        if (owner == requestor)
+            owner->error(wstring(owner->tr(L"Cannot display this QR code")) + L" · " +
+                         wstring(e.message()));
+    }
+}
 void Shell::profileActions(StackPanel const &rows, Json const &p) {
     auto actions = stack(8, true);
     auto name = text(p, L"name"), id = text(p, L"id");
@@ -181,6 +215,11 @@ void Shell::profileActions(StackPanel const &rows, Json const &p) {
             });
         }));
     if (text(p, L"source_kind") == L"subscription") {
+        add(actions, button(tr(L"Subscription QR code"), [this, args] {
+                call(L"profile_qrcode_svg", args, [this](auto const &value) {
+                    showCode(this, value.GetObject().GetNamedString(L"svg"));
+                });
+            }));
         add(actions, button(tr(L"Change subscription URL"), [this, args, name] {
                 call(L"read_profile_source_url", args, [this, args, name](auto const &value) {
                     input(tr(L"Subscription URL"), wstring(value.GetString()),

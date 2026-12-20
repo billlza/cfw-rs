@@ -18,6 +18,17 @@ if($p.MainWindowTitle -ne 'Clash for Windows'){throw 'Unexpected application'}
 $modules=$p.Modules.ModuleName
 if(-not ($modules -contains 'Microsoft.UI.Xaml.dll')){throw 'WinUI has not loaded'}
 if($modules -match 'webview2|msedge'){throw 'A browser module is loaded'}
+$original=$p.MainWindowHandle
+$second=Start-Process -FilePath $p.Path -PassThru
+try {
+    if (!$second.WaitForExit(13000) -or $second.ExitCode -ne 0){throw 'A second dashboard instance did not exit cleanly'}
+    $p.Refresh()
+    if ($p.HasExited -or $p.MainWindowHandle -ne $original -or !$p.Responding){throw 'Lost the original window'}
+    Write-Output 'Verified exclusive dashboard ownership'
+} finally {
+    if (!$second.HasExited){$second.Kill()}
+    $second.Dispose()
+}
 $root=[System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
 $scope=[System.Windows.Automation.TreeScope]::Descendants
 function Get-NativeNodes {

@@ -44,6 +44,8 @@ final class DesktopModel {
   var issue: String?
   var busy = false
   var ready = false
+  var foreground = false
+  let icons = ProcessIcons()
   var locale = "en"
   var messages: [String: String] = [:]
   var preferences: Record = [:]

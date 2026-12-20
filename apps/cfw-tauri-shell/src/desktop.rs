@@ -57,6 +57,7 @@ macro_rules! services {
 }
 services! {
     diagnostics: Diagnostics, language:i18n::NativeLanguage, startup:startup_state::NativeStartup,
+    instance: desktop_instance::Instance,
     launch: LaunchContext, maintenance:PlatformMaintenanceGate, lifecycle:AppLifecycle,
     streams:LiveStreams, providers:commands::ManagedProviders,
     subscriptions:commands::SubscriptionUpdates, network:commands::NetworkDiagnosticsGate,
@@ -135,25 +136,47 @@ impl AppHandle {
     }
 }
 
+#[repr(u8)]
+pub enum StartResult {
+    Failed = 0,
+    Primary = 1,
+    Existing = 2,
+}
+
 /// Order the GUI calls once, from the platform UI thread. Rust owns all
 /// initialized state for the lifetime of this single-instance application.
 #[unsafe(no_mangle)]
-pub extern "C" fn cfw_start(notify: Notify, schedule: Schedule) -> bool {
+pub extern "C" fn cfw_start(notify: Notify, schedule: Schedule) -> StartResult {
     let rt = match Runtime::new() {
         Ok(r) => r,
         Err(e) => {
             eprintln!("runtime initialization failed: {e}");
-            return false;
+            return StartResult::Failed;
         }
     };
     if RUNTIME.set(rt).is_err() {
-        return false;
+        return StartResult::Failed;
     }
     let _guard = runtime().enter();
     let app = AppHandle(Arc::new(Services::new(notify, schedule)));
-    macro_rules! register {($($expr:expr),+ $(,)?)=>{$(if !app.manage($expr){return false})+}}
+    macro_rules! register {($($expr:expr),+ $(,)?)=>{$(if !app.manage($expr){return StartResult::Failed})+}}
+    let launch = launch_context();
+    let instance = if launch.is_migration_handoff() {
+        desktop_instance::Instance::Handoff
+    } else {
+        match settings_store().and_then(|store| desktop_instance::acquire(&store.paths().app_home))
+        {
+            Ok(desktop_instance::Instance::Existing) => return StartResult::Existing,
+            Ok(instance) => instance,
+            Err(error) => {
+                eprintln!("desktop admission failed: {error}");
+                return StartResult::Failed;
+            }
+        }
+    };
     register!(
-        launch_context(),
+        instance,
+        launch,
         Diagnostics::start(),
         i18n::NativeLanguage::default(),
         startup_state::NativeStartup::default(),
@@ -172,10 +195,10 @@ pub extern "C" fn cfw_start(notify: Notify, schedule: Schedule) -> bool {
         Mutex::new(window_state::Geometry::default())
     );
     if HOST.set(app.clone()).is_err() {
-        return false;
+        return StartResult::Failed;
     }
     startup::start(app);
-    true
+    StartResult::Primary
 }
 
 #[derive(serde::Deserialize)]

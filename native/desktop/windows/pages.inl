@@ -145,8 +145,9 @@ Canvas Shell::orb() {
         Media::PointCollection points;
         for (int n = 0; n < 83; n++) {
             double x = n * 4.0;
-            points.Append({static_cast<float>(x),
-                           static_cast<float>(102 + 31 * sin(0.022 * x + 2.6 + i * 0.055) + i * 1.5)});
+            points.Append(
+                {static_cast<float>(x), static_cast<float>(102 + 31 * sin(0.022 * x + 2.6 + i * 0.055) +
+                                                           i * 1.5 + 6 * cos(i * 0.83 + x * 0.018))});
         }
         wave.Points(points);
         ocean.Children().Append(wave);
@@ -185,16 +186,41 @@ Canvas Shell::orb() {
     cat.Points(shape);
     cat.Fill(Brush(fur));
     sphere.Children().Append(cat);
-    auto tail = ellipse(26, 72, 30, 25, rgb(0, 0));
+    Shapes::Polyline tail;
+    Media::PointCollection curl;
+    for (int step = 0; step <= 28; step++) {
+        const double angle = 1.32 + step * 0.136;
+        curl.Append({static_cast<float>(40 + 10 * cos(angle)), static_cast<float>(80 + 11 * sin(angle))});
+    }
+    tail.Points(curl);
     tail.Stroke(Brush(fur));
     tail.StrokeThickness(5);
-    ellipse(35, 77, 31, 21, fur);
+    tail.StrokeEndLineCap(Media::PenLineCap::Round);
+    sphere.Children().Append(tail);
+    ellipse(35, 76, 34, 22, fur);
     for (double x : {59., 81.})
         ellipse(x, 65, 7, 7, dark ? rgb(0x12315b) : rgb(0xffffff));
     ellipse(22, 21, 18, 10, rgb(0xffffff, 198));
+    ellipse(126, 60, 5, 25, rgb(0xffffff, 156));
+    ellipse(38, 122, 62, 9, rgb(0xbbeeff, 130));
+    auto phase = text(object(object(engine, L"snapshot"), L"state"), L"state");
+    auto pendingChange =
+        phase.ends_with(L"_starting") || phase.ends_with(L"_stopping") || phase == L"tunnel_installing";
+    if (phase == L"failed" || phase == L"awaiting_approval" || engine.HasKey(L"service_approval")) {
+        ellipse(109, 106, 22, 22, rgb(phase == L"failed" ? 0xe54050 : 0xe29016));
+        auto mark = label(L"!", 14, true);
+        mark.Foreground(Brush(rgb(0xffffff)));
+        position(sphere, mark, 118, 107);
+    } else if (pendingChange) {
+        ProgressRing spinner;
+        spinner.IsActive(true);
+        spinner.Width(22);
+        spinner.Height(22);
+        position(sphere, spinner, 109, 106);
+    }
     position(ocean, sphere, 139, 3);
     if (!connected)
-        sphere.Opacity(0.52);
+        sphere.Opacity(pendingChange ? 0.76 : 0.54);
     if (connected && winrt::Windows::UI::ViewManagement::UISettings().AnimationsEnabled()) {
         auto visual = Hosting::ElementCompositionPreview::GetElementVisual(sphere);
         auto move = visual.Compositor().CreateScalarKeyFrameAnimation();

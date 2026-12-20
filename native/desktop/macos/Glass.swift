@@ -67,11 +67,11 @@ struct Kitty: View {
 }
 struct GlassCat: View {
   @Environment(\.accessibilityReduceMotion) var reduce
-  @Environment(\.scenePhase) var scene
   @Environment(\.colorScheme) var scheme
   let phase: Phase
+  let foreground: Bool
   private var animate: Bool {
-    !reduce && scene == .active && (phase == .connected || phase == .pending)
+    !reduce && foreground && (phase == .connected || phase == .pending)
   }
   var body: some View {
     TimelineView(.animation(minimumInterval: 1 / 30, paused: !animate)) { timeline in
@@ -132,6 +132,14 @@ struct GlassCat: View {
             Ellipse().fill(.cyan.opacity(0.52)).blur(radius: 9).frame(
               width: radius * 1.2, height: radius * 0.28
             ).offset(y: radius * 0.73)
+            Ellipse().fill(.white.opacity(0.7)).blur(radius: 2)
+              .frame(width: radius * 0.085, height: radius * 0.42)
+              .offset(x: radius * 0.82, y: radius * (0.04 + 0.10 * CGFloat(sin(time * 0.9))))
+            Circle().inset(by: 4).trim(from: 0.06, to: 0.36)
+              .stroke(
+                .linearGradient(
+                  colors: [.white, .cyan.opacity(0.3), .white], startPoint: .leading,
+                  endPoint: .trailing), lineWidth: 2.2)
             Kitty(dark: dark, globe: true).frame(width: radius * 1.21)
             if phase == .pending {
               Circle().trim(from: 0, to: 0.23).stroke(tint, lineWidth: 3).rotationEffect(

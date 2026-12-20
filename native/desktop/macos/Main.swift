@@ -22,6 +22,7 @@ final class DesktopApplication: NSObject, NSApplicationDelegate, NSWindowDelegat
   private var started = false
   private var resize: Task<Void, Never>?
   static func main() {
+    cfw_prepare_launch()
     let app = NSApplication.shared
     let delegate = DesktopApplication()
     app.delegate = delegate

@@ -1318,10 +1318,10 @@ def _rust_reachable_calls(functions: Mapping[str, set[str]], root: str) -> set[s
     }
 
 
-def _exported_start_calls(source: str) -> set[str]:
+def _exported_start_calls(source: str, name: str = "cfw_start") -> set[str]:
     """Accept one unconditional top-level C export. Do not merge namesakes."""
     clean = _rust_sanitized(source)
-    definitions = list(re.finditer(r"\bfn\s+cfw_start\s*\(", clean))
+    definitions = list(re.finditer(rf"\bfn\s+{re.escape(name)}\s*\(", clean))
     if len(definitions) != 1:
         return set()
     offset = definitions[0].start()
@@ -1331,7 +1331,7 @@ def _exported_start_calls(source: str) -> set[str]:
         r"\s*#\[unsafe\(no_mangle\)\]\s+pub\s+extern\s+", before[boundary:]
     ) or not source[:offset].rstrip().endswith('extern "C"'):
         return set()
-    return _rust_module_calls(_rust_functions(source), "cfw_start", "desktop")
+    return _rust_module_calls(_rust_functions(source), name, "desktop")
 
 
 def _swift_body(source: str, declaration: str) -> str:
@@ -1358,6 +1358,8 @@ def _native_invocation_ready(repository: Path) -> bool:
     claim = _swift_body(bridge, r"func claimWindow\(\) throws -> Bool")
     if not (
         re.search(r"@main\s+@MainActor\s+final class DesktopApplication:", _rust_sanitized(main))
+        and re.match(r"\s*cfw_prepare_launch\(\)\s+let app = NSApplication.shared", start)
+        and "void cfw_prepare_launch(void);" in _rust_sanitized(header)
         and re.search(r"let delegate = DesktopApplication\(\)\s+app.delegate = delegate\s+"
                       r"withExtendedLifetime\(delegate\) \{ app.run\(\) \}", start)
         and "guard try bridge.claimWindow() else {" in setup
@@ -1405,7 +1407,7 @@ def _host_control_path_ready(rust_sources: Mapping[str, str], *, native: bool = 
         if not (
             _rust_unconditional_module(root, "desktop")
             and _rust_unconditional_module(root, "startup")
-            and "launch_context" in main_calls
+            and "launch_context" in _exported_start_calls(rust_sources[HOST_DESKTOP_PATH], "cfw_prepare_launch")
             and "startup::start" in main_calls
             and "packet_evidence_transport::run_packet_evidence_proxy"
             in _rust_module_calls(main_functions, "launch_context", "")

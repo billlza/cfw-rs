@@ -10,6 +10,21 @@ type Notify = extern "C" fn(*const u8, usize) -> bool;
 type Schedule = extern "C" fn(extern "C" fn(usize), usize) -> bool;
 type Task = Box<dyn FnOnce() + Send>;
 
+// A copied installer runs without any of the GUI's adjacent libraries.
+// Hand the admitted dashboard (and any single-use migration lease) to the
+// UI thread exactly once. Tool modes terminate in launch_context.
+static LAUNCH: Mutex<Option<LaunchContext>> = Mutex::new(None);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cfw_prepare_launch() {
+    let mut pending = LAUNCH.lock().expect("launch state");
+    if pending.is_some() || RUNTIME.get().is_some() {
+        eprintln!("duplicate desktop launch admission");
+        std::process::exit(STARTUP_ADMISSION_EXIT_CODE);
+    }
+    *pending = Some(launch_context());
+}
+
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 static HOST: OnceLock<AppHandle> = OnceLock::new();
 pub(crate) fn runtime() -> &'static Runtime {
@@ -160,6 +175,10 @@ pub enum StartResult {
 /// initialized state for the lifetime of this single-instance application.
 #[unsafe(no_mangle)]
 pub extern "C" fn cfw_start(notify: Notify, schedule: Schedule) -> StartResult {
+    let Some(launch) = LAUNCH.lock().expect("launch state").take() else {
+        eprintln!("missing desktop launch admission");
+        return StartResult::Failed;
+    };
     let rt = match Runtime::new() {
         Ok(r) => r,
         Err(e) => {
@@ -173,7 +192,6 @@ pub extern "C" fn cfw_start(notify: Notify, schedule: Schedule) -> StartResult {
     let _guard = runtime().enter();
     let app = AppHandle(Arc::new(Services::new(notify, schedule)));
     macro_rules! register {($($expr:expr),+ $(,)?)=>{$(if !app.manage($expr){return StartResult::Failed})+}}
-    let launch = launch_context();
     let instance = if launch.is_migration_handoff() {
         desktop_instance::Instance::Handoff
     } else {

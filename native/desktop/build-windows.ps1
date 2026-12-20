@@ -53,7 +53,7 @@ if ($LASTEXITCODE) { throw 'WinUI compilation failed' }
 & "$PSScriptRoot\windows\link.cmd"
 if ($LASTEXITCODE) { throw 'Native link failed' }
 $imports=dumpbin.exe /dependents 'Clash for Windows.exe'
-if ($LASTEXITCODE -or $imports -match 'WebView|msedge') { throw 'Unexpected browser dependency or inspection failure' }
+if ($LASTEXITCODE -or $imports -match 'WebView|msedge|Microsoft\.WindowsAppRuntime') { throw 'Browser or GUI dependency on the standalone finisher, or inspection failure' }
 $imports
 
 $image=Join-Path $build 'Clash for Windows.exe'

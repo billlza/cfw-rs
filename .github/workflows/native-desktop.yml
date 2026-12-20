@@ -32,6 +32,10 @@ jobs:
           if(!$vs){throw 'MSVC missing'}
           & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           & ./native/desktop/build-windows.ps1
+      - name: Verify the copied finisher before installing the GUI runtime
+        if: matrix.lane == 'desktop'
+        shell: pwsh
+        run: ./native/desktop/tests/standalone-finisher.ps1
       - name: Prepare the user-scoped Windows App Runtime
         shell: powershell
         run: |

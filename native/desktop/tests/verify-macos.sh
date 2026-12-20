@@ -16,6 +16,18 @@ if [[ -d "$app/Contents/Frameworks" || "$(plutil -extract CFBundleIdentifier raw
 fi
 out="$(mktemp -d "$PWD/target/native-validation.XXXXXX")"
 mkdir "$out/home" "$out/screens"
+check_admission() {
+  expected=$1
+  message=$2
+  shift 2
+  result=0
+  HOME="$out/home" CFFIXED_USER_HOME="$out/home" "$regular" "$@" >"$out/args.log" 2>&1 || result=$?
+  test "$result" -eq "$expected"
+  grep -F "$message" "$out/args.log"
+}
+check_admission 64 'canonical transaction identifier' --finish-update-v1 invalid
+check_admission 78 'must run from the installed application' --finish-update-v1 83e63d5a-83dd-4bbc-a0c4-7bf0dfcd7331
+check_admission 64 'startup argument admission failed' --service-maintenance-v2 invalid
 HOME="$out/home" CFFIXED_USER_HOME="$out/home" CFW_CAPTURE_DIR="$out/screens" \
   "$app/Contents/MacOS/clash-for-mac" | tee "$out/result.log"
 grep -Fx 'Rejected missing native bridge before initializing network services' "$out/result.log"

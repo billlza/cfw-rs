@@ -79,6 +79,8 @@ class NativeSourceReadinessTests(unittest.TestCase):
         read = readiness._read_text
         self.assertTrue(readiness._native_invocation_ready(root))
         for path, token in (
+            (readiness.SWIFT_MAIN_PATH, "cfw_prepare_launch()"),
+            (readiness.C_HEADER_PATH, "void cfw_prepare_launch(void);"),
             (readiness.SWIFT_MAIN_PATH, "guard try bridge.claimWindow() else {"),
             (readiness.SWIFT_BRIDGE_PATH, "switch Int(cfw_start(receiveNative, schedule))"),
             (readiness.C_HEADER_PATH, "uint8_t cfw_start("),
@@ -108,6 +110,7 @@ class NativeSourceReadinessTests(unittest.TestCase):
         cargo = read(root, readiness.HOST_CARGO_PATH)
         build = read(root, readiness.HOST_BUILD_PATH)
         for name, text in ((readiness.HOST_LIB_PATH, "mod desktop;"), (readiness.HOST_DESKTOP_PATH, "startup::start(app)"),
+                           (readiness.HOST_DESKTOP_PATH, "Some(launch_context())"),
                            (readiness.HOST_LIB_PATH, "run_packet_evidence_proxy()"),
                            (readiness.HOST_STARTUP_PATH, "run_packet_evidence_transaction(worker)")):
             self.assertIn(text, sources[name])

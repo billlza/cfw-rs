@@ -3,6 +3,7 @@
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <optional>
+#include <bit>
 #include <winrt/Microsoft.UI.Xaml.Markup.h>
 #include <winrt/Microsoft.UI.Xaml.XamlTypeInfo.h>
 #include <winrt/Windows.UI.Xaml.Interop.h>
@@ -1108,14 +1109,42 @@ struct App : ApplicationT<App, Markup::IXamlMetadataProvider> {
         owner = nullptr;
     }
 };
+// The finisher is a single copied EXE. Resolve the two SDK exports only
+// for the GUI, from the application directory, never the working directory.
+class Bootstrap final {
+    using Initialize = decltype(&MddBootstrapInitialize);
+    using Shutdown = decltype(&MddBootstrapShutdown);
+    Shutdown shutdown;
+
+  public:
+    Bootstrap() {
+        // Keep the runtime mapped until process termination (WinRT cleanup).
+        HMODULE dll = LoadLibraryExW(L"Microsoft.WindowsAppRuntime.Bootstrap.dll", nullptr,
+                                     LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!dll)
+            throw_last_error();
+        const auto initialize = std::bit_cast<Initialize>(GetProcAddress(dll, "MddBootstrapInitialize"));
+        if (!initialize)
+            throw_last_error();
+        shutdown = std::bit_cast<Shutdown>(GetProcAddress(dll, "MddBootstrapShutdown"));
+        if (!shutdown)
+            throw_last_error();
+        check_hresult(initialize(0x00010008, nullptr, PACKAGE_VERSION{}));
+    }
+    Bootstrap(Bootstrap const &) = delete;
+    Bootstrap &operator=(Bootstrap const &) = delete;
+    ~Bootstrap() {
+        shutdown();
+    }
+};
 } // namespace desktop
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     using namespace winrt;
+    cfw_prepare_launch();
     try {
         init_apartment(apartment_type::single_threaded);
-        check_hresult(MddBootstrapInitialize(0x00010008, nullptr, PACKAGE_VERSION{}));
+        desktop::Bootstrap bootstrap;
         winrt::Microsoft::UI::Xaml::Application::Start([](auto &&) { make<desktop::App>(); });
-        MddBootstrapShutdown();
         return 0;
     } catch (hresult_error const &error) {
         MessageBoxW(nullptr, error.message().c_str(), L"Clash for Windows", MB_OK | MB_ICONERROR);

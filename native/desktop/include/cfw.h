@@ -5,6 +5,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+// Call once before loading the platform UI. Installer and maintenance modes
+// terminate here, and never create an application or a window.
+void cfw_prepare_launch(void);
 // Both callbacks live for the process lifetime. Copy the borrowed event
 // before returning. An accepted task must be executed exactly once on the UI thread.
 typedef bool (*cfw_notify)(const uint8_t *data, size_t length);

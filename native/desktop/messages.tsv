@@ -79,3 +79,32 @@ dark	深色	深色	ダーク
 Checks contact Cloudflare, ipify, Claude, ChatGPT and Anthropic. System requests may also use a VPN or TUN.	手动检测将联系 Cloudflare、ipify、Claude、ChatGPT 和 Anthropic。系统请求也可能经过 VPN 或 TUN。	手動檢測將聯絡 Cloudflare、ipify、Claude、ChatGPT 和 Anthropic。系統請求也可能經過 VPN 或 TUN。	手動確認では Cloudflare、ipify、Claude、ChatGPT、Anthropic に接続します。システムの通信も VPN や TUN を経由する場合があります。
 DNS uses bash.ws. UDP uses Cloudflare STUN from this app.	DNS 使用 bash.ws，UDP 检测本应用到 Cloudflare STUN 的路径。	DNS 使用 bash.ws，UDP 檢測本程式到 Cloudflare STUN 的路徑。	DNS には bash.ws、UDP にはこのアプリから Cloudflare STUN への経路を使用します。
 Send this exit IP to IPQuery?	将出口 IP 发送给 IPQuery？	將出口 IP 傳送給 IPQuery？	この出口 IP を IPQuery に送信しますか？
+No credentials required	此配置无需凭据	這份設定不需要憑證	認証情報は不要です
+Secret	密钥	密鑰	秘密情報
+Keep this subscription code private.	二维码包含订阅地址，请勿分享。	此碼含訂閱網址，請勿分享。	購読先が含まれます。共有しないでください。
+Auto update	自动更新	自動更新	自動更新
+off	关闭	關閉	オフ
+six_hours	每 6 小时	每 6 小時	6 時間ごと
+twelve_hours	每 12 小时	每 12 小時	12 時間ごと
+daily	每天	每日	毎日
+weekly	每周	每週	毎週
+Native network service unavailable	无法加载已签名的原生网络服务，网络状态不可用。	無法載入已簽署的原生網路服務，網路狀態無法取得。	署名済みネットワークサービスを読み込めないため、状態を確認できません。
+Lookup failures	查询失败次数	查詢失敗次數	検索失敗回数
+DNS lookup	DNS 查询	DNS 查詢	DNS 検索
+Clean up credentials	清理凭据	清理憑證	認証情報を整理
+Remove unused credentials?	删除未使用的凭据？	刪除未使用的憑證？	未使用の認証情報を削除しますか？
+Unused credentials	未使用的凭据	未使用的憑證	未使用の認証情報
+Removed	已移除	已移除	削除済み
+Migrate subscription	迁移旧订阅	遷移舊訂閱	旧サブスクリプションを移行
+No active subscription	未找到当前订阅	找不到目前訂閱	有効なサブスクリプションがありません
+Restore defaults	恢复默认设置	回復預設設定	初期設定に戻す
+Restore defaults?	恢复默认界面设置？	回復預設介面設定？	画面設定を初期化しますか？
+Release page	版本页面	版本頁面	リリースページ
+Install and restart	安装并重新启动	安裝並重新啟動	インストールして再起動
+Install and restart?	安装更新并重新启动？	安裝更新並重新啟動？	更新をインストールして再起動しますか？
+Download and verify	下载并验证	下載並驗證	ダウンロードして検証
+Up to date	已是最新版本	已是最新版本	最新バージョンです
+update_all_providers	全部更新	全部更新	すべて更新
+update_all_proxy_providers	更新代理提供者	更新代理提供者	プロキシプロバイダを更新
+update_all_rule_providers	更新规则提供者	更新規則提供者	ルールプロバイダを更新
+health_check_all_proxy_providers	全部健康检查	全部健康檢查	すべての接続を確認

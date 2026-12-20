@@ -85,6 +85,8 @@ jobs:
             if (!$p.HasExited) {$p.Kill()}
             $p.Dispose()
           }
+          $reopen=[scriptblock]::Create([IO.File]::ReadAllText((Resolve-Path 'native/desktop/tests/reopen.ps1').Path))
+          & $reopen -Executable $exe
       - name: Native desktop tests and strict static checks
         if: matrix.lane == 'desktop'
         shell: pwsh

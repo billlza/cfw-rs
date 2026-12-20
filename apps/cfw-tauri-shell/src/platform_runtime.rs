@@ -162,7 +162,16 @@ impl PlatformRuntime {
         };
         let bridge = NativeFrameworkBridge::load();
         let available = bridge.is_available();
-        let unavailable_reason = bridge.unavailable_reason().map(ToOwned::to_owned);
+        // A missing framework cannot query, start or stop a service. Reject it
+        // before installing a coordinator, which would otherwise require an
+        // impossible authoritative shutdown on every quit. An installed
+        // coordinator must still prove its own shutdown, without exceptions.
+        if !available {
+            return Err(format!(
+                "Native bridge unavailable: {}",
+                bridge.unavailable_reason().unwrap_or("no load diagnostics")
+            ));
+        }
         let backend = Arc::new(AppleNetworkBackend::new(bridge.clone()));
         Ok(Self {
             credentials: Arc::new(bridge.clone()),
@@ -174,7 +183,7 @@ impl PlatformRuntime {
             proxy_available: available,
             tunnel_available: available,
             tunnel_system_proxy_available: available,
-            unavailable_reason,
+            unavailable_reason: None,
             generations: KeychainEngineGenerationStore::new(app_home.join("engine"))
                 .map(|store| Arc::new(store) as Arc<dyn EngineGenerationStore>)
                 .map_err(|error| error.to_string()),

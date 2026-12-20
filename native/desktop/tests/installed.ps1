@@ -10,7 +10,7 @@ $installed=Join-Path $env:ProgramFiles 'Clash for Windows'
 foreach ($location in @($installed,"$env:LOCALAPPDATA\Clash for Windows","$env:ProgramData\Clash for Windows")) {
     if(Test-Path -LiteralPath $location){throw 'A preexisting deployment must not be changed'}
 }
-if(Get-Service -Name 'CFWAuthority' -ErrorAction SilentlyContinue){throw 'Existing service'}
+if(@([ServiceProcess.ServiceController]::GetServices() | Where-Object ServiceName -ceq 'CFWAuthority').Count){throw 'Existing service'}
 New-Item -ItemType Directory -Path $evidence | Out-Null
 $engine=Join-Path $env:RUNNER_TEMP 'native-engine'
 python scripts/windows_engine.py build --repository $root --output $engine
@@ -23,6 +23,9 @@ $launcher="$root/target/debug/examples/native-service-fixture.exe"
 $packageRoot=Join-Path $evidence 'package'
 ./scripts/windows/build_development_msi.ps1 -Runtime "$root/target/debug/cfw-windows-runtime.exe" -DesktopDirectory "$root/target/native-dev" -EngineDirectory "$engine/artifacts" -Source $source -Output $packageRoot
 $package=Get-Content "$packageRoot/package.json" -Raw|ConvertFrom-Json
+$build=Get-Content "$packageRoot/development-receipt.json" -Raw|ConvertFrom-Json
+$expected=(Get-FileHash "$root/target/native-dev/Clash for Windows.exe").Hash.ToLowerInvariant()
+if($build.source -cne $source -or $build.desktop_sha256 -cne $expected -or $build.package_sha256 -cne $package.package_sha256 -or $build.manifest_sha256 -cne $package.manifest_sha256){throw 'Desktop receipt mismatch'}
 $msi="$packageRoot/CFW-development-windows-x64.msi"
 if ($package.source -cne $source -or $package.desktop_is_fixture -or $package.release_accepted -or (Get-FileHash $msi).Hash -ne $package.package_sha256){throw 'MSI verification failed'}
 function Invoke-DesktopMsi([string]$action){
@@ -41,8 +44,11 @@ function Invoke-UiStep([string]$name) {
 }
 Invoke-DesktopMsi 'i'
 try {
-    & "$installed/cfw-windows-runtime.exe" --check-installation $package.manifest_sha256
+    $admission = & "$installed/cfw-windows-runtime.exe" --check-installation $package.manifest_sha256
     if ($LASTEXITCODE){throw 'Installation identity check failed'}
+    $verified=$admission | ConvertFrom-Json
+    if(!$verified.installation_verified -or $verified.release.product_code -cne $package.product_code -or $verified.release.package_code -cne $package.package_code){throw 'Installed MSI identity mismatch'}
+    if((Get-FileHash "$installed/Clash for Windows.exe").Hash.ToLowerInvariant() -cne $expected){throw 'Unexpected installed executable'}
     if ((Get-Service CFWAuthority).Status -ne 'Running'){throw 'Service unavailable'}
     $env:CFW_NATIVE_SERVICE_SOURCE=$source
     $env:CFW_NATIVE_SERVICE_RECEIPTS=$evidence
@@ -53,8 +59,9 @@ try {
         Start-Sleep -Milliseconds 300
     }
     $launch=Get-Content "$evidence/launch.json" -Raw|ConvertFrom-Json
-    if($launch.source -cne $source -or $launch.integrity_rid -ne 8192 -or $launch.administrator_member -or $launch.desktop_is_fixture -or $launch.image_sha256 -cne $package.desktop_sha256){throw 'Desktop launch admission failed'}
+    if($launch.source -cne $source -or $launch.integrity_rid -ne 8192 -or $launch.administrator_member -or $launch.desktop_is_fixture -or $launch.image_sha256 -cne $expected){throw 'Desktop launch admission failed'}
     Import-Module "$root/scripts/windows/installed_gui_probes.psm1" -ArgumentList $launcher,$source,$evidence -Force
+    Write-Host 'Confirmed ordinary-user native desktop identity'
     $port=[int](Invoke-UiStep 'start')
     if($port -lt 1 -or $port -gt 65535){throw 'Mixed port missing'}
     $http=Invoke-NativeNetworkProbe 'http' $port $launch
@@ -69,5 +76,5 @@ try {
 } finally {
     if($worker -and !$worker.HasExited -and !$worker.WaitForExit(190000)){throw 'Cannot safely uninstall with the session still open'}
     Invoke-DesktopMsi 'x'
-    if((Test-Path $installed) -or (Get-Service CFWAuthority -ErrorAction SilentlyContinue)){throw 'Incomplete service cleanup'}
+    if((Test-Path $installed) -or @([ServiceProcess.ServiceController]::GetServices() | Where-Object ServiceName -ceq 'CFWAuthority').Count){throw 'Incomplete service cleanup'}
 }

@@ -1,405 +1,623 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-private func formatted(_ value:Any)throws->String {
-    if let text=value as? String{return text}
-    let bytes=try JSONSerialization.data(withJSONObject:value,options:[.prettyPrinted,.sortedKeys,.fragmentsAllowed,.withoutEscapingSlashes])
-    return String(decoding:bytes,as:UTF8.self)
+func formatted(_ value: Any) throws -> String {
+  if let text = value as? String { return text }
+  let bytes = try JSONSerialization.data(
+    withJSONObject: value,
+    options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes])
+  return String(decoding: bytes, as: UTF8.self)
 }
-struct GeneralSettings:View {
-    let model:DesktopModel
-    @State private var form=false
-    var effective:Record {model.runtime.obj("effective")}
-    var body:some View {
-        ScrollView{
-            VStack(spacing:0){
-                row("Port","network"){Button(effective.number("mixed_port").map{String(Int($0))} ?? "—"){form=true}}
-                row("Allow LAN","desktopcomputer"){Toggle("",isOn:Binding(get:{effective["lan_proxy"] is Record},set:{enabled in
-                    if enabled {form=true}else{model.run("set_allow_lan",["enabled":false])}
-                })).labelsHidden().toggleStyle(.switch)}
-                row("Log Level","list.bullet"){Button(effective.label("log_level")){form=true}}
-                row("IPv6 DNS","globe"){RuntimeToggle(model:model,key:"ipv6_dns_enabled")}
-                row("Engine","cpu"){
-                    Text(model.status)
-                    if model.engine["service_approval"] is String {
-                        Button(model.t("Approve")){model.run("open_login_items_settings")}
-                    }
-                    if model.engine.flag("startup_recovery_available"){
-                        Button(model.t("Retry")){model.run("reconcile_startup_services")}
-                    }else{
-                        let active=model.phase == .connected
-                        Button(model.t(active ? "Stop":"Start")){model.run("set_core_enabled",["enabled":!active])}
-                            .disabled(!model.canRun || (!active && !model.engine.obj("capabilities").flag("local_proxy")))
-                    }
-                }
-                row("TUN MTU","speedometer"){Button(effective.number("tunnel_mtu").map{String(Int($0))} ?? "—"){form=true}}
-                row("Home Directory","folder"){Button(model.t("Open")){model.run("reveal_home_directory")}}
-                row("GeoIP Database","globe.asia.australia"){
-                    Button(model.t("Update")){model.run("update_geoip_database")}
-                }
-                row("TUN Mode","lock.shield"){
-                    if model.phase == .approval || model.phase == .pending {
-                        Button(model.t("Cancel")){model.run("set_tun_enabled",["enabled":false])}
-                    }
-                    if model.state=="awaiting_approval" {Button(model.t("Approve")){model.run("set_tun_enabled",["enabled":true])}}
-                    EngineToggle(model:model,isTunnel:true).labelsHidden()
-                }
-                row("Mixin","square.stack"){Text(model.t("Unavailable")).foregroundStyle(.secondary)}
-                row("System Proxy","network.badge.shield.half.filled"){
-                    if model.phase == .pending && model.target.contains("proxy") {
-                        Button(model.t("Cancel")){model.run("set_system_proxy_enabled",["enabled":false])}
-                    }
-                    EngineToggle(model:model,isTunnel:false).labelsHidden()
-                }
-                row("Start with macOS","power"){
-                    Text(model.preferences.obj("launch_at_login").label("live_status")).foregroundStyle(.secondary)
-                    Toggle("",isOn:Binding(get:{model.settings.flag("launch_at_login")},set:{model.run("set_launch_at_login_enabled",["enabled":$0])})).labelsHidden().toggleStyle(.switch)
-                }
-            }.disabled(!model.ready || model.busy).padding(.horizontal,18).padding(.vertical,6).card()
-        }.sheet(isPresented:$form) {NetworkForm(model:model,source:model.runtime)}
-    }
-    func row<Content:View>(_ key:String,_ icon:String,@ViewBuilder content:()->Content)->some View {
-        VStack(spacing:0){
-            HStack(spacing:12){Image(systemName:icon).foregroundStyle(.tint).frame(width:24);Text(model.t(key)).font(.body.weight(.medium));Spacer();content()}.frame(minHeight:47)
-            Divider()
+struct GeneralSettings: View {
+  let model: DesktopModel
+  @State private var form = false
+  var effective: Record { model.runtime.obj("effective") }
+  var body: some View {
+    ScrollView {
+      VStack(spacing: 0) {
+        row("Port", "network") {
+          Button(effective.number("mixed_port").map { String(Int($0)) } ?? "—") { form = true }
         }
+        row("Allow LAN", "desktopcomputer") {
+          Toggle(
+            "",
+            isOn: Binding(
+              get: { effective["lan_proxy"] is Record },
+              set: { enabled in
+                if enabled { form = true } else { model.run("set_allow_lan", ["enabled": false]) }
+              })
+          ).labelsHidden().toggleStyle(.switch)
+        }
+        row("Log Level", "list.bullet") { Button(effective.label("log_level")) { form = true } }
+        row("IPv6 DNS", "globe") { RuntimeToggle(model: model, key: "ipv6_dns_enabled") }
+        row("Engine", "cpu") {
+          Text(model.status)
+          if model.engine["service_approval"] is String {
+            Button(model.t("Approve")) { model.run("open_login_items_settings") }
+          }
+          if model.engine.flag("startup_recovery_available") {
+            Button(model.t("Retry")) { model.run("reconcile_startup_services") }
+          } else {
+            let active = model.phase == .connected
+            Button(model.t(active ? "Stop" : "Start")) {
+              model.run("set_core_enabled", ["enabled": !active])
+            }
+            .disabled(
+              !model.canRun || (!active && !model.engine.obj("capabilities").flag("local_proxy")))
+          }
+        }
+        row("TUN MTU", "speedometer") {
+          Button(effective.number("tunnel_mtu").map { String(Int($0)) } ?? "—") { form = true }
+        }
+        row("Home Directory", "folder") {
+          Button(model.t("Open")) { model.run("reveal_home_directory") }
+        }
+        row("GeoIP Database", "globe.asia.australia") {
+          Button(model.t("Update")) { model.run("update_geoip_database") }
+        }
+        row("TUN Mode", "lock.shield") {
+          if model.phase == .approval || model.phase == .pending {
+            Button(model.t("Cancel")) { model.run("set_tun_enabled", ["enabled": false]) }
+          }
+          if model.state == "awaiting_approval" {
+            Button(model.t("Approve")) { model.run("set_tun_enabled", ["enabled": true]) }
+          }
+          EngineToggle(model: model, isTunnel: true).labelsHidden()
+        }
+        row("Mixin", "square.stack") { Text(model.t("Unavailable")).foregroundStyle(.secondary) }
+        row("System Proxy", "network.badge.shield.half.filled") {
+          if model.phase == .pending && model.target.contains("proxy") {
+            Button(model.t("Cancel")) { model.run("set_system_proxy_enabled", ["enabled": false]) }
+          }
+          EngineToggle(model: model, isTunnel: false).labelsHidden()
+        }
+        row("Start with macOS", "power") {
+          Text(model.preferences.obj("launch_at_login").label("live_status")).foregroundStyle(
+            .secondary)
+          Toggle(
+            "",
+            isOn: Binding(
+              get: { model.settings.flag("launch_at_login") },
+              set: { model.run("set_launch_at_login_enabled", ["enabled": $0]) })
+          ).labelsHidden().toggleStyle(.switch)
+        }
+      }.disabled(!model.ready || model.busy).padding(.horizontal, 18).padding(.vertical, 6).card()
+    }.sheet(isPresented: $form) { NetworkForm(model: model, source: model.runtime) }
+  }
+  func row<Content: View>(_ key: String, _ icon: String, @ViewBuilder content: () -> Content)
+    -> some View
+  {
+    VStack(spacing: 0) {
+      HStack(spacing: 12) {
+        Image(systemName: icon).foregroundStyle(.tint).frame(width: 24)
+        Text(model.t(key)).font(.body.weight(.medium))
+        Spacer()
+        content()
+      }.frame(minHeight: 47)
+      Divider()
     }
+  }
 }
-struct RuntimeToggle:View {
-    let model:DesktopModel
-    let key:String
-    var body:some View {
-        let current=model.runtime.obj("effective")[key] as? Bool
-        Toggle("",isOn:Binding(get:{current == true},set:{model.run("set_runtime_switch",["setting":key,"enabled":$0])}))
-          .toggleStyle(.switch).labelsHidden().disabled(current == nil || model.busy || model.runtime["change_refused"] is String)
-    }
+struct RuntimeToggle: View {
+  let model: DesktopModel
+  let key: String
+  var body: some View {
+    let current = model.runtime.obj("effective")[key] as? Bool
+    Toggle(
+      "",
+      isOn: Binding(
+        get: { current == true },
+        set: { model.run("set_runtime_switch", ["setting": key, "enabled": $0]) })
+    )
+    .toggleStyle(.switch).labelsHidden().disabled(
+      current == nil || model.busy || model.runtime["change_refused"] is String)
+  }
 }
 private struct NetworkForm: View {
-    let model:DesktopModel
-    let source:Record
-    @Environment(\.dismiss) var dismiss
-    @State var port=""
-    @State var mtu=""
-    @State var level=""
-    @State var ipv6=false
-    @State var lan=false
-    @State var address=""
-    @State var lanPort=""
-    @State var ranges=""
-    @State var error:String?
-    @State var saving=false
-    var body:some View {
-        VStack(alignment:.leading,spacing:14){
-            Text(model.t("Network settings")).font(.title2.bold())
-            Form{
-                TextField(model.t("Port"),text:$port)
-                Picker(model.t("Log Level"),selection:$level){ForEach(["trace","debug","info","warn","error","fatal"],id:\.self){Text($0).tag($0)}}
-                TextField("TUN MTU",text:$mtu)
-                Toggle("IPv6 DNS",isOn:$ipv6)
-                Toggle(model.t("Allow LAN"),isOn:$lan)
-                if lan{
-                    TextField(model.t("Bind address"),text:$address)
-                    TextField(model.t("LAN port"),text:$lanPort)
-                    TextField(model.t("Trusted source ranges"),text:$ranges,axis:.vertical)
-                }
-            }.disabled(saving)
-            if let error{Text(error).foregroundStyle(.red)}
-            HStack{Spacer();Button(model.t("Cancel")){dismiss()}.keyboardShortcut(.cancelAction);Button(model.t("Apply")){save()}.keyboardShortcut(.defaultAction)}
-                .disabled(saving)
-        }.padding(24).frame(width:510).interactiveDismissDisabled(saving).onAppear{
-            let effective=source.obj("effective"),current=source.obj("settings")
-            port=current.number("preferred_mixed_port").map{String(Int($0))} ?? ""
-            level=current.string("log_level");mtu=current.number("tunnel_mtu").map{String(Int($0))} ?? ""
-            ipv6=source.flag("saved_ipv6_dns_enabled")
-            lan=current.flag("allow_lan")
-            let info=effective.obj("lan_proxy")
-            address=info.string("listen")
-            lanPort=info.number("port").map{String(Int($0))} ?? ""
-            ranges=(info["allowed_source_cidrs"] as? [String] ?? []).joined(separator:", ")
+  let model: DesktopModel
+  let source: Record
+  @Environment(\.dismiss) var dismiss
+  @State var port = ""
+  @State var mtu = ""
+  @State var level = ""
+  @State var ipv6 = false
+  @State var lan = false
+  @State var address = ""
+  @State var lanPort = ""
+  @State var ranges = ""
+  @State var error: String?
+  @State var saving = false
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text(model.t("Network settings")).font(.title2.bold())
+      Form {
+        TextField(model.t("Port"), text: $port)
+        Picker(model.t("Log Level"), selection: $level) {
+          ForEach(["trace", "debug", "info", "warn", "error", "fatal"], id: \.self) {
+            Text($0).tag($0)
+          }
         }
-    }
-    func save(){
-        guard let size=UInt16(mtu),port.isEmpty || UInt16(port) != nil else {error=model.t("Invalid port or MTU");return}
-        var next=source.obj("settings")
-        if let value=UInt16(port){next["preferred_mixed_port"]=value}else{next["preferred_mixed_port"]=NSNull()}
-        next["tunnel_mtu"]=size;next["log_level"]=level
-        if ipv6 != source.flag("saved_ipv6_dns_enabled"){next["ipv6_dns_enabled"]=ipv6}
-        next["allow_lan"]=lan
+        TextField("TUN MTU", text: $mtu)
+        Toggle("IPv6 DNS", isOn: $ipv6)
+        Toggle(model.t("Allow LAN"), isOn: $lan)
         if lan {
-            guard let value=UInt16(lanPort) else{error=model.t("Invalid LAN port");return}
-            next["lan_proxy"]=["port":value,"listen":address,"allowed_source_cidrs":ranges.split{ $0=="," || $0.isWhitespace }.map(String.init)] as Record
-        }else{next["lan_proxy"]=NSNull()}
-        let basis:Record=["in_force":source.flag("in_force"),"saved_ipv6_dns_enabled":source.flag("saved_ipv6_dns_enabled")]
-        saving=true
-        Task{
-            defer{saving=false}
+          TextField(model.t("Bind address"), text: $address)
+          TextField(model.t("LAN port"), text: $lanPort)
+          TextField(model.t("Trusted source ranges"), text: $ranges, axis: .vertical)
+        }
+      }.disabled(saving)
+      if let error { Text(error).foregroundStyle(.red) }
+      HStack {
+        Spacer()
+        Button(model.t("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+        Button(model.t("Apply")) { save() }.keyboardShortcut(.defaultAction)
+      }
+      .disabled(saving)
+    }.padding(24).frame(width: 510).interactiveDismissDisabled(saving).onAppear {
+      let effective = source.obj("effective")
+      let current = source.obj("settings")
+      port = current.number("preferred_mixed_port").map { String(Int($0)) } ?? ""
+      level = current.string("log_level")
+      mtu = current.number("tunnel_mtu").map { String(Int($0)) } ?? ""
+      ipv6 = source.flag("saved_ipv6_dns_enabled")
+      lan = current.flag("allow_lan")
+      let info = effective.obj("lan_proxy")
+      address = info.string("listen")
+      lanPort = info.number("port").map { String(Int($0)) } ?? ""
+      ranges = (info["allowed_source_cidrs"] as? [String] ?? []).joined(separator: ", ")
+    }
+  }
+  func save() {
+    guard let size = UInt16(mtu), port.isEmpty || UInt16(port) != nil else {
+      error = model.t("Invalid port or MTU")
+      return
+    }
+    var next = source.obj("settings")
+    if let value = UInt16(port) {
+      next["preferred_mixed_port"] = value
+    } else {
+      next["preferred_mixed_port"] = NSNull()
+    }
+    next["tunnel_mtu"] = size
+    next["log_level"] = level
+    if ipv6 != source.flag("saved_ipv6_dns_enabled") { next["ipv6_dns_enabled"] = ipv6 }
+    next["allow_lan"] = lan
+    if lan {
+      guard let value = UInt16(lanPort) else {
+        error = model.t("Invalid LAN port")
+        return
+      }
+      next["lan_proxy"] =
+        [
+          "port": value, "listen": address,
+          "allowed_source_cidrs": ranges.split { $0 == "," || $0.isWhitespace }.map(String.init),
+        ] as Record
+    } else {
+      next["lan_proxy"] = NSNull()
+    }
+    let basis: Record = [
+      "in_force": source.flag("in_force"),
+      "saved_ipv6_dns_enabled": source.flag("saved_ipv6_dns_enabled"),
+    ]
+    saving = true
+    Task {
+      defer { saving = false }
+      do {
+        model.runtime = try await model.bridge.object(
+          "write_runtime_settings_snapshot",
+          ["settings": next, "basis": basis, "revision": source["revision"] ?? NSNull()])
+        dismiss()
+        await model.refresh()
+      } catch { self.error = error.localizedDescription }
+    }
+  }
+}
+struct DocumentPanel: Identifiable {
+  let id = UUID()
+  let title: String
+  var value: String = ""
+  var name: String = ""
+  var importKind: String?
+  var submit: ((String, String) async throws -> Void)?
+}
+struct Editor: View {
+  @State var input: DocumentPanel
+  @Environment(\.dismiss) var dismiss
+  let model: DesktopModel
+  @State private var error: String?
+  @State private var busy = false
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text(input.title).font(.title2.bold())
+      if input.importKind != nil { TextField(model.t("Name"), text: $input.name) }
+      if input.importKind == "url" {
+        SecureField("HTTPS", text: $input.value)
+      } else {
+        if input.submit == nil {
+          ScrollView {
+            Text(input.value).font(.body.monospaced()).textSelection(.enabled).frame(
+              maxWidth: .infinity, alignment: .leading)
+          }.frame(minHeight: 220, maxHeight: 450)
+        } else {
+          TextEditor(text: $input.value).font(.body.monospaced()).frame(minHeight: 250)
+        }
+      }
+      if let error { Text(error).foregroundStyle(.red) }
+      HStack {
+        Spacer()
+        Button(model.t(input.submit == nil ? "Close" : "Cancel")) { dismiss() }.keyboardShortcut(
+          .cancelAction)
+        if let submit = input.submit {
+          Button(model.t("Apply")) {
+            busy = true
+            Task {
+              defer { busy = false }
+              do {
+                try await submit(input.name, input.value)
+                dismiss()
+                await model.refresh()
+              } catch { self.error = error.localizedDescription }
+            }
+          }.keyboardShortcut(.defaultAction)
+        }
+      }.disabled(busy)
+    }.padding(22).frame(minWidth: 520, idealWidth: 630).interactiveDismissDisabled(busy)
+  }
+}
+struct Workspace: View {
+  @Bindable var model: DesktopModel
+  @State private var query = ""
+  @State var editor: DocumentPanel?
+  @State private var vault: VaultForm?
+  @State private var qr: SubscriptionQR?
+  @State private var removal: Record?
+  @State private var logLevel = "all"
+  @State private var noTimeout = false
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if model.page != .settings && model.page != .feedback {
+        HStack {
+          TextField(model.t("Search"), text: $query).textFieldStyle(.roundedBorder)
+          if model.page == .profiles {
+            ProfileOptions(model: model)
+            importMenu
+          }
+          if model.page == .logs {
+            Picker("", selection: $logLevel) {
+              ForEach(["all", "debug", "info", "warn", "error"], id: \.self) { Text($0).tag($0) }
+            }.frame(width: 100)
+            Button(model.t(model.pauseLogs ? "Resume" : "Pause")) { model.toggleStream(log: true) }
+            Button(model.t("Clear")) { model.lines = [] }
+          }
+          if model.page == .providers, let profile = model.active {
+            Menu(model.t("Update all")) {
+              ForEach(
+                [
+                  "update_all_providers", "update_all_proxy_providers", "update_all_rule_providers",
+                  "health_check_all_proxy_providers",
+                ], id: \.self
+              ) { action in
+                Button(model.t(action)) {
+                  model.run(action, ["expected_profile_id": profile.string("id")])
+                }
+              }
+            }
+          }
+        }
+      }
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 10) {
+          switch model.page {
+          case .profiles: profiles
+          case .proxies: proxies
+          case .providers: providers
+          case .rules: rows(model.rules)
+          case .logs:
+            rows(
+              model.lines.reversed().filter { logLevel == "all" || $0.string("level") == logLevel })
+          case .settings: settings
+          case .feedback: about
+          default: EmptyView()
+          }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }.sheet(item: $editor) { Editor(input: $0, model: model) }
+      .sheet(item: $vault) { VaultEditor(model: model, form: $0) }
+      .sheet(item: $qr) { result in
+        VStack {
+          Image(decorative: result.image, scale: 1).interpolation(.none).resizable().frame(
+            width: 300, height: 300
+          ).padding(24).background(.white)
+          Text(model.t("Keep this subscription code private.")).font(.callout)
+          Button(model.t("Close")) { qr = nil }.keyboardShortcut(.cancelAction)
+        }.padding(20)
+      }
+      .confirmationDialog(
+        model.t("Delete profile?"),
+        isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
+        presenting: removal
+      ) { item in
+        Button(model.t("Delete"), role: .destructive) {
+          model.run("delete_profile", ["id": item.string("id")])
+        }
+      }
+  }
+  func match(_ str: String) -> Bool { query.isEmpty || str.localizedCaseInsensitiveContains(query) }
+  func show(_ label: String, _ result: Any) {
+    do { editor = DocumentPanel(title: model.t(label), value: try formatted(result)) } catch {
+      model.issue = error.localizedDescription
+    }
+  }
+  var importMenu: some View {
+    Menu(model.t("Import")) {
+      ForEach(["url", "text"], id: \.self) { kind in
+        Button(model.t(kind == "url" ? "Import from URL" : "Import from text")) {
+          editor = DocumentPanel(title: model.t("Import"), importKind: kind) { name, value in
+            var args: Record = [kind == "url" ? "url" : "body": value]
+            if !name.isEmpty { args["name"] = name }
+            if kind == "url" { args["activate"] = false }
+            _ = try await model.bridge.invoke("import_profile_" + kind, args)
+          }
+        }
+      }
+      Button(model.t("Import from file")) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url {
+          model.run("import_profile_file", ["path": url.path, "activate": false])
+        }
+      }
+    }.fixedSize().disabled(!model.ready || model.busy)
+  }
+  @ViewBuilder var profiles: some View {
+    let items = (model.records + model.invalid).filter { match($0.string("name")) }
+    if items.isEmpty { empty("No profiles") }
+    ForEach(items.indices, id: \.self) { i in
+      let row = items[i]
+      let id = row.string("id")
+      HStack {
+        Image(systemName: row.flag("active") ? "checkmark.circle.fill" : "doc.fill").font(.title2)
+          .foregroundStyle(.tint)
+        VStack(alignment: .leading, spacing: 6) {
+          Text(row.label("name")).font(.headline)
+          Text(
+            row["error"] as? String ?? row.string("source_kind") + " · "
+              + amount(row.number("bytes"))
+          ).foregroundStyle(.secondary)
+        }
+        Spacer()
+        Button(model.t("Select")) { model.run("select_profile", ["id": id]) }.disabled(
+          row.flag("active") || row["error"] != nil)
+        Menu("•••") { profileActions(row) }.fixedSize()
+      }.padding(16).card().contextMenu { profileActions(row) }
+    }
+  }
+  @ViewBuilder func profileActions(_ row: Record) -> some View {
+    let id = row.string("id")
+    Button(model.t("Select")) { model.run("select_profile", ["id": id]) }.disabled(
+      row.flag("active"))
+    Button(model.t("Edit")) { edit(id) }
+    Button(model.t("Edit outbounds section")) { edit(id, section: "outbounds") }
+    Button(model.t("Edit route section")) { edit(id, section: "route") }
+    if row.flag("active") { Button(model.t("Apply")) { model.run("apply_active_profile") } }
+    Button(model.t("Edit externally")) { model.run("open_profile_externally", ["id": id]) }
+    if row.string("source_kind").lowercased() == "subscription" {
+      Button(model.t("Update")) { model.run("update_profile", ["id": id]) }
+      Button(model.t("QRCode")) {
+        model.run("profile_qrcode_svg", ["id": id]) { result in
+          guard let url = (result as? Record)?["source_url"] as? String else {
+            model.issue = "No subscription URL"
+            return
+          }
+          do { qr = try SubscriptionQR(Data(url.utf8)) } catch {
+            model.issue = error.localizedDescription
+          }
+        }
+      }
+    }
+    Button(model.t("Show in folder")) { model.run("reveal_profile", ["id": id]) }
+    Button(model.t("Copy")) {
+      model.run(
+        "copy_profile",
+        [
+          "id": id, "name": row.string("name") + " " + model.t("Copy"),
+          "copy_id": UUID().uuidString,
+        ])
+    }
+    Button(model.t("Credentials")) {
+      model.run("profile_credential_presence", ["id": id]) { data in
+        guard let entries = data as? [Record] else {
+          model.issue = "Invalid credential response"
+          return
+        }
+        vault = VaultForm(id: id, entries: entries)
+      }
+    }
+    Button(model.t("Settings")) {
+      model.run("read_profile_source_url", ["id": id]) { result in
+        editor = DocumentPanel(
+          title: model.t("Settings"), value: result as? String ?? "", name: row.string("name"),
+          importKind: "url"
+        ) { name, url in
+          var args: Record = ["id": id, "name": name]
+          if !url.isEmpty { args["url"] = url }
+          _ = try await model.bridge.invoke("update_profile_info", args)
+        }
+      }
+    }
+    Button(model.t("Delete"), role: .destructive) { removal = row }.disabled(
+      row.flag("active") || row.flag("selected"))
+  }
+  @ViewBuilder var proxies: some View {
+    if let group = model.group {
+      let name = group.string("name")
+      let nodes = group["options"] as? [String] ?? []
+      HStack {
+        Picker("", selection: Binding(get: { name }, set: { model.groupName = $0 })) {
+          ForEach(model.groups.indices, id: \.self) { i in
+            let item = model.groups[i].string("name")
+            Text(item).tag(item)
+          }
+        }.labelsHidden()
+        Toggle(model.t("Hide timeout"), isOn: $noTimeout)
+        Button(model.t("Test latency")) {
+          model.run(
+            "test_proxy_delays", ["profile_id": model.active?["id"] ?? NSNull(), "proxies": nodes]
+          ) { data in
+            for result in data as? [Record] ?? [] {
+              model.delays[result.string("name")] =
+                result.number("delay").map { String(Int($0)) + " ms" } ?? result.label("error_kind")
+            }
+          }
+        }.disabled(model.busy)
+      }
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 193), spacing: 12)], spacing: 12) {
+        ForEach(
+          nodes.filter { match($0) && (!noTimeout || model.delays[$0] != "timeout") }, id: \.self
+        ) { node in
+          Button {
+            model.run(
+              "select_proxy",
+              ["profile_id": model.active?["id"] ?? NSNull(), "group": name, "proxy": node])
+          } label: {
+            VStack(alignment: .leading, spacing: 12) {
+              HStack {
+                Text(node).font(.headline).lineLimit(1)
+                Spacer()
+                if group.string("now") == node {
+                  Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
+                }
+              }
+              Text(model.delays[node] ?? model.t("Untested")).foregroundStyle(.secondary)
+            }.padding(16).card()
+          }.buttonStyle(.plain).disabled(
+            group.string("kind").lowercased() != "selector" || model.busy)
+        }
+      }
+    } else {
+      empty("No proxy groups")
+    }
+  }
+  @ViewBuilder var providers: some View {
+    let id = model.active?.string("id")
+    if model.providers.rows("proxy_providers").isEmpty
+      && model.providers.rows("rule_providers").isEmpty
+    {
+      empty("No providers")
+    }
+    ForEach(["proxy", "rule"], id: \.self) { kind in
+      let entries = model.providers.rows(kind + "_providers").filter { match($0.string("name")) }
+      ForEach(entries.indices, id: \.self) { i in
+        let name = entries[i].string("name")
+        HStack {
+          Label(name, systemImage: "square.stack.3d.up").bold()
+          Spacer()
+          if let id {
+            let args = ["expected_profile_id": id, "name": name]
+            if kind == "proxy" {
+              Button(model.t("Health check")) { model.run("health_check_proxy_provider", args) }
+            }
+            Button(model.t("Update")) { model.run("update_" + kind + "_provider", args) }
+          }
+        }.padding(16).card()
+      }
+    }
+  }
+  @ViewBuilder func rows(_ data: [Record]) -> some View {
+    let items = data.filter { match($0.description) }
+    if items.isEmpty { empty(model.page == .rules ? "No rules" : "No logs") }
+    ForEach(items.indices, id: \.self) { i in
+      let row = items[i]
+      HStack(alignment: .top) {
+        Text(row.string("time").isEmpty ? String(i + 1) : row.string("time")).font(
+          .caption.monospacedDigit()
+        ).foregroundStyle(.secondary)
+        Text(row.string("level") + row.string("type")).foregroundStyle(.tint)
+        Text(row["message"] as? String ?? row["payload"] as? String ?? row.description)
+          .textSelection(.enabled)
+        Spacer()
+        Text(row.string("proxy")).bold()
+      }.padding(12).card(12)
+    }
+  }
+  func empty(_ key: String) -> some View {
+    ContentUnavailableView(model.t(model.ready ? key : "Unavailable"), systemImage: model.page.icon)
+      .frame(maxWidth: .infinity, minHeight: 240).card()
+  }
+  var settings: some View {
+    VStack(spacing: 15) {
+      uiPicker("Appearance", "theme", ["system", "light", "dark"])
+      uiPicker("Language", "language", ["system", "en", "zh-Hans", "zh-Hant", "ja"])
+      uiPicker("Font", "font_family", ["", "Avenir Next", "SF Mono"])
+      Divider()
+      ForEach(["retain_window_bounds", "silent_start", "check_for_updates"], id: \.self) { key in
+        LabeledContent(model.t(key)) {
+          Toggle(
+            "", isOn: Binding(get: { model.settings.flag(key) }, set: { model.applyUI(key, $0) })
+          ).labelsHidden()
+        }
+      }
+      Divider()
+      ForEach(
+        [
+          "mainland_china_direct", "dns_leak_protection", "webrtc_leak_protection",
+          "tcp_concurrency",
+        ], id: \.self
+      ) { key in
+        LabeledContent(model.t(key)) { RuntimeToggle(model: model, key: key) }
+      }
+      HStack {
+        Button(model.t("Automation")) {
+          model.run("read_automation_settings") { value in
+            guard let response = value as? Record else {
+              model.issue = "Invalid automation response"
+              return
+            }
             do {
-                model.runtime=try await model.bridge.object("write_runtime_settings_snapshot",["settings":next,"basis":basis,"revision":source["revision"] ?? NSNull()])
-                dismiss();await model.refresh()
-            }catch{self.error=error.localizedDescription}
+              editor = DocumentPanel(
+                title: model.t("Automation"), value: try formatted(response.obj("settings"))
+              ) { _, text in
+                let settings = try JSONSerialization.jsonObject(with: Data(text.utf8))
+                _ = try await model.bridge.invoke(
+                  "write_automation_settings",
+                  ["settings": settings, "revision": response["revision"] ?? NSNull()])
+              }
+            } catch { model.issue = error.localizedDescription }
+          }
         }
-    }
-}
-struct DocumentPanel:Identifiable {
-    let id=UUID()
-    let title:String
-    var value:String=""
-    var name:String=""
-    var importKind:String?
-    var submit:((String,String) async throws -> Void)?
-}
-struct Editor:View {
-    @State var input:DocumentPanel
-    @Environment(\.dismiss) var dismiss
-    let model:DesktopModel
-    @State private var error:String?
-    @State private var busy=false
-    var body:some View{
-        VStack(alignment:.leading,spacing:14){
-            Text(input.title).font(.title2.bold())
-            if input.importKind != nil {TextField(model.t("Name"),text:$input.name)}
-            if input.importKind=="url" {SecureField("HTTPS",text:$input.value)}
-            else {TextEditor(text:$input.value).font(.body.monospaced()).disabled(input.submit==nil).frame(minHeight:250)}
-            if let error{Text(error).foregroundStyle(.red)}
-            HStack{
-                Spacer()
-                Button(model.t(input.submit==nil ? "Close":"Cancel")){dismiss()}.keyboardShortcut(.cancelAction)
-                if let submit=input.submit{
-                    Button(model.t("Apply")){
-                        busy=true
-                        Task{
-                            defer{busy=false}
-                            do {try await submit(input.name,input.value);dismiss();await model.refresh()}
-                            catch{self.error=error.localizedDescription}
-                        }
-                    }.keyboardShortcut(.defaultAction)
-                }
-            }.disabled(busy)
-        }.padding(22).frame(minWidth:520,idealWidth:630).interactiveDismissDisabled(busy)
-    }
-}
-struct Workspace:View {
-    @Bindable var model:DesktopModel
-    @State private var query=""
-    @State private var editor:DocumentPanel?
-    @State private var removal:Record?
-    @State private var logLevel="all"
-    @State private var noTimeout=false
-    var body:some View{
-        VStack(alignment:.leading,spacing:12){
-            if model.page != .settings && model.page != .feedback {
-                HStack{
-                    TextField(model.t("Search"),text:$query).textFieldStyle(.roundedBorder)
-                    if model.page == .profiles {importMenu}
-                    if model.page == .logs {
-                        Picker("",selection:$logLevel){ForEach(["all","debug","info","warn","error"],id:\.self){Text($0).tag($0)}}.frame(width:100)
-                        Button(model.t(model.pauseLogs ? "Resume":"Pause")){model.toggleStream(log:true)}
-                        Button(model.t("Clear")){model.lines=[]}
-                    }
-                    if model.page == .providers,let profile=model.active {
-                        Button(model.t("Update all")){model.run("update_all_providers",["expected_profile_id":profile.string("id")])}
-                    }
-                }
-            }
-            ScrollView {
-                LazyVStack(alignment:.leading,spacing:10) {
-                    switch model.page{
-                    case .profiles:profiles
-                    case .proxies:proxies
-                    case .providers:providers
-                    case .rules:rows(model.rules)
-                    case .logs:rows(model.lines.reversed().filter{logLevel=="all" || $0.string("level")==logLevel})
-                    case .settings:settings
-                    case .feedback:about
-                    default:EmptyView()
-                    }
-                }.frame(maxWidth:.infinity,alignment:.leading)
-            }
-        }.sheet(item:$editor){Editor(input:$0,model:model)}
-        .confirmationDialog(model.t("Delete profile?"),isPresented:Binding(get:{removal != nil},set:{if !$0{removal=nil}}),presenting:removal){item in
-            Button(model.t("Delete"),role:.destructive){model.run("delete_profile",["id":item.string("id")])}
+        Button(model.t("Network diagnostics")) {
+          model.run("network_diagnostics") { show("Network diagnostics", $0) }
         }
-    }
-    func match(_ str:String)->Bool { query.isEmpty || str.localizedCaseInsensitiveContains(query) }
-    func show(_ label:String,_ result:Any){
-        do{editor=DocumentPanel(title:model.t(label),value:try formatted(result))}
-        catch{model.issue=error.localizedDescription}
-    }
-    var importMenu:some View{
-        Menu(model.t("Import")){
-            ForEach(["url","text"],id:\.self){kind in
-                Button(model.t(kind=="url" ? "Import from URL":"Import from text")){
-                    editor=DocumentPanel(title:model.t("Import"),importKind:kind){name,value in
-                        var args:Record=[kind=="url" ? "url":"body":value]
-                        if !name.isEmpty{args["name"]=name}
-                        if kind=="url"{args["activate"]=false}
-                        _=try await model.bridge.invoke("import_profile_"+kind,args)
-                    }
-                }
-            }
-            Button(model.t("Import from file")){
-                let panel=NSOpenPanel();panel.canChooseDirectories=false
-                if panel.runModal() == .OK,let url=panel.url{
-                    model.run("import_profile_file",["path":url.path,"activate":false])
-                }
-            }
-        }.fixedSize().disabled(!model.ready || model.busy)
-    }
-    @ViewBuilder var profiles:some View{
-        let items=(model.records+model.invalid).filter{match($0.string("name"))}
-        if items.isEmpty {empty("No profiles")}
-        ForEach(items.indices,id:\.self){i in
-            let row=items[i], id=row.string("id")
-            HStack{
-                Image(systemName:row.flag("active") ? "checkmark.circle.fill":"doc.fill").font(.title2).foregroundStyle(.tint)
-                VStack(alignment:.leading,spacing:6){
-                    Text(row.label("name")).font(.headline)
-                    Text(row["error"] as? String ?? row.string("source_kind")+" · "+amount(row.number("bytes"))).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button(model.t("Select")){model.run("select_profile",["id":id])}.disabled(row.flag("active") || row["error"] != nil)
-                Menu("•••"){profileActions(row)}.fixedSize()
-            }.padding(16).card().contextMenu{profileActions(row)}
+        Button(model.t("Clear DNS cache")) { model.run("flush_fake_ip_cache") }
+        Button(model.t("Open diagnostic logs…")) { model.run("reveal_logs_directory") }
+      }
+      Divider()
+      MaintenanceActions(model: model)
+    }.toggleStyle(.switch).labeledContentStyle(.automatic).formStyle(.grouped).disabled(
+      model.busy || !model.ready
+    ).padding(20).card()
+  }
+  func uiPicker(_ title: String, _ key: String, _ options: [String]) -> some View {
+    LabeledContent(model.t(title)) {
+      Picker(
+        "", selection: Binding(get: { model.settings.string(key) }, set: { model.applyUI(key, $0) })
+      ) {
+        ForEach(options, id: \.self) { value in
+          Text(model.t(value.isEmpty ? "System" : value)).tag(value)
         }
+      }.labelsHidden().frame(width: 220)
     }
-    @ViewBuilder func profileActions(_ row:Record)->some View{
-        let id=row.string("id")
-        Button(model.t("Select")){model.run("select_profile",["id":id])}.disabled(row.flag("active"))
-        Button(model.t("Edit")){
-            model.run("read_profile_text",["id":id]){value in
-                guard let text=value as? Record else{model.issue="Invalid profile";return}
-                editor=DocumentPanel(title:row.string("name"),value:text.string("body")){_,value in
-                    _ = try await model.bridge.invoke("save_profile_text",["id":id,"body":value,"expected_digest":text.string("digest")])
-                }
-            }
-        }
-        Button(model.t("Edit externally")){model.run("open_profile_externally",["id":id])}
-        Button(model.t("Update")){model.run("update_profile",["id":id])}
-        Button(model.t("Show in folder")){model.run("reveal_profile",["id":id])}
-        Button(model.t("Copy")){model.run("copy_profile",["id":id,"name":row.string("name")+" "+model.t("Copy"),"copy_id":UUID().uuidString])}
-        Button(model.t("Credentials")){model.run("profile_credential_presence",["id":id]){show("Credentials",$0)}}
-        Button(model.t("Settings")){
-            model.run("read_profile_source_url",["id":id]){result in
-                editor=DocumentPanel(title:model.t("Settings"),value:result as? String ?? "",name:row.string("name"),importKind:"url"){name,url in
-                    var args:Record=["id":id,"name":name]
-                    if !url.isEmpty{args["url"]=url}
-                    _ = try await model.bridge.invoke("update_profile_info",args)
-                }
-            }
-        }
-        Button(model.t("Delete"),role:.destructive){removal=row}.disabled(row.flag("active") || row.flag("selected"))
-    }
-    @ViewBuilder var proxies:some View{
-        if let group=model.group {
-            let name=group.string("name"),nodes=group["options"] as? [String] ?? []
-            HStack{
-                Picker("",selection:Binding(get:{name},set:{model.groupName=$0})){
-                    ForEach(model.groups.indices,id:\.self){i in let item=model.groups[i].string("name");Text(item).tag(item)}
-                }.labelsHidden()
-                Toggle(model.t("Hide timeout"),isOn:$noTimeout)
-                Button(model.t("Test latency")){
-                    model.run("test_proxy_delays",["profile_id":model.active?["id"] ?? NSNull(),"proxies":nodes]){data in
-                        for result in data as? [Record] ?? []{
-                            model.delays[result.string("name")]=result.number("delay").map{String(Int($0))+" ms"} ?? result.label("error_kind")
-                        }
-                    }
-                }.disabled(model.busy)
-            }
-            LazyVGrid(columns:[GridItem(.adaptive(minimum:193),spacing:12)],spacing:12){
-                ForEach(nodes.filter{match($0) && (!noTimeout || model.delays[$0] != "timeout")},id:\.self){ node in
-                    Button{model.run("select_proxy",["profile_id":model.active?["id"] ?? NSNull(),"group":name,"proxy":node])}label:{
-                        VStack(alignment:.leading,spacing:12){
-                            HStack {Text(node).font(.headline).lineLimit(1);Spacer();if group.string("now")==node{Image(systemName:"checkmark.circle.fill").foregroundStyle(.tint)}}
-                            Text(model.delays[node] ?? model.t("Untested")).foregroundStyle(.secondary)
-                        }.padding(16).card()
-                    }.buttonStyle(.plain).disabled(group.string("kind").lowercased() != "selector" || model.busy)
-                }
-            }
-        }else{empty("No proxy groups")}
-    }
-    @ViewBuilder var providers:some View {
-        let id=model.active?.string("id")
-        if model.providers.rows("proxy_providers").isEmpty && model.providers.rows("rule_providers").isEmpty{empty("No providers")}
-        ForEach(["proxy","rule"],id:\.self){kind in
-            let entries=model.providers.rows(kind+"_providers").filter{match($0.string("name"))}
-            ForEach(entries.indices,id:\.self){i in
-                let name=entries[i].string("name")
-                HStack{
-                    Label(name,systemImage:"square.stack.3d.up").bold()
-                    Spacer()
-                    if let id {
-                        let args=["expected_profile_id":id,"name":name]
-                        if kind=="proxy"{Button(model.t("Health check")){model.run("health_check_proxy_provider",args)}}
-                        Button(model.t("Update")){model.run("update_"+kind+"_provider",args)}
-                    }
-                }.padding(16).card()
-            }
-        }
-    }
-    @ViewBuilder func rows(_ data:[Record])->some View {
-        let items=data.filter{match($0.description)}
-        if items.isEmpty{empty(model.page == .rules ? "No rules":"No logs")}
-        ForEach(items.indices,id:\.self){i in
-            let row=items[i]
-            HStack(alignment:.top){
-                Text(row.string("time").isEmpty ? String(i+1):row.string("time")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                Text(row.string("level")+row.string("type")).foregroundStyle(.tint)
-                Text(row["message"] as? String ?? row["payload"] as? String ?? row.description).textSelection(.enabled)
-                Spacer()
-                Text(row.string("proxy")).bold()
-            }.padding(12).card(12)
-        }
-    }
-    func empty(_ key:String)->some View{
-        ContentUnavailableView(model.t(model.ready ? key:"Unavailable"),systemImage:model.page.icon)
-            .frame(maxWidth:.infinity,minHeight:240).card()
-    }
-    var settings:some View{
-        VStack(spacing:15){
-            uiPicker("Appearance","theme",["system","light","dark"])
-            uiPicker("Language","language",["system","en","zh-Hans","zh-Hant","ja"])
-            uiPicker("Font","font_family",["","Avenir Next","SF Mono"])
-            Divider()
-            ForEach(["retain_window_bounds","silent_start","check_for_updates"],id:\.self){key in
-                Toggle(model.t(key),isOn:Binding(get:{model.settings.flag(key)},set:{model.applyUI(key,$0)}))
-            }
-            Divider()
-            ForEach(["mainland_china_direct","dns_leak_protection","webrtc_leak_protection","tcp_concurrency"],id:\.self){key in
-                LabeledContent(model.t(key)){RuntimeToggle(model:model,key:key)}
-            }
-            HStack{
-                Button(model.t("Automation")){
-                    model.run("read_automation_settings"){value in
-                        guard let response=value as? Record else{model.issue="Invalid automation response";return}
-                        do{
-                            editor=DocumentPanel(title:model.t("Automation"),value:try formatted(response.obj("settings"))){_,text in
-                                let settings=try JSONSerialization.jsonObject(with:Data(text.utf8))
-                                _=try await model.bridge.invoke("write_automation_settings",["settings":settings,"revision":response["revision"] ?? NSNull()])
-                            }
-                        }catch {model.issue=error.localizedDescription}
-                    }
-                }
-                Button(model.t("Network diagnostics")){model.run("network_diagnostics"){show("Network diagnostics",$0)}}
-                Button(model.t("Clear DNS cache")){model.run("flush_fake_ip_cache")}
-                Button(model.t("Open diagnostic logs…")){model.run("reveal_logs_directory")}
-            }
-        }.toggleStyle(.switch).disabled(model.busy || !model.ready).padding(20).card()
-    }
-    func uiPicker(_ title:String,_ key:String,_ options:[String])->some View{
-        LabeledContent(model.t(title)){
-            Picker("",selection:Binding(get:{model.settings.string(key)},set:{model.applyUI(key,$0)})){
-                ForEach(options,id:\.self){value in Text(model.t(value.isEmpty ? "System":value)).tag(value)}
-            }.labelsHidden().frame(width:220)
-        }
-    }
-    var about:some View {
-        VStack(spacing:16){
-            Kitty(dark:false,globe:false).frame(width:82)
-            Text("Clash for Mac").font(.largeTitle.bold())
-            Text("0.6.0 · Apple Silicon").foregroundStyle(.secondary)
-            Button(model.t("Check for Update…")){model.run("check_for_updates"){show("Update",$0)}}.buttonStyle(.borderedProminent).disabled(!model.ready)
-            if let url=URL(string:"https://github.com/billlza/cfw-rs/issues"){Link(model.t("Feedback"),destination:url)}
-            Text("SwiftUI · Rust · sing-box").font(.callout)
-        }.padding(45).frame(maxWidth:.infinity).card()
-    }
+  }
+  var about: some View {
+    VStack(spacing: 16) {
+      Kitty(dark: false, globe: false).frame(width: 82)
+      Text("Clash for Mac").font(.largeTitle.bold())
+      Text("0.6.0 · Apple Silicon").foregroundStyle(.secondary)
+      UpdateActions(model: model)
+      if let url = URL(string: "https://github.com/billlza/cfw-rs/issues") {
+        Link(model.t("Feedback"), destination: url)
+      }
+      Text("SwiftUI · Rust · sing-box").font(.callout)
+    }.padding(45).frame(maxWidth: .infinity).card()
+  }
 }

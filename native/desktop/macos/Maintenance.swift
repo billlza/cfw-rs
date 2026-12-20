@@ -1,0 +1,175 @@
+import SwiftUI
+
+struct MaintenanceActions: View {
+  let model: DesktopModel
+  @State private var unused: Record?
+  @State private var migration: Record?
+  @State private var notice: String?
+  @State private var reset = false
+  @State private var query: String = ""
+  @State private var answer: String?
+  @State private var selectedType = "A"
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Label(model.t("DNS lookup"), systemImage: "network").font(.headline)
+      HStack {
+        TextField(model.t("Host"), text: $query).textFieldStyle(.roundedBorder)
+        Picker("", selection: $selectedType) {
+          Text("A").tag("A")
+          Text("AAAA").tag("AAAA")
+        }.labelsHidden().frame(width: 88)
+        Button(model.t("Search")) {
+          answer = nil
+          model.run("dns_query", ["name": query, "record_type": selectedType]) { data in
+            do { answer = try formatted(data) } catch { model.issue = error.localizedDescription }
+          }
+        }.disabled(query.isEmpty || model.phase != .connected)
+      }
+      if let answer { Text(answer).font(.body.monospaced()).textSelection(.enabled) }
+      Divider()
+      HStack {
+        Button(model.t("Clean up credentials")) {
+          model.run("preview_credential_gc") { value in
+            guard let item = value as? Record, item["preview_id"] is String,
+              item["orphan_count"] is NSNumber
+            else {
+              model.issue = "Invalid credential preview"
+              return
+            }
+            unused = item
+          }
+        }
+        Button(model.t("Migrate subscription")) {
+          let panel = NSOpenPanel()
+          panel.canChooseFiles = false
+          panel.canChooseDirectories = true
+          if panel.runModal() == .OK, let directory = panel.url {
+            model.run("preview_legacy_cfw_profile_migration", ["source_directory": directory.path])
+            { value in
+              guard let item = value as? Record else {
+                model.issue = "Invalid migration preview"
+                return
+              }
+              if item.string("status") == "ready", item["preview_id"] is String {
+                migration = item
+              } else {
+                notice = item["reason"] as? String ?? model.t("No active subscription")
+              }
+            }
+          }
+        }.disabled(model.phase != .off)
+        Button(model.t("Restore defaults")) { reset = true }
+      }
+      if let notice { Text(notice).foregroundStyle(.secondary).textSelection(.enabled) }
+    }
+    .confirmationDialog(
+      model.t("Remove unused credentials?"),
+      isPresented: Binding(get: { unused != nil }, set: { if !$0 { unused = nil } }),
+      presenting: unused
+    ) { item in
+      if (item.number("orphan_count") ?? 0) > 0 {
+        Button(model.t("Delete"), role: .destructive) {
+          model.run("commit_credential_gc", ["preview_id": item.string("preview_id")]) { value in
+            if let count = (value as? Record)?.number("removed_count") {
+              notice = model.t("Removed") + " · " + String(Int(count))
+            }
+          }
+        }
+      }
+      Button(model.t("Cancel"), role: .cancel) {
+        model.run("cancel_credential_gc", ["preview_id": item.string("preview_id")])
+      }
+    } message: { item in
+      Text(
+        model.t("Unused credentials") + " · " + String(Int(item.number("orphan_count") ?? 0)) + "\n"
+          + item.rows("orphan_references").map { $0.label("id") }.joined(separator: "\n"))
+    }
+    .confirmationDialog(
+      model.t("Migrate subscription"),
+      isPresented: Binding(get: { migration != nil }, set: { if !$0 { migration = nil } }),
+      presenting: migration
+    ) { item in
+      Button(model.t("Import")) {
+        model.run(
+          "commit_legacy_cfw_profile_migration",
+          ["preview_id": item.string("preview_id"), "confirmed": true]
+        ) { value in
+          if let item = value as? Record { notice = model.t("Import") + " · " + item.label("name") }
+        }
+      }
+    } message: { item in
+      Text(
+        item.label("name") + " · " + item.label("source_host") + " · "
+          + amount(item.number("legacy_bytes")))
+    }
+    .confirmationDialog(model.t("Restore defaults?"), isPresented: $reset) {
+      Button(model.t("Restore defaults"), role: .destructive) {
+        model.run("reset_settings_snapshot")
+      }
+    }
+  }
+}
+
+struct UpdateActions: View {
+  @Bindable var model: DesktopModel
+  @State private var confirm = false
+  var body: some View {
+    VStack(spacing: 12) {
+      Button(model.t("Check for Update…")) {
+        model.run("check_for_updates") { value in
+          guard let update = value as? Record, update["available"] is Bool else {
+            model.issue = "Invalid update response"
+            return
+          }
+          model.update = update
+        }
+      }.buttonStyle(.borderedProminent).disabled(
+        !model.ready || model.busy || model.stagedVersion != nil)
+      if let result = model.update {
+        if result.flag("available"), let version = result["version"] as? String {
+          Text(version).font(.title2.bold())
+          Text(result.string("notes")).textSelection(.enabled)
+          let args = ["expected_version": version]
+          HStack {
+            Button(model.t("Release page")) { model.run("open_available_update", args) }
+            if result.obj("install").flag("supported"), model.stagedVersion == nil {
+              Button(model.t("Download and verify")) {
+                model.run("prepare_update_install", args) { value in
+                  guard let checked = (value as? Record)?["version"] as? String, checked == version
+                  else {
+                    model.issue = "Unexpected staged version"
+                    return
+                  }
+                  model.stagedVersion = checked
+                  confirm = true
+                }
+              }
+            }
+          }.disabled(model.busy)
+        } else if result["available"] as? Bool == false {
+          Text(model.t("Up to date"))
+        }
+      }
+      if let version = model.stagedVersion {
+        Button(model.t("Install and restart") + " · " + version) { confirm = true }.disabled(
+          model.busy)
+      }
+      if model.preparing || model.stagedVersion != nil {
+        Button(model.t("Cancel")) {
+          Task {
+            do {
+              let result = try await model.bridge.object("cancel_update_install")
+              if result["cancelled"] is String { model.stagedVersion = nil }
+            } catch { model.issue = error.localizedDescription }
+          }
+        }
+      }
+    }.confirmationDialog(
+      model.t("Install and restart?"), isPresented: $confirm, presenting: model.stagedVersion
+    ) { version in
+      Button(model.t("Install and restart") + " · " + version) {
+        model.run("commit_update_install", ["expected_version": version])
+      }
+    }
+  }
+}

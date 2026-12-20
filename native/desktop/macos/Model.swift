@@ -2,319 +2,480 @@ import Foundation
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
-    case general, proxies, profiles, providers, logs, connections, rules, settings, feedback
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .general: "General"
-        case .proxies: "Proxies"
-        case .profiles: "Profiles"
-        case .providers: "Providers"
-        case .logs: "Logs"
-        case .connections: "Connections"
-        case .rules: "Rules"
-        case .settings: "Settings"
-        case .feedback: "About & Feedback"
-        }
+  case general, proxies, profiles, providers, logs, connections, rules, settings, feedback
+  var id: String { rawValue }
+  var label: String {
+    switch self {
+    case .general: "General"
+    case .proxies: "Proxies"
+    case .profiles: "Profiles"
+    case .providers: "Providers"
+    case .logs: "Logs"
+    case .connections: "Connections"
+    case .rules: "Rules"
+    case .settings: "Settings"
+    case .feedback: "About & Feedback"
     }
-    var icon: String {
-        switch self {
-        case .general: "house.fill"
-        case .proxies: "globe"
-        case .profiles: "doc.text.fill"
-        case .providers: "person.2.fill"
-        case .logs: "list.bullet.rectangle.fill"
-        case .connections: "link"
-        case .rules: "checkmark.shield.fill"
-        case .settings: "gearshape.fill"
-        case .feedback: "info.circle.fill"
-        }
+  }
+  var icon: String {
+    switch self {
+    case .general: "house.fill"
+    case .proxies: "globe"
+    case .profiles: "doc.text.fill"
+    case .providers: "person.2.fill"
+    case .logs: "list.bullet.rectangle.fill"
+    case .connections: "link"
+    case .rules: "checkmark.shield.fill"
+    case .settings: "gearshape.fill"
+    case .feedback: "info.circle.fill"
     }
+  }
 }
 
 enum Phase: Equatable { case unknown, off, pending, approval, connected, failed }
 @MainActor @Observable
 final class DesktopModel {
-    let bridge = Bridge.shared
-    let launched = Date()
-    private let defaults: UserDefaults
-    var page: Page { didSet { defaults.set(page.id, forKey: "page") } }
-    var overview: Bool { didSet { defaults.set(overview, forKey: "overview") } }
-    var diagnostics: Bool { didSet { defaults.set(diagnostics, forKey: "diagnostics") } }
-    var issue: String?
-    var busy = false
-    var ready = false
-    var locale = "en"
-    var messages: [String: String] = [:]
-    var preferences: Record = [:]
-    var runtime: Record = [:]
-    var engine: Record = [:]
-    var records: [Record] = []
-    var invalid: [Record] = []
-    var providers: Record = [:]
-    var rules: [Record] = []
-    var groups: [Record] = []
-    var groupName = ""
-    var delays: [String: String] = [:]
-    var mode: String?
-    var report: Record?
-    var stale = false
-    var requestID: String?
-    var reveal = false
-    var reportRevision: UInt32?
-    var detail: String? {
-        didSet {
-            guard detail != oldValue,!stream.isEmpty else {return}
-            let expected=stream,selected=detail
-            Task{
-                do {
-                    var args:Record=["expected":expected]
-                    if let selected{args["id"]=selected}
-                    _ = try await bridge.invoke("inspect_connection",args)
-                }catch{if NSDictionary(dictionary:expected).isEqual(to:stream){issue=error.localizedDescription}}
-            }
-        }
+  let bridge = Bridge.shared
+  let launched = Date()
+  let defaults: UserDefaults
+  var page: Page { didSet { defaults.set(page.id, forKey: "page") } }
+  var overview: Bool { didSet { defaults.set(overview, forKey: "overview") } }
+  var diagnostics: Bool { didSet { defaults.set(diagnostics, forKey: "diagnostics") } }
+  var issue: String?
+  var busy = false
+  var ready = false
+  var locale = "en"
+  var messages: [String: String] = [:]
+  var preferences: Record = [:]
+  var runtime: Record = [:]
+  var engine: Record = [:]
+  var records: [Record] = []
+  var invalid: [Record] = []
+  var providers: Record = [:]
+  var rules: [Record] = []
+  var groups: [Record] = []
+  var groupName = ""
+  var delays: [String: String] = [:]
+  var mode: String?
+  var report: Record?
+  var update: Record?
+  var stagedVersion: String?
+  var preparing = false
+  var extraProbe: Record?
+  var extraRevision: UInt32?
+  var issueMessage: String? {
+    guard let issue else { return nil }
+    if issue.contains("Native bridge unavailable:") {
+      return t("Native network service unavailable")
     }
-    var stream: Record = [:]
-    var logStream: Record = [:]
-    var traffic: Record = [:]
-    var lines: [Record] = []
-    var pauseLogs = false
-    var paused = false
-    var loading = false
-    var dateOfSample: Date?
-    var theme: ColorScheme? {
-        switch settings.string("theme") { case "dark": .dark; case "light": .light; default: nil }
-    }
-    var settings: Record { preferences.obj("settings") }
-    var active: Record? { records.first { $0.flag("active") } }
-    var group: Record? { groups.first { $0.string("name") == groupName } ?? groups.first }
-    var node: String? { group?["now"] as? String }
-    var snapshot: Record { engine.obj("snapshot") }
-    var state: String { snapshot.obj("state").string("state") }
-    var phase: Phase {
-        if engine["service_approval"] is String { return .approval }
-        switch state {
-        case "off": return .off
-        case "failed": return .failed
-        case "awaiting_approval": return .approval
-        case "local_proxy_active", "proxy_active", "tunnel_active", "tunnel_system_proxy_active":
-            return snapshot.obj("state").obj("runtime").flag("ready") ? .connected : .unknown
-        case "local_proxy_starting","local_proxy_stopping","proxy_starting","proxy_stopping",
-             "tunnel_installing","tunnel_starting","tunnel_stopping": return .pending
-        default: return .unknown
-        }
-    }
-    var proxy: Bool { phase == .connected && ["proxy_active","tunnel_system_proxy_active"].contains(state) }
-    var tunnel: Bool { phase == .connected && ["tunnel_active","tunnel_system_proxy_active"].contains(state) }
-    var status: String {
-        switch phase {
-        case .unknown: t("Unavailable")
-        case .pending: t(state.hasSuffix("stopping") ? "Stopping…" : "Connecting…")
-        case .approval: t("Needs approval")
-        case .failed: t("Connection failed")
-        case .off: t("Disconnected")
-        case .connected: t(state == "local_proxy_active" ? "Local proxy" : "Connected")
-        }
-    }
-    var target: String { snapshot.string("desired_mode") }
-    var identity: String { "\(snapshot.number("generation") ?? -1)|\(snapshot.string("config_digest"))|\(state)" }
-    var connections: [Record] { traffic.rows("connections") }
-    var canRun: Bool { ready && !busy && (phase == .off || phase == .connected) }
-    private var reloadAgain = false
-    private var lifecycleRevision = 0
-
-    init(defaults: UserDefaults) {
-        self.defaults = defaults
-        page = defaults.string(forKey:"page").flatMap(Page.init) ?? .general
-        overview = defaults.object(forKey:"overview") as? Bool ?? true
-        diagnostics = defaults.bool(forKey:"diagnostics")
-        let lang = Locale.preferredLanguages.first ?? "en"
-        setLocale(lang.hasPrefix("zh-Hant") ? "zh-Hant" : lang.hasPrefix("zh") ? "zh-Hans" : lang.hasPrefix("ja") ? "ja" : "en")
-    }
-
-    func setLocale(_ name: String) {
-        guard ["en","zh-Hans","zh-Hant","ja"].contains(name) else { issue = "Unknown language"; return }
-        locale = name
+    return issue.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+  }
+  func invalidateChecks() {
+    if report != nil { stale = true }
+    reveal = false
+    extraProbe = nil
+    extraRevision = nil
+    lifecycleRevision += 1
+  }
+  var stale = false
+  var requestID: String?
+  var reveal = false
+  var reportRevision: UInt32?
+  var detail: String? {
+    didSet {
+      guard detail != oldValue, !stream.isEmpty else { return }
+      let expected = stream
+      let selected = detail
+      Task {
         do {
-            guard let url=Bundle.main.url(forResource:name,withExtension:"json") else{throw DesktopError("Language catalog missing · "+name)}
-            messages = try JSONDecoder().decode([String:String].self, from: Data(contentsOf:url))
+          var args: Record = ["expected": expected]
+          if let selected { args["id"] = selected }
+          _ = try await bridge.invoke("inspect_connection", args)
+        } catch {
+          if NSDictionary(dictionary: expected).isEqual(to: stream) {
+            issue = error.localizedDescription
+          }
+        }
+      }
+    }
+  }
+  var stream: Record = [:]
+  var logStream: Record = [:]
+  var traffic: Record = [:]
+  var lines: [Record] = []
+  var pauseLogs = false
+  var paused = false
+  var loading = false
+  var dateOfSample: Date?
+  var theme: ColorScheme? {
+    switch settings.string("theme") {
+    case "dark": .dark
+    case "light": .light
+    default: nil
+    }
+  }
+  var settings: Record { preferences.obj("settings") }
+  var active: Record? { records.first { $0.flag("active") } }
+  var group: Record? { groups.first { $0.string("name") == groupName } ?? groups.first }
+  var node: String? { group?["now"] as? String }
+  var snapshot: Record { engine.obj("snapshot") }
+  var state: String { snapshot.obj("state").string("state") }
+  var phase: Phase {
+    if engine["service_approval"] is String { return .approval }
+    switch state {
+    case "off": return .off
+    case "failed": return .failed
+    case "awaiting_approval": return .approval
+    case "local_proxy_active", "proxy_active", "tunnel_active", "tunnel_system_proxy_active":
+      return snapshot.obj("state").obj("runtime").flag("ready") ? .connected : .unknown
+    case "local_proxy_starting", "local_proxy_stopping", "proxy_starting", "proxy_stopping",
+      "tunnel_installing", "tunnel_starting", "tunnel_stopping":
+      return .pending
+    default: return .unknown
+    }
+  }
+  var proxy: Bool {
+    phase == .connected && ["proxy_active", "tunnel_system_proxy_active"].contains(state)
+  }
+  var tunnel: Bool {
+    phase == .connected && ["tunnel_active", "tunnel_system_proxy_active"].contains(state)
+  }
+  var status: String {
+    switch phase {
+    case .unknown: t("Unavailable")
+    case .pending: t(state.hasSuffix("stopping") ? "Stopping…" : "Connecting…")
+    case .approval: t("Needs approval")
+    case .failed: t("Connection failed")
+    case .off: t("Disconnected")
+    case .connected: t(state == "local_proxy_active" ? "Local proxy" : "Connected")
+    }
+  }
+  var target: String { snapshot.string("desired_mode") }
+  var identity: String {
+    "\(snapshot.number("generation") ?? -1)|\(snapshot.string("config_digest"))|\(state)"
+  }
+  var connections: [Record] { traffic.rows("connections") }
+  var canRun: Bool { ready && !busy && (phase == .off || phase == .connected) }
+  private var reloadAgain = false
+  private var lifecycleRevision = 0
+
+  init(defaults: UserDefaults) {
+    self.defaults = defaults
+    page = defaults.string(forKey: "page").flatMap(Page.init) ?? .general
+    overview = defaults.object(forKey: "overview") as? Bool ?? true
+    diagnostics = defaults.bool(forKey: "diagnostics")
+    let lang = Locale.preferredLanguages.first ?? "en"
+    setLocale(
+      lang.hasPrefix("zh-Hant")
+        ? "zh-Hant" : lang.hasPrefix("zh") ? "zh-Hans" : lang.hasPrefix("ja") ? "ja" : "en")
+  }
+
+  func setLocale(_ name: String) {
+    guard ["en", "zh-Hans", "zh-Hant", "ja"].contains(name) else {
+      issue = "Unknown language"
+      return
+    }
+    locale = name
+    do {
+      guard let url = Bundle.main.url(forResource: name, withExtension: "json") else {
+        throw DesktopError("Language catalog missing · " + name)
+      }
+      messages = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
+    } catch { issue = error.localizedDescription }
+  }
+  func t(_ key: String) -> String { messages[key] ?? key }
+  func navigate(_ next: Page) {
+    if next != page {
+      detail = nil
+      reveal = false
+    }
+    page = next
+  }
+  func haveStream(_ event: Record, _ expected: Record) -> Bool {
+    !expected.isEmpty && NSDictionary(dictionary: event.obj("provenance")).isEqual(to: expected)
+  }
+  func event(_ name: String, _ data: Any) {
+    let event = data as? Record ?? [:]
+    switch name {
+    case "locale": if let locale = data as? String { setLocale(locale) }
+    case "cfw://page":
+      if let value = data as? String, let page = Page(rawValue: value) { navigate(page) }
+    case "cfw://connections-snapshot":
+      if !paused && phase == .connected && haveStream(event, stream) {
+        traffic = event.obj("payload")
+        dateOfSample = Date()
+        if let detail, !connections.contains(where: { $0.string("id") == detail }) {
+          self.detail = nil
+        }
+      }
+    case "cfw://log-lines":
+      if !pauseLogs && haveStream(event, logStream) {
+        lines.append(contentsOf: event.rows("payload"))
+        if lines.count > 1500 { lines.removeFirst(lines.count - 1500) }
+      }
+    case "cfw://stream-error":
+      if haveStream(event, stream) {
+        stream = [:]
+        clearTraffic()
+        detail = nil
+      } else if haveStream(event, logStream) {
+        logStream = [:]
+      } else {
+        return
+      }
+      issue = event.obj("payload").label("message")
+    case "cfw://update-available":
+      if event["available"] is Bool && stagedVersion == nil { update = event }
+    case "cfw://shell-error": issue = event.label("message")
+    case "cfw://engine-event", "cfw://engine-snapshot", "cfw://settings-changed",
+      "cfw://profiles-changed", "cfw://proxy-selected":
+      if let error = event["message"] as? String { issue = error }
+      if name == "cfw://engine-event" && event["snapshot"] != nil {
+        invalidateChecks()
+        clearTraffic()
+        detail = nil
+      }
+      Task { await refresh() }
+    default: break
+    }
+  }
+  func clearTraffic() {
+    traffic = [:]
+    dateOfSample = nil
+  }
+  func connect() async {
+    do {
+      let boot = try await bridge.object("boot_payload")
+      if let auth = boot["migration_handoff_renderer_ready"] as? Record {
+        _ = try await bridge.invoke("acknowledge_migration_handoff_renderer_ready", auth)
+      }
+      ready = true
+      await refresh()
+      _ = try await bridge.invoke("report_dashboard_startup", ["code": "ready"])
+    } catch { issue = error.localizedDescription }
+  }
+  func refresh() async {
+    guard ready else { return }
+    if loading {
+      reloadAgain = true
+      return
+    }
+    loading = true
+    defer {
+      loading = false
+      if reloadAgain {
+        reloadAgain = false
+        Task { await self.refresh() }
+      }
+    }
+    do {
+      let oldIdentity = identity
+      engine = try await bridge.object("engine_snapshot")
+      if oldIdentity != identity {
+        invalidateChecks()
+        clearTraffic()
+        detail = nil
+        groups = []
+        mode = nil
+        delays = [:]
+        stream = [:]
+        logStream = [:]
+      }
+      if phase == .connected {
+        if stream.isEmpty && !paused {
+          stream = try await bridge.object("start_connections_stream")
+        }
+        if logStream.isEmpty && !pauseLogs {
+          logStream = try await bridge.object("start_log_stream")
+        }
+      }
+      if let reason = engine["unavailable_reason"] as? String { issue = reason }
+      if let error = snapshot.obj("state")["error"] as? String { issue = error }
+    } catch {
+      engine = [:]
+      clearTraffic()
+      stream = [:]
+      logStream = [:]
+      groups = []
+      mode = nil
+      invalidateChecks()
+      issue = error.localizedDescription
+    }
+    do {
+      preferences = try await bridge.object(
+        "read_settings_snapshot", ["include_login_item_status": true])
+      if let lang = preferences["resolved_locale"] as? String, locale != lang { setLocale(lang) }
+    } catch { issue = error.localizedDescription }
+    do { runtime = try await bridge.object("read_runtime_settings_snapshot") } catch {
+      runtime = [:]
+      issue = error.localizedDescription
+    }
+    do {
+      let oldProfile = active?.string("id")
+      let oldNode = node
+      let loaded = try await bridge.object("profiles_snapshot")
+      records = loaded.rows("profiles")
+      invalid = loaded.rows("invalid_profiles")
+      if oldProfile != active?.string("id") {
+        delays = [:]
+        groups = []
+        rules = []
+        providers = [:]
+        invalidateChecks()
+      }
+      if phase == .connected {
+        let controller = try await bridge.object("controller_snapshot")
+        groups = controller.obj("proxies").rows("groups")
+        mode = controller.obj("config")["mode"] as? String
+        for proxy in controller.obj("proxies").rows("proxies") {
+          if let delay = proxy.rows("history").last?.number("delay"), delay > 0 {
+            delays[proxy.string("name")] = String(Int(delay)) + " ms"
+          }
+        }
+        if page == .rules { rules = try await bridge.object("rules_snapshot").rows("rules") }
+      } else if phase == .off, let profile = active {
+        try await loadSaved(profile.string("id"))
+      }
+      if oldNode != node { invalidateChecks() }
+      if page == .providers {
+        providers = try await bridge.object(
+          "providers_snapshot", ["expected_profile_id": active?["id"] ?? NSNull()])
+      }
+    } catch { issue = error.localizedDescription }
+  }
+
+  func loadSaved(_ id: String) async throws {
+    let text = try await bridge.object("read_profile_text", ["id": id])
+    guard
+      let doc = try JSONSerialization.jsonObject(with: Data(text.string("body").utf8)) as? Record
+    else { throw DesktopError("Invalid profile document") }
+    rules = doc.obj("route").rows("rules")
+    let selector = text.obj("app_selector")
+    var result = doc.rows("outbounds").compactMap { row -> Record? in
+      guard let options = row["outbounds"] as? [String] else { return nil }
+      let name = row.string("tag")
+      return [
+        "name": name, "kind": row.string("type"), "options": options,
+        "now": text.obj("proxy_selections")[name] ?? row["default"] ?? NSNull(),
+      ]
+    }
+    if let members = selector["members"] as? [String] {
+      let name = selector.string("tag")
+      result.insert(
+        [
+          "name": name, "kind": "selector", "options": members,
+          "now": text.obj("proxy_selections")[name] ?? selector["default"] ?? NSNull(),
+        ], at: 0)
+    }
+    if result.isEmpty {
+      result = [
+        [
+          "name": t("Configured nodes"), "kind": "readonly",
+          "options": doc.rows("outbounds").map { $0.string("tag") },
+        ]
+      ]
+    }
+    groups = result
+  }
+
+  func run(_ command: String, _ args: Record = [:], receive: ((Any) -> Void)? = nil) {
+    guard !busy else { return }
+    busy = true
+    Task {
+      preparing = command == "prepare_update_install"
+      defer {
+        busy = false
+        preparing = false
+      }
+      do {
+        let result = try await bridge.invoke(command, args)
+        receive?(result)
+        await refresh()
+      } catch { issue = error.localizedDescription }
+    }
+  }
+
+  func toggleStream(log: Bool) {
+    let wasPaused = log ? pauseLogs : paused
+    let binding = log ? logStream : stream
+    let suffix = log ? "log_stream" : "connections_stream"
+    guard !busy else { return }
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        if !wasPaused && !binding.isEmpty {
+          _ = try await bridge.invoke("stop_" + suffix, ["expected": binding])
+        }
+        if log {
+          pauseLogs = !wasPaused
+          logStream = [:]
+        } else {
+          paused = !wasPaused
+          stream = [:]
+          clearTraffic()
+          detail = nil
+        }
+        await refresh()
+      } catch { issue = error.localizedDescription }
+    }
+  }
+  func applyUI(_ key: String, _ value: Any) {
+    var next = settings
+    next[key] = value
+    run("write_settings_snapshot", ["settings": next])
+  }
+  func check(
+    _ command: String = "connection_diagnostics", ip: String? = nil,
+    result: ((Record) -> Void)? = nil
+  ) {
+    if let requestID {
+      Task {
+        do {
+          _ = try await bridge.invoke("cancel_connection_diagnostics", ["request_id": requestID])
         } catch { issue = error.localizedDescription }
+      }
+      return
     }
-    func t(_ key: String) -> String { messages[key] ?? key }
-    func navigate(_ next: Page) {
-        if next != page { detail = nil; reveal = false }
-        page = next
-    }
-    func haveStream(_ event: Record, _ expected: Record) -> Bool {
-        !expected.isEmpty && NSDictionary(dictionary:event.obj("provenance")).isEqual(to:expected)
-    }
-    func event(_ name: String, _ data: Any) {
-        let event = data as? Record ?? [:]
-        switch name {
-        case "locale": if let locale = data as? String { setLocale(locale) }
-        case "cfw://page": if let value = data as? String, let page = Page(rawValue:value){ navigate(page) }
-        case "cfw://connections-snapshot":
-            if !paused && phase == .connected && haveStream(event,stream) {
-                traffic = event.obj("payload")
-                dateOfSample = Date()
-                if let detail, !connections.contains(where:{$0.string("id")==detail}) { self.detail = nil }
-            }
-        case "cfw://log-lines":
-            if !pauseLogs && haveStream(event,logStream){
-                lines.append(contentsOf:event.rows("payload"))
-                if lines.count>1500{lines.removeFirst(lines.count-1500)}
-            }
-        case "cfw://stream-error":
-            if haveStream(event,stream) {clearTraffic()}
-            issue = event.obj("payload").label("message")
-        case "cfw://shell-error": issue = event.label("message")
-        case "cfw://engine-event","cfw://engine-snapshot","cfw://settings-changed","cfw://profiles-changed","cfw://proxy-selected":
-            if let error=event["message"] as? String {issue=error}
-            if name=="cfw://engine-event" && event["snapshot"] != nil {
-                stale = report != nil; lifecycleRevision += 1
-                clearTraffic(); detail=nil
-            }
-            Task { await refresh() }
-        default: break
+    let id = UUID().uuidString
+    requestID = id
+    reveal = false
+    extraProbe = nil
+    extraRevision = nil
+    var args: Record = ["request_id": id]
+    if let ip { args["ip"] = ip }
+    let version = lifecycleRevision
+    Task {
+      defer { requestID = nil }
+      do {
+        let first = try await bridge.invoke("connection_network_revision") as? UInt32
+        let data = try await bridge.object(command, args)
+        let after = try await bridge.invoke("connection_network_revision") as? UInt32
+        guard first != nil, first == after, version == lifecycleRevision else {
+          throw DesktopError(t("Network changed"))
         }
-    }
-    func clearTraffic(){traffic=[:];dateOfSample=nil}
-    func connect() async {
-        do {
-            let boot=try await bridge.object("boot_payload")
-            if let auth=boot["migration_handoff_renderer_ready"] as? Record {
-                _ = try await bridge.invoke("acknowledge_migration_handoff_renderer_ready",auth)
-            }
-            ready=true
-            await refresh()
-            _ = try await bridge.invoke("report_dashboard_startup",["code":"ready"])
-        } catch { issue=error.localizedDescription }
-    }
-    func refresh() async {
-        guard ready else {return}
-        if loading {reloadAgain=true;return}
-        loading=true
-        defer {loading=false; if reloadAgain{reloadAgain=false;Task { await self.refresh() }}}
-        do {
-            let oldIdentity=identity
-            engine=try await bridge.object("engine_snapshot")
-            if oldIdentity != identity {
-                stale=report != nil; clearTraffic(); detail=nil; groups=[];mode=nil; delays=[:]
-                stream=[:];logStream=[:]
-            }
-            if phase == .connected {
-                if stream.isEmpty && !paused {stream=try await bridge.object("start_connections_stream")}
-                if logStream.isEmpty && !pauseLogs {logStream=try await bridge.object("start_log_stream")}
-            }
-            if let error=engine["unavailable_reason"] as? String {issue=error}
-        }catch{engine=[:];clearTraffic();issue=error.localizedDescription}
-        do {
-            preferences=try await bridge.object("read_settings_snapshot",["include_login_item_status":true])
-            if let lang=preferences["resolved_locale"] as? String,locale != lang {setLocale(lang)}
-        }catch{issue=error.localizedDescription}
-        do {runtime=try await bridge.object("read_runtime_settings_snapshot")}
-        catch {runtime=[:];issue=error.localizedDescription}
-        do {
-            let oldProfile=active?.string("id"),oldNode=node
-            let loaded=try await bridge.object("profiles_snapshot")
-            records=loaded.rows("profiles");invalid=loaded.rows("invalid_profiles")
-            if oldProfile != active?.string("id"){delays=[:];groups=[];rules=[];providers=[:];stale=report != nil}
-            if phase == .connected {
-                let controller=try await bridge.object("controller_snapshot")
-                groups=controller.obj("proxies").rows("groups")
-                mode=controller.obj("config")["mode"] as? String
-                for proxy in controller.obj("proxies").rows("proxies") {
-                    if let delay=proxy.rows("history").last?.number("delay"),delay>0 {
-                        delays[proxy.string("name")]=String(Int(delay))+" ms"
-                    }
-                }
-                if page == .rules {rules=try await bridge.object("rules_snapshot").rows("rules")}
-            } else if phase == .off, let profile=active {
-                try await loadSaved(profile.string("id"))
-            }
-            if oldNode != node {stale=report != nil}
-            if page == .providers {providers=try await bridge.object("providers_snapshot",["expected_profile_id":active?["id"] ?? NSNull()])}
-        }catch {issue=error.localizedDescription}
-    }
-
-    func loadSaved(_ id:String) async throws {
-        let text=try await bridge.object("read_profile_text",["id":id])
-        guard let doc=try JSONSerialization.jsonObject(with:Data(text.string("body").utf8)) as? Record else{throw DesktopError("Invalid profile document")}
-        rules=doc.obj("route").rows("rules")
-        let selector=text.obj("app_selector")
-        var result=doc.rows("outbounds").compactMap { row -> Record? in
-            guard let options=row["outbounds"] as? [String] else{return nil}
-            let name=row.string("tag")
-            return ["name":name,"kind":row.string("type"),"options":options,"now":text.obj("proxy_selections")[name] ?? row["default"] ?? NSNull()]
+        if command == "connection_diagnostics" {
+          report = data
+          stale = false
+          reportRevision = after
+        } else if page == .connections && diagnostics {
+          extraProbe = data
+          extraRevision = after
         }
-        if let members=selector["members"] as? [String] {
-            let name=selector.string("tag")
-            result.insert(["name":name,"kind":"selector","options":members,"now":text.obj("proxy_selections")[name] ?? selector["default"] ?? NSNull()],at:0)
-        }
-        if result.isEmpty {result=[["name":t("Configured nodes"),"kind":"readonly","options":doc.rows("outbounds").map{$0.string("tag")}]]}
-        groups=result
+        result?(data)
+      } catch { issue = error.localizedDescription }
     }
-
-    func run(_ command: String,_ args: Record=[:], receive: ((Any)->Void)?=nil){
-        guard !busy else {return}
-        busy=true
-        Task {
-            defer{busy=false}
-            do {
-                let result = try await bridge.invoke(command,args)
-                receive?(result)
-                await refresh()
-            } catch { issue=error.localizedDescription }
-        }
+  }
+  func checkFreshness() async {
+    if let dateOfSample, Date().timeIntervalSince(dateOfSample) > 3 { clearTraffic() }
+    guard let expected = extraRevision ?? (stale ? nil : reportRevision) else { return }
+    do {
+      if try await bridge.invoke("connection_network_revision") as? UInt32 != expected {
+        invalidateChecks()
+      }
+    } catch {
+      invalidateChecks()
+      issue = error.localizedDescription
     }
-
-    func toggleStream(log:Bool){
-        let wasPaused=log ? pauseLogs : paused, binding=log ? logStream : stream
-        let suffix=log ? "log_stream":"connections_stream"
-        guard !busy else{return}
-        busy=true
-        Task {
-            defer{busy=false}
-            do {
-                if !wasPaused && !binding.isEmpty {_ = try await bridge.invoke("stop_"+suffix,["expected":binding])}
-                if log {pauseLogs = !wasPaused;logStream=[:]}else{paused = !wasPaused;stream=[:];clearTraffic();detail=nil}
-                await refresh()
-            }catch{issue=error.localizedDescription}
-        }
-    }
-    func applyUI(_ key: String, _ value: Any) {
-        var next=settings;next[key]=value;run("write_settings_snapshot",["settings":next])
-    }
-    func check(_ command:String="connection_diagnostics",ip:String?=nil, result: ((Record)->Void)?=nil){
-        if let requestID {
-            Task {
-                do {_ = try await bridge.invoke("cancel_connection_diagnostics",["request_id":requestID])}
-                catch {issue=error.localizedDescription}
-            }
-            return
-        }
-        let id=UUID().uuidString;requestID=id;reveal=false
-        var args:Record=["request_id":id]
-        if let ip{args["ip"]=ip}
-        let version=lifecycleRevision
-        Task {
-            defer {requestID=nil}
-            do {
-                let first=try await bridge.invoke("connection_network_revision") as? UInt32
-                let data=try await bridge.object(command,args)
-                let after=try await bridge.invoke("connection_network_revision") as? UInt32
-                guard first != nil, first == after,version==lifecycleRevision else{throw DesktopError(t("Network changed"))}
-                if command=="connection_diagnostics"{report=data;stale=false;reportRevision=after}
-                result?(data)
-            }catch {issue=error.localizedDescription}
-        }
-    }
-    func checkFreshness() async {
-        if let dateOfSample, Date().timeIntervalSince(dateOfSample)>3 {clearTraffic()}
-        guard let reportRevision,!stale else{return}
-        do {
-            if try await bridge.invoke("connection_network_revision") as? UInt32 != reportRevision {stale=true}
-        }catch{stale=true;issue=error.localizedDescription}
-    }
+  }
 }

@@ -58,20 +58,34 @@ function Find-DesktopControl([string]$Class,[string]$Value) {
     $labels=($nodes|Where-Object {$_.Current.ClassName -eq 'Button'}|ForEach-Object {$_.Current.Name}) -join ' '
     throw "Could not find $Class $Value in $labels"
 }
+function Assert-EngineNotFailed($Nodes) {
+    $failed='^●\s+'+[regex]::Escape((Get-Label 'Connection failed'))+'$'
+    $bad=$Nodes | Where-Object {$_.Current.ClassName -ceq 'TextBlock' -and $_.Current.Name -cmatch $failed} | Select-Object -First 1
+    if(!$bad){return}
+    $warning=$Nodes | Where-Object {$_.Current.AutomationId -ceq 'DesktopWarning'} | Select-Object -First 1
+    $category=switch -Regex ([string]$warning.Current.Name){
+        'deadline|timed out|timeout' {'deadline';break}
+        'CleanupUnproven|cleanup|restoration' {'cleanup';break}
+        'lease|heartbeat' {'lease';break}
+        'authority|service|unavailable' {'service';break}
+        '^$' {'no visible warning';break}
+        default {'unclassified'}
+    }
+    throw "Engine entered failure state during $Operation ($category)"
+}
 function Wait-EngineState([string]$Status,[string]$NextAction) {
     # Match the bounded observation used for integration switches. A button
     # can already say Start during teardown; it must also be enabled and
     # accompanied by the correct phase. Do not invoke the action a second time.
     $until=[DateTime]::UtcNow.AddSeconds(35)
     $phase='^●\s+'+[regex]::Escape((Get-Label $Status))+'$'
-    $failed='^●\s+'+[regex]::Escape((Get-Label 'Connection failed'))+'$'
     $next=Get-Label $NextAction
     do {
         try {
             $nodes=Read-DesktopTree $until
             $state=$nodes | Where-Object {$_.Current.ClassName -ceq 'TextBlock' -and $_.Current.Name -cmatch '^●\s+'} | Select-Object -First 1
             $action=$nodes | Where-Object {$_.Current.ClassName -ceq 'Button' -and $_.Current.Name -ceq $next} | Select-Object -First 1
-            if($state.Current.Name -cmatch $failed){throw "Engine entered failure state during $Operation"}
+            Assert-EngineNotFailed $nodes
             if($state.Current.Name -cmatch $phase -and $action -and $action.Current.IsEnabled){return}
         } catch {
             if($_.Exception.GetBaseException() -isnot [System.Windows.Automation.ElementNotAvailableException]){throw}
@@ -138,6 +152,7 @@ function Set-Integration([string]$Name,[bool]$On,[string]$Status){
     do {
         Start-Sleep -Milliseconds 350
         $nodes=Read-DesktopTree $until
+        Assert-EngineNotFailed $nodes
         $item=$nodes|Where-Object {$_.Current.ClassName -eq 'ToggleSwitch' -and $_.Current.Name -cmatch $selector}|Select-Object -First 1
         $phase=$nodes|Where-Object {$_.Current.ClassName -eq 'TextBlock' -and $_.Current.Name -cmatch $statusName}|Select-Object -First 1
         if($phase -and $item -and $item.Current.IsEnabled -and

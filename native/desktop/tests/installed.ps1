@@ -66,6 +66,35 @@ function Invoke-UiStep([string]$name) {
     }
     return $result
 }
+function Write-RuntimeFailureCategories {
+    # The service keeps the last fault per stage. Its private records can
+    # include paths and addresses. Report only a fixed category and stage,
+    # before attempting Quit or MSI removal can replace those records.
+    $directory=Join-Path $env:ProgramData 'Clash for Windows\authority-v1\diagnostics'
+    $capture=Join-Path $evidence 'failure-categories'
+    $null=& robocopy $directory $capture 'last-runtime-error-*.json' /B /R:0 /W:0 /NJH /NJS /NP
+    if($LASTEXITCODE -ge 8){Write-Warning "Service diagnostics unavailable (copy exit $LASTEXITCODE)";return}
+    $seen=0
+    foreach($step in 'connection','request_admission','request_rejection','reply','lease_ending','supervision','service') {
+        $file=Join-Path $capture "last-runtime-error-$step.json"
+        if(!(Test-Path -LiteralPath $file)){continue}
+        $record=Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+        if($record.stage -cne $step){throw 'Unexpected diagnostic record'}
+        $kind=switch -Regex ([string]$record.error) {
+            'deadline|timed out' {'deadline';break}
+            'pipe has been ended|pipe is being closed' {'pipe closed';break}
+            'process has exited' {'peer exited';break}
+            'lease|heartbeat' {'lease';break}
+            'journal|publication' {'storage';break}
+            'session|console' {'session';break}
+            'cleanup|restoration' {'cleanup';break}
+            default {'unclassified'}
+        }
+        $seen++
+        Write-Host "Last service diagnostic for $step = $kind"
+    }
+    if(!$seen){Write-Host 'No recorded service errors'}
+}
 function Get-TunnelAddresses {
     Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -ceq '198.18.64.1'
 }
@@ -194,6 +223,8 @@ try {
         }
         Write-Host "Native probe failed ($category)"
     }
+    try {Write-RuntimeFailureCategories}
+    catch {Write-Warning 'Could not classify the last service diagnostics'}
     if($launch -and $worker -and !$worker.HasExited){
         try {Invoke-UiStep 'quit'}
         catch {Write-Warning 'The failed UI session could not be closed through its Quit control'}

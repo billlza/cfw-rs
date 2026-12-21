@@ -130,18 +130,73 @@ function Stop-Core {
     Require {Match-Node 'TextBlock' (Get-Label 'Disconnected')} 22
 }
 function Test-Tray {
+    $script:step='tray'
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class DesktopTray {
+    [StructLayout(LayoutKind.Sequential)]
+    struct Icon {public uint size; public IntPtr hwnd; public uint id; public Guid guid;}
+    [StructLayout(LayoutKind.Sequential)]
+    struct Rect {public int left,top,right,bottom;}
+    [StructLayout(LayoutKind.Sequential)]
+    struct ThreadInfo {
+        public uint size,flags;
+        public IntPtr active,focus,capture,menuOwner,moveSize,caret;
+        public Rect bounds;
+    }
+    [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref Icon id, out Rect bounds);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread,ref ThreadInfo info);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string name,string title);
+    public static bool HasTaskbar(){return FindWindow("Shell_TrayWnd",null)!=IntPtr.Zero;}
+    public static bool HasIcon(IntPtr hwnd) {
+        var icon=new Icon{size=(uint)Marshal.SizeOf(typeof(Icon)), hwnd=hwnd, id=1};
+        Rect bounds;
+        return Shell_NotifyIconGetRect(ref icon,out bounds)>=0;
+    }
+    public static bool HasMenu(IntPtr hwnd,uint expected){
+        uint owner;
+        uint thread=GetWindowThreadProcessId(hwnd,out owner);
+        if(thread==0 || owner!=expected) throw new InvalidOperationException("Unexpected menu owner");
+        var info=new ThreadInfo{size=(uint)Marshal.SizeOf(typeof(ThreadInfo))};
+        if(!GetGUIThreadInfo(thread,ref info)) throw new InvalidOperationException("Cannot inspect menu mode");
+        return info.menuOwner==hwnd && (info.flags&0x10)!=0;
+    }
 }
 '@
+    $tray=[DesktopTray]::HasTaskbar()
+    if(!$tray){
+        # Only the throwaway, opt-in Windows desktop can reach this code.
+        # Let the normal shell send TaskbarCreated if it has not started yet.
+        Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe')
+        $until=[DateTime]::UtcNow.AddSeconds(7)
+        do {
+            Start-Sleep -Milliseconds 250
+            $tray=[DesktopTray]::HasTaskbar()
+        }while(!$tray -and [DateTime]::UtcNow -lt $until)
+    }
+    if($tray){Require {[DesktopTray]::HasIcon($windowHandle)}}
+    $icon=[DesktopTray]::HasIcon($windowHandle)
+    Write-Output "Windows notification area present=$tray, icon registered=$icon"
+    # Send the actual notification callback, then observe a native popup
+    # owned by this window on its original thread. Do not click the desktop.
+    if(![DesktopTray]::PostMessageW($windowHandle,0x804d,[IntPtr]1,[IntPtr]0x205)){throw 'Menu callback failed'}
+    try {Require {[DesktopTray]::HasMenu($windowHandle,$ProcessId)}} finally {
+        if(![DesktopTray]::PostMessageW($windowHandle,0x1f,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Menu dismissal failed'}
+    }
+    Require {![DesktopTray]::HasMenu($windowHandle,$ProcessId)}
+    if(!$icon){
+        if($tray){throw 'Taskbar available but registration is missing'}
+        Note 'tray' 'menu-only'
+        return
+    }
     if(!$process.CloseMainWindow()){throw 'Window close request failed'}
     Require {!([DesktopTray]::IsWindowVisible($windowHandle))}
     if($process.HasExited){throw 'Close did not minimize to tray'}
-    if(![DesktopTray]::PostMessageW($windowHandle,0x804d,[IntPtr]::Zero,[IntPtr]0x202)){throw 'Tray callback failed'}
+    if(![DesktopTray]::PostMessageW($windowHandle,0x804d,[IntPtr]1,[IntPtr]0x202)){throw 'Tray callback failed'}
     Require {[DesktopTray]::IsWindowVisible($windowHandle)}
     Require {Has-Button 'General'}
     Mark 'tray'
@@ -197,7 +252,6 @@ function Check-Options {
     Switch-Control 'Launch at login' 1
     Require {!(Get-Startup)}
     Mark 'login startAtLogin'
-    Test-Tray
 }
 function Check-Personalization {
     Click 'Settings'
@@ -616,6 +670,7 @@ try {
     Require {Match-Node 'TextBlock' (Get-Label 'Disconnected')} 20
     switch ($Operation){
         'options' {Check-Options}
+        'tray' {Test-Tray}
         'personalization' {Check-Personalization}
         'documents' {Check-Documents}
         'invalid' {Check-Invalid}
@@ -628,6 +683,8 @@ try {
     }
 } catch {
     $line=$_.InvocationInfo.ScriptLineNumber
+    if($process.HasExited){throw "Session exited during $Operation on line $line, status $($process.ExitCode)"}
+    if($process.MainWindowHandle -eq [IntPtr]::Zero){throw "Session lost the visible window during $Operation on line $line"}
     $reason=switch -Regex ([string](Warning-Text)){
         'launch_at_login|transactional Login Item' {'stale startup flag';break}
         'registered|registration|startup entry' {'system registration';break}

@@ -1,4 +1,4 @@
-param([int]$ProcessId, [ValidateSet("start","stop","quit","system-on","system-off","tun-on","tun-off","join","leave","preferences","options","personalization","documents","invalid","local","traffic","checks","migration","providers")][string]$Operation,[string]$LabelFile=(Join-Path $PSScriptRoot "expected-labels.json"))
+param([int]$ProcessId, [ValidateSet("start","stop","quit","system-on","system-off","tun-on","tun-off","join","leave","preferences","options","personalization","tray","documents","invalid","local","traffic","checks","migration","providers")][string]$Operation,[string]$LabelFile=(Join-Path $PSScriptRoot "expected-labels.json"))
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $expectedLabels=[IO.File]::ReadAllText($LabelFile)|ConvertFrom-Json

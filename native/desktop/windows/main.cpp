@@ -187,6 +187,7 @@ struct Shell {
     HWND hwnd{};
     WNDPROC original{};
     NOTIFYICONDATAW tray{};
+    UINT taskbarCreated{};
     Json engine{}, runtime{}, settings{}, profiles{}, controller{}, providers{}, rules{}, report{},
         stream{}, logStream{}, frame{};
     Array trayRows{};
@@ -513,6 +514,7 @@ struct Shell {
     void workspace();
     void plot();
     void observe();
+    void registerTray();
     void showTray();
     void present(wstring const &title, UIElement const &content, wstring const &primary = {},
                  Action submit = {}, Action cancel = {},
@@ -572,6 +574,11 @@ static void deliver(std::string const &data) {
 }
 static constexpr UINT trayMessage = WM_APP + 77;
 static LRESULT CALLBACK message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    // Explorer broadcasts this message when its notification area returns.
+    if (owner->taskbarCreated && msg == owner->taskbarCreated && owner->trayRows.Size()) {
+        owner->registerTray();
+        return 0;
+    }
     if (msg == WM_CLOSE) {
         if (owner->tray.hWnd) {
             ShowWindow(hwnd, SW_HIDE);
@@ -626,6 +633,24 @@ void Shell::observe() {
     out.Insert(L"screens", screens);
     call(L"geometry", out);
 }
+void Shell::registerTray() {
+    if (tray.hWnd && Shell_NotifyIconW(NIM_MODIFY, &tray))
+        return;
+    tray.cbSize = sizeof(tray);
+    tray.hWnd = hwnd;
+    tray.uID = 1;
+    tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    tray.uCallbackMessage = trayMessage;
+    tray.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
+    wcscpy_s(tray.szTip, L"Clash for Windows");
+    if (!Shell_NotifyIconW(NIM_ADD, &tray)) {
+        tray.hWnd = nullptr;
+        error(tr(L"Cannot create tray icon"));
+        if (!IsWindowVisible(hwnd))
+            ShowWindow(hwnd, SW_SHOW);
+    }
+}
+
 void Shell::showTray() {
     HMENU menu = CreatePopupMenu();
     if (!menu) {
@@ -684,8 +709,15 @@ void Shell::receive(Json const &packet) {
     }
     if (name == L"window") {
         auto op = text(packet, L"data");
-        if (op == L"hide" || op == L"silent")
-            ShowWindow(hwnd, SW_HIDE);
+        if (op == L"hide" || op == L"silent") {
+            // Never leave a background-only dashboard with no way back in.
+            if (tray.hWnd)
+                ShowWindow(hwnd, SW_HIDE);
+            else {
+                ShowWindow(hwnd, SW_SHOW);
+                error(tr(L"Cannot create tray icon"));
+            }
+        }
         if (op == L"refresh")
             refresh();
         if (op == L"show" || op == L"center") {
@@ -703,19 +735,8 @@ void Shell::receive(Json const &packet) {
                      SWP_NOZORDER | SWP_NOACTIVATE);
     } else if (name == L"tray") {
         trayRows = array(packet, L"data");
-        if (!tray.hWnd) {
-            tray.cbSize = sizeof(tray);
-            tray.hWnd = hwnd;
-            tray.uID = 1;
-            tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-            tray.uCallbackMessage = trayMessage;
-            tray.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
-            wcscpy_s(tray.szTip, L"Clash for Windows");
-            if (!Shell_NotifyIconW(NIM_ADD, &tray)) {
-                tray.hWnd = nullptr;
-                error(tr(L"Cannot create tray icon"));
-            }
-        }
+        if (!tray.hWnd)
+            registerTray();
     } else if (name == L"cfw://page") {
         const std::vector<wstring> names{L"general",     L"proxies", L"profiles", L"providers", L"logs",
                                          L"connections", L"rules",   L"settings", L"feedback"};
@@ -1043,6 +1064,9 @@ void Shell::launch() {
     diagnostic = (saved & 32) != 0;
     window.Title(L"Clash for Windows");
     check_hresult(window.as<IWindowNative>()->get_WindowHandle(&hwnd));
+    taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+    if (!taskbarCreated)
+        throw_last_error();
     original = reinterpret_cast<WNDPROC>(
         SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(message)));
     if (!original)

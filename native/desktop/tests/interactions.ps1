@@ -308,6 +308,27 @@ using System.Runtime.InteropServices;
 public static class AssociationRefresh {
     [DllImport("shell32.dll")] public static extern void SHChangeNotify(uint eventId, uint flags, IntPtr a, IntPtr b);
     public static void Notify(){SHChangeNotify(0x08000000,0,IntPtr.Zero,IntPtr.Zero);}
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    static extern IntPtr FindWindowExW(IntPtr parent,IntPtr after,string type,string name);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeoutW(IntPtr hwnd,uint msg,UIntPtr count,
+        System.Text.StringBuilder text,uint flags,uint timeout,out UIntPtr copied);
+
+    // Classic Notepad exposes a direct Edit child. Read only that child
+    // of the observed editor process. Never put document text in CI logs.
+    public static bool MatchesClassic(IntPtr parent,uint expected,string document) {
+        IntPtr edit=FindWindowExW(parent,IntPtr.Zero,"Edit",null);
+        if(edit==IntPtr.Zero)return false;
+        uint owner;
+        if(GetWindowThreadProcessId(edit,out owner)==0 || owner!=expected)
+            throw new InvalidOperationException("Editor owner changed");
+        var text=new System.Text.StringBuilder(16384);
+        UIntPtr count;
+        if(SendMessageTimeoutW(edit,13,(UIntPtr)16384,text,2,450,out count)==IntPtr.Zero)
+            throw new InvalidOperationException("Classic editor read failed");
+        return count.ToUInt64()<16383 && text.ToString().Trim().Replace("\r\n","\n")==document;
+    }
 }
 '@
     $created=$false
@@ -363,22 +384,50 @@ public static class AssociationRefresh {
         }while([DateTime]::UtcNow -lt $until)
         if($target){
             if($target.ProcessName -eq 'notepad'){
-                $editor=[System.Windows.Automation.AutomationElement]::FromHandle($target.MainWindowHandle)
-                Require {
-                    $boxes=$editor.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-                    foreach($box in $boxes){
-                        if($box.Current.ClassName -notmatch 'Edit'){continue}
-                        $pattern=$null
-                        if($box.TryGetCurrentPattern($valuePattern,[ref]$pattern)){
-                            $text=$pattern.Current.Value
-                        }elseif($box.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern,[ref]$pattern)){
-                            $text=$pattern.DocumentRange.GetText(16384)
-                        }else{continue}
-                        if($text.Contains('Local duplicate') -and $text.Contains($record[0].id)){return $true}
-                    }
-                    return $false
+                $expected=[IO.File]::ReadAllText((Join-Path $store $file)).Trim().Replace([string][char]13,'')
+                if($expected.Length -ge 16383 -or !$expected.Contains('Local duplicate') -or !$expected.Contains($record[0].id)){
+                    throw 'Unexpected document on disk'
                 }
-                if(!$target.CloseMainWindow()){throw 'Could not close disposable document'}
+                $observed=@{classic=$false;document=$false;value=$false;title=$false}
+                try {
+                    Require {
+                        # Refresh the HWND as a newly opened editor may replace
+                        # its launch window. Test the document, not its caption.
+                        $target.Refresh()
+                        if($target.HasExited){throw 'Editor exited before accepting the test file'}
+                        $h=$target.MainWindowHandle
+                        if(!$h){return $false}
+                        $observed.title=$target.MainWindowTitle.Contains($record[0].id)
+                        if([AssociationRefresh]::MatchesClassic($h,$target.Id,$expected)){
+                            $observed.classic=$true
+                            return $true
+                        }
+                        $editor=[System.Windows.Automation.AutomationElement]::FromHandle($h)
+                        if($editor.Current.ProcessId -ne $target.Id){throw 'Unexpected editor process'}
+                        $boxes=$editor.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+                        foreach($box in $boxes){
+                            if($box.Current.ClassName -notmatch 'Edit' -and $box.Current.ControlType -ne [System.Windows.Automation.ControlType]::Document){continue}
+                            $pattern=$null
+                            if($box.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern,[ref]$pattern)){
+                                $observed.document=$true
+                                $text=$pattern.DocumentRange.GetText(16384)
+                                if($text -and $text.Trim().Replace([string][char]13,'') -ceq $expected){return $true}
+                            }
+                            if($box.TryGetCurrentPattern($valuePattern,[ref]$pattern)){
+                                $observed.value=$true
+                                $text=$pattern.Current.Value
+                                if($text -and $text.Trim().Replace([string][char]13,'') -ceq $expected){return $true}
+                            }
+                        }
+                        return $false
+                    }
+                    Write-Output 'Editor content verified against the complete saved profile'
+                } finally {
+                    [Console]::Error.WriteLine("Editor verification classic=$($observed.classic) text=$($observed.document) value=$($observed.value) title=$($observed.title)")
+                    if(!$target.HasExited -and $target.Id -notin $previousEditors -and !$target.CloseMainWindow()){
+                        throw 'Could not close disposable document'
+                    }
+                }
             }
             Mark 'edit-external'
         }elseif(Warning-Text){Note 'edit-external' 'OS-rejected'}

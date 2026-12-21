@@ -245,6 +245,17 @@ private func checkListSearch() throws {
 @MainActor
 private func checkSessionOptions(defaults: UserDefaults) throws {
   let session = DesktopModel(defaults: defaults)
+  session.groups = [
+    ["kind": "Fallback", "name": "GLOBAL", "now": "GROUP"],
+    ["kind": "Selector", "name": "GROUP", "now": "Beta"],
+  ]
+  guard session.node == "Beta" else {
+    throw DesktopError("The synthetic GLOBAL group obscured the selected proxy")
+  }
+  session.groupName = "GLOBAL"
+  guard session.node == "GROUP" else { throw DesktopError("Explicit proxy group was lost") }
+  session.groupName = ""
+  session.groups = []
   session.groupTimeouts["A"] = true
   guard session.hidesTimeouts(in: "A"), !session.hidesTimeouts(in: "B") else {
     throw DesktopError("Timeout filter escaped its proxy group")

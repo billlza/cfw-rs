@@ -1,0 +1,35 @@
+name: macOS hosted system interactions
+on:
+  push:
+    branches: [feature/native-desktop-0.6]
+    paths:
+      - .github/workflows/hosted-mac-interactions.yml
+      - native/desktop/tests/macos-interactions.py
+      - native/desktop/tests/macos_interactions.rs
+      - apps/cfw-tauri-shell/src/connection_diagnostics/**
+      - crates/cfw-platform/src/login_item*
+      - crates/cfw-platform/src/login_item/**
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  system:
+    name: Disposable Login Item and live diagnostics
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: '1.99.1'
+      - name: Run the native system tests without uploading any address data
+        env:
+          CFW_HOSTED_INTERACTIONS: '1'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          python3 native/desktop/tests/macos-interactions.py

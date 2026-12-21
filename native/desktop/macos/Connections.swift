@@ -407,7 +407,7 @@ struct LiveConnections: View {
         }
         Button(model.t("Close this connection"), role: .destructive) {
           close = ["expected": model.stream, "id": row.string("id")]
-        }
+        }.disabled(model.stream.isEmpty || model.busy)
       }.padding(18)
     }.frame(width: 304).card().transition(.move(edge: .trailing).combined(with: .opacity))
   }

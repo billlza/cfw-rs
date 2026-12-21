@@ -66,13 +66,13 @@ Clear DNS cache	清除 DNS 缓存	清除 DNS 快取	DNS キャッシュを消去
 Network diagnostics	网络诊断	網路診斷	ネットワーク診断
 Invalid port or MTU	端口或 MTU 无效	連接埠或 MTU 無效	無効なポートまたは MTU
 Invalid LAN port	局域网端口无效	區域網路連接埠無效	無効な LAN ポート
-retain_window_bounds	记住窗口位置和大小	記住視窗位置和大小	ウインドウの位置とサイズを記憶
-silent_start	静默启动	背景啟動	バックグラウンド起動
-check_for_updates	启动时检查更新	啟動時檢查更新	起動時に更新を確認
-mainland_china_direct	中国大陆直连	中國大陸直連	中国本土へ直接接続
-dns_leak_protection	DNS 泄漏防护	DNS 洩漏防護	DNS 漏洩防止
-webrtc_leak_protection	WebRTC 泄漏防护	WebRTC 洩漏防護	WebRTC 漏洩防止
-tcp_concurrency	TCP 并发连接	TCP 並行連線	TCP 並列接続
+retain_window_bounds	Remember window size and position	记住窗口位置和大小	記住視窗位置和大小	ウインドウの位置とサイズを記憶
+silent_start	Silent Start	静默启动	背景啟動	バックグラウンド起動
+check_for_updates	Check for updates automatically	启动时检查更新	啟動時檢查更新	起動時に更新を確認
+mainland_china_direct	Mainland China direct	中国大陆直连	中國大陸直連	中国本土へ直接接続
+dns_leak_protection	DNS leak protection	DNS 泄漏防护	DNS 洩漏防護	DNS 漏洩防止
+webrtc_leak_protection	WebRTC leak protection	WebRTC 泄漏防护	WebRTC 洩漏防護	WebRTC 漏洩防止
+tcp_concurrency	TCP concurrency	TCP 并发连接	TCP 並行連線	TCP 並列接続
 system	跟随系统	跟隨系統	システム設定
 light	浅色	淺色	ライト
 dark	深色	深色	ダーク
@@ -84,8 +84,8 @@ Secret	密钥	密鑰	秘密情報
 Keep this subscription code private.	二维码包含订阅地址，请勿分享。	此碼含訂閱網址，請勿分享。	購読先が含まれます。共有しないでください。
 Auto update	自动更新	自動更新	自動更新
 off	关闭	關閉	オフ
-six_hours	每 6 小时	每 6 小時	6 時間ごと
-twelve_hours	每 12 小时	每 12 小時	12 時間ごと
+six_hours	Every 6 hours	每 6 小时	每 6 小時	6 時間ごと
+twelve_hours	Every 12 hours	每 12 小时	每 12 小時	12 時間ごと
 daily	每天	每日	毎日
 weekly	每周	每週	毎週
 Native network service unavailable	无法加载已签名的原生网络服务，网络状态不可用。	無法載入已簽署的原生網路服務，網路狀態無法取得。	署名済みネットワークサービスを読み込めないため、状態を確認できません。
@@ -104,10 +104,10 @@ Install and restart	安装并重新启动	安裝並重新啟動	インストー�
 Install and restart?	安装更新并重新启动？	安裝更新並重新啟動？	更新をインストールして再起動しますか？
 Download and verify	下载并验证	下載並驗證	ダウンロードして検証
 Up to date	已是最新版本	已是最新版本	最新バージョンです
-update_all_providers	全部更新	全部更新	すべて更新
-update_all_proxy_providers	更新代理提供者	更新代理提供者	プロキシプロバイダを更新
-update_all_rule_providers	更新规则提供者	更新規則提供者	ルールプロバイダを更新
-health_check_all_proxy_providers	全部健康检查	全部健康檢查	すべての接続を確認
+update_all_providers	Update all providers	全部更新	全部更新	すべて更新
+update_all_proxy_providers	Update proxy providers	更新代理提供者	更新代理提供者	プロキシプロバイダを更新
+update_all_rule_providers	Update rule providers	更新规则提供者	更新規則提供者	ルールプロバイダを更新
+health_check_all_proxy_providers	Check all proxy providers	全部健康检查	全部健康檢查	すべての接続を確認
 Network changed	网络已改变，请重新检测	網路已改變，請重新檢測	ネットワークが変更されました。再確認してください
 Saved	已保存	已儲存	保存済み
 Unconfigured	未配置	未設定	未設定
@@ -208,3 +208,7 @@ Remove rule	移除规则	移除規則	ルールを削除
 Copy host	复制主机地址	複製主機位址	ホストをコピー
 Successful	成功	成功	成功
 Unable to copy host	无法复制主机地址	無法複製主機位址	ホストをコピーできません
+en	English	English	English	English
+zh-Hans	简体中文	简体中文	简体中文	简体中文
+zh-Hant	繁體中文	繁體中文	繁體中文	繁體中文
+ja	日本語	日本語	日本語	日本語

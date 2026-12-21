@@ -11,14 +11,21 @@ LANGUAGES = ("en", "zh-Hans", "zh-Hant", "ja")
 
 def catalogs() -> list[dict[str, str]]:
     additions = (SOURCE / "messages.tsv").read_text(encoding="utf-8").splitlines()
-    rows = [line.split("\t") for line in additions]
-    if any(len(row) != 4 or not all(row) for row in rows) or len({r[0] for r in rows}) != len(rows):
-        raise ValueError("Incomplete or duplicate desktop translation")
+    # Most captions use their English text as the lookup key. A stable
+    # command or preference identifier has a separate, fifth column for
+    # the key, before the four localized captions.
+    rows: dict[str, list[str]] = {}
+    for line in additions:
+        fields = line.split("\t")
+        key, labels = fields[0], fields[-len(LANGUAGES):]
+        if len(fields) not in (4, 5) or not all(fields) or key in rows:
+            raise ValueError("Incomplete or duplicate desktop translation")
+        rows[key] = labels
     result = []
     for index, lang in enumerate(LANGUAGES):
         path = SOURCE.parents[1] / "apps/cfw-tauri-shell/ui/src/locales" / (lang + ".json")
         data = json.loads(path.read_text(encoding="utf-8"))
-        data.update({row[0]: row[index] for row in rows})
+        data.update({key: labels[index] for key, labels in rows.items()})
         result.append(data)
     return result
 

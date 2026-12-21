@@ -58,6 +58,28 @@ function Find-DesktopControl([string]$Class,[string]$Value) {
     $labels=($nodes|Where-Object {$_.Current.ClassName -eq 'Button'}|ForEach-Object {$_.Current.Name}) -join ' '
     throw "Could not find $Class $Value in $labels"
 }
+function Wait-EngineState([string]$Status,[string]$NextAction) {
+    # Match the bounded observation used for integration switches. A button
+    # can already say Start during teardown; it must also be enabled and
+    # accompanied by the correct phase. Do not invoke the action a second time.
+    $until=[DateTime]::UtcNow.AddSeconds(35)
+    $phase='^●\s+'+[regex]::Escape((Get-Label $Status))+'$'
+    $failed='^●\s+'+[regex]::Escape((Get-Label 'Connection failed'))+'$'
+    $next=Get-Label $NextAction
+    do {
+        try {
+            $nodes=Read-DesktopTree $until
+            $state=$nodes | Where-Object {$_.Current.ClassName -ceq 'TextBlock' -and $_.Current.Name -cmatch '^●\s+'} | Select-Object -First 1
+            $action=$nodes | Where-Object {$_.Current.ClassName -ceq 'Button' -and $_.Current.Name -ceq $next} | Select-Object -First 1
+            if($state.Current.Name -cmatch $failed){throw "Engine entered failure state during $Operation"}
+            if($state.Current.Name -cmatch $phase -and $action -and $action.Current.IsEnabled){return}
+        } catch {
+            if($_.Exception.GetBaseException() -isnot [System.Windows.Automation.ElementNotAvailableException]){throw}
+        }
+        Start-Sleep -Milliseconds 250
+    } while([DateTime]::UtcNow -lt $until)
+    throw "Engine never confirmed $Status with enabled $NextAction during $Operation"
+}
 function Read-MixedPort {
     # Engine state and the effective runtime settings are independent replies.
     # Never mistake TUN MTU or a placeholder for the listener's actual port.
@@ -142,7 +164,7 @@ if($Operation -eq 'start'){
     Invoke-DesktopControl (Get-Label 'General')
     Invoke-DesktopControl (Get-Label 'General settings')
     Invoke-DesktopControl (Get-Label 'Start')
-    $null=Find-DesktopControl 'TextBlock' (Get-Label 'Local proxy')
+    Wait-EngineState 'Local proxy' 'Stop'
     $port=Read-MixedPort
     Write-Output $port
 }elseif($Operation -eq 'preferences'){
@@ -307,7 +329,7 @@ public static class NativeTheme {
     Set-Integration 'TUN' $false 'Local proxy'
 }elseif($Operation -eq 'stop'){
     Invoke-DesktopControl (Get-Label 'Stop')
-    $null=Find-DesktopControl 'TextBlock' (Get-Label 'Disconnected')
+    Wait-EngineState 'Disconnected' 'Start'
 }elseif($Operation -ne 'quit'){
     $actions=Join-Path (Split-Path $LabelFile) 'interactions.ps1'
     & ([scriptblock]::Create([IO.File]::ReadAllText($actions)))

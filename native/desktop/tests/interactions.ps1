@@ -120,13 +120,13 @@ function Go-General {
 function Start-Core {
     Go-General
     Click 'Start'
-    Require {Match-Node 'TextBlock' (Get-Label 'Local proxy')} 22
+    Wait-EngineState 'Local proxy' 'Stop'
     $script:port=Read-MixedPort
 }
 function Stop-Core {
     Go-General
     Click 'Stop'
-    Require {Match-Node 'TextBlock' (Get-Label 'Disconnected')} 22
+    Wait-EngineState 'Disconnected' 'Start'
 }
 function Test-Tray {
     $script:step='tray'
@@ -760,7 +760,7 @@ try {
     if(Has-Button 'Cancel'){Click 'Cancel'}elseif(Has-Button 'Close'){Click 'Close'}
     if(Has-Button 'General'){
         Go-General
-        if(Has-Button 'Stop'){Click 'Stop';Require {Match-Node 'TextBlock' (Get-Label 'Disconnected')} 22}
+        if(Has-Button 'Stop'){Click 'Stop';Wait-EngineState 'Disconnected' 'Start'}
     }
     throw 'Installed interaction assertion failed'
 }

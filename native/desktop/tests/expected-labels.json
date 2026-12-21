@@ -340,5 +340,341 @@
     "移除规则",
     "移除規則",
     "ルールを削除"
+  ],
+  "Auto update": [
+    "Auto update",
+    "自动更新",
+    "自動更新",
+    "自動更新"
+  ],
+  "Break connections": [
+    "Break connections",
+    "切换后关闭现有连接",
+    "切換後關閉現有連線",
+    "切り替え後に既存の接続を閉じる"
+  ],
+  "Cancel checks": [
+    "Cancel checks",
+    "取消检测",
+    "取消檢測",
+    "確認を中止"
+  ],
+  "Check DNS": [
+    "Check DNS",
+    "检测 DNS",
+    "檢測 DNS",
+    "DNS を確認"
+  ],
+  "Check again": [
+    "Check again",
+    "重新检测",
+    "重新檢測",
+    "再確認"
+  ],
+  "Check all": [
+    "Check all",
+    "全部健康检查",
+    "全部健康檢查",
+    "すべてチェック"
+  ],
+  "Check file": [
+    "Check file",
+    "检查文件",
+    "檢查檔案",
+    "ファイルを確認"
+  ],
+  "Check for updates automatically": [
+    "Check for updates automatically",
+    "自动检查更新",
+    "自動檢查更新",
+    "自動的に更新を確認"
+  ],
+  "Clean up credentials": [
+    "Clean up credentials",
+    "清理凭据",
+    "清理憑證",
+    "認証情報を整理"
+  ],
+  "Clear": [
+    "Clear",
+    "清空",
+    "清除",
+    "消去"
+  ],
+  "Clear DNS cache": [
+    "Clear DNS cache",
+    "清除 DNS 缓存",
+    "清除 DNS 快取",
+    "DNS キャッシュを消去"
+  ],
+  "Close all": [
+    "Close all",
+    "关闭全部",
+    "關閉全部",
+    "すべて閉じる"
+  ],
+  "Close this connection": [
+    "Close this connection",
+    "关闭此连接",
+    "關閉此連線",
+    "この接続を閉じる"
+  ],
+  "Confirm": [
+    "Confirm",
+    "确认",
+    "確認",
+    "確認"
+  ],
+  "Copy host": [
+    "Copy host",
+    "复制主机地址",
+    "複製主機位址",
+    "ホストをコピー"
+  ],
+  "Copy proxy commands for PowerShell": [
+    "Copy proxy commands for PowerShell",
+    "复制 PowerShell 代理环境变量命令",
+    "複製 PowerShell 代理環境變數指令",
+    "PowerShell 用のプロキシ設定コマンドをコピー"
+  ],
+  "DNS lookup": [
+    "DNS lookup",
+    "DNS 查询",
+    "DNS 查詢",
+    "DNS 検索"
+  ],
+  "Delete": [
+    "Delete",
+    "删除",
+    "刪除",
+    "削除"
+  ],
+  "Details": [
+    "Details",
+    "详情",
+    "詳細資訊",
+    "詳細"
+  ],
+  "Direct": [
+    "Direct",
+    "直连",
+    "直連",
+    "直接接続"
+  ],
+  "Edit externally": [
+    "Edit externally",
+    "外部编辑",
+    "外部編輯",
+    "外部で編集"
+  ],
+  "Global": [
+    "Global",
+    "全局",
+    "全域",
+    "グローバル"
+  ],
+  "Health check": [
+    "Health check",
+    "健康检查",
+    "健康檢查",
+    "接続確認"
+  ],
+  "Hide IP": [
+    "Hide IP",
+    "隐藏 IP",
+    "隱藏 IP",
+    "IP を隠す"
+  ],
+  "IP hidden": [
+    "IP hidden",
+    "IP 已隐藏",
+    "IP 已隱藏",
+    "IP 非表示"
+  ],
+  "IP information": [
+    "IP information",
+    "IP 信息",
+    "IP 資訊",
+    "IP 情報"
+  ],
+  "Import from file": [
+    "Import from file",
+    "从文件导入",
+    "從檔案匯入",
+    "ファイルからインポート"
+  ],
+  "Keep this subscription code private.": [
+    "Keep this subscription code private.",
+    "二维码包含订阅地址，请勿分享。",
+    "此碼含訂閱網址，請勿分享。",
+    "購読先が含まれます。共有しないでください。"
+  ],
+  "Launch at login": [
+    "Launch at login",
+    "开机启动",
+    "開機啟動",
+    "ログイン時に起動"
+  ],
+  "Lookup failures": [
+    "Lookup failures",
+    "查询失败次数",
+    "查詢失敗次數",
+    "検索失敗回数"
+  ],
+  "Migrate subscription": [
+    "Migrate subscription",
+    "迁移旧订阅",
+    "遷移舊訂閱",
+    "旧サブスクリプションを移行"
+  ],
+  "Mixin is unavailable: the engine configuration is projected by the app, and an imported document may only describe routing and outbound policy.": [
+    "Mixin is unavailable: the engine configuration is projected by the app, and an imported document may only describe routing and outbound policy.",
+    "混入配置不可用：内核配置由应用生成，导入文档只能描述路由和出站策略。",
+    "混入設定無法使用：核心設定由應用程式產生，匯入文件只能描述路由和輸出策略。",
+    "Mixin は利用できません。コアの設定はアプリが生成し、インポートする文書にはルーティングとアウトバウンドのポリシーのみを記述できます。"
+  ],
+  "Network diagnostics": [
+    "Network diagnostics",
+    "网络诊断",
+    "網路診斷",
+    "ネットワーク診断"
+  ],
+  "Open": [
+    "Open",
+    "打开",
+    "開啟",
+    "開く"
+  ],
+  "Open diagnostic logs": [
+    "Open diagnostic logs",
+    "打开诊断日志",
+    "開啟診斷日誌",
+    "診断ログを開く"
+  ],
+  "Pause": [
+    "Pause",
+    "暂停",
+    "暫停",
+    "一時停止"
+  ],
+  "Reload": [
+    "Reload",
+    "重新加载",
+    "重新載入",
+    "再読み込み"
+  ],
+  "Restore defaults": [
+    "Restore defaults",
+    "恢复默认设置",
+    "回復預設設定",
+    "初期設定に戻す"
+  ],
+  "Resume": [
+    "Resume",
+    "继续",
+    "繼續",
+    "再開"
+  ],
+  "Rule": [
+    "Rule",
+    "规则",
+    "規則",
+    "ルール"
+  ],
+  "Runtime configuration": [
+    "Runtime configuration",
+    "运行配置",
+    "執行中設定",
+    "実行時の設定"
+  ],
+  "Scroll to selected proxy": [
+    "Scroll to selected proxy",
+    "跳转到当前代理",
+    "捲動至目前的代理",
+    "選択中のプロキシへ移動"
+  ],
+  "Search": [
+    "Search",
+    "搜索",
+    "搜尋",
+    "検索"
+  ],
+  "Show IP": [
+    "Show IP",
+    "显示 IP",
+    "顯示 IP",
+    "IP を表示"
+  ],
+  "Show in folder": [
+    "Show in folder",
+    "在文件夹中显示",
+    "在資料夾中顯示",
+    "フォルダーに表示"
+  ],
+  "Show subscription URL": [
+    "Show subscription URL",
+    "显示订阅 URL",
+    "顯示訂閱 URL",
+    "サブスクリプション URL を表示"
+  ],
+  "Silent Start": [
+    "Silent Start",
+    "静默启动",
+    "靜默啟動",
+    "バックグラウンドで起動"
+  ],
+  "Subscription QR code": [
+    "Subscription QR code",
+    "订阅二维码",
+    "訂閱行動條碼",
+    "購読用 QR コード"
+  ],
+  "System DNS": [
+    "System DNS",
+    "系统 DNS",
+    "系統 DNS",
+    "システム DNS"
+  ],
+  "TUN Mode uses a Windows virtual network adapter to route traffic. The switch is available only when Windows tunnel support is ready.": [
+    "TUN Mode uses a Windows virtual network adapter to route traffic. The switch is available only when Windows tunnel support is ready.",
+    "TUN 模式使用 Windows 虚拟网络适配器转发流量。只有 Windows 隧道功能就绪后，才能使用此开关。",
+    "TUN 模式使用 Windows 虛擬網路介面卡轉送流量。只有 Windows 通道功能就緒後，才能使用此開關。",
+    "TUN モードは Windows の仮想ネットワークアダプターを使用して通信を転送します。Windows のトンネル機能が利用可能になると、このスイッチを操作できます。"
+  ],
+  "This app does not change Windows network adapter DNS settings. Manage DNS for each active adapter in Windows Settings → Network & internet.": [
+    "This app does not change Windows network adapter DNS settings. Manage DNS for each active adapter in Windows Settings → Network & internet.",
+    "本应用不会更改 Windows 网络适配器的 DNS 设置。请在 Windows 设置 → 网络和 Internet 中管理各个活动适配器的 DNS。",
+    "本應用程式不會變更 Windows 網路介面卡的 DNS 設定。請在 Windows 設定 → 網路和網際網路中管理各個使用中介面卡的 DNS。",
+    "このアプリは Windows のネットワーク アダプターの DNS 設定を変更しません。使用中の各アダプターの DNS は、Windows の設定 → ネットワークとインターネットで管理してください。"
+  ],
+  "Trusted source ranges": [
+    "Trusted source ranges",
+    "可信来源网段",
+    "受信任來源網段",
+    "信頼する送信元の範囲"
+  ],
+  "Unavailable": [
+    "Unavailable",
+    "不可用",
+    "無法使用",
+    "利用不可"
+  ],
+  "Update": [
+    "Update",
+    "更新",
+    "更新",
+    "更新"
+  ],
+  "daily": [
+    "daily",
+    "每天",
+    "每日",
+    "毎日"
+  ],
+  "off": [
+    "off",
+    "关闭",
+    "關閉",
+    "オフ"
   ]
 }

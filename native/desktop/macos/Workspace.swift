@@ -410,7 +410,7 @@ struct Workspace: View {
                 ], id: \.self
               ) { action in
                 Button(model.t(action)) {
-                  model.run(action, ["expected_profile_id": profile.string("id")])
+                  providerBatch(action, profile: profile.string("id"))
                 }
               }
             }
@@ -468,6 +468,29 @@ struct Workspace: View {
       model.issue = error.localizedDescription
     }
   }
+  func providerBatch(_ command: String, profile: String) {
+    model.run(command, ["expected_profile_id": profile]) { value in
+      guard model.page == .providers, profile == model.active?.string("id") else { return }
+      guard let result = value as? Record, let total = result["requested"] as? Int,
+        let succeeded = result["succeeded"] as? [String],
+        let failed = result["failed"] as? [Record],
+        total == succeeded.count + failed.count
+      else {
+        model.issue = model.t("Invalid service response")
+        return
+      }
+      var lines = ["\(model.t("Successful"))   \(succeeded.count) / \(total)"]
+      for failure in failed {
+        guard let name = failure["name"] as? String, let error = failure["error"] as? String else {
+          model.issue = model.t("Invalid service response")
+          return
+        }
+        lines.append(name + " · " + error)
+      }
+      editor = DocumentPanel(title: model.t("Providers"), value: lines.joined(separator: "\n"))
+    }
+  }
+
   func updateAllProfiles() {
     model.run("update_all_profiles") { value in
       guard let result = value as? Record, let updated = result["updated"] as? Int,
@@ -689,6 +712,9 @@ struct Workspace: View {
         let name = entries[i].string("name")
         HStack {
           Label(name, systemImage: "square.stack.3d.up").bold()
+          if let health = entries[i].obj("extra")["health"] as? String {
+            Text(health).foregroundStyle(.secondary)
+          }
           Spacer()
           if let id {
             let args = ["expected_profile_id": id, "name": name]

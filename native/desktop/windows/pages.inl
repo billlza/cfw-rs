@@ -183,6 +183,7 @@ void Shell::present(wstring const &title, UIElement const &content, wstring cons
 }
 void Shell::info(wstring const &title, wstring const &data) {
     auto block = label(data);
+    Automation::AutomationProperties::SetAutomationId(block, L"DesktopInfoText");
     block.IsTextSelectionEnabled(true);
     block.TextWrapping(TextWrapping::Wrap);
     ScrollViewer box;
@@ -392,7 +393,7 @@ void Shell::overview() {
     auto mode = text(object(controller, L"config"), L"mode");
     for (auto pair : {std::pair{tr(L"Global"), L"global"}, std::pair{tr(L"Rule"), L"rule"},
                       std::pair{tr(L"Direct"), L"direct"}}) {
-        auto entry = button(
+        auto entry = choiceButton(
             pair.first, [this, pair] { mutate(L"set_proxy_mode", with(L"mode", pair.second)); },
             _wcsicmp(pair.second, mode.c_str()) == 0);
         entry.IsEnabled(connected);
@@ -857,7 +858,17 @@ void Shell::connections() {
             add(detail, label(tr(L"Connection path"), 18, true));
             if (showProcess)
                 add(detail, label(name.empty() ? tr(L"Not provided") : name));
-            add(detail, label(host));
+            auto address = label(host);
+            address.IsTextSelectionEnabled(true);
+            add(detail, address);
+            if (!host.empty() && host != L"—")
+                add(detail, button(tr(L"Copy host"), [host] {
+                        using namespace winrt::Windows::ApplicationModel::DataTransfer;
+                        DataPackage package;
+                        package.SetText(host);
+                        Clipboard::SetContent(package);
+                        Clipboard::Flush();
+                    }));
             add(detail, label(wstring(tr(L"Matched rule")) + L"   " + text(row, L"rule", L"—")));
             for (auto const &chain : array(row, L"chains"))
                 add(detail, label(L"↓   " + wstring(chain.GetString()), 15, true));
@@ -1073,7 +1084,7 @@ void Shell::workspace() {
                   std::pair{tr(L"Update rule providers"), L"update_all_rule_providers"},
                   std::pair{tr(L"Check all"), L"health_check_all_proxy_providers"}})
                 add(tools, button(title, [this, cmd, profile] {
-                        mutate(cmd, with(L"expected_profile_id", profile));
+                        providerBatch(cmd, profile);
                     }));
             add(body, tools);
         }
@@ -1085,6 +1096,10 @@ void Shell::workspace() {
                     continue;
                 auto row = stack(12, true);
                 add(row, label(name, 16, true));
+                auto extra = object(p, L"extra");
+                auto health = text(extra, L"health");
+                if (!health.empty())
+                    add(row, label(health));
                 auto args = with(L"expected_profile_id", profile);
                 args.Insert(L"name", Value::CreateStringValue(name));
                 add(row, button(tr(L"Update"),
@@ -1097,7 +1112,7 @@ void Shell::workspace() {
     } else if (page == 4) {
         auto levels = stack(8, true);
         for (auto level : {L"all", L"info", L"debug", L"warning", L"error"}) {
-            add(levels, button(level, [this, level] {
+            add(levels, choiceButton(level, [this, level] {
                     logLevel = level;
                     firstRow = 0;
                     render();
@@ -1139,10 +1154,8 @@ void Shell::workspace() {
         for (auto [mode, caption] : {std::pair{L"system", tr(L"system")}, std::pair{L"light", tr(L"light")},
                                      std::pair{L"dark", tr(L"dark")}}) {
             auto selected = mode == text(current, L"theme");
-            auto option = button(caption, [this, mode] { chooseTheme(mode); }, selected);
+            auto option = choiceButton(caption, [this, mode] { chooseTheme(mode); }, selected);
             option.IsEnabled(ready && current.HasKey(L"theme") && !savingTheme);
-            if (selected)
-                Automation::AutomationProperties::SetItemStatus(option, tr(L"Selected"));
             add(appearance, option);
         }
         add(body, panel(appearance));
@@ -1151,7 +1164,7 @@ void Shell::workspace() {
         for (auto [code, caption] : {std::pair{L"system", tr(L"System")},
                                      std::pair{L"zh-Hans", L"简体中文"}, std::pair{L"zh-Hant", L"繁體中文"},
                                      std::pair{L"en", L"English"}, std::pair{L"ja", L"日本語"}}) {
-            auto control = button(
+            auto control = choiceButton(
                 caption,
                 [this, current, code] {
                     auto next = Json::Parse(current.Stringify());
@@ -1173,7 +1186,7 @@ void Shell::workspace() {
         auto fonts = stack(12, true);
         add(fonts, label(tr(L"Font"), 16, true));
         for (auto name : {L"", L"Segoe UI", L"Consolas"}) {
-            add(fonts, button(
+            add(fonts, choiceButton(
                            *name ? name : tr(L"System"),
                            [this, current, name] {
                                auto updated = Json::Parse(current.Stringify());

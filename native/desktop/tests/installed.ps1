@@ -82,6 +82,31 @@ function Test-TunnelPath([string]$Phase){
     Write-Host "Tunnel HTTP and source interface verified in $Phase"
     return $addresses[0].InterfaceIndex
 }
+# A separate, identity-checked medium-integrity process per test group.
+# Dot-source to retain its verified PID and process handle for cleanup.
+function Start-DesktopSession([string]$Receipts) {
+    if ($worker) {$worker.Dispose()}
+    $launch=$null
+    $env:CFW_NATIVE_SERVICE_SOURCE=$source
+    $env:CFW_NATIVE_SERVICE_RECEIPTS=$Receipts
+    $start=[Diagnostics.ProcessStartInfo]::new($launcher)
+    $start.UseShellExecute=$false
+    $start.ArgumentList.Add('--installed-gui-validation')
+    $worker=[Diagnostics.Process]::Start($start)
+    $deadline=[datetime]::UtcNow.AddSeconds(45)
+    while(!(Test-Path "$Receipts/resume.json")){
+        if($worker.HasExited -or [datetime]::UtcNow -gt $deadline){throw 'Launcher did not resume the ordinary-user application'}
+        Start-Sleep -Milliseconds 300
+    }
+    $launch=Get-Content "$Receipts/launch.json" -Raw|ConvertFrom-Json
+    if($launch.source -cne $source -or $launch.integrity_rid -ne 8192 -or $launch.administrator_member -or $launch.desktop_is_fixture -or $launch.image_sha256 -cne $expected){throw 'Desktop launch admission failed'}
+}
+function Stop-DesktopSession {
+    Invoke-UiStep 'quit'
+    if(!$worker.WaitForExit(35000) -or $worker.ExitCode){throw 'Ordinary-user desktop exit failed'}
+    $end=Get-Content "$env:CFW_NATIVE_SERVICE_RECEIPTS/exit.json" -Raw|ConvertFrom-Json
+    if($end.exit_code -ne 0 -or !$end.user_proxy_unchanged -or $end.process_creation_time -ne $launch.process_creation_time){throw 'Incorrect exit or user proxy state'}
+}
 if(@(Get-TunnelAddresses).Count){throw 'Tunnel address already in use'}
 $worker=$null
 if($UpgradeFrom051){
@@ -96,19 +121,7 @@ try {
     if(!$verified.installation_verified -or $verified.release.product_code -cne $package.product_code -or $verified.release.package_code -cne $package.package_code){throw 'Installed MSI identity mismatch'}
     if((Get-FileHash "$installed/Clash for Windows.exe").Hash.ToLowerInvariant() -cne $expected){throw 'Unexpected installed executable'}
     if ((Get-Service CFWAuthority).Status -ne 'Running'){throw 'Service unavailable'}
-    $env:CFW_NATIVE_SERVICE_SOURCE=$source
-    $env:CFW_NATIVE_SERVICE_RECEIPTS=$evidence
-    $start=[Diagnostics.ProcessStartInfo]::new($launcher)
-    $start.UseShellExecute=$false
-    $start.ArgumentList.Add('--installed-gui-validation')
-    $worker=[Diagnostics.Process]::Start($start)
-    $deadline=[datetime]::UtcNow.AddSeconds(45)
-    while(!(Test-Path "$evidence/resume.json")){
-        if($worker.HasExited -or [datetime]::UtcNow -gt $deadline){throw 'Launcher did not resume the ordinary-user application'}
-        Start-Sleep -Milliseconds 300
-    }
-    $launch=Get-Content "$evidence/launch.json" -Raw|ConvertFrom-Json
-    if($launch.source -cne $source -or $launch.integrity_rid -ne 8192 -or $launch.administrator_member -or $launch.desktop_is_fixture -or $launch.image_sha256 -cne $expected){throw 'Desktop launch admission failed'}
+    . Start-DesktopSession $evidence
     Import-Module "$root/scripts/windows/installed_gui_probes.psm1" -ArgumentList $launcher,$source,$evidence -Force
     Write-Host 'Confirmed ordinary-user native desktop identity'
     $port=[int](Invoke-UiStep 'start')
@@ -146,10 +159,24 @@ try {
     $null=Invoke-NativeNetworkProbe 'closed' $port $launch 'final-closed'
     Write-Host 'Tunnel adapter, listener and original user proxy restoration verified'
     Invoke-UiStep 'preferences'
-    Invoke-UiStep 'quit'
-    if(!$worker.WaitForExit(35000) -or $worker.ExitCode){throw 'Ordinary-user desktop exit failed'}
-    $end=Get-Content "$evidence/exit.json" -Raw|ConvertFrom-Json
-    if($end.exit_code -ne 0 -or !$end.user_proxy_unchanged -or $end.process_creation_time -ne $launch.process_creation_time){throw 'Incorrect exit or user proxy state'}
+    Stop-DesktopSession
+    if(!$UpgradeFrom051) {
+        & "$PSScriptRoot/prepare-interactions.ps1" -Evidence $evidence
+        $failures=@()
+        foreach($case in 'options','documents','invalid','local','traffic','checks','migration','providers') {
+            $session=Join-Path $evidence $case
+            New-Item -Path $session -ItemType Directory | Out-Null
+            . Start-DesktopSession $session
+            try {
+                Invoke-UiStep $case
+            } catch {
+                $failures+=$case
+                Write-Host "Interaction session failed: $case"
+            }
+            Stop-DesktopSession
+        }
+        if ($failures.Count) {throw "Failed interaction sessions: $($failures -join ', ')"}
+    }
 } catch {
     # Keep the failed assertion and report only a fixed diagnostic category.
     # Probe stderr can contain addresses and must stay on the runner.

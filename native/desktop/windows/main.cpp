@@ -147,6 +147,7 @@ struct Shell {
     unsigned latencyGeneration{};
     wstring activeProfile() const;
     void proxyPage(wstring const &profile);
+    void providerBatch(wstring const &command, wstring const &profile);
     void testLatency(Array const &options);
     void latencyBatch();
     void stopTesting();
@@ -388,6 +389,12 @@ struct Shell {
             }
         });
         return b;
+    }
+    Button choiceButton(wstring const &title, Action action, bool selected) {
+        auto option = button(title, std::move(action), selected);
+        if (selected)
+            Automation::AutomationProperties::SetItemStatus(option, tr(L"Selected"));
+        return option;
     }
     void error(std::wstring_view msg) {
         if (msg.starts_with(L"Windows runtime executable:")) {

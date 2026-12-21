@@ -112,7 +112,7 @@ void Shell::proxyPage(wstring const &profile) {
         wstring delay = result == latencies.end() ? wstring(tr(L"Untested")) : result->second;
         if (delay == L"timeout")
             delay = tr(L"Timeout");
-        auto control = button(
+        auto control = choiceButton(
             option + L"     " + delay, [this, args] { mutate(L"select_proxy", args); }, current == option);
         control.IsEnabled(_wcsicmp(text(group, L"kind").c_str(), L"selector") == 0);
         add(rows, control);

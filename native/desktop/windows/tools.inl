@@ -346,6 +346,40 @@ void Shell::profileActions(StackPanel const &rows, Json const &p) {
         add(actions, button(tr(L"Reapply"), [this] { mutate(L"apply_active_profile"); }));
     add(rows, actions);
 }
+void Shell::providerBatch(wstring const &command, wstring const &profile) {
+    if (!ready || editing) {
+        error(tr(L"Service busy or unavailable"));
+        return;
+    }
+    editing = true;
+    call(
+        command, with(L"expected_profile_id", profile),
+        [this, profile](IJsonValue const &value) {
+            editing = false;
+            refresh();
+            if (profile != activeProfile() || page != 3)
+                return;
+            auto result = value.GetObject();
+            auto succeeded = result.GetNamedArray(L"succeeded");
+            auto failed = result.GetNamedArray(L"failed");
+            auto total = result.GetNamedNumber(L"requested");
+            if (total != static_cast<double>(succeeded.Size()) + failed.Size())
+                throw hresult_invalid_argument(tr(L"Invalid service response"));
+            wstring summary = wstring(tr(L"Successful")) + L"   " + to_wstring(succeeded.Size()) +
+                              L" / " + text(result, L"requested");
+            for (auto const &item : failed) {
+                auto failure = item.GetObject();
+                summary += L"\n" + wstring(failure.GetNamedString(L"name")) + L" · " +
+                           wstring(failure.GetNamedString(L"error"));
+            }
+            info(tr(L"Providers"), summary);
+        },
+        [this] {
+            editing = false;
+            render();
+        });
+}
+
 void Shell::credentialCleanup() {
     call(L"preview_credential_gc", Json{}, [this](auto const &value) {
         auto snapshot = value.GetObject();
@@ -695,7 +729,7 @@ void Shell::subscriptionInterval(StackPanel const &items) {
              {std::pair{L"off", tr(L"off")}, std::pair{L"six_hours", tr(L"six_hours")},
               std::pair{L"twelve_hours", tr(L"twelve_hours")}, std::pair{L"daily", tr(L"daily")},
               std::pair{L"weekly", tr(L"weekly")}}) {
-            add(choices, button(
+            add(choices, choiceButton(
                              caption,
                              [this, code] {
                                  mutate(L"set_subscription_update_interval", with(L"interval", code));

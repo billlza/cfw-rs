@@ -12,7 +12,7 @@ function Get-Label([string]$Name) {
     if(!$expectedLabels.$Name){throw "Unknown label: $Name"}
     $expectedLabels.$Name[$locale]
 }
-function Use-Desktop([string]$Expected,[string[]]$Clicks) {
+function Use-Desktop([string]$Expected,[string[]]$Clicks,[switch]$ForceExit) {
     $p=Start-Process -FilePath $Executable -PassThru
     try {
         $deadline=[datetime]::UtcNow.AddSeconds(30)
@@ -57,6 +57,11 @@ function Use-Desktop([string]$Expected,[string[]]$Clicks) {
                 Write-Output 'Verified session defaults after restart'
             }
         }
+        if($ForceExit){
+            if(!$p.WaitForExit(15000) -or $p.ExitCode -ne 1){throw 'Force exit code mismatch'}
+            Write-Output 'INTERACTION PASS force-quit-app'
+            return
+        }
         if(!$p.CloseMainWindow() -or !$p.WaitForExit(15000) -or $p.ExitCode -ne 0){throw 'Exit failed'}
     } finally {
         if (!$p.HasExited) {$p.Kill()}
@@ -68,3 +73,4 @@ Use-Desktop (Get-Label 'System request path') @('Live connections','General')
 Use-Desktop 'TUN MTU' @('Overview')
 Use-Desktop 'Claude' @()
 Write-Output 'Verified page and both tab selections across process restarts'
+Use-Desktop 'Claude' @('About & Feedback','Force Quit','Confirm') -ForceExit

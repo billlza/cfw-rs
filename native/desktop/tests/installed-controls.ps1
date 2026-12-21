@@ -1,4 +1,4 @@
-param([int]$ProcessId, [ValidateSet("start","stop","quit","system-on","system-off","tun-on","tun-off","join","leave","preferences")][string]$Operation,[string]$LabelFile=(Join-Path $PSScriptRoot "expected-labels.json"))
+param([int]$ProcessId, [ValidateSet("start","stop","quit","system-on","system-off","tun-on","tun-off","join","leave","preferences","options","documents","invalid","local","traffic","checks","migration","providers")][string]$Operation,[string]$LabelFile=(Join-Path $PSScriptRoot "expected-labels.json"))
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $expectedLabels=[IO.File]::ReadAllText($LabelFile)|ConvertFrom-Json
@@ -287,6 +287,9 @@ public static class NativeTheme {
 }elseif($Operation -eq 'stop'){
     Invoke-DesktopControl (Get-Label 'Stop')
     $null=Find-DesktopControl 'TextBlock' (Get-Label 'Disconnected')
+}elseif($Operation -ne 'quit'){
+    $actions=Join-Path (Split-Path $LabelFile) 'interactions.ps1'
+    & ([scriptblock]::Create([IO.File]::ReadAllText($actions)))
 }else{
     Invoke-DesktopControl (Get-Label 'About & Feedback')
     Invoke-DesktopControl (Get-Label 'Quit Clash for Windows')

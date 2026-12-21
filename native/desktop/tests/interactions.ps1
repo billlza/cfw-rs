@@ -1,0 +1,547 @@
+# Runs inside installed-controls.ps1. Never write profile contents, IP
+# addresses, paths, clipboard data or arbitrary control captions to CI logs.
+if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+   $env:CFW_NATIVE_SERVICE_MUTATION_TESTS -cne '1'){throw 'Disposable Windows runner required'}
+$stage=Join-Path $env:RUNNER_TEMP 'native-installed'
+$data=Join-Path $env:LOCALAPPDATA 'Clash for Windows'
+$store=Join-Path $data 'sing-box-profiles-v1'
+$invoke=[System.Windows.Automation.InvokePattern]::Pattern
+$valuePattern=[System.Windows.Automation.ValuePattern]::Pattern
+$togglePattern=[System.Windows.Automation.TogglePattern]::Pattern
+$script:step='initial'
+function Mark([string]$Ids){Write-Output "INTERACTION PASS $Ids"}
+function Note([string]$Id,[string]$Kind){Write-Output "INTERACTION OBSERVED $Id $Kind"}
+function Nodes {
+    Read-DesktopTree ([datetime]::UtcNow.AddSeconds(6))
+}
+function Match-Node([string]$Class,[string]$Pattern) {
+    Nodes | Where-Object {$_.Current.ClassName -ceq $Class -and $_.Current.Name -cmatch $Pattern} | Select-Object -First 1
+}
+function Exact([string]$Key) {
+    if($Key -cin 'Consolas','简体中文','English'){return '^'+[regex]::Escape($Key)+'$'}
+    '^'+[regex]::Escape((Get-Label $Key))+'$'
+}
+function Wait-For([scriptblock]$Condition,[int]$Seconds=9) {
+    $until=[datetime]::UtcNow.AddSeconds($Seconds)
+    do {
+        try {
+            $item=& $Condition
+            if ($item) {return $item}
+        } catch {
+            if($_.Exception.GetBaseException() -isnot [System.Windows.Automation.ElementNotAvailableException]){throw}
+        }
+        Start-Sleep -Milliseconds 180
+    } while([datetime]::UtcNow -lt $until)
+    throw 'UI condition did not settle'
+}
+function Require([scriptblock]$Condition,[int]$Seconds=9){$null=Wait-For $Condition $Seconds}
+function Push-Node($Item,[int]$Delay=390) {
+    if(!$Item.Current.IsEnabled){throw 'Expected an enabled control'}
+    $Item.GetCurrentPattern($invoke).Invoke()
+    if($Delay){Start-Sleep -Milliseconds $Delay}
+}
+function Click([string]$Key,[int]$Delay=390) {
+    $script:step=$Key
+    $selector=Exact $Key
+    $item=Wait-For {Match-Node 'Button' $selector}
+    Push-Node $item $Delay
+}
+function Has-Button([string]$Key){Match-Node 'Button' (Exact $Key)}
+function Selected([string]$Pattern) {
+    Require { (Match-Node 'Button' $Pattern).Current.ItemStatus -ceq (Get-Label 'Selected') }
+}
+function Enter-Text([string]$Text) {
+    $box=Wait-For {Match-Node 'TextBox' '.*'}
+    $box.GetCurrentPattern($valuePattern).SetValue($Text)
+    if($box.GetCurrentPattern($valuePattern).Current.Value -cne $Text){throw 'Input was not retained'}
+    Click 'Apply'
+}
+function Info-Text {
+    $content=Wait-For {Nodes | Where-Object {$_.Current.AutomationId -ceq 'DesktopInfoText'} | Select-Object -First 1}
+    $content.Current.Name
+}
+function Warning-Text {
+    (Nodes | Where-Object {$_.Current.AutomationId -ceq 'DesktopWarning'} | Select-Object -First 1).Current.Name
+}
+function Toggle-State([string]$Key) {
+    $item=Match-Node 'ToggleSwitch' (Exact $Key)
+    if(!$item){throw 'Toggle missing'}
+    [int]$item.GetCurrentPattern($togglePattern).Current.ToggleState
+}
+function Switch-Control([string]$Key,[int]$Before) {
+    $script:step=$Key
+    $peer=Wait-For {Match-Node 'ToggleSwitch' (Exact $Key)}
+    $toggle=$peer.GetCurrentPattern($togglePattern)
+    if(!$peer.Current.IsEnabled -or [int]$toggle.Current.ToggleState -ne $Before){throw 'Unexpected switch state'}
+    $toggle.Toggle()
+    Start-Sleep -Milliseconds 600
+    Require {(Toggle-State $Key) -ne $Before}
+}
+function Reload-Page([string]$Key) {
+    $previous=(Wait-For {Has-Button $Key}).GetRuntimeId() -join '.'
+    Click 'Reload'
+    Require {
+        $new=Has-Button $Key
+        $new -and ($new.GetRuntimeId() -join '.') -cne $previous
+    }
+}
+function Filter-List([string]$Text){Click 'Search'; Enter-Text $Text}
+function File-Records {
+    Get-ChildItem -LiteralPath $store -Filter '*.profile.json' | ForEach-Object {
+        [IO.File]::ReadAllText($_.FullName) | ConvertFrom-Json
+    }
+}
+function Check-Folder([string]$Key,[string]$Target,[string]$Id) {
+    Click $Key
+    $shell=New-Object -ComObject Shell.Application
+    $until=[datetime]::UtcNow.AddSeconds(5)
+    do {
+        foreach($entry in $shell.Windows()){
+            if ($entry.Document.Folder.Self.Path -eq $Target) {Mark $Id; return}
+        }
+        Start-Sleep -Milliseconds 200
+    }while([datetime]::UtcNow -lt $until)
+    if(Warning-Text){Note $Id 'OS-rejected'}else{Note $Id 'dispatch-only'}
+}
+function Go-General {
+    Click 'General'
+    Click 'General settings'
+    Require {Has-Button 'Check file'}
+}
+function Start-Core {
+    Go-General
+    Click 'Start'
+    Require {Match-Node 'TextBlock' (Get-Label 'Local proxy')} 22
+    $script:port=[int](Match-Node 'Button' '^[1-9][0-9]{3,4}$').Current.Name
+    if(!$script:port){throw 'No mixed port'}
+}
+function Stop-Core {
+    Go-General
+    Click 'Stop'
+    Require {Match-Node 'TextBlock' (Get-Label 'Disconnected')} 22
+}
+function Test-Tray {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class DesktopTray {
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp);
+}
+'@
+    if(!$process.CloseMainWindow()){throw 'Window close request failed'}
+    Require {!([DesktopTray]::IsWindowVisible($windowHandle))}
+    if($process.HasExited){throw 'Close did not minimize to tray'}
+    if(![DesktopTray]::PostMessageW($windowHandle,0x804d,[IntPtr]::Zero,[IntPtr]0x202)){throw 'Tray callback failed'}
+    Require {[DesktopTray]::IsWindowVisible($windowHandle)}
+    Require {Has-Button 'General'}
+    Mark 'tray'
+}
+function Check-Options {
+    Go-General
+    Reload-Page 'Check file'
+    Mark 'reload-dashboard'
+    $port=(Match-Node 'Button' '^[1-9][0-9]{3,4}$').Current.Name
+    Click 'Copy proxy commands for PowerShell'
+    $clipboard=Get-Clipboard -Raw
+    if(!$port -or $clipboard -cne ('$env:https_proxy = "http://127.0.0.1:'+$port+'"'+
+        [Environment]::NewLine+'$env:http_proxy = "http://127.0.0.1:'+$port+'"'+
+        [Environment]::NewLine+'$env:all_proxy = "socks5://127.0.0.1:'+$port+'"')){throw 'Proxy export mismatch'}
+    Mark 'copy-proxy-exports'
+    Click 'System DNS'
+    $notice=Info-Text
+    if(!$notice.Contains((Get-Label 'TUN Mode uses a Windows virtual network adapter to route traffic. The switch is available only when Windows tunnel support is ready.')) -or
+       !$notice.Contains((Get-Label 'This app does not change Windows network adapter DNS settings. Manage DNS for each active adapter in Windows Settings → Network & internet.'))){throw 'Tunnel instructions missing'}
+    Click 'Close'
+    Mark 'tun-info tun-restore-dns-info'
+    Click 'Unavailable'
+    if((Info-Text) -cne (Get-Label 'Mixin is unavailable: the engine configuration is projected by the app, and an imported document may only describe routing and outbound policy.')){throw 'Missing mixin policy'}
+    Click 'Close'
+    Mark 'mixin-info mixin'
+    Click 'Check file'
+    if((Info-Text) -notmatch 'GeoIP|Country\.mmdb|\.mmdb|Database not found'){throw 'GeoIP status missing'}
+    Click 'Close'
+    Mark 'geoip'
+    Click 'Access scope…'
+    Require {Match-Node 'TextBlock' (Exact 'Network settings')}
+    Require {Match-Node 'TextBox' (Get-Label 'Trusted source ranges')}
+    Click 'Cancel'
+    Mark 'allow-lan-info'
+    Check-Folder 'Open' $data 'open-home-directory'
+    $run=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
+    try {
+        if($run.GetValue('Clash for Windows')){throw 'Unexpected initial registration'}
+        Switch-Control 'Launch at login' 0
+        Require {$run.GetValue('Clash for Windows') -like '*Clash for Windows.exe*'}
+        Reload-Page 'Check file'
+        Require {(Toggle-State 'Launch at login') -eq 1}
+        Switch-Control 'Launch at login' 1
+        Require {!$run.GetValue('Clash for Windows')}
+        Mark 'login startAtLogin'
+    }finally{if($run){$run.Dispose()}}
+    Click 'Settings'
+    Click 'Consolas'
+    Selected '^Consolas$'
+    Click '简体中文'
+    Require {Match-Node 'Button' '^设置$'}
+    Click 'English'
+    Require {Match-Node 'Button' '^Settings$'}
+    Reload-Page 'English'
+    Selected '^English$'
+    Selected '^Consolas$'
+    Mark 'font reload-settings'
+    foreach($key in 'Check for updates automatically','Silent Start'){
+        $prior=Toggle-State $key
+        Switch-Control $key $prior
+        Reload-Page 'English'
+        Require {(Toggle-State $key) -ne $prior}
+        Switch-Control $key (1-$prior)
+        if($key -eq 'Silent Start'){Mark 'silentStart'}else{Mark 'checkForUpdates'}
+    }
+    Click 'Restore defaults'
+    Click 'Cancel'
+    Selected '^Consolas$'
+    Click 'Restore defaults'
+    Click 'Confirm'
+    Require {(Match-Node 'Button' '^Consolas$').Current.ItemStatus -cne (Get-Label 'Selected') -and (Has-Button 'Settings')}
+    Selected (Exact 'system')
+    Mark 'reset-settings'
+    Test-Tray
+}
+function Check-Documents {
+    Click 'Profiles'
+    Filter-List 'CFW revision check'
+    Require {Match-Node 'TextBlock' '^CFW revision check\s*$'}
+    Click 'Copy'
+    Enter-Text 'Local duplicate'
+    Require {(File-Records | Where-Object name -ceq 'Local duplicate') -and !(Warning-Text)}
+    Filter-List 'Local duplicate'
+    Require {Match-Node 'TextBlock' '^Local duplicate\s*$'}
+    Click 'Edit'
+    $box=Wait-For {Match-Node 'TextBox' '.*'}
+    if($box.GetCurrentPattern($valuePattern).Current.Value -notmatch '"outbounds"'){throw 'Profile body missing'}
+    Click 'Cancel'
+    Mark 'copy'
+    Check-Folder 'Show in folder' $store 'reveal'
+    Click 'Edit externally'
+    Start-Sleep -Seconds 2
+    if(Warning-Text){Note 'edit-external' 'OS-rejected'}
+    elseif(Get-Process | Where-Object MainWindowTitle -match '\.profile\.json'){Mark 'edit-external'}
+    else{Note 'edit-external' 'dispatch-only'}
+    Click 'Delete'
+    Click 'Cancel'
+    Require {Match-Node 'TextBlock' '^Local duplicate\s*$'}
+    Click 'Delete'
+    Click 'Confirm'
+    Require {!(File-Records | Where-Object name -ceq 'Local duplicate') -and !(Match-Node 'TextBlock' '^Local duplicate\s*$')}
+    Mark 'delete'
+    Click 'Auto update'
+    Click 'daily'
+    Reload-Page 'Auto update'
+    Click 'Auto update'
+    Selected (Exact 'daily')
+    Click 'off'
+    Click 'Auto update'
+    Selected (Exact 'off')
+    Click 'Close'
+    Mark 'interval'
+    Click 'Settings'
+    Click 'Clean up credentials'
+    Require {Match-Node 'TextBlock' '^0$'}
+    Click 'Close'
+    Mark 'preview-credential-gc'
+    Click 'Network diagnostics'
+    $network=Info-Text | ConvertFrom-Json
+    if(!$network.adapters -or !$network.user_proxy){throw 'Network observations missing'}
+    Click 'Close'
+    Mark 'show-network-interfaces'
+    Click 'Runtime configuration'
+    $config=Info-Text
+    if($config -notmatch '"outbounds"' -or $config -notmatch '"inbounds"'){throw 'Projection not displayed'}
+    Click 'Close'
+    Mark 'preview-runtime-config'
+    Check-Folder 'Open diagnostic logs' (Join-Path $data 'logs') 'reveal-logs'
+}
+function Check-Invalid {
+    Click 'Profiles'
+    Click 'Show subscription URL'
+    if((Info-Text) -cne 'https://example.invalid/unsupported'){throw 'Broken source mismatch'}
+    Click 'Close'
+    Mark 'bad-source'
+    Require {Has-Button 'Show subscription URL'}
+    $buttons=@(Nodes|Where-Object {$_.Current.ClassName -eq 'Button'})
+    $sourceIndex=[array]::IndexOf([string[]]@($buttons|ForEach-Object {$_.Current.Name}),[string](Get-Label 'Show subscription URL'))
+    $delete=@($buttons | Select-Object -Skip ($sourceIndex+1) | Where-Object {$_.Current.Name -ceq (Get-Label 'Delete')})
+    if($sourceIndex -lt 0 -or $delete.Count -ne 1){throw 'Ambiguous invalid record'}
+    Push-Node $delete[0]
+    Click 'Confirm'
+    Require {!(Has-Button 'Show subscription URL') -and !(Test-Path "$store/461eec08-07b3-42dc-9842-ed72e105697d.profile.json")}
+    Mark 'bad-delete'
+}
+function Import-File([string]$Path,[string]$Title) {
+    Click 'Profiles'
+    Click 'Import from file'
+    Enter-Text $Path
+    Require {Match-Node 'TextBlock' ('^'+[regex]::Escape($Title)+'\s*$')} 26
+}
+function Check-Local {
+    Import-File (Join-Path (Split-Path $LabelFile) 'fixtures/interaction-profile.json') 'interaction-profile'
+    Click 'Proxies'
+    Require {Match-Node 'Button' '^Alpha\s'}
+    Reload-Page 'Scroll to selected proxy'
+    Require {Match-Node 'Button' '^Beta\s'}
+    Mark 'reload-proxies'
+    Switch-Control 'Show node list' 1
+    if(Match-Node 'Button' '^Alpha\s'){throw 'Collapsed list still visible'}
+    Switch-Control 'Show node list' 0
+    Require {Match-Node 'Button' '^Alpha\s'}
+    Mark 'toggle-show-proxies'
+    Filter-List 'not-a-node'
+    if(Match-Node 'Button' '^Alpha\s'){throw 'Query did not filter'}
+    Click 'Scroll to selected proxy'
+    Selected '^Alpha\s'
+    Mark 'scroll-to-selected-proxy'
+    Click 'Rules'
+    Reload-Page 'Search'
+    Require {Match-Node 'TextBlock' 'example\.org'}
+    Mark 'reload-rules'
+    Start-Core
+    Click 'Proxies'
+    $node=Wait-For {Match-Node 'Button' '^Beta\s'}
+    Push-Node $node
+    Selected '^Beta\s'
+    Reload-Page 'Scroll to selected proxy'
+    Selected '^Beta\s'
+    Mark 'select-node'
+    Click 'General'
+    Click 'Overview'
+    foreach($mode in 'Global','Direct','Rule'){
+        Click $mode
+        Selected (Exact $mode)
+    }
+    Mark 'modes'
+    Click 'Settings'
+    Click 'DNS lookup'
+    Enter-Text 'example.org'
+    Require {(Has-Button 'Close') -or (Warning-Text)} 21
+    if(Has-Button 'Close'){
+        $response=Info-Text|ConvertFrom-Json
+        if(!$response){throw 'DNS response missing'}
+        Click 'Close'
+        Mark 'dns-query'
+    }else{Note 'dns-query' 'controller-rejected'}
+    Click 'Clear DNS cache'
+    Start-Sleep -Seconds 1
+    if(Warning-Text){Note 'flush-fake-ip-cache' 'controller-rejected'}
+    else{Note 'flush-fake-ip-cache' 'request-returned'}
+    Stop-Core
+}
+function Check-Migration {
+    Click 'Settings'
+    Click 'Migrate subscription'
+    Enter-Text (Join-Path $stage 'legacy-example')
+    Require {Match-Node 'TextBlock' 'Legacy sample'}
+    Click 'Apply'
+    Require {File-Records | Where-Object name -ceq 'Legacy sample'}
+    Click 'Profiles'
+    Filter-List 'Legacy sample'
+    Require {Match-Node 'TextBlock' '^Legacy sample\s*$'}
+    Mark 'migrate-legacy-profiles'
+    Click 'Subscription QR code'
+    Require {Match-Node 'TextBlock' (Exact 'Keep this subscription code private.')}
+    Click 'Close'
+    Mark 'qrcode'
+    $old=File-Records | Where-Object name -ceq 'Legacy sample'
+    Click 'Update'
+    Require {
+        $new=File-Records | Where-Object id -ceq $old.id
+        $new.digest -and $new.digest -cne $old.digest -and
+            ($new.profile|ConvertTo-Json -Depth 20) -match 'OfflineProbe'
+    } 30
+    Mark 'update update-profile-from-inspector'
+}
+function Check-Providers {
+    Import-File "$stage/provider-example.yaml" 'provider-example'
+    Click 'Providers'
+    Require {Match-Node 'TextBlock' '^HostedNodes$'}
+    Click 'Update all'
+    if((Info-Text) -notmatch '1 / 1'){throw 'Provider update failed'}
+    Click 'Close'
+    Mark 'update-all-providers'
+    $old=(Get-ChildItem "$store/*.profile.json"|Where-Object {[IO.File]::ReadAllText($_.FullName) -match 'provider-example'}).LastWriteTimeUtc
+    Click 'Update'
+    Require {(Get-ChildItem "$store/*.profile.json"|Where-Object {[IO.File]::ReadAllText($_.FullName) -match 'provider-example'}).LastWriteTimeUtc -gt $old} 20
+    Start-Core
+    Click 'Providers'
+    Click 'Health check'
+    Require {(Warning-Text) -match '0/1 reachable'} 24
+    Mark 'provider-one'
+    Click 'Check all'
+    $failure=Info-Text
+    if($failure -notmatch '0 / 1' -or $failure -notmatch 'HostedNodes.*0/1 reachable'){throw 'Partial result missing'}
+    Click 'Close'
+    Require {Match-Node 'TextBlock' '^0/1 reachable$'}
+    Mark 'health-check-all'
+    Stop-Core
+}
+function Open-Flow {
+    $client=[Net.Sockets.TcpClient]::new()
+    try {
+        $client.ReceiveTimeout=6000
+        $client.SendTimeout=6000
+        $client.Connect('127.0.0.1',$script:port)
+        $target='127.0.0.1:'+$listener.LocalEndpoint.Port
+        $request=[Text.Encoding]::ASCII.GetBytes("CONNECT $target HTTP/1.1`r`nHost: $target`r`n`r`n")
+        $stream=$client.GetStream()
+        $stream.Write($request,0,$request.Length)
+        $bytes=[byte[]]::new(1024)
+        $reply=''
+        while(!$reply.Contains("`r`n`r`n") -and $reply.Length -lt 4096){
+            $count=$stream.Read($bytes,0,$bytes.Length)
+            if(!$count){throw 'CONNECT refused'}
+            $reply+=[Text.Encoding]::ASCII.GetString($bytes,0,$count)
+        }
+        if($reply -notmatch '^HTTP/1\.. 200 '){throw 'CONNECT failed'}
+        $stream.WriteByte(81)
+        Require {$listener.Pending()}
+        $peer=$listener.AcceptTcpClient()
+        $peer.ReceiveTimeout=4000
+        if($peer.GetStream().ReadByte() -ne 81){throw 'Wrong origin data'}
+        return @{Client=$client;Peer=$peer}
+    }catch{$client.Dispose();throw}
+}
+function Check-Traffic {
+    Start-Core
+    $listener=[Net.Sockets.TcpListener]::new([IPAddress]::Loopback,0)
+    $listener.Start()
+    try {
+        Click 'Connections'
+        Click 'Live connections'
+        foreach($kind in 'single','all','break'){
+            $flow=Open-Flow
+            try {
+                $row='127\.0\.0\.1'
+                Require {Match-Node 'Button' $row}
+                if($kind -eq 'single'){
+                    Click 'Pause'
+                    Require {Has-Button 'Resume'}
+                    Click 'Resume'
+                    Require {(Has-Button 'Close all') -and (Match-Node 'Button' $row)}
+                    Mark 'toggle-connection-stream'
+                    Filter-List 'no-match.invalid'
+                    Require {!(Match-Node 'Button' $row)}
+                    Filter-List ''
+                    Require {Match-Node 'Button' $row}
+                    Mark 'clear-connection-search'
+                    Push-Node (Match-Node 'Button' $row)
+                    Require {Has-Button 'Details'}
+                    Click 'Copy host'
+                    if((Get-Clipboard -Raw) -cne '127.0.0.1'){throw 'Host copy failed'}
+                    Mark 'detail-copy'
+                    Click 'Details'
+                    if((Info-Text) -notmatch $row){throw 'Connection detail mismatch'}
+                    Click 'Close'
+                    Push-Node (Match-Node 'Button' $row)
+                    Require {!(Has-Button 'Details')}
+                    Mark 'close-connection-detail'
+                    Push-Node (Match-Node 'Button' $row)
+                    Click 'Close this connection'
+                    $id='connection-one'
+                }elseif($kind -eq 'all'){
+                    Click 'Close all'
+                    $id='close-all'
+                }else{
+                    Click 'Proxies'
+                    Click 'Break connections'
+                    $id='break-proxy-connections'
+                }
+                Click 'Confirm'
+                Require {$flow.Peer.Client.Poll(20000,[Net.Sockets.SelectMode]::SelectRead)}
+                if($flow.Peer.Client.Available -ne 0){throw 'Origin is still receiving'}
+                Mark $id
+            }finally{$flow.Peer.Dispose();$flow.Client.Dispose()}
+        }
+        Click 'Logs'
+        $logPattern=' · (info|error|debug|warning|trace) · '
+        Require {Match-Node 'TextBlock' $logPattern}
+        Click 'Pause'
+        Require {Has-Button 'Resume'}
+        foreach($level in 'info','debug','warning','error','all'){
+            Push-Node (Match-Node 'Button' "^$level$")
+            Selected "^$level$"
+            $visible=@(Nodes|Where-Object {$_.Current.ClassName -ceq 'TextBlock' -and $_.Current.Name -match $logPattern})
+            if($level -eq 'all' -and !$visible.Count){throw 'No log lines after restoring all'}
+            if($level -ne 'all' -and @($visible|Where-Object {$_.Current.Name -notmatch " · $level · "}).Count){throw 'Level filter mismatch'}
+        }
+        Mark 'loglevel'
+        Click 'Copy'
+        if((Get-Clipboard -Raw) -notmatch $logPattern){throw 'Log copy failed'}
+        Mark 'copy-logs'
+        Click 'Clear'
+        if(Match-Node 'TextBlock' $logPattern){throw 'Clear failed'}
+        Mark 'clear-logs'
+        Click 'Resume'
+        Require {Has-Button 'Pause'}
+        $traffic=Open-Flow
+        try {Require {Match-Node 'TextBlock' $logPattern}} finally {$traffic.Peer.Dispose();$traffic.Client.Dispose()}
+        Mark 'toggle-log-stream'
+    }finally{$listener.Stop()}
+    Stop-Core
+}
+function Check-Diagnostics {
+    Start-Core
+    Click 'Connections'
+    Click 'Connection diagnostics'
+    Click 'Check again' 0
+    Click 'Cancel checks' 0
+    Require {Has-Button 'Check again'} 18
+    Mark 'diagnostic-cancel'
+    Click 'Check again'
+    Require {Has-Button 'Check again'} 38
+    if(Match-Node 'TextBlock' '\b[1-5]\d\d\b'){
+        Mark 'diagnostic-run'
+    }else{Note 'diagnostic-run' 'no-http-code'}
+    if(Match-Node 'TextBlock' (Exact 'IP hidden')){
+        Click 'Show IP'
+        Require {Match-Node 'TextBlock' '^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9a-fA-F:]+:[a-fA-F0-9:]+$'}
+        Click 'Hide IP'
+        Require {Match-Node 'TextBlock' (Exact 'IP hidden')}
+        Mark 'diagnostic-hide'
+    }else{Note 'diagnostic-hide' 'no-address'}
+    if((Has-Button 'IP information').Current.IsEnabled){
+        Click 'IP information'
+        Click 'Confirm'
+        Require {Has-Button 'Check again'} 18
+        if(Match-Node 'TextBlock' '^IPQuery\s'){Mark 'information'}
+        else{Note 'information' 'external-service-unavailable'}
+    }else{Note 'information' 'unavailable-without-routed-exit'}
+    Click 'Check DNS'
+    Require {Has-Button 'Check again'} 42
+    if(Match-Node 'TextBlock' (Get-Label 'Lookup failures')){Mark 'diagnostic-dns'}
+    else{Note 'diagnostic-dns' 'external-service-unavailable'}
+    Stop-Core
+}
+try {
+    switch ($Operation){
+        'options' {Check-Options}
+        'documents' {Check-Documents}
+        'invalid' {Check-Invalid}
+        'local' {Check-Local}
+        'traffic' {Check-Traffic}
+        'checks' {Check-Diagnostics}
+        'migration' {Check-Migration}
+        'providers' {Check-Providers}
+        default {throw 'Unknown interactive test group'}
+    }
+} catch {
+    $line=$_.InvocationInfo.ScriptLineNumber
+    $kind=$_.Exception.GetBaseException().GetType().Name
+    $frames=($_.ScriptStackTrace -split "`n" | ForEach-Object {if($_ -match 'line (\d+)'){$Matches[1]}}) -join ','
+    [Console]::Error.WriteLine("Interaction failed in $Operation at $script:step ($kind on $line, stack $frames)")
+    if(Has-Button 'Cancel'){Click 'Cancel'}elseif(Has-Button 'Close'){Click 'Close'}
+    if(Has-Button 'General'){
+        Go-General
+        if(Has-Button 'Stop'){Click 'Stop';Require {Match-Node 'TextBlock' (Get-Label 'Disconnected')} 22}
+    }
+    throw 'Installed interaction assertion failed'
+}

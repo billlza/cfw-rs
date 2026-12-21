@@ -1,0 +1,3 @@
+# Reserved domain. A completed negative health check must remain visible.
+proxies:
+  - {name: OfflineProbe, type: socks5, server: offline.invalid, port: 1080}

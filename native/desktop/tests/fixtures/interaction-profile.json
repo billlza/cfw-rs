@@ -1,0 +1,11 @@
+{
+  "outbounds": [
+    {"type": "direct", "tag": "Alpha"},
+    {"type": "direct", "tag": "Beta"},
+    {"type": "selector", "tag": "GROUP", "outbounds": ["Alpha", "Beta"], "default": "Alpha"}
+  ],
+  "route": {
+    "final": "GROUP",
+    "rules": [{"type": "domain", "value": "example.org", "outbound": "Alpha"}]
+  }
+}

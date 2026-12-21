@@ -301,6 +301,15 @@ struct Shell {
         bool operator==(GeneralState const &) const = default;
     };
     std::optional<GeneralState> lastGeneral;
+    struct ConnectionToolbar {
+        size_t language;
+        bool dark, ready, paused, descending, compact;
+        Order order;
+        wstring search, font, phase;
+        bool operator==(ConnectionToolbar const &) const = default;
+    };
+    std::optional<ConnectionToolbar> lastToolbar;
+    Json toolbarBinding{};
     // A missing translation must fail the build, including labels split
     // across multiple literal tokens. No catalog search runs on the UI thread.
     struct MessageKey {
@@ -1197,6 +1206,27 @@ void Shell::stat() {
     }
 }
 void Shell::render() {
+    // A background settings/engine read can complete while traffic is
+    // arriving. Preserve command targets unless their controls, captured
+    // options, or full stream provenance actually changed.
+    if (page == 5 && !diagnostic) {
+        ConnectionToolbar current{localeIndex, dark, ready, paused, descending,
+                                  root.ActualWidth() < 1000, connectionOrder, query,
+                                  text(object(settings, L"settings"), L"font_family"),
+                                  text(object(object(engine, L"snapshot"), L"state"), L"state")};
+        bool unchanged = (!stream.Size() && !toolbarBinding.Size()) ||
+                         sameStream(stream, toolbarBinding);
+        if (liveRows && unchanged && lastToolbar && *lastToolbar == current) {
+            updateConnectionRows();
+            stat();
+            return;
+        }
+        toolbarBinding = stream;
+        lastToolbar = std::move(current);
+    } else if (lastToolbar) {
+        lastToolbar.reset();
+        toolbarBinding = Json{};
+    }
     std::optional<GeneralState> nextGeneral;
     if (page == 0 && generalSettings) {
         auto snapshot = object(engine, L"snapshot");

@@ -330,11 +330,20 @@ public static class AssociationRefresh {
             Write-Output 'Retained the existing JSON association'
         }
         $previousDialogs=@(Get-Process | Where-Object ProcessName -eq 'OpenWith' | ForEach-Object Id)
+        $previousEditors=@(Get-Process | Where-Object ProcessName -eq 'notepad' | ForEach-Object Id)
         Click 'Edit externally'
         $chosen=$false
         $until=[DateTime]::UtcNow.AddSeconds(10)
         do {
-            $target=Get-Process | Where-Object {$_.MainWindowTitle -like "*$stem*"} | Select-Object -First 1
+            $windows=@(Get-Process | Where-Object {$_.MainWindowHandle -ne [IntPtr]::Zero})
+            $target=$windows | Where-Object {$_.MainWindowTitle -like "*$stem*"} | Select-Object -First 1
+            if(!$target){
+                # Some editor builds omit both extensions from the caption.
+                # Only a newly created editor with this exact document body
+                # can be accepted in that case.
+                $opened=@($windows | Where-Object {$_.ProcessName -eq 'notepad' -and $_.Id -notin $previousEditors})
+                if($opened.Count -eq 1){$target=$opened[0]}
+            }
             if($target){break}
             $dialogs=@(Get-Process|Where-Object {$_.ProcessName -eq 'OpenWith' -and $_.Id -notin $previousDialogs -and $_.MainWindowHandle -ne [IntPtr]::Zero})
             if(!$chosen -and $dialogs.Count -eq 1){
@@ -351,12 +360,21 @@ public static class AssociationRefresh {
             Start-Sleep -Milliseconds 300
         }while([DateTime]::UtcNow -lt $until)
         if($target){
-            if($target.ProcessName -ceq 'notepad'){
+            if($target.ProcessName -eq 'notepad'){
                 $editor=[System.Windows.Automation.AutomationElement]::FromHandle($target.MainWindowHandle)
-                $boxes=$editor.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-                $body=$boxes|Where-Object {$_.Current.ClassName -eq 'Edit'}|Select-Object -First 1
-                if(!$body -or $body.GetCurrentPattern($valuePattern).Current.Value -notmatch 'Local duplicate'){
-                    throw 'Expected profile missing from external document'
+                Require {
+                    $boxes=$editor.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+                    foreach($box in $boxes){
+                        if($box.Current.ClassName -notmatch 'Edit'){continue}
+                        $pattern=$null
+                        if($box.TryGetCurrentPattern($valuePattern,[ref]$pattern)){
+                            $text=$pattern.Current.Value
+                        }elseif($box.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern,[ref]$pattern)){
+                            $text=$pattern.DocumentRange.GetText(16384)
+                        }else{continue}
+                        if($text.Contains('Local duplicate') -and $text.Contains($record[0].id)){return $true}
+                    }
+                    return $false
                 }
                 if(!$target.CloseMainWindow()){throw 'Could not close disposable document'}
             }
@@ -593,13 +611,16 @@ function Check-Traffic {
             # A close command refreshes all snapshots. Observe the following
             # idle frame before checking the next independent stream update.
             Require {Match-Node 'TextBlock' (Exact 'No connections')}
-            $toolbar=(Wait-For {Has-Button 'Close all'}).GetRuntimeId() -join '.'
+            $anchor=Wait-For {Has-Button 'Close all'}
+            $toolbar=$anchor.GetRuntimeId() -join '.'
             $flow=Open-Flow
             try {
                 $row='127\.0\.0\.1'
                 Require {Match-Node 'Button' $row}
                 $after=(Wait-For {Has-Button 'Close all'}).GetRuntimeId() -join '.'
-                if($toolbar -cne $after){throw 'A data frame replaced the connection toolbar'}
+                if($toolbar -cne $after -or !$anchor.Current.IsEnabled){
+                    throw 'A data frame replaced the connection toolbar'
+                }
                 if($kind -eq 'single'){
                     Click 'Pause'
                     Require {Has-Button 'Resume'}

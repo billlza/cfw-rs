@@ -1,5 +1,6 @@
-// Prepare only new files in the hosted test installation, with the same
-// per-user ACLs as the desktop. Never replace an existing record.
+// Use the real private storage transactions of the disposable installation.
+// The only existing file this test modifies is its own UI preferences.
+use cfw_core::{AppPaths, FontFamily, SettingsStore, read_legacy_profile_selection};
 use cfw_windows_storage::PrivateDirectory;
 use std::{env, path::PathBuf};
 
@@ -15,13 +16,33 @@ fn main() {
     assert!(source.len() == 40 && source.bytes().all(|c| c.is_ascii_hexdigit()));
     let stage = PathBuf::from(env::var_os("RUNNER_TEMP").unwrap()).join("native-installed");
     assert!(stage.is_absolute() && stage.join("exit.json").is_file());
+    match env::args().nth(1).as_deref() {
+        Some("--change-font") => {
+            let paths = AppPaths::default_for_current_user().unwrap();
+            assert!(paths.preferences_file.is_file());
+            let settings = SettingsStore::new(paths);
+            let mut preferences = settings.read_or_default().unwrap();
+            assert_eq!(preferences.font_family, FontFamily::System);
+            preferences.font_family = FontFamily::SegoeUi;
+            settings.write(&preferences).unwrap();
+            assert_eq!(settings.read_or_default().unwrap(), preferences);
+            return;
+        }
+        None => {}
+        _ => panic!("unexpected hosted validation operation"),
+    }
     let legacy = stage.join("legacy-example");
     assert!(!legacy.exists());
     let directory = PrivateDirectory::open_or_create(&legacy).unwrap();
+    let settings = b"retain_window_bounds: true\nlaunch_at_login: false\nsilent_start: false\nsystem_proxy: false\nactive_profile: legacy-one\n";
+    assert_eq!(
+        read_legacy_profile_selection(settings).unwrap().as_deref(),
+        Some("legacy-one")
+    );
     directory
         .write()
         .unwrap()
-        .publish_new("cfw-settings.yaml", b"active_profile: legacy-one\n", 1024)
+        .publish_new("cfw-settings.yaml", settings, 1024)
         .unwrap();
     let profiles = PrivateDirectory::open_or_create(&legacy.join("profiles")).unwrap();
     let mut writer = profiles.write().unwrap();

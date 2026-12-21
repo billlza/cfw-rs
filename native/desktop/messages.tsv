@@ -62,7 +62,7 @@ Approve	批准	核准	許可
 Dismiss	关闭	關閉	閉じる
 Continue	继续	繼續	続ける
 Automation	快捷键与网络规则	快速鍵與網路規則	ショートカットとネットワークルール
-Clear DNS cache	清除 DNS 缓存	清除 DNS 快取	DNS キャッシュを消去
+Clear Fake IP cache	清除 Fake IP 缓存	清除 Fake IP 快取	Fake IP キャッシュを消去
 Network diagnostics	网络诊断	網路診斷	ネットワーク診断
 Invalid port or MTU	端口或 MTU 无效	連接埠或 MTU 無效	無効なポートまたは MTU
 Invalid LAN port	局域网端口无效	區域網路連接埠無效	無効な LAN ポート
@@ -212,4 +212,4 @@ en	English	English	English	English
 zh-Hans	简体中文	简体中文	简体中文	简体中文
 zh-Hant	繁體中文	繁體中文	繁體中文	繁體中文
 ja	日本語	日本語	日本語	日本語
-DNS cache cleared	DNS 缓存已清空	DNS 快取已清空	DNS キャッシュを消去しました
+Fake IP cache cleared	Fake IP 缓存已清空	Fake IP 快取已清空	Fake IP キャッシュを消去しました

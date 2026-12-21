@@ -1255,10 +1255,10 @@ void Shell::workspace() {
                          [this](auto const &data) { info(L"DNS", wstring(data.Stringify())); });
                 });
             }));
-        auto flush = button(tr(L"Clear DNS cache"), [this] {
+        auto flush = button(tr(L"Clear Fake IP cache"), [this] {
             call(L"flush_fake_ip_cache", Json{}, [this](auto const &) {
                 if (page == 7)
-                    info(tr(L"Clear DNS cache"), tr(L"DNS cache cleared"));
+                    info(tr(L"Clear Fake IP cache"), tr(L"Fake IP cache cleared"));
             });
         });
         flush.IsEnabled(connected && !editing);

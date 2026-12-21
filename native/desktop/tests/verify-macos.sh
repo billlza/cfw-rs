@@ -39,6 +39,7 @@ grep -Fx 'Automation edits and revision round trip passed' "$out/result.log"
 grep -Fx 'Native expression search, connection ordering and process filtering passed' "$out/result.log"
 grep -Fx 'Session filters and connection cleanup binding passed' "$out/result.log"
 grep -Fx 'Navigation and restoration passed' "$out/result.log"
+grep -Fx 'Mounted proxy picker survived group replacement and page changes' "$out/result.log"
 for page in general general-dark general-settings proxies profiles providers logs connections diagnostics rules settings feedback compact component-states; do
   test -s "$out/screens/$page.png"
   grep -Eq "^Checked native view tree $page [1-9][0-9]*$" "$out/result.log"

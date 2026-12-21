@@ -79,6 +79,7 @@ func validateWindow(_ window: NSWindow, model: DesktopModel) async throws {
     throw DesktopError("Reset failed")
   }
   print("Navigation and restoration passed")
+  try await checkGroupReplacement(window)
   // Isolated visual states, independent of engine state and traffic.
   // The status model stays untouched. No endpoint is contacted.
   let phases = NSHostingView(rootView: GlassStates())
@@ -87,6 +88,51 @@ func validateWindow(_ window: NSWindow, model: DesktopModel) async throws {
   defer { window.contentView = content }
   window.setContentSize(NSSize(width: 1100, height: 605))
   try await capture("component-states")
+}
+
+@MainActor
+private func checkGroupReplacement(_ window: NSWindow) async throws {
+  let domain = "com.bill.clashformac.validation.groups.\(UUID().uuidString)"
+  guard let defaults = UserDefaults(suiteName: domain) else {
+    throw DesktopError("Cannot create proxy validation preferences")
+  }
+  defer { defaults.removePersistentDomain(forName: domain) }
+  let model = DesktopModel(defaults: defaults)
+  model.navigate(.proxies)
+  let fallback: Record = [
+    "kind": "Fallback", "name": "GLOBAL", "now": "GROUP", "options": ["GROUP"],
+  ]
+  let selector: Record = [
+    "kind": "Selector", "name": "GROUP", "now": "Beta", "options": ["Alpha", "Beta"],
+  ]
+  let saved: Record = [
+    "kind": "selector", "name": "Saved", "now": "Alpha", "options": ["Alpha", "Beta"],
+  ]
+  model.groups = [fallback, selector]
+  let original = window.contentView
+  defer { window.contentView = original }
+  let host = NSHostingView(rootView: DesktopView(model: model))
+  host.sizingOptions = []
+  window.contentView = host
+  for pass in 0..<6 {
+    model.navigate(.proxies)
+    model.groups = [fallback, selector]
+    host.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(110))
+    guard model.node == "Beta", host.window === window else {
+      throw DesktopError("Proxy group setup failed")
+    }
+    if pass.isMultiple(of: 2) { model.navigate(.rules) }
+    model.groups = [saved]
+    host.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(110))
+    guard model.node == "Alpha" else { throw DesktopError("Stale proxy selection") }
+    model.groups = []
+    host.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(60))
+    guard model.node == nil else { throw DesktopError("Stale empty group") }
+  }
+  print("Mounted proxy picker survived group replacement and page changes")
 }
 
 private struct GlassStates: View {

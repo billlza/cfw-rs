@@ -142,8 +142,15 @@ public static class DesktopTray {
 }
 function Check-Options {
     Go-General
-    Reload-Page 'Check file'
+    # General preserves its existing controls when nothing changed. Make
+    # a real on-disk change and verify the readback through the settings UI.
+    & "$stage/prepare-records.exe" --change-font
+    if($LASTEXITCODE){throw 'The independent preference write failed'}
+    Click 'Reload'
+    Click 'Settings'
+    Selected '^Segoe UI$'
     Mark 'reload-dashboard'
+    Go-General
     $port=(Match-Node 'Button' '^[1-9][0-9]{3,4}$').Current.Name
     Click 'Copy proxy commands for PowerShell'
     $clipboard=Get-Clipboard -Raw
@@ -173,17 +180,17 @@ function Check-Options {
     Click 'Cancel'
     Mark 'allow-lan-info'
     Check-Folder 'Open' $data 'open-home-directory'
-    $run=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
-    try {
-        if($run.GetValue('Clash for Windows')){throw 'Unexpected initial registration'}
-        Switch-Control 'Launch at login' 0
-        Require {$run.GetValue('Clash for Windows') -like '*Clash for Windows.exe*'}
-        Reload-Page 'Check file'
-        Require {(Toggle-State 'Launch at login') -eq 1}
-        Switch-Control 'Launch at login' 1
-        Require {!$run.GetValue('Clash for Windows')}
-        Mark 'login startAtLogin'
-    }finally{if($run){$run.Dispose()}}
+    function Get-Startup {
+        [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run','Clash for Windows',$null)
+    }
+    if(Get-Startup){throw 'Unexpected initial registration'}
+    Switch-Control 'Launch at login' 0
+    Require {(Get-Startup) -like '*Clash for Windows.exe*'}
+    Click 'Reload'
+    Require {(Toggle-State 'Launch at login') -eq 1}
+    Switch-Control 'Launch at login' 1
+    Require {!(Get-Startup)}
+    Mark 'login startAtLogin'
     Click 'Settings'
     Click 'Consolas'
     Selected '^Consolas$'
@@ -213,6 +220,60 @@ function Check-Options {
     Mark 'reset-settings'
     Test-Tray
 }
+function Test-ExternalEditor {
+    # Headless Server images may have no handler. Install a real, per-user
+    # Notepad association ONLY in this disposable account, only for an
+    # unclaimed user key, never changing an existing association or UserChoice.
+    $classes=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes',$true)
+    $className="CFW.TestDocument.$PID"
+    $app=Join-Path $env:SystemRoot 'System32\notepad.exe'
+    $record=@(File-Records|Where-Object name -ceq 'Local duplicate')
+    if($record.Count -ne 1 -or !(Test-Path $app)){throw 'Expected one document and a real editor'}
+    $file="$($record[0].id).profile.json"
+    $created=$false
+    $extension=$false
+    try {
+        $choice='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.json\UserChoice'
+        if(!(Test-Path $choice) -and !(Test-Path 'HKCU:\Software\Classes\.json') -and
+           !(Test-Path "HKCU:\Software\Classes\$className")){
+            $key=$classes.CreateSubKey("$className\shell\open\command")
+            $created=$true
+            try {$key.SetValue('',('"'+$app+'" "%1"'))} finally {$key.Dispose()}
+            $key=$classes.CreateSubKey('.json')
+            $extension=$true
+            try {$key.SetValue('',$className)} finally {$key.Dispose()}
+        }
+        Click 'Edit externally'
+        $until=[DateTime]::UtcNow.AddSeconds(10)
+        do {
+            $target=Get-Process | Where-Object {$_.MainWindowTitle -like "*$file*"} | Select-Object -First 1
+            if($target){break}
+            Start-Sleep -Milliseconds 300
+        }while([DateTime]::UtcNow -lt $until)
+        if($target){
+            if($target.ProcessName -ceq 'notepad'){
+                $editor=[System.Windows.Automation.AutomationElement]::FromHandle($target.MainWindowHandle)
+                $boxes=$editor.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+                $body=$boxes|Where-Object {$_.Current.ClassName -eq 'Edit'}|Select-Object -First 1
+                if(!$body -or $body.GetCurrentPattern($valuePattern).Current.Value -notmatch 'Local duplicate'){
+                    throw 'Expected profile missing from external document'
+                }
+                if(!$target.CloseMainWindow()){throw 'Could not close disposable document'}
+            }
+            Mark 'edit-external'
+        }elseif(Warning-Text){Note 'edit-external' 'OS-rejected'}
+        else{Note 'edit-external' 'dispatch-only'}
+    } finally {
+        if($extension){
+            if([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Classes\.json','',$null) -cne $className){
+                throw 'Test association ownership changed'
+            }
+            $classes.DeleteSubKey('.json')
+        }
+        if($created){$classes.DeleteSubKeyTree($className)}
+        $classes.Dispose()
+    }
+}
 function Check-Documents {
     Click 'Profiles'
     Filter-List 'CFW revision check'
@@ -228,11 +289,7 @@ function Check-Documents {
     Click 'Cancel'
     Mark 'copy'
     Check-Folder 'Show in folder' $store 'reveal'
-    Click 'Edit externally'
-    Start-Sleep -Seconds 2
-    if(Warning-Text){Note 'edit-external' 'OS-rejected'}
-    elseif(Get-Process | Where-Object MainWindowTitle -match '\.profile\.json'){Mark 'edit-external'}
-    else{Note 'edit-external' 'dispatch-only'}
+    Test-ExternalEditor
     Click 'Delete'
     Click 'Cancel'
     Require {Match-Node 'TextBlock' '^Local duplicate\s*$'}
@@ -335,8 +392,8 @@ function Check-Local {
         Click 'Close'
         Mark 'dns-query'
     }else{Note 'dns-query' 'controller-rejected'}
-    Click 'Clear DNS cache'
-    if((Info-Text) -cne (Get-Label 'DNS cache cleared')){throw 'Flush confirmation missing'}
+    Click 'Clear Fake IP cache'
+    if((Info-Text) -cne (Get-Label 'Fake IP cache cleared')){throw 'Flush confirmation missing'}
     Click 'Close'
     Mark 'flush-fake-ip-cache'
     Stop-Core

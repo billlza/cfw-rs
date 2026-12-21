@@ -631,8 +631,9 @@ struct Workspace: View {
       let noTimeout = model.hidesTimeouts(in: name)
       HStack {
         Picker("", selection: Binding(get: { name }, set: { model.groupName = $0 })) {
-          ForEach(model.groups.indices, id: \.self) { i in
-            let item = model.groups[i].string("name")
+          // The old picker can still update after a stream replaces the
+          // groups. Capture its names instead of indexing a later snapshot.
+          ForEach(model.groups.map { $0.string("name") }, id: \.self) { item in
             Text(item).tag(item)
           }
         }.labelsHidden()
@@ -808,9 +809,9 @@ struct Workspace: View {
         Button(model.t("Network diagnostics")) {
           model.run("network_diagnostics") { show("Network diagnostics", $0) }
         }
-        Button(model.t("Clear DNS cache")) {
+        Button(model.t("Clear Fake IP cache")) {
           model.run("flush_fake_ip_cache") { _ in
-            show("Clear DNS cache", model.t("DNS cache cleared"))
+            show("Clear Fake IP cache", model.t("Fake IP cache cleared"))
           }
         }.disabled(model.phase != .connected)
         Button(model.t("Open diagnostic logs…")) { model.run("reveal_logs_directory") }

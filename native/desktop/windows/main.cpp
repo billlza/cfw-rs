@@ -1,5 +1,8 @@
 #include "platform.h"
 
+#include <shcore.h>
+#include <shlwapi.h>
+
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <memory>
@@ -517,6 +520,14 @@ struct Shell {
     void navigate(unsigned target);
     void refresh();
     void render();
+    struct ServiceIcon {
+        const wchar_t *name;
+        WORD resource;
+        Media::Imaging::BitmapImage source{nullptr};
+    };
+    ServiceIcon serviceIcons[4]{
+        {L"Claude", 101}, {L"ChatGPT", 102}, {L"Anthropic", 103}, {L"Cloudflare", 104}};
+    FrameworkElement serviceTitle(wstring const &name);
     void overview();
     void general();
     void connections();

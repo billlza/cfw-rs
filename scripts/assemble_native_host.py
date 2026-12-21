@@ -37,6 +37,8 @@ STATIC = {
     "Library/LaunchAgents/com.bill.clashformac.proxy-agent.plist":
         CONFIG / "com.bill.clashformac.proxy-agent.plist",
     "Resources/icon.icns": APP / "icons/icon.icns",
+    **{f"Resources/Service-{name}.png": DESKTOP / "service-icons" / f"{name}.png"
+       for name in ("Claude", "ChatGPT", "Anthropic", "Cloudflare")},
 }
 
 

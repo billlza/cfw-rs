@@ -14,6 +14,11 @@ if [[ -d "$app/Contents/Frameworks" || "$(plutil -extract CFBundleIdentifier raw
   echo 'Validation expects a separate unbundled development application.' >&2
   exit 1
 fi
+for service in Claude ChatGPT Anthropic Cloudflare; do
+  for contents in "${regular%/MacOS/*}" "$app/Contents"; do
+    cmp "native/desktop/service-icons/$service.png" "$contents/Resources/Service-$service.png"
+  done
+done
 out="$(mktemp -d "$PWD/target/native-validation.XXXXXX")"
 mkdir "$out/home" "$out/screens"
 check_admission() {
@@ -30,6 +35,7 @@ check_admission 78 'must run from the installed application' --finish-update-v1 
 check_admission 64 'startup argument admission failed' --service-maintenance-v2 invalid
 HOME="$out/home" CFFIXED_USER_HOME="$out/home" CFW_CAPTURE_DIR="$out/screens" \
   "$app/Contents/MacOS/clash-for-mac" | tee "$out/result.log"
+grep -Fx 'Rendered all four bundled service icons' "$out/result.log"
 grep -Fx 'Rejected missing native bridge before initializing network services' "$out/result.log"
 grep -Fx 'Maintenance challenge, recovery routing and receipt expiry passed' "$out/result.log"
 grep -Fx 'Partial UDP, complete, changed and unavailable HTTPS comparisons passed' "$out/result.log"
@@ -40,7 +46,7 @@ grep -Fx 'Native expression search, connection ordering and process filtering pa
 grep -Fx 'Session filters and connection cleanup binding passed' "$out/result.log"
 grep -Fx 'Navigation and restoration passed' "$out/result.log"
 grep -Fx 'Mounted proxy picker survived group replacement and page changes' "$out/result.log"
-for page in general general-dark general-settings proxies profiles providers logs connections diagnostics rules settings feedback compact component-states; do
+for page in general general-dark general-settings proxies profiles providers logs connections diagnostics diagnostics-light rules settings feedback compact component-states; do
   test -s "$out/screens/$page.png"
   grep -Eq "^Checked native view tree $page [1-9][0-9]*$" "$out/result.log"
 done

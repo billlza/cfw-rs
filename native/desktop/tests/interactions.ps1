@@ -748,6 +748,16 @@ function Check-Diagnostics {
     Mark 'diagnostic-cancel'
     Click 'Check again'
     Require {Has-Button 'Check again'} 38
+    $script:step='diagnostic service icons'
+    Require {
+        $images=@(Nodes | Where-Object {$_.Current.ClassName -ceq 'Image'} |
+            ForEach-Object {$_.Current.AutomationId})
+        foreach($service in 'Claude','ChatGPT','Anthropic','Cloudflare') {
+            if("ServiceIcon-$service" -cnotin $images){return $false}
+        }
+        return $true
+    }
+    Write-Output 'Verified all four native service images in the live diagnostics report'
     if(Match-Node 'TextBlock' '\b[1-5]\d\d\b'){
         Mark 'diagnostic-run'
     }else{Note 'diagnostic-run' 'no-http-code'}

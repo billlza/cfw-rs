@@ -18,6 +18,22 @@ private func observedTime(_ report: Record?) -> String {
   guard let ms = report?.number("observed_at_ms") else { return "—" }
   return Date(timeIntervalSince1970: ms / 1000).formatted(date: .omitted, time: .standard)
 }
+struct ServiceIcon: View {
+  let name: String
+
+  var body: some View {
+    if let icon = NSImage(named: "Service-\(name)") {
+      Image(nsImage: icon)
+        .renderingMode(.original).resizable().interpolation(.high).scaledToFit()
+        .padding(name == "Claude" ? 4 : 0)
+        .frame(width: 28, height: 28)
+        .background(.white)
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .accessibilityHidden(true)
+    }
+  }
+}
+
 private struct Service: View {
   let model: DesktopModel
   let name: String
@@ -25,16 +41,7 @@ private struct Service: View {
   private var record: Record? { model.report?.rows("services").first { $0.string("name") == name } }
   var body: some View {
     HStack(spacing: 10) {
-      Image(
-        systemName: [
-          "Claude": "sun.max.fill", "ChatGPT": "hexagon", "Anthropic": "a.square.fill",
-          "Cloudflare": "cloud.fill",
-        ][name] ?? "network"
-      )
-      .font(.title3).foregroundStyle(
-        name == "Claude" || name == "Cloudflare" ? Color.orange : .primary
-      )
-      .frame(width: 28, height: 28).background(.background, in: RoundedRectangle(cornerRadius: 8))
+      ServiceIcon(name: name)
       VStack(alignment: .leading) {
         Text(name).font(.system(size: 14, weight: .medium))
         if expanded, let host = record?["host"] as? String {

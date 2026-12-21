@@ -23,6 +23,9 @@ cargo build --locked --lib -p cfw-tauri-shell
 out="$target/$variant/Clash for Mac.app/Contents"
 mkdir -p "$out/MacOS" "$out/Resources"
 cp apps/cfw-tauri-shell/icons/icon.icns "$out/Resources/"
+for service in Claude ChatGPT Anthropic Cloudflare; do
+  cp "native/desktop/service-icons/$service.png" "$out/Resources/Service-$service.png"
+done
 python3 native/desktop/localize.py "$out/Resources/"
 cp native/desktop/Info.plist "$out/"
 swiftc -swift-version 6 -target arm64-apple-macosx15.0 -warnings-as-errors -Xlinker -fatal_warnings -O -whole-module-optimization \

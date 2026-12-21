@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,20 @@ from scripts.release_build_identity import ACTIVE_RELEASE_IDENTITY
 
 
 class NativeCandidateTests(unittest.TestCase):
+    def test_service_icon_sources(self) -> None:
+        # Digests of the unmodified images linked by the service homepages.
+        icons = {
+            "Claude": "733f24f4c52acb15eb0fbded1cf40eb42b4ba8e62b882acac70b6234b50919a8",
+            "ChatGPT": "c450a1e3c375bf5c6d1db10327b59a58f5bd6e4990ffdbf6f292e3d161c668de",
+            "Anthropic": "40e3900fcb3ad237af6869dbd40e77efc8eb23549c478125b40e563ac74423cb",
+            "Cloudflare": "ab6a89b3d8f2a70726480652ab213d5518b4d9825c89f12bb4caa9b275173ce9",
+        }
+        for name, digest in icons.items():
+            with self.subTest(service=name):
+                source = host.STATIC[f"Resources/Service-{name}.png"]
+                self.assertEqual(source, host.DESKTOP / "service-icons" / f"{name}.png")
+                self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), digest)
+
     def test_frozen_metadata(self) -> None:
         build = ACTIVE_RELEASE_IDENTITY.ga_build
         info = plistlib.loads(host.info_plist(build))

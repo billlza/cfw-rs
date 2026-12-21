@@ -1,11 +1,38 @@
 import AppKit
 import SwiftUI
 
+// Loading a loose PNG through AppKit can succeed even when the SwiftUI
+// view only paints the white tile. Exercise the production view as well.
+@MainActor
+private func checkServiceIcons() throws {
+  for name in ["Claude", "ChatGPT", "Anthropic", "Cloudflare"] {
+    let renderer = ImageRenderer(content: ServiceIcon(name: name))
+    renderer.scale = 2
+    guard let image = renderer.cgImage, image.width == 56, image.height == 56 else {
+      throw DesktopError("Invalid service icon size for \(name)")
+    }
+    let bitmap = NSBitmapImageRep(cgImage: image)
+    var ink = 0
+    for y in 0..<image.height {
+      for x in 0..<image.width {
+        if let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+          pixel.alphaComponent > 0.9, pixel.greenComponent < 0.75
+        {
+          ink += 1
+        }
+      }
+    }
+    guard ink > 100 else { throw DesktopError("Blank service icon for \(name)") }
+  }
+  print("Rendered all four bundled service icons")
+}
+
 @MainActor
 func validateWindow(_ window: NSWindow, model: DesktopModel) async throws {
   guard let output = ProcessInfo.processInfo.environment["CFW_CAPTURE_DIR"],
     let content = window.contentView
   else { throw DesktopError("Missing validation directory") }
+  try checkServiceIcons()
   try checkMaintenanceAdmission()
   try checkAutomationEditor()
   try checkSessionOptions(defaults: model.defaults)
@@ -64,6 +91,9 @@ func validateWindow(_ window: NSWindow, model: DesktopModel) async throws {
     if page == .connections {
       model.diagnostics = true
       try await capture("diagnostics")
+      window.appearance = NSAppearance(named: .aqua)
+      try await capture("diagnostics-light")
+      window.appearance = NSAppearance(named: .darkAqua)
     }
   }
   let restored = DesktopModel(defaults: model.defaults)

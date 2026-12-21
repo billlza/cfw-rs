@@ -43,7 +43,7 @@ Copy-Item -LiteralPath "$foundation\runtimes\win-x64\native\Microsoft.WindowsApp
 Set-Location $build
 Copy-Item "$PSScriptRoot\windows\desktop.manifest" .
 Copy-Item "$source\apps\cfw-tauri-shell\icons\platforms\windows\icon.ico" desktop.ico -Force
-rc.exe /nologo /fo desktop.res "$PSScriptRoot\windows\desktop.rc"
+rc.exe /nologo /i "$PSScriptRoot\service-icons" /fo desktop.res "$PSScriptRoot\windows\desktop.rc"
 if ($LASTEXITCODE) {throw 'Version resource compilation failed'}
 $flags=@('/nologo','/std:c++20','/utf-8','/EHsc','/MD','/permissive-','/bigobj','/Zc:__cplusplus','/W4','/WX','/external:anglebrackets','/external:W0','/Fpui.pch','/c')
 cl.exe @flags /Ycplatform.h "$PSScriptRoot\windows\platform.cpp"

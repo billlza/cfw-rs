@@ -72,6 +72,16 @@ foreach($label in @('General','Overview','General settings','Overview','Proxies'
     }
     if(!($captions -like $marker)){throw "Page not shown $label"}
     if($pages -contains $label -and $label -ne 'General' -and @($captions|Where-Object {$_ -ceq $marker}).Count -lt 2){throw "Missing page heading $label"}
+    if ($label -ceq 'Overview') {
+        foreach($service in 'Claude','ChatGPT','Anthropic','Cloudflare') {
+            $images=@($nodes | Where-Object { $_.Current.AutomationId -ceq "ServiceIcon-$service" })
+            if($images.Count -ne 1 -or $images[0].Current.ClassName -cne 'Image' -or
+                $images[0].Current.BoundingRectangle.Width -lt 16 -or $images[0].Current.BoundingRectangle.Height -lt 16) {
+                throw "Missing or empty native overview icon for $service"
+            }
+        }
+        Write-Output 'Verified all four native service images in Overview'
+    }
     if ($label -ceq 'Connection diagnostics') {
         $udp=Get-Label 'Check UDP'
         if(!($nodes | Where-Object {$_.Current.ClassName -eq 'Button' -and $_.Current.Name -ceq $udp})){throw 'Incomplete diagnostics panel'}

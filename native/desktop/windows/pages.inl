@@ -364,6 +364,59 @@ void Shell::plot() {
         }
     }
 }
+// The four PNGs are PE resources, so the MSI needs no loose image files.
+// Decode each small image once per window and reuse it across page refreshes.
+static Media::Imaging::BitmapImage serviceBitmap(WORD id) {
+    using winrt::Windows::Storage::Streams::IRandomAccessStream;
+    auto module = GetModuleHandleW(nullptr);
+    auto resource = FindResourceW(module, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10)); // RT_RCDATA
+    if (!resource)
+        throw_last_error();
+    auto length = SizeofResource(module, resource);
+    auto data = LoadResource(module, resource);
+    if (!data || !length)
+        throw_last_error();
+    auto bytes = static_cast<BYTE const *>(LockResource(data));
+    if (!bytes)
+        throw hresult_error(E_FAIL);
+    com_ptr<::IStream> memory;
+    memory.attach(SHCreateMemStream(bytes, length));
+    if (!memory)
+        throw hresult_error(E_OUTOFMEMORY);
+    IRandomAccessStream stream{nullptr};
+    check_hresult(CreateRandomAccessStreamOverStream(memory.get(), BSOS_DEFAULT, guid_of<IRandomAccessStream>(),
+                                                    put_abi(stream)));
+    Media::Imaging::BitmapImage source;
+    source.SetSource(stream);
+    return source;
+}
+
+FrameworkElement Shell::serviceTitle(wstring const &name) {
+    auto caption = label(name, 14, true);
+    for (auto &brand : serviceIcons) {
+        if (name != brand.name)
+            continue;
+        if (!brand.source)
+            brand.source = serviceBitmap(brand.resource);
+        Image mark;
+        Automation::AutomationProperties::SetAutomationId(mark, L"ServiceIcon-" + name);
+        mark.Source(brand.source);
+        Border tile;
+        tile.Width(28);
+        tile.Height(28);
+        tile.CornerRadius(CornerRadius{7, 7, 7, 7});
+        tile.Background(Brush(rgb(0xffffff)));
+        if (name == L"Claude")
+            tile.Padding(Thickness{4, 4, 4, 4});
+        tile.Child(mark);
+        auto title = columns(tile, caption, 28, true);
+        title.ColumnSpacing(10);
+        return title;
+    }
+    // A new diagnostic service can still be identified by its reported name.
+    return caption;
+}
+
 void Shell::overview() {
     auto hero = stack(6);
     auto left = stack(14);
@@ -436,7 +489,8 @@ void Shell::overview() {
             diagnostic = true;
             navigate(5);
         }));
-    for (auto name : {L"Claude", L"ChatGPT", L"Anthropic", L"Cloudflare"}) {
+    for (auto const &brand : serviceIcons) {
+        auto name = brand.name;
         wstring ms = L"—";
         for (auto const &item : array(report, L"services")) {
             auto service = item.GetObject();
@@ -448,19 +502,7 @@ void Shell::overview() {
             if (text(v, L"http_status") == L"429")
                 ms = wstring(tr(L"Rate limited")) + L" " + ms;
         }
-        auto badge = label(wstring(name).substr(0, 1), 13, true);
-        badge.Foreground(Brush(rgb(0xffffff)));
-        badge.HorizontalAlignment(HorizontalAlignment::Center);
-        auto tile = panel(badge, 0);
-        tile.Width(29);
-        tile.Height(29);
-        tile.CornerRadius(CornerRadius{8, 8, 8, 8});
-        tile.Background(Brush(rgb(std::wstring_view(name) == L"Cloudflare" ? 0xf58020
-                                  : std::wstring_view(name) == L"Claude"   ? 0xd27151
-                                  : std::wstring_view(name) == L"ChatGPT"  ? 0x107561
-                                                                           : 0x202934)));
-        add(services,
-            columns(columns(tile, label(name, 14, true), 29, true), label(ms, 13, false, true), 90));
+        add(services, columns(serviceTitle(name), label(ms, 13, false, true), 90));
     }
     add(services, label(stale                        ? tr(L"Out of date")
                         : report.HasKey(L"services") ? tr(L"Last check · HTTP response time")
@@ -661,7 +703,7 @@ void Shell::diagnostics() {
         auto address = exitIP.HasKey(L"ip") ? (reveal ? text(exitIP, L"ip") : tr(L"Hidden"))
                                             : text(e, L"reason", tr(L"Not provided"));
         auto row = stack(30, true);
-        auto name = label(text(service, L"name"), 15, true);
+        auto name = serviceTitle(text(service, L"name"));
         name.Width(140);
         add(row, name);
         if (checking)

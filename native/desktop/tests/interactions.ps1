@@ -73,12 +73,18 @@ function Toggle-State([string]$Key) {
 }
 function Switch-Control([string]$Key,[int]$Before) {
     $script:step=$Key
-    $peer=Wait-For {Match-Node 'ToggleSwitch' (Exact $Key)}
+    $peer=Wait-For {
+        $entry=Match-Node 'ToggleSwitch' (Exact $Key)
+        if($entry -and $entry.Current.IsEnabled){$entry}
+    }
     $toggle=$peer.GetCurrentPattern($togglePattern)
     if(!$peer.Current.IsEnabled -or [int]$toggle.Current.ToggleState -ne $Before){throw 'Unexpected switch state'}
     $toggle.Toggle()
     Start-Sleep -Milliseconds 600
-    Require {(Toggle-State $Key) -ne $Before}
+    Require {
+        $entry=Match-Node 'ToggleSwitch' (Exact $Key)
+        $entry -and $entry.Current.IsEnabled -and [int]$entry.GetCurrentPattern($togglePattern).Current.ToggleState -ne $Before
+    }
 }
 function Reload-Page([string]$Key) {
     $previous=(Wait-For {Has-Button $Key}).GetRuntimeId() -join '.'
@@ -191,6 +197,9 @@ function Check-Options {
     Switch-Control 'Launch at login' 1
     Require {!(Get-Startup)}
     Mark 'login startAtLogin'
+    Test-Tray
+}
+function Check-Personalization {
     Click 'Settings'
     Click 'Consolas'
     Selected '^Consolas$'
@@ -218,7 +227,6 @@ function Check-Options {
     Require {(Match-Node 'Button' '^Consolas$').Current.ItemStatus -cne (Get-Label 'Selected') -and (Has-Button 'Settings')}
     Selected (Exact 'system')
     Mark 'reset-settings'
-    Test-Tray
 }
 function Test-ExternalEditor {
     # Headless Server images may have no handler. Install a real, per-user
@@ -229,7 +237,16 @@ function Test-ExternalEditor {
     $app=Join-Path $env:SystemRoot 'System32\notepad.exe'
     $record=@(File-Records|Where-Object name -ceq 'Local duplicate')
     if($record.Count -ne 1 -or !(Test-Path $app)){throw 'Expected one document and a real editor'}
-    $file="$($record[0].id).profile.json"
+    $stem="$($record[0].id).profile"
+    $file="$stem.json"
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class AssociationRefresh {
+    [DllImport("shell32.dll")] public static extern void SHChangeNotify(uint eventId, uint flags, IntPtr a, IntPtr b);
+    public static void Notify(){SHChangeNotify(0x08000000,0,IntPtr.Zero,IntPtr.Zero);}
+}
+'@
     $created=$false
     $extension=$false
     try {
@@ -243,10 +260,16 @@ function Test-ExternalEditor {
             $extension=$true
             try {$key.SetValue('',$className)} finally {$key.Dispose()}
         }
+        if($extension){
+            [AssociationRefresh]::Notify()
+            Write-Output 'Test document associated with Windows Notepad on disposable account'
+        }else{
+            Write-Output 'Retained the existing JSON association'
+        }
         Click 'Edit externally'
         $until=[DateTime]::UtcNow.AddSeconds(10)
         do {
-            $target=Get-Process | Where-Object {$_.MainWindowTitle -like "*$file*"} | Select-Object -First 1
+            $target=Get-Process | Where-Object {$_.MainWindowTitle -like "*$stem*"} | Select-Object -First 1
             if($target){break}
             Start-Sleep -Milliseconds 300
         }while([DateTime]::UtcNow -lt $until)
@@ -262,7 +285,12 @@ function Test-ExternalEditor {
             }
             Mark 'edit-external'
         }elseif(Warning-Text){Note 'edit-external' 'OS-rejected'}
-        else{Note 'edit-external' 'dispatch-only'}
+        else{
+            $matchesFile=@(Get-CimInstance Win32_Process -Filter "Name='notepad.exe' OR Name='Code.exe'" |
+                Where-Object {$_.CommandLine -and $_.CommandLine.Contains("$store\$file")})
+            if($matchesFile.Count -eq 1){Mark 'edit-external'}
+            else{Note 'edit-external' 'dispatch-only'}
+        }
     } finally {
         if($extension){
             if([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Classes\.json','',$null) -cne $className){
@@ -271,6 +299,7 @@ function Test-ExternalEditor {
             $classes.DeleteSubKey('.json')
         }
         if($created){$classes.DeleteSubKeyTree($className)}
+        if($extension){[AssociationRefresh]::Notify()}
         $classes.Dispose()
     }
 }
@@ -495,7 +524,7 @@ function Check-Traffic {
                     Filter-List ''
                     Require {Match-Node 'Button' $row}
                     Mark 'clear-connection-search'
-                    Push-Node (Match-Node 'Button' $row)
+                    Push-Node (Wait-For {Match-Node 'Button' $row})
                     Require {Has-Button 'Details'}
                     Click 'Copy host'
                     if((Get-Clipboard -Raw) -cne '127.0.0.1'){throw 'Host copy failed'}
@@ -503,10 +532,10 @@ function Check-Traffic {
                     Click 'Details'
                     if((Info-Text) -notmatch $row){throw 'Connection detail mismatch'}
                     Click 'Close'
-                    Push-Node (Match-Node 'Button' $row)
+                    Push-Node (Wait-For {Match-Node 'Button' $row})
                     Require {!(Has-Button 'Details')}
                     Mark 'close-connection-detail'
-                    Push-Node (Match-Node 'Button' $row)
+                    Push-Node (Wait-For {Match-Node 'Button' $row})
                     Click 'Close this connection'
                     $id='connection-one'
                 }elseif($kind -eq 'all'){
@@ -529,7 +558,7 @@ function Check-Traffic {
         Click 'Pause'
         Require {Has-Button 'Resume'}
         foreach($level in 'info','debug','warning','error','all'){
-            Push-Node (Match-Node 'Button' "^$level$")
+            Push-Node (Wait-For {Match-Node 'Button' "^$level$"})
             Selected "^$level$"
             $visible=@(Nodes|Where-Object {$_.Current.ClassName -ceq 'TextBlock' -and $_.Current.Name -match $logPattern})
             if($level -eq 'all' -and !$visible.Count){throw 'No log lines after restoring all'}
@@ -587,6 +616,7 @@ try {
     Require {Match-Node 'TextBlock' (Get-Label 'Disconnected')} 20
     switch ($Operation){
         'options' {Check-Options}
+        'personalization' {Check-Personalization}
         'documents' {Check-Documents}
         'invalid' {Check-Invalid}
         'local' {Check-Local}
@@ -599,6 +629,13 @@ try {
 } catch {
     $line=$_.InvocationInfo.ScriptLineNumber
     $reason=switch -Regex ([string](Warning-Text)){
+        'launch_at_login|transactional Login Item' {'stale startup flag';break}
+        'registered|registration|startup entry' {'system registration';break}
+        'Invalid service response' {'snapshot mismatch';break}
+        'invalid or missing settings' {'bad preference arguments';break}
+        'is already being|settings operation|mutation' {'concurrent change';break}
+        'window bounds|retention|persist' {'storage transaction';break}
+        'language application|locale' {'locale';break}
         'unavailable|not ready|transition|busy' {'service not ready';break}
         'profile|invalid|canonical|credential' {'profile validation';break}
         'stream|controller|provenance' {'stream or controller';break}

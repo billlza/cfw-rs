@@ -166,7 +166,7 @@ try {
     if(!$UpgradeFrom051) {
         & "$PSScriptRoot/prepare-interactions.ps1" -Evidence $evidence
         $failures=@()
-        foreach($case in 'options','invalid','documents','migration','local','traffic','checks','providers') {
+        foreach($case in 'options','invalid','documents','migration','local','traffic','checks','providers','personalization') {
             $session=Join-Path $evidence $case
             New-Item -Path $session -ItemType Directory | Out-Null
             . Start-DesktopSession $session

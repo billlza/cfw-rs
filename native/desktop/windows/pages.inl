@@ -69,10 +69,10 @@ void Shell::shortcuts() {
             mutate(L"set_tun_enabled", enabled(!tunnel));
     });
     bind(VirtualKey::S, [this] {
-        if (page == 7 && ready && !editing && !savingTheme && settings.HasKey(L"settings")) {
+        if (page == 7 && ready && !editing && !savingPreferences && settings.HasKey(L"settings")) {
             Json args;
             args.Insert(L"settings", settings.GetNamedObject(L"settings"));
-            mutate(L"write_settings_snapshot", args);
+            savePreferences(L"write_settings_snapshot", args);
         }
     });
 }
@@ -578,7 +578,8 @@ void Shell::general() {
     row(tr(L"Start with Windows"),
         toggle(
             tr(L"Launch at login"), flag(object(settings, L"settings"), L"launch_at_login"),
-            [this](bool v) { mutate(L"set_launch_at_login_enabled", enabled(v)); }, ready));
+            [this](bool v) { changePreference(L"launch_at_login", Value::CreateBooleanValue(v)); },
+            ready && settings.HasKey(L"settings") && !savingPreferences && !editing));
 }
 
 void Shell::check(wstring const &command) {
@@ -1156,8 +1157,10 @@ void Shell::workspace() {
         for (auto [mode, caption] : {std::pair{L"system", tr(L"system")}, std::pair{L"light", tr(L"light")},
                                      std::pair{L"dark", tr(L"dark")}}) {
             auto selected = mode == text(current, L"theme");
-            auto option = choiceButton(caption, [this, mode] { chooseTheme(mode); }, selected);
-            option.IsEnabled(ready && current.HasKey(L"theme") && !savingTheme);
+            auto option = choiceButton(
+                caption, [this, mode] { changePreference(L"theme", Value::CreateStringValue(mode)); },
+                selected);
+            option.IsEnabled(ready && current.HasKey(L"theme") && !savingPreferences && !editing);
             add(appearance, option);
         }
         add(body, panel(appearance));
@@ -1168,36 +1171,26 @@ void Shell::workspace() {
                                      std::pair{L"en", L"English"}, std::pair{L"ja", L"日本語"}}) {
             auto control = choiceButton(
                 caption,
-                [this, current, code] {
-                    auto next = Json::Parse(current.Stringify());
-                    next.Insert(L"language", Value::CreateStringValue(code));
-                    Json args;
-                    args.Insert(L"settings", next);
-                    mutate(L"write_settings_snapshot", args);
-                },
+                [this, code] { changePreference(L"language", Value::CreateStringValue(code)); },
                 text(current, L"language") == code);
-            control.IsEnabled(ready && current.HasKey(L"language") && !editing);
+            control.IsEnabled(ready && current.HasKey(L"language") && !savingPreferences && !editing);
             add(languages, control);
         }
         add(body, panel(languages));
         add(body, button(tr(L"Startup apps"), [this] { call(L"open_login_items_settings"); }));
         add(body, button(tr(L"Check settings files"), [this] { settingsRepair(); }));
         add(body, button(tr(L"Restore defaults"), [this] {
-                confirm(tr(L"Restore defaults?"), [this] { mutate(L"reset_settings_snapshot"); });
+                confirm(tr(L"Restore defaults?"), [this] { savePreferences(L"reset_settings_snapshot", Json{}); });
             }));
         auto fonts = stack(12, true);
         add(fonts, label(tr(L"Font"), 16, true));
         for (auto name : {L"", L"Segoe UI", L"Consolas"}) {
-            add(fonts, choiceButton(
-                           *name ? name : tr(L"System"),
-                           [this, current, name] {
-                               auto updated = Json::Parse(current.Stringify());
-                               updated.Insert(L"font_family", Value::CreateStringValue(name));
-                               Json args;
-                               args.Insert(L"settings", updated);
-                               mutate(L"write_settings_snapshot", args);
-                           },
-                           name == text(current, L"font_family")));
+            auto font = choiceButton(
+                *name ? name : tr(L"System"),
+                [this, name] { changePreference(L"font_family", Value::CreateStringValue(name)); },
+                name == text(current, L"font_family"));
+            font.IsEnabled(ready && current.HasKey(L"font_family") && !savingPreferences && !editing);
+            add(fonts, font);
         }
         add(body, panel(fonts));
         for (auto [key, title] :
@@ -1206,14 +1199,10 @@ void Shell::workspace() {
               std::pair{L"check_for_updates", tr(L"Check for updates automatically")}}) {
             add(body, panel(toggle(
                                 title, flag(current, key),
-                                [this, key, current](bool state) {
-                                    auto update = Json::Parse(current.Stringify());
-                                    update.Insert(key, Value::CreateBooleanValue(state));
-                                    Json a;
-                                    a.Insert(L"settings", update);
-                                    mutate(L"write_settings_snapshot", a);
+                                [this, key](bool state) {
+                                    changePreference(key, Value::CreateBooleanValue(state));
                                 },
-                                ready),
+                                ready && current.HasKey(key) && !savingPreferences && !editing),
                             10));
         }
         auto session = stack(10);

@@ -293,7 +293,7 @@ struct Shell {
     // UI Automation identities through unrelated replies.
     struct GeneralState {
         size_t language;
-        bool dark, ready, editing, connected, proxy, tunnel, recover;
+        bool dark, ready, editing, savingPreferences, connected, proxy, tunnel, recover;
         double width, height;
         hstring state, desired, capabilities, runtime, preferences;
         bool operator==(GeneralState const &) const = default;
@@ -498,9 +498,11 @@ struct Shell {
     void launch();
     void theme();
     void applyPreferences(Json const &snapshot);
-    void chooseTheme(wstring const &mode);
+    void changePreference(hstring const &key, IJsonValue const &value);
+    void savePreferences(wstring const &command, Json const &args, hstring const &key = {},
+                         IJsonValue const &expected = nullptr);
     uint64_t preferencesRevision{};
-    bool savingTheme{};
+    bool savingPreferences{};
     void navigate(unsigned target);
     void refresh();
     void render();
@@ -855,7 +857,7 @@ void Shell::refresh() {
         });
     // A slow observation of a previous revision must not repaint a newer
     // user choice. The login registration is queried on its own page.
-    if (!savingTheme) {
+    if (!savingPreferences) {
         auto revisionAtRead = ++preferencesRevision;
         Json options;
         options.Insert(L"include_login_item_status",
@@ -923,29 +925,50 @@ void Shell::applyPreferences(Json const &snapshot) {
     if (!std::exchange(updateReviewed, true))
         reviewUpdates(saved.GetNamedBoolean(L"check_for_updates"));
 }
-void Shell::chooseTheme(wstring const &mode) {
-    if (savingTheme || !ready || !settings.HasKey(L"settings")) {
+void Shell::changePreference(hstring const &key, IJsonValue const &value) {
+    if (!settings.HasKey(L"settings")) {
         error(tr(L"Service busy or unavailable"));
         return;
     }
+    // The startup flag is transactional. Never send a changed startup
+    // intent as part of an ordinary appearance or language update.
+    if (key == L"launch_at_login") {
+        savePreferences(L"set_launch_at_login_enabled", enabled(value.GetBoolean()), key, value);
+        return;
+    }
     auto next = Json::Parse(settings.GetNamedObject(L"settings").Stringify());
-    next.Insert(L"theme", Value::CreateStringValue(mode));
+    next.Insert(key, value);
     Json args;
     args.Insert(L"settings", next);
-    savingTheme = true;
+    savePreferences(L"write_settings_snapshot", args, key, value);
+}
+
+void Shell::savePreferences(wstring const &command, Json const &args, hstring const &key,
+                            IJsonValue const &expected) {
+    if (!ready || editing || savingPreferences) {
+        error(tr(L"Service busy or unavailable"));
+        return;
+    }
+    // Invalidate pending reads before dispatch. Publish the acknowledged
+    // snapshot directly, without an intervening editable stale snapshot.
+    savingPreferences = true;
     ++preferencesRevision;
+    render();
     call(
-        L"write_settings_snapshot", args,
-        [this, mode](auto const &result) {
-            savingTheme = false;
-            auto confirmed = result.GetObject();
+        command, args,
+        [this, key, expected](auto const &reply) {
+            savingPreferences = false;
+            auto confirmed = reply.GetObject();
+            auto current = confirmed.GetNamedObject(L"settings");
             if (!confirmed.GetNamedBoolean(L"persisted") ||
-                text(confirmed.GetNamedObject(L"settings"), L"theme") != mode)
+                (expected && current.GetNamedValue(key).Stringify() != expected.Stringify())) {
+                render();
                 throw hresult_invalid_argument(tr(L"Invalid service response"));
+            }
             applyPreferences(confirmed);
         },
         [this] {
-            savingTheme = false;
+            savingPreferences = false;
             render();
         });
 }
@@ -1154,6 +1177,7 @@ void Shell::render() {
                                    dark,
                                    ready,
                                    editing,
+                                   savingPreferences,
                                    connected,
                                    proxy,
                                    tunnel,

@@ -1134,8 +1134,10 @@ void Shell::workspace() {
         std::vector<wstring> matched;
         for (auto const &value : array(rules, L"rules")) {
             auto r = value.GetObject();
-            auto s = text(r, L"type") + L"     " + text(r, L"payload") + L"     →     " + text(r, L"proxy");
-            if (!r.HasKey(L"type") && !r.HasKey(L"payload"))
+            auto payload = text(r, L"payload", text(r, L"value"));
+            auto outbound = text(r, L"proxy", text(r, L"outbound"));
+            auto s = text(r, L"type") + L"     " + payload + L"     →     " + outbound;
+            if (!r.HasKey(L"type") && payload.empty() && outbound.empty())
                 s = wstring(r.Stringify());
             if (query.empty() || matches(text(r, L"index") + L" " + s + L" " + text(r, L"hits")))
                 matched.push_back(std::move(s));
@@ -1253,7 +1255,14 @@ void Shell::workspace() {
                          [this](auto const &data) { info(L"DNS", wstring(data.Stringify())); });
                 });
             }));
-        add(body, button(tr(L"Clear DNS cache"), [this] { mutate(L"flush_fake_ip_cache"); }));
+        auto flush = button(tr(L"Clear DNS cache"), [this] {
+            call(L"flush_fake_ip_cache", Json{}, [this](auto const &) {
+                if (page == 7)
+                    info(tr(L"Clear DNS cache"), tr(L"DNS cache cleared"));
+            });
+        });
+        flush.IsEnabled(connected && !editing);
+        add(body, flush);
         add(body, button(tr(L"Network diagnostics"), [this] {
                 call(L"network_diagnostics", Json{}, [this](auto const &data) {
                     info(tr(L"Network diagnostics"), wstring(data.Stringify()));

@@ -60,7 +60,10 @@ function Invoke-UiStep([string]$name) {
     $env:CFW_UI_STEP_SCRIPT="$PSScriptRoot/installed-controls.ps1"
     $command='& ([scriptblock]::Create([IO.File]::ReadAllText($env:CFW_UI_STEP_SCRIPT))) $env:CFW_CHECK_PROCESS_ID $env:CFW_UI_OPERATION $env:CFW_LABEL_FILE'
     $result=powershell.exe -NoProfile -NonInteractive -Command $command
-    if($LASTEXITCODE){throw "Installed UI action failed: $name"}
+    if($LASTEXITCODE){
+        $result | Where-Object {$_ -cmatch '^INTERACTION (PASS|OBSERVED) [a-zA-Z0-9 -]+$'} | Write-Host
+        throw "Installed UI action failed: $name"
+    }
     return $result
 }
 function Get-TunnelAddresses {
@@ -163,7 +166,7 @@ try {
     if(!$UpgradeFrom051) {
         & "$PSScriptRoot/prepare-interactions.ps1" -Evidence $evidence
         $failures=@()
-        foreach($case in 'options','documents','invalid','local','traffic','checks','migration','providers') {
+        foreach($case in 'options','invalid','documents','migration','local','traffic','checks','providers') {
             $session=Join-Path $evidence $case
             New-Item -Path $session -ItemType Directory | Out-Null
             . Start-DesktopSession $session

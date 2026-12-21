@@ -741,7 +741,8 @@ struct Workspace: View {
       guard !listSearch.text.isEmpty else { return true }
       let keys =
         model.page == .rules
-        ? ["index", "type", "payload", "proxy", "hits"] : ["time", "level", "source", "message"]
+        ? ["index", "type", "payload", "value", "proxy", "outbound", "hits"]
+        : ["time", "level", "source", "message"]
       let values = keys.compactMap { row[$0].map { String(describing: $0) } }
       return listSearch.matches((values + fields(row)).joined(separator: " "))
     }
@@ -754,13 +755,15 @@ struct Workspace: View {
         ).foregroundStyle(.secondary)
         Text(row.string("level") + row.string("type")).foregroundStyle(.tint)
         VStack(alignment: .leading) {
-          Text(row["message"] as? String ?? row["payload"] as? String ?? row.description)
+          Text(
+            row["message"] as? String ?? row["payload"] as? String ?? row["value"] as? String
+              ?? row.description)
           if !row.rows("fields").isEmpty {
             Text(fields(row).joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
           }
         }.textSelection(.enabled)
         Spacer()
-        Text(row.string("proxy")).bold()
+        Text(row["proxy"] as? String ?? row.string("outbound")).bold()
       }.padding(12).card(12)
     }
   }
@@ -805,7 +808,11 @@ struct Workspace: View {
         Button(model.t("Network diagnostics")) {
           model.run("network_diagnostics") { show("Network diagnostics", $0) }
         }
-        Button(model.t("Clear DNS cache")) { model.run("flush_fake_ip_cache") }
+        Button(model.t("Clear DNS cache")) {
+          model.run("flush_fake_ip_cache") { _ in
+            show("Clear DNS cache", model.t("DNS cache cleared"))
+          }
+        }.disabled(model.phase != .connected)
         Button(model.t("Open diagnostic logs…")) { model.run("reveal_logs_directory") }
       }
       Divider()

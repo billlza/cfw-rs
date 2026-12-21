@@ -57,6 +57,29 @@ static bool flag(Json const &row, hstring const &key) {
     auto v = field(row, key);
     return v.ValueType() == Kind::Boolean && v.GetBoolean();
 }
+// Command replies pass through serde_json::Value. Events serialize the
+// StreamBinding struct directly, so member order can differ at every level.
+// Compare the entire binding, including runtime, generation and stream id.
+static bool sameStream(Json const &left, Json const &right) {
+    if (!left.HasKey(L"stream_id") || !right.HasKey(L"stream_id") || left.Size() != 3 ||
+        right.Size() != 3)
+        return false;
+    if (left.GetNamedString(L"stream") != right.GetNamedString(L"stream") ||
+        left.GetNamedNumber(L"stream_id") != right.GetNamedNumber(L"stream_id"))
+        return false;
+    auto a = left.GetNamedObject(L"runtime"), b = right.GetNamedObject(L"runtime");
+    if (a.Size() != 4 || b.Size() != 4 ||
+        a.GetNamedBoolean(L"ready") != b.GetNamedBoolean(L"ready") ||
+        a.GetNamedString(L"owner") != b.GetNamedString(L"owner") ||
+        a.GetNamedString(L"config_digest") != b.GetNamedString(L"config_digest"))
+        return false;
+    auto x = a.GetNamedObject(L"context"), y = b.GetNamedObject(L"context");
+    return x.Size() == 3 && y.Size() == 3 &&
+           x.GetNamedNumber(L"generation") == y.GetNamedNumber(L"generation") &&
+           x.GetNamedNumber(L"config_epoch") == y.GetNamedNumber(L"config_epoch") &&
+           x.GetNamedString(L"installation_id") == y.GetNamedString(L"installation_id");
+}
+
 static Json with(hstring const &key, std::wstring_view str) {
     Json result;
     result.Insert(key, Value::CreateStringValue(str));
@@ -441,7 +464,7 @@ struct Shell {
                     refresh();
                 };
                 if (expected && breakOnProxyChange && !paused &&
-                    expected.Stringify() == stream.Stringify() && array(frame, L"connections").Size()) {
+                    sameStream(expected, stream) && array(frame, L"connections").Size()) {
                     Json cleanup;
                     cleanup.Insert(L"expected", expected);
                     call(L"close_all_connections", cleanup, [finish](auto const &) { finish(); }, finish);
@@ -728,7 +751,7 @@ void Shell::receive(Json const &packet) {
         } else if (ready)
             refresh();
     } else if (name == L"cfw://connections-snapshot" && !paused && stream.HasKey(L"stream_id") &&
-               object(data, L"provenance").Stringify() == stream.Stringify()) {
+               sameStream(object(data, L"provenance"), stream)) {
         frame = object(data, L"payload");
         lastFrame = std::chrono::steady_clock::now();
         if (IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
@@ -738,7 +761,7 @@ void Shell::receive(Json const &packet) {
                 stat();
         }
     } else if (name == L"cfw://log-lines" && !pauseLogs && logStream.HasKey(L"stream_id") &&
-               object(data, L"provenance").Stringify() == logStream.Stringify()) {
+               sameStream(object(data, L"provenance"), logStream)) {
         for (auto const &item : array(data, L"payload")) {
             auto row = item.GetObject();
             auto level = text(row, L"level");
@@ -754,12 +777,12 @@ void Shell::receive(Json const &packet) {
         if (logs.size() > 1500)
             logs.erase(logs.begin(), logs.begin() + static_cast<ptrdiff_t>(logs.size() - 1500));
     } else if (name == L"cfw://stream-error") {
-        auto source = object(data, L"provenance").Stringify();
-        if (stream.HasKey(L"stream_id") && source == stream.Stringify()) {
+        auto source = object(data, L"provenance");
+        if (sameStream(source, stream)) {
             frame = Json{};
             stream = Json{};
             selection.clear();
-        } else if (logStream.HasKey(L"stream_id") && source == logStream.Stringify()) {
+        } else if (sameStream(source, logStream)) {
             logStream = Json{};
         } else
             return;

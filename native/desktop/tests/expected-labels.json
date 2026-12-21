@@ -676,5 +676,17 @@
     "关闭",
     "關閉",
     "オフ"
+  ],
+  "Allow LAN": [
+    "Allow LAN",
+    "允许局域网",
+    "允許區域網路",
+    "ローカルネットワークを許可"
+  ],
+  "DNS cache cleared": [
+    "DNS cache cleared",
+    "DNS 缓存已清空",
+    "DNS 快取已清空",
+    "DNS キャッシュを消去しました"
   ]
 }

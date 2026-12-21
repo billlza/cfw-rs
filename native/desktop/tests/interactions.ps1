@@ -43,7 +43,10 @@ function Push-Node($Item,[int]$Delay=390) {
 function Click([string]$Key,[int]$Delay=390) {
     $script:step=$Key
     $selector=Exact $Key
-    $item=Wait-For {Match-Node 'Button' $selector}
+    $item=Wait-For {
+        $peer=Match-Node 'Button' $selector
+        if($peer -and $peer.Current.IsEnabled){$peer}
+    }
     Push-Node $item $Delay
 }
 function Has-Button([string]$Key){Match-Node 'Button' (Exact $Key)}
@@ -164,7 +167,9 @@ function Check-Options {
     Mark 'geoip'
     Click 'Access scope…'
     Require {Match-Node 'TextBlock' (Exact 'Network settings')}
+    Switch-Control 'Allow LAN' 0
     Require {Match-Node 'TextBox' (Get-Label 'Trusted source ranges')}
+    Switch-Control 'Allow LAN' 1
     Click 'Cancel'
     Mark 'allow-lan-info'
     Check-Folder 'Open' $data 'open-home-directory'
@@ -247,7 +252,7 @@ function Check-Documents {
     Mark 'interval'
     Click 'Settings'
     Click 'Clean up credentials'
-    Require {Match-Node 'TextBlock' '^0$'}
+    if((Info-Text) -cne '0'){throw 'Unexpected credential cleanup preview'}
     Click 'Close'
     Mark 'preview-credential-gc'
     Click 'Network diagnostics'
@@ -303,7 +308,7 @@ function Check-Local {
     Mark 'scroll-to-selected-proxy'
     Click 'Rules'
     Reload-Page 'Search'
-    Require {Match-Node 'TextBlock' 'example\.org'}
+    Require {Match-Node 'TextBlock' 'example\.org.*Alpha'}
     Mark 'reload-rules'
     Start-Core
     Click 'Proxies'
@@ -331,9 +336,9 @@ function Check-Local {
         Mark 'dns-query'
     }else{Note 'dns-query' 'controller-rejected'}
     Click 'Clear DNS cache'
-    Start-Sleep -Seconds 1
-    if(Warning-Text){Note 'flush-fake-ip-cache' 'controller-rejected'}
-    else{Note 'flush-fake-ip-cache' 'request-returned'}
+    if((Info-Text) -cne (Get-Label 'DNS cache cleared')){throw 'Flush confirmation missing'}
+    Click 'Close'
+    Mark 'flush-fake-ip-cache'
     Stop-Core
 }
 function Check-Migration {
@@ -522,6 +527,7 @@ function Check-Diagnostics {
     Stop-Core
 }
 try {
+    Require {Match-Node 'TextBlock' (Get-Label 'Disconnected')} 20
     switch ($Operation){
         'options' {Check-Options}
         'documents' {Check-Documents}
@@ -535,6 +541,15 @@ try {
     }
 } catch {
     $line=$_.InvocationInfo.ScriptLineNumber
+    $reason=switch -Regex ([string](Warning-Text)){
+        'unavailable|not ready|transition|busy' {'service not ready';break}
+        'profile|invalid|canonical|credential' {'profile validation';break}
+        'stream|controller|provenance' {'stream or controller';break}
+        'access|permission|denied|owner' {'access denied';break}
+        '^$' {'no visible warning';break}
+        default {'other warning'}
+    }
+    [Console]::Error.WriteLine("Visible error category: $reason")
     $kind=$_.Exception.GetBaseException().GetType().Name
     $frames=($_.ScriptStackTrace -split "`n" | ForEach-Object {if($_ -match 'line (\d+)'){$Matches[1]}}) -join ','
     [Console]::Error.WriteLine("Interaction failed in $Operation at $script:step ($kind on $line, stack $frames)")

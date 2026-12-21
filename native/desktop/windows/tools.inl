@@ -688,7 +688,7 @@ void Shell::updateControls(StackPanel const &row) {
 
 // Bound the number of XAML controls irrespective of traffic volume. Search
 // still examines the entire locally available stream, before pagination.
-void Shell::paginate(size_t total) {
+void Shell::paginate(size_t total, StackPanel const &target) {
     if (firstRow >= total)
         firstRow = 0;
     if (total <= batchSize)
@@ -719,7 +719,7 @@ void Shell::paginate(size_t total) {
     add(controls,
         label(std::format(L"{}–{} / {}", firstRow + 1, std::min(firstRow + batchSize, total), total)));
     add(controls, forward);
-    add(body, controls);
+    add(target, controls);
 }
 
 void Shell::subscriptionInterval(StackPanel const &items) {

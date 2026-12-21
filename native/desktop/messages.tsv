@@ -213,3 +213,5 @@ zh-Hans	简体中文	简体中文	简体中文	简体中文
 zh-Hant	繁體中文	繁體中文	繁體中文	繁體中文
 ja	日本語	日本語	日本語	日本語
 Fake IP cache cleared	Fake IP 缓存已清空	Fake IP 快取已清空	Fake IP キャッシュを消去しました
+Closing the window keeps the app in the notification area.	关闭窗口后应用将保留在通知区域。	關閉視窗後應用程式會保留在通知區域。	ウインドウを閉じても通知領域で動作します。
+Closing the window will quit the app because the tray is unavailable.	托盘不可用，关闭窗口会退出应用。	系統匣無法使用，關閉視窗將結束應用程式。	通知領域が使えないため、ウインドウを閉じると終了します。

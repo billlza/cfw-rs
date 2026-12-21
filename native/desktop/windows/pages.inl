@@ -728,7 +728,8 @@ void Shell::connectionSortControls() {
 
 void Shell::connections() {
     auto actions = stack(8, true);
-    add(actions, label(wstring(tr(L"Live connections")) + L"   " + text(frame, L"count", L"—"), 18, true));
+    liveCount = label(L"", 18, true);
+    add(actions, liveCount);
     add(actions, button(paused ? tr(L"Resume") : tr(L"Pause"), [this] {
             if (paused) {
                 paused = false;
@@ -759,6 +760,16 @@ void Shell::connections() {
     }
     add(body, actions);
     connectionSortControls();
+    liveRows = stack(10);
+    add(body, liveRows);
+    updateConnectionRows();
+}
+
+// Receiving a frame must not tear down the active toolbar, search, sort
+// picker or sidebar. Only the bounded current page contains live samples.
+void Shell::updateConnectionRows() {
+    liveCount.Text(wstring(tr(L"Live connections")) + L"   " + text(frame, L"count", L"—"));
+    liveRows.Children().Clear();
     auto list = stack(6), detail = stack(10);
     const auto all = array(frame, L"connections");
     // Extract WinRT keys once per row, then create at most one page of controls.
@@ -825,7 +836,7 @@ void Shell::connections() {
             return a.key.has_value() && !b.key.has_value();
         return descending ? *a.key > *b.key : *a.key < *b.key;
     });
-    paginate(rows.size());
+    paginate(rows.size(), liveRows);
     for (size_t i = firstRow; i < std::min(rows.size(), firstRow + batchSize); ++i) {
         auto const &row = rows[i].row;
         auto const &host = rows[i].host;
@@ -915,16 +926,16 @@ void Shell::connections() {
         }
     }
     if (frame.HasKey(L"count") && frame.GetNamedNumber(L"count") > all.Size())
-        add(body, label(std::format(L"{} / {}", all.Size(), text(frame, L"count")), 13, false, true));
+        add(liveRows, label(std::format(L"{} / {}", all.Size(), text(frame, L"count")), 13, false, true));
     if (list.Children().Size() == 0)
         add(list, label(paused                    ? tr(L"Paused")
                         : !frame.HasKey(L"count") ? tr(L"Unavailable")
                                                   : tr(L"No connections"),
                         14, false, true));
     if (detail.Children().Size())
-        add(body, columns(panel(list), panel(detail), 290));
+        add(liveRows, columns(panel(list), panel(detail), 290));
     else
-        add(body, panel(list));
+        add(liveRows, panel(list));
 }
 void Shell::workspace() {
     if (page != 7 && page != 8) {
@@ -1289,7 +1300,12 @@ void Shell::workspace() {
                 ShellExecuteW(nullptr, L"open", L"https://github.com/billlza/cfw-rs/issues", nullptr,
                               nullptr, SW_SHOWNORMAL);
             }));
-        add(row, button(tr(L"Quit Clash for Windows"), [this] { quit(); }));
+        auto quitButton = button(tr(L"Quit Clash for Windows"), [this] { quit(); });
+        auto help = tray.hWnd ? tr(L"Closing the window keeps the app in the notification area.")
+                              : tr(L"Closing the window will quit the app because the tray is unavailable.");
+        Automation::AutomationProperties::SetHelpText(quitButton, help);
+        ToolTipService::SetToolTip(quitButton, box_value(hstring(help)));
+        add(row, quitButton);
         add(row, button(tr(L"Force Quit"),
                         [this] { confirm(tr(L"Force Quit"), [this] { call(L"force_quit_app"); }); }));
         add(body, panel(row, 32));

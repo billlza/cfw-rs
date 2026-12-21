@@ -178,9 +178,15 @@ public static class DesktopTray {
             $tray=[DesktopTray]::HasTaskbar()
         }while(!$tray -and [DateTime]::UtcNow -lt $until)
     }
-    if($tray){Require {[DesktopTray]::HasIcon($windowHandle)}}
+    Click 'About & Feedback'
+    $quit=Wait-For {Has-Button 'Quit Clash for Windows'}
+    $registered=$quit.Current.HelpText -ceq (Get-Label 'Closing the window keeps the app in the notification area.')
+    if(!$registered -and $quit.Current.HelpText -cne (Get-Label 'Closing the window will quit the app because the tray is unavailable.')) {
+        throw 'Unidentified window close behavior'
+    }
+    $script:step='tray menu'
     $icon=[DesktopTray]::HasIcon($windowHandle)
-    Write-Output "Windows notification area present=$tray, icon registered=$icon"
+    [Console]::Error.WriteLine("Windows notification area present=$tray, icon rectangle=$icon, registration=$registered")
     # Send the actual notification callback, then observe a native popup
     # owned by this window on its original thread. Do not click the desktop.
     if(![DesktopTray]::PostMessageW($windowHandle,0x804d,[IntPtr]1,[IntPtr]0x205)){throw 'Menu callback failed'}
@@ -188,11 +194,12 @@ public static class DesktopTray {
         if(![DesktopTray]::PostMessageW($windowHandle,0x1f,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Menu dismissal failed'}
     }
     Require {![DesktopTray]::HasMenu($windowHandle,$ProcessId)}
-    if(!$icon){
-        if($tray){throw 'Taskbar available but registration is missing'}
+    if(!$registered){
+        if($icon){throw 'The system reports an icon but the app has no registration'}
         Note 'tray' 'menu-only'
         return
     }
+    $script:step='tray restore'
     if(!$process.CloseMainWindow()){throw 'Window close request failed'}
     Require {!([DesktopTray]::IsWindowVisible($windowHandle))}
     if($process.HasExited){throw 'Close did not minimize to tray'}
@@ -307,8 +314,10 @@ public static class AssociationRefresh {
         $choice='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.json\UserChoice'
         if(!(Test-Path $choice) -and !(Test-Path 'HKCU:\Software\Classes\.json') -and
            !(Test-Path "HKCU:\Software\Classes\$className")){
-            $key=$classes.CreateSubKey("$className\shell\open\command")
+            $key=$classes.CreateSubKey($className)
             $created=$true
+            try {$key.SetValue('','CFW disposable JSON document')} finally {$key.Dispose()}
+            $key=$classes.CreateSubKey("$className\shell\open\command")
             try {$key.SetValue('',('"'+$app+'" "%1"'))} finally {$key.Dispose()}
             $key=$classes.CreateSubKey('.json')
             $extension=$true
@@ -320,11 +329,25 @@ public static class AssociationRefresh {
         }else{
             Write-Output 'Retained the existing JSON association'
         }
+        $previousDialogs=@(Get-Process | Where-Object ProcessName -eq 'OpenWith' | ForEach-Object Id)
         Click 'Edit externally'
+        $chosen=$false
         $until=[DateTime]::UtcNow.AddSeconds(10)
         do {
             $target=Get-Process | Where-Object {$_.MainWindowTitle -like "*$stem*"} | Select-Object -First 1
             if($target){break}
+            $dialogs=@(Get-Process|Where-Object {$_.ProcessName -eq 'OpenWith' -and $_.Id -notin $previousDialogs -and $_.MainWindowHandle -ne [IntPtr]::Zero})
+            if(!$chosen -and $dialogs.Count -eq 1){
+                $dialog=[System.Windows.Automation.AutomationElement]::FromHandle($dialogs[0].MainWindowHandle)
+                $nodes=$dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+                $notepad=$nodes | Where-Object {$_.Current.Name -ceq 'Notepad' -and $_.Current.IsEnabled} | Select-Object -First 1
+                $once=$nodes | Where-Object {$_.Current.Name -ceq 'Just once'} | Select-Object -First 1
+                if($notepad -and $once){
+                    $chosen=$true
+                    $notepad.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+                    Push-Node $once
+                }
+            }
             Start-Sleep -Milliseconds 300
         }while([DateTime]::UtcNow -lt $until)
         if($target){
@@ -340,10 +363,14 @@ public static class AssociationRefresh {
             Mark 'edit-external'
         }elseif(Warning-Text){Note 'edit-external' 'OS-rejected'}
         else{
-            $matchesFile=@(Get-CimInstance Win32_Process -Filter "Name='notepad.exe' OR Name='Code.exe'" |
+            $recipients=@(Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%$stem%'" |
                 Where-Object {$_.CommandLine -and $_.CommandLine.Contains("$store\$file")})
+            $matchesFile=@($recipients | Where-Object {$_.Name -in @('notepad.exe','Code.exe','notepad++.exe','devenv.exe')})
             if($matchesFile.Count -eq 1){Mark 'edit-external'}
-            else{Note 'edit-external' 'dispatch-only'}
+            else{
+                Write-Output "External association recipients=$($recipients.Count), chooser=$($dialogs.Count)"
+                Note 'edit-external' 'dispatch-only'
+            }
         }
     } finally {
         if($extension){
@@ -563,10 +590,16 @@ function Check-Traffic {
         Click 'Connections'
         Click 'Live connections'
         foreach($kind in 'single','all','break'){
+            # A close command refreshes all snapshots. Observe the following
+            # idle frame before checking the next independent stream update.
+            Require {Match-Node 'TextBlock' (Exact 'No connections')}
+            $toolbar=(Wait-For {Has-Button 'Close all'}).GetRuntimeId() -join '.'
             $flow=Open-Flow
             try {
                 $row='127\.0\.0\.1'
                 Require {Match-Node 'Button' $row}
+                $after=(Wait-For {Has-Button 'Close all'}).GetRuntimeId() -join '.'
+                if($toolbar -cne $after){throw 'A data frame replaced the connection toolbar'}
                 if($kind -eq 'single'){
                     Click 'Pause'
                     Require {Has-Button 'Resume'}

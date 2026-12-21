@@ -159,7 +159,8 @@ struct Shell {
     Json subscriptions{};
     size_t firstRow{};
     static constexpr size_t batchSize = 48;
-    void paginate(size_t total);
+    void paginate(size_t total, StackPanel const &target);
+    void paginate(size_t total) { paginate(total, body); }
     wstring proxyGroup, savedDigest, latencyProfile;
     std::vector<wstring> latencyNames;
     std::map<wstring, wstring> latencies;
@@ -510,6 +511,9 @@ struct Shell {
     void overview();
     void general();
     void connections();
+    void updateConnectionRows();
+    StackPanel liveRows{nullptr};
+    TextBlock liveCount{nullptr};
     void diagnostics();
     void workspace();
     void plot();
@@ -778,10 +782,9 @@ void Shell::receive(Json const &packet) {
         frame = object(data, L"payload");
         lastFrame = std::chrono::steady_clock::now();
         if (IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
-            if (page == 5 && !diagnostic)
-                render();
-            else
-                stat();
+            if (page == 5 && !diagnostic && liveRows)
+                updateConnectionRows();
+            stat();
         }
     } else if (name == L"cfw://log-lines" && !pauseLogs && logStream.HasKey(L"stream_id") &&
                sameStream(object(data, L"provenance"), logStream)) {
@@ -1224,6 +1227,8 @@ void Shell::render() {
                                       tr(L"Rules"),     tr(L"Settings"), tr(L"About & Feedback")};
 
     body.Children().Clear();
+    liveRows = nullptr;
+    liveCount = nullptr;
     progressLabel = nullptr;
     nav.Children().Clear();
     readDown = nullptr;

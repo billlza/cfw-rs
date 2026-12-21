@@ -121,8 +121,7 @@ function Start-Core {
     Go-General
     Click 'Start'
     Require {Match-Node 'TextBlock' (Get-Label 'Local proxy')} 22
-    $script:port=[int](Match-Node 'Button' '^[1-9][0-9]{3,4}$').Current.Name
-    if(!$script:port){throw 'No mixed port'}
+    $script:port=Read-MixedPort
 }
 function Stop-Core {
     Go-General
@@ -219,7 +218,7 @@ function Check-Options {
     Selected '^Segoe UI$'
     Mark 'reload-dashboard'
     Go-General
-    $port=(Match-Node 'Button' '^[1-9][0-9]{3,4}$').Current.Name
+    $port=Read-MixedPort
     Click 'Copy proxy commands for PowerShell'
     $clipboard=Get-Clipboard -Raw
     if(!$port -or $clipboard -cne ('$env:https_proxy = "http://127.0.0.1:'+$port+'"'+

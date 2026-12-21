@@ -489,7 +489,10 @@ void Shell::general() {
         add(body, panel(entry, 9));
     };
     auto edit = [this] { networkForm(); };
-    row(tr(L"Port"), button(text(effective, L"mixed_port", L"—"), [this] { editRuntime(L"mixed_port"); }));
+    auto portControl =
+        button(text(effective, L"mixed_port", L"—"), [this] { editRuntime(L"mixed_port"); });
+    Automation::AutomationProperties::SetAutomationId(portControl, L"MixedPort");
+    row(tr(L"Port"), portControl);
     auto copy = button(tr(L"Copy proxy commands for PowerShell"), [this, effective] {
         using namespace winrt::Windows::ApplicationModel::DataTransfer;
         auto port = to_wstring(portNumber(text(effective, L"mixed_port"), tr(L"Invalid port or MTU")));

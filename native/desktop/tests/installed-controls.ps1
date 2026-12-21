@@ -58,6 +58,27 @@ function Find-DesktopControl([string]$Class,[string]$Value) {
     $labels=($nodes|Where-Object {$_.Current.ClassName -eq 'Button'}|ForEach-Object {$_.Current.Name}) -join ' '
     throw "Could not find $Class $Value in $labels"
 }
+function Read-MixedPort {
+    # Engine state and the effective runtime settings are independent replies.
+    # Never mistake TUN MTU or a placeholder for the listener's actual port.
+    $until=[datetime]::UtcNow.AddSeconds(15)
+    do {
+        try {
+            $ports=@(Read-DesktopTree $until | Where-Object {
+                $_.Current.AutomationId -ceq 'MixedPort' -and $_.Current.ClassName -ceq 'Button'
+            })
+            if($ports.Count -gt 1){throw 'Ambiguous mixed port controls'}
+            if($ports.Count -eq 1){
+                $value=$ports[0].Current.Name
+                if($value -cmatch '^[1-9][0-9]{0,4}$' -and [int]$value -le 65535){return [int]$value}
+            }
+        }catch{
+            if($_.Exception.GetBaseException() -isnot [System.Windows.Automation.ElementNotAvailableException]){throw}
+        }
+        Start-Sleep -Milliseconds 200
+    }while([datetime]::UtcNow -lt $until)
+    throw 'No verified mixed port in the runtime snapshot'
+}
 function Invoke-DesktopControl([string]$Title) {
     $Title=[Regex]::Escape($Title)
     $item=Find-DesktopControl 'Button' "^$Title$"
@@ -122,7 +143,7 @@ if($Operation -eq 'start'){
     Invoke-DesktopControl (Get-Label 'General settings')
     Invoke-DesktopControl (Get-Label 'Start')
     $null=Find-DesktopControl 'TextBlock' (Get-Label 'Local proxy')
-    $port=(Find-DesktopControl 'Button' '^[1-9][0-9]{3,4}$').Current.Name
+    $port=Read-MixedPort
     Write-Output $port
 }elseif($Operation -eq 'preferences'){
     Invoke-DesktopControl (Get-Label 'Access scope…')

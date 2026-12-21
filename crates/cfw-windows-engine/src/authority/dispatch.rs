@@ -23,7 +23,7 @@ pub struct AuthorizedReply {
     authorization: ServicePeerAuthorization,
     message: Message,
     rejection: Option<AuthorityError>,
-    diagnostic: Option<String>,
+    diagnostic: Option<(&'static str, String)>,
     proxy_recovery: Option<super::ProxyRecoveryObservation>,
 }
 impl AuthorizedReply {
@@ -37,8 +37,10 @@ impl AuthorizedReply {
     }
     /// Private service record only. Never serialize a request or any of
     /// its arguments, and leave typed wire rejections untouched.
-    pub(crate) fn rejection_diagnostic(&self) -> Option<&str> {
-        self.diagnostic.as_deref()
+    pub(crate) fn rejection_diagnostic(&self) -> Option<(&'static str, &str)> {
+        self.diagnostic
+            .as_ref()
+            .map(|(stage, text)| (*stage, text.as_str()))
     }
     pub fn send(
         self,
@@ -129,10 +131,13 @@ impl WindowsAuthority {
             Err(error) => (wire::rejection(command.id, &error)?, Some(error), None),
         };
         let diagnostic = rejection.as_ref().map(|error| {
-            format!(
-                "command={tag:?} elapsed_ms={} journal_ms={} {error}",
-                started.elapsed().as_millis(),
-                self.journal_elapsed.as_millis()
+            (
+                rejection_stage(error),
+                format!(
+                    "command={tag:?} elapsed_ms={} journal_ms={} {error}",
+                    started.elapsed().as_millis(),
+                    self.journal_elapsed.as_millis()
+                ),
             )
         });
         Ok(AuthorizedReply {
@@ -256,5 +261,34 @@ impl WindowsAuthority {
                 Command::OwnedLease => Response::Lease(self.owned_lease(authorization)?),
             };
         Ok((response, None))
+    }
+}
+
+// The diagnostics store retains just the latest failure per stage. A later
+// heartbeat for the invalidated lease must not replace the timeout record.
+fn rejection_stage(error: &AuthorityError) -> &'static str {
+    match error {
+        AuthorityError::Peer(ServiceAuthorizationError::Transport(
+            ServiceTransportError::Deadline,
+        )) => "request_deadline",
+        _ => "request_rejection",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lease_rejections_cannot_overwrite_the_deadline_diagnostic() {
+        let error = AuthorityError::Peer(ServiceAuthorizationError::Transport(
+            ServiceTransportError::Deadline,
+        ));
+        assert_eq!(rejection_stage(&error), "request_deadline");
+        assert_eq!(rejection_stage(&AuthorityError::Stale), "request_rejection");
+        assert_eq!(
+            rejection_stage(&AuthorityError::Recovering),
+            "request_rejection"
+        );
     }
 }

@@ -79,13 +79,13 @@ function Write-RuntimeFailureCategories {
     $null=& robocopy $directory $capture 'last-runtime-error-*.json' /B /R:0 /W:0 /NJH /NJS /NP
     if($LASTEXITCODE -ge 8){Write-Warning "Service diagnostics unavailable (copy exit $LASTEXITCODE)";return}
     $seen=0
-    foreach($step in 'connection','request_admission','request_rejection','reply','lease_ending','supervision','service') {
+    foreach($step in 'connection','request_admission','request_deadline','request_rejection','reply','lease_ending','supervision','service') {
         $file=Join-Path $capture "last-runtime-error-$step.json"
         if(!(Test-Path -LiteralPath $file)){continue}
         $record=Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
         if($record.stage -cne $step){throw 'Unexpected diagnostic record'}
         $detail=[string]$record.error
-        if($step -eq 'request_rejection' -and $detail -cmatch '^command=([A-Za-z]{1,32}) elapsed_ms=([0-9]{1,12}) journal_ms=([0-9]{1,12}) (.*)$'){
+        if($step -in 'request_rejection','request_deadline' -and $detail -cmatch '^command=([A-Za-z]{1,32}) elapsed_ms=([0-9]{1,12}) journal_ms=([0-9]{1,12}) (.*)$'){
             $kindLabel=$Matches[1]
             $totalTime=$Matches[2]
             $writeTime=$Matches[3]
@@ -96,6 +96,9 @@ function Write-RuntimeFailureCategories {
             'deadline|timed out' {'deadline';break}
             'pipe has been ended|pipe is being closed' {'pipe closed';break}
             'process has exited' {'peer exited';break}
+            'stale' {'stale revision';break}
+            'recovering|quarantined' {'authority recovery';break}
+            'does not own|identity' {'identity';break}
             'lease|heartbeat' {'lease';break}
             'journal|publication' {'storage';break}
             'session|console' {'session';break}

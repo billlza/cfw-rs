@@ -5,6 +5,8 @@ mod codec;
 mod model;
 #[cfg(windows)]
 mod store;
+#[cfg(windows)]
+pub(crate) use store::AppendTiming;
 #[cfg(all(windows, feature = "native-service-validation"))]
 pub use store::JournalFaultPoint;
 #[cfg(windows)]

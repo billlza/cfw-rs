@@ -80,6 +80,8 @@ pub struct PrivateMachineRecord {
 pub struct MachineRecordGuard<'a> {
     record: &'a PrivateMachineRecord,
     mutex: PrivateUserMutex,
+    flush_time: std::cell::Cell<Duration>,
+    set_time: std::cell::Cell<Duration>,
 }
 
 impl PrivateMachineRecord {
@@ -108,6 +110,8 @@ impl PrivateMachineRecord {
         Ok(MachineRecordGuard {
             record: self,
             mutex: PrivateUserMutex::acquire(&purpose, timeout)?,
+            flush_time: Default::default(),
+            set_time: Default::default(),
         })
     }
 
@@ -253,6 +257,11 @@ impl MachineRecordGuard<'_> {
         Ok(Some(bytes))
     }
 
+    /// Wall time in the native write and hive flush calls while holding this guard.
+    pub fn write_times(&self) -> (Duration, Duration) {
+        (self.set_time.get(), self.flush_time.get())
+    }
+
     pub fn compare_exchange(
         &self,
         expected: Option<&[u8]>,
@@ -272,6 +281,7 @@ impl MachineRecordGuard<'_> {
                 .record
                 .key(true)?
                 .ok_or(MachineRecordError::UnsafeKey)?;
+            let started = std::time::Instant::now();
             let status = unsafe {
                 RegSetValueExW(
                     key.0,
@@ -282,10 +292,15 @@ impl MachineRecordGuard<'_> {
                     replacement.len() as u32,
                 )
             };
+            self.set_time
+                .set(self.set_time.get().saturating_add(started.elapsed()));
             if status != ERROR_SUCCESS {
                 return Err(native("write value", status));
             }
+            let started = std::time::Instant::now();
             let status = unsafe { RegFlushKey(key.0) };
+            self.flush_time
+                .set(self.flush_time.get().saturating_add(started.elapsed()));
             if status != ERROR_SUCCESS {
                 return Err(native("flush value", status));
             }

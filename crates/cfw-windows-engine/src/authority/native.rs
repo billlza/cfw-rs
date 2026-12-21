@@ -55,6 +55,10 @@ pub struct WindowsAuthority {
     // Reset under the lifecycle guard at the start of each dispatch. This
     // includes all durable transitions, even those made by advance_timers.
     pub(super) journal_elapsed: Duration,
+    pub(crate) journal_peak: Option<(
+        crate::authority_journal::JournalTransition,
+        crate::authority_journal::AppendTiming,
+    )>,
     machine: Machine,
     owner_session: Option<NativeUserSession>,
     host_process: Option<NativePeerProcess>,
@@ -128,6 +132,7 @@ impl WindowsAuthority {
         Self {
             journal,
             journal_elapsed: Duration::ZERO,
+            journal_peak: None,
             machine,
             owner_session: None,
             host_process: None,
@@ -228,15 +233,23 @@ impl WindowsAuthority {
             self.proxy_recovery = None;
             let metadata = candidate.metadata().ok_or(AuthorityError::Invalid)?;
             let started = Instant::now();
+            let mut timing = crate::authority_journal::AppendTiming::default();
             #[cfg(feature = "native-service-validation")]
             let publication = match self.next_fault.take() {
                 Some(point) => self
                     .journal
                     .append_interrupted_for_validation(metadata, point),
-                None => self.journal.append(metadata),
+                None => self.journal.append_timed(metadata, &mut timing),
             };
             #[cfg(not(feature = "native-service-validation"))]
-            let publication = self.journal.append(metadata);
+            let publication = self.journal.append_timed(metadata, &mut timing);
+            if metadata.transition() != crate::authority_journal::JournalTransition::EnrollOff
+                && self
+                    .journal_peak
+                    .is_none_or(|(_, t)| timing.total > t.total)
+            {
+                self.journal_peak = Some((metadata.transition(), timing));
+            }
             self.journal_elapsed = self.journal_elapsed.saturating_add(started.elapsed());
             if let Err(error) = publication {
                 self.suspend(true);

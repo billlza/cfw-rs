@@ -40,7 +40,11 @@ jobs:
       fail-fast: false
       matrix:
         lane: [desktop, installed, upgrade, interactions]
-    name: WinUI 3 and Rust x64 (${{ matrix.lane }})
+        sample: [1]
+        include:
+          - {lane: upgrade, sample: 2}
+          - {lane: upgrade, sample: 3}
+    name: WinUI 3 and Rust x64 (${{ matrix.lane }}) ${{ matrix.sample }}
     runs-on: windows-2025
     timeout-minutes: 70
     steps:

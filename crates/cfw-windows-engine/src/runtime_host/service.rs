@@ -186,6 +186,7 @@ fn serve(images: AdmittedImages, status: SERVICE_STATUS_HANDLE) -> Result<()> {
     {
         controller.verify_recorded_off()?;
     }
+    controller.journal_peak = None;
     let authority = Arc::new(Mutex::new(controller));
     let done = Arc::new(AtomicBool::new(false));
     let operated = thread::scope(|scope| -> Result<()> {
@@ -385,7 +386,15 @@ fn connection_loop(
             let mut state = authority
                 .lock()
                 .map_err(|_| HostError::State("authority guard poisoned"))?;
+            #[cfg(debug_assertions)]
+            let previous_peak = state.journal_peak.map(|(_, t)| t.total);
             let handled = state.handle(&mut connection, request, Instant::now() + COMMAND);
+            #[cfg(debug_assertions)]
+            if let Some((transition, timing)) = state.journal_peak
+                && previous_peak != Some(timing.total)
+            {
+                diagnostics.note("journal_peak", &format!("{transition:?} {timing}"))?;
+            }
             if let Some(ending) = state.take_lease_ending() {
                 diagnostics.note("lease_ending", &ending.to_string())?;
             }

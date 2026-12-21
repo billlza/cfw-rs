@@ -3,7 +3,37 @@ use cfw_windows_storage::{
     EntryKind, MachineRecordError, MachineRecordGuard, PrivateDirectory, PrivateMachineRecord,
     Publication, ReadPolicy, WriteTransaction,
 };
-use std::{ffi::OsStr, path::Path, time::Duration};
+use std::{
+    ffi::OsStr,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+#[derive(Default, Debug, Clone, Copy)]
+pub(crate) struct AppendTiming {
+    pub total: Duration,
+    pub locks: Duration,
+    pub recovery: Duration,
+    pub set: Duration,
+    pub flush: Duration,
+    pub journal: Duration,
+    pub head: Duration,
+}
+impl std::fmt::Display for AppendTiming {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "total_us={} locks_us={} recovery_us={} set_us={} flush_us={} journal_us={} head_us={}",
+            self.total.as_micros(),
+            self.locks.as_micros(),
+            self.recovery.as_micros(),
+            self.set.as_micros(),
+            self.flush.as_micros(),
+            self.journal.as_micros(),
+            self.head.as_micros()
+        )
+    }
+}
 use uuid::Uuid;
 
 const MARKER: &str = "authority-store-v1";
@@ -101,7 +131,31 @@ impl WindowsAuthorityJournal {
         finish(result, guard.release())
     }
     pub fn append(&self, state: &AuthorityCommittedState) -> Result<JournalCursor> {
-        self.append_with_hook(state, &mut |_| Ok(()))
+        self.append_timed(state, &mut AppendTiming::default())
+    }
+    pub(crate) fn append_timed(
+        &self,
+        state: &AuthorityCommittedState,
+        timing: &mut AppendTiming,
+    ) -> Result<JournalCursor> {
+        let started = Instant::now();
+        let mut previous = started;
+        let mut journal = Duration::ZERO;
+        let mut head = Duration::ZERO;
+        let result = self.append_with_hook(state, timing, &mut |phase| {
+            let now = Instant::now();
+            match phase {
+                JournalFaultPoint::JournalPublished => journal += now - previous,
+                JournalFaultPoint::HeadPublished => head += now - previous,
+                _ => {}
+            }
+            previous = now;
+            Ok(())
+        });
+        timing.journal = journal;
+        timing.head = head;
+        timing.total = started.elapsed();
+        result
     }
     #[cfg(feature = "native-service-validation")]
     pub fn append_interrupted_for_validation(
@@ -109,7 +163,7 @@ impl WindowsAuthorityJournal {
         state: &AuthorityCommittedState,
         point: JournalFaultPoint,
     ) -> Result<JournalCursor> {
-        self.append_with_hook(state, &mut |at| {
+        self.append_with_hook(state, &mut AppendTiming::default(), &mut |at| {
             if at == point {
                 Err(JournalStoreError::InjectedFault)
             } else {
@@ -120,13 +174,18 @@ impl WindowsAuthorityJournal {
     fn append_with_hook(
         &self,
         state: &AuthorityCommittedState,
+        timing: &mut AppendTiming,
         hook: &mut impl FnMut(JournalFaultPoint) -> Result<()>,
     ) -> Result<JournalCursor> {
         state.validate()?;
+        let started = Instant::now();
         let guard = self.anchor.lock(LOCK_WAIT)?;
         let result = (|| {
             let mut files = self.directory.write()?;
+            timing.locks = started.elapsed();
+            let recovery = Instant::now();
             let prior = self.recover_locked(&mut files, &guard)?;
+            timing.recovery = recovery.elapsed();
             if let Some(previous) = &prior.committed {
                 state.validate_successor(previous)?;
             } else if state.transition() != JournalTransition::EnrollOff {
@@ -197,6 +256,7 @@ impl WindowsAuthorityJournal {
                 .cloned()
                 .ok_or(JournalStoreError::StoreIdentity)
         })();
+        (timing.set, timing.flush) = guard.write_times();
         finish(result, guard.release())
     }
 

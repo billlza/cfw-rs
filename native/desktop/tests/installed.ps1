@@ -79,6 +79,12 @@ function Write-RuntimeFailureCategories {
     $null=& robocopy $directory $capture 'last-runtime-error-*.json' /B /R:0 /W:0 /NJH /NJS /NP
     if($LASTEXITCODE -ge 8){Write-Warning "Service diagnostics unavailable (copy exit $LASTEXITCODE)";return}
     $seen=0
+    $peak=Join-Path $capture 'last-runtime-error-journal_peak.json'
+    if(Test-Path -LiteralPath $peak){
+        $line=(Get-Content -LiteralPath $peak -Raw|ConvertFrom-Json).error
+        if($line -cnotmatch '^[a-zA-Z]{1,32} total_us=\d+ locks_us=\d+ recovery_us=\d+ set_us=\d+ flush_us=\d+ journal_us=\d+ head_us=\d+$'){throw 'Malformed journal timing record'}
+        Write-Host "Authority journal peak $line"
+    }
     foreach($step in 'connection','request_admission','request_deadline','request_rejection','reply','lease_ending','supervision','service') {
         $file=Join-Path $capture "last-runtime-error-$step.json"
         if(!(Test-Path -LiteralPath $file)){continue}
@@ -233,6 +239,7 @@ try {
         }
         if ($failures.Count) {throw "Failed interaction sessions: $($failures -join ', ')"}
     }
+    Write-RuntimeFailureCategories
 } catch {
     # Keep the failed assertion and report only a fixed diagnostic category.
     # Probe stderr can contain addresses and must stay on the runner.

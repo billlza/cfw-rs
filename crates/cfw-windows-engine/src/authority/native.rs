@@ -52,6 +52,9 @@ impl std::fmt::Display for LeaseEnding {
 /// actual engine/proxy/TUN effects and produces independent cleanup evidence.
 pub struct WindowsAuthority {
     journal: WindowsAuthorityJournal,
+    // Reset under the lifecycle guard at the start of each dispatch. This
+    // includes all durable transitions, even those made by advance_timers.
+    pub(super) journal_elapsed: Duration,
     machine: Machine,
     owner_session: Option<NativeUserSession>,
     host_process: Option<NativePeerProcess>,
@@ -124,6 +127,7 @@ impl WindowsAuthority {
     fn empty(journal: WindowsAuthorityJournal, machine: Machine) -> Self {
         Self {
             journal,
+            journal_elapsed: Duration::ZERO,
             machine,
             owner_session: None,
             host_process: None,
@@ -223,6 +227,7 @@ impl WindowsAuthority {
         if candidate.metadata() != self.machine.metadata() {
             self.proxy_recovery = None;
             let metadata = candidate.metadata().ok_or(AuthorityError::Invalid)?;
+            let started = Instant::now();
             #[cfg(feature = "native-service-validation")]
             let publication = match self.next_fault.take() {
                 Some(point) => self
@@ -232,6 +237,7 @@ impl WindowsAuthority {
             };
             #[cfg(not(feature = "native-service-validation"))]
             let publication = self.journal.append(metadata);
+            self.journal_elapsed = self.journal_elapsed.saturating_add(started.elapsed());
             if let Err(error) = publication {
                 self.suspend(true);
                 return Err(error.into());

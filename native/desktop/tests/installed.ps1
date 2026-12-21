@@ -1,5 +1,9 @@
 # The service, MSI and proxy checks run only on the disposable hosted worker.
-param([switch]$UpgradeFrom051)
+param(
+    [switch]$UpgradeFrom051,
+    [ValidateSet('Full','Network','Interactions')][string]$Checks='Full'
+)
+if($UpgradeFrom051 -and $Checks -ne 'Full'){throw 'Upgrade always exercises the full network lifecycle'}
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:CFW_NATIVE_SERVICE_MUTATION_TESTS -cne '1'){throw 'Disposable GitHub-hosted Windows worker required'}
 $root=(Resolve-Path "$PSScriptRoot/../../..").Path
@@ -80,7 +84,15 @@ function Write-RuntimeFailureCategories {
         if(!(Test-Path -LiteralPath $file)){continue}
         $record=Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
         if($record.stage -cne $step){throw 'Unexpected diagnostic record'}
-        $kind=switch -Regex ([string]$record.error) {
+        $detail=[string]$record.error
+        if($step -eq 'request_rejection' -and $detail -cmatch '^command=([A-Za-z]{1,32}) elapsed_ms=([0-9]{1,12}) journal_ms=([0-9]{1,12}) (.*)$'){
+            $kindLabel=$Matches[1]
+            $totalTime=$Matches[2]
+            $writeTime=$Matches[3]
+            $detail=$Matches[4]
+            Write-Host "Rejected service command $kindLabel elapsed_ms=$totalTime journal_ms=$writeTime"
+        }
+        $kind=switch -Regex ($detail) {
             'deadline|timed out' {'deadline';break}
             'pipe has been ended|pipe is being closed' {'pipe closed';break}
             'process has exited' {'peer exited';break}
@@ -139,23 +151,7 @@ function Stop-DesktopSession {
     $end=Get-Content "$env:CFW_NATIVE_SERVICE_RECEIPTS/exit.json" -Raw|ConvertFrom-Json
     if($end.exit_code -ne 0 -or !$end.user_proxy_unchanged -or $end.process_creation_time -ne $launch.process_creation_time){throw 'Incorrect exit or user proxy state'}
 }
-if(@(Get-TunnelAddresses).Count){throw 'Tunnel address already in use'}
-$worker=$null
-if($UpgradeFrom051){
-    & "$PSScriptRoot/upgrade.ps1" -Runtime "$root/target/debug/cfw-windows-runtime.exe" -DesktopDirectory "$root/target/native-dev" -EngineDirectory "$engine/artifacts" -Evidence $evidence -Source $source -Installed $installed
-}else{
-    Invoke-DesktopMsi 'i'
-}
-try {
-    $admission = & "$installed/cfw-windows-runtime.exe" --check-installation $package.manifest_sha256
-    if ($LASTEXITCODE){throw 'Installation identity check failed'}
-    $verified=$admission | ConvertFrom-Json
-    if(!$verified.installation_verified -or $verified.release.product_code -cne $package.product_code -or $verified.release.package_code -cne $package.package_code){throw 'Installed MSI identity mismatch'}
-    if((Get-FileHash "$installed/Clash for Windows.exe").Hash.ToLowerInvariant() -cne $expected){throw 'Unexpected installed executable'}
-    if ((Get-Service CFWAuthority).Status -ne 'Running'){throw 'Service unavailable'}
-    . Start-DesktopSession $evidence
-    Import-Module "$root/scripts/windows/installed_gui_probes.psm1" -ArgumentList $launcher,$source,$evidence -Force
-    Write-Host 'Confirmed ordinary-user native desktop identity'
+function Test-NetworkLifecycle {
     $port=[int](Invoke-UiStep 'start')
     if($port -lt 1 -or $port -gt 65535){throw 'Mixed port missing'}
     $http=Invoke-NativeNetworkProbe 'http' $port $launch
@@ -190,9 +186,34 @@ try {
     Invoke-UiStep 'stop'
     $null=Invoke-NativeNetworkProbe 'closed' $port $launch 'final-closed'
     Write-Host 'Tunnel adapter, listener and original user proxy restoration verified'
+}
+if(@(Get-TunnelAddresses).Count){throw 'Tunnel address already in use'}
+$worker=$null
+if($UpgradeFrom051){
+    & "$PSScriptRoot/upgrade.ps1" -Runtime "$root/target/debug/cfw-windows-runtime.exe" -DesktopDirectory "$root/target/native-dev" -EngineDirectory "$engine/artifacts" -Evidence $evidence -Source $source -Installed $installed
+}else{
+    Invoke-DesktopMsi 'i'
+}
+try {
+    $admission = & "$installed/cfw-windows-runtime.exe" --check-installation $package.manifest_sha256
+    if ($LASTEXITCODE){throw 'Installation identity check failed'}
+    $verified=$admission | ConvertFrom-Json
+    if(!$verified.installation_verified -or $verified.release.product_code -cne $package.product_code -or $verified.release.package_code -cne $package.package_code){throw 'Installed MSI identity mismatch'}
+    if((Get-FileHash "$installed/Clash for Windows.exe").Hash.ToLowerInvariant() -cne $expected){throw 'Unexpected installed executable'}
+    if ((Get-Service CFWAuthority).Status -ne 'Running'){throw 'Service unavailable'}
+    . Start-DesktopSession $evidence
+    Import-Module "$root/scripts/windows/installed_gui_probes.psm1" -ArgumentList $launcher,$source,$evidence -Force
+    Write-Host 'Confirmed ordinary-user native desktop identity'
+    # Keep the immediate post-install network test and the interaction
+    # suite independent on CI. Both jobs install and verify a real MSI.
+    if($Checks -eq 'Interactions'){
+        Invoke-UiStep 'configure'
+    }else{
+        Test-NetworkLifecycle
+    }
     Invoke-UiStep 'preferences'
     Stop-DesktopSession
-    if(!$UpgradeFrom051) {
+    if(!$UpgradeFrom051 -and $Checks -ne 'Network') {
         & "$PSScriptRoot/prepare-interactions.ps1" -Evidence $evidence
         $failures=@()
         foreach($case in 'options','invalid','documents','migration','local','traffic','checks','providers','personalization','tray') {

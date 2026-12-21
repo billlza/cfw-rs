@@ -154,7 +154,7 @@ impl<'de> Deserialize<'de> for TicketMaterial {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum CommandTag {
     Observe,

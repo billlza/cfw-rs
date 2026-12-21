@@ -1,4 +1,4 @@
-param([int]$ProcessId, [ValidateSet("start","stop","quit","system-on","system-off","tun-on","tun-off","join","leave","preferences","options","personalization","tray","documents","invalid","local","traffic","checks","migration","providers")][string]$Operation,[string]$LabelFile=(Join-Path $PSScriptRoot "expected-labels.json"))
+param([int]$ProcessId, [ValidateSet("configure","start","stop","quit","system-on","system-off","tun-on","tun-off","join","leave","preferences","options","personalization","tray","documents","invalid","local","traffic","checks","migration","providers")][string]$Operation,[string]$LabelFile=(Join-Path $PSScriptRoot "expected-labels.json"))
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $expectedLabels=[IO.File]::ReadAllText($LabelFile)|ConvertFrom-Json
@@ -161,7 +161,7 @@ function Set-Integration([string]$Name,[bool]$On,[string]$Status){
     }while([datetime]::UtcNow -lt $until)
     throw "Timed out waiting for $Operation"
 }
-if($Operation -eq 'start'){
+if($Operation -in 'configure','start'){
     $null=Find-DesktopControl 'TextBlock' (Get-Label 'Disconnected')
     Invoke-DesktopControl (Get-Label 'Profiles')
     Invoke-DesktopControl (Get-Label 'Import from text')
@@ -178,6 +178,10 @@ if($Operation -eq 'start'){
     if ($option.Current.IsEnabled) {throw 'Profile selection did not settle'}
     Invoke-DesktopControl (Get-Label 'General')
     Invoke-DesktopControl (Get-Label 'General settings')
+    if($Operation -eq 'configure'){
+        Wait-EngineState 'Disconnected' 'Start'
+        return
+    }
     Invoke-DesktopControl (Get-Label 'Start')
     Wait-EngineState 'Local proxy' 'Stop'
     $port=Read-MixedPort

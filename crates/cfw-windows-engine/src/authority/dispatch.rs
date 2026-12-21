@@ -23,6 +23,7 @@ pub struct AuthorizedReply {
     authorization: ServicePeerAuthorization,
     message: Message,
     rejection: Option<AuthorityError>,
+    diagnostic: Option<String>,
     proxy_recovery: Option<super::ProxyRecoveryObservation>,
 }
 impl AuthorizedReply {
@@ -33,6 +34,11 @@ impl AuthorizedReply {
     }
     pub fn rejection(&self) -> Option<&AuthorityError> {
         self.rejection.as_ref()
+    }
+    /// Private service record only. Never serialize a request or any of
+    /// its arguments, and leave typed wire rejections untouched.
+    pub(crate) fn rejection_diagnostic(&self) -> Option<&str> {
+        self.diagnostic.as_deref()
     }
     pub fn send(
         self,
@@ -57,7 +63,10 @@ impl WindowsAuthority {
         request: AuthenticatedServiceRequest,
         deadline: Instant,
     ) -> Result<AuthorizedReply, DispatchError> {
+        let started = Instant::now();
+        self.journal_elapsed = std::time::Duration::ZERO;
         let command = Request::decode(request.body())?;
+        let tag = command.command.tag();
         let requirement = if matches!(command.command, Command::Observe) {
             UserAgentLeaseRequirement::OwnedLeaseOrNone
         } else {
@@ -119,7 +128,15 @@ impl WindowsAuthority {
             Ok((response, observed)) => (response.encode(command.id)?, None, observed),
             Err(error) => (wire::rejection(command.id, &error)?, Some(error), None),
         };
+        let diagnostic = rejection.as_ref().map(|error| {
+            format!(
+                "command={tag:?} elapsed_ms={} journal_ms={} {error}",
+                started.elapsed().as_millis(),
+                self.journal_elapsed.as_millis()
+            )
+        });
         Ok(AuthorizedReply {
+            diagnostic,
             authorization,
             message,
             rejection,

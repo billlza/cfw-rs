@@ -396,8 +396,8 @@ fn connection_loop(
                     return Ok(());
                 }
             };
-            if let Some(error) = reply.rejection() {
-                diagnostics.note("request_rejection", &error.to_string())?;
+            if let Some(detail) = reply.rejection_diagnostic() {
+                diagnostics.note("request_rejection", detail)?;
             }
             if let Err(error) = reply.send(&mut connection, Instant::now() + COMMAND) {
                 diagnostics.note("reply", &error.to_string())?;

@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [desktop, installed, upgrade]
+        lane: [desktop, installed, upgrade, interactions]
     name: WinUI 3 and Rust x64 (${{ matrix.lane }})
     runs-on: windows-2025
     timeout-minutes: 70
@@ -123,8 +123,10 @@ jobs:
         run: |
           if ('${{ matrix.lane }}' -eq 'upgrade') {
             ./native/desktop/tests/installed.ps1 -UpgradeFrom051
+          } elseif ('${{ matrix.lane }}' -eq 'interactions') {
+            ./native/desktop/tests/installed.ps1 -Checks Interactions
           } else {
-            ./native/desktop/tests/installed.ps1
+            ./native/desktop/tests/installed.ps1 -Checks Network
           }
       - name: Verify native window in the hosted desktop session
         if: matrix.lane == 'desktop'

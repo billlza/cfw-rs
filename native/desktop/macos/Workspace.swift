@@ -25,7 +25,7 @@ struct GeneralSettings: View {
                 "export http_proxy=http://127.0.0.1:\(port)",
                 "export all_proxy=socks5://127.0.0.1:\(port)",
               ].joined(separator: "\n")
-              let pasteboard = NSPasteboard.general
+              let pasteboard = model.pasteboard
               pasteboard.clearContents()
               if !pasteboard.setString(commands, forType: .string) {
                 model.issue = model.t("Unable to copy proxy commands")
@@ -46,7 +46,7 @@ struct GeneralSettings: View {
               set: { enabled in
                 if enabled { form = true } else { model.run("set_allow_lan", ["enabled": false]) }
               })
-          ).labelsHidden().toggleStyle(.switch).help(
+          ).labelsHidden().toggleStyle(.switch).accessibilityLabel(model.t("Allow LAN")).help(
             model.t(
               "LAN sharing uses a separate listener restricted to explicitly trusted private source networks."
             ))
@@ -127,7 +127,7 @@ struct GeneralSettings: View {
             isOn: Binding(
               get: { model.settings.flag("launch_at_login") },
               set: { model.run("set_launch_at_login_enabled", ["enabled": $0]) })
-          ).labelsHidden().toggleStyle(.switch)
+          ).labelsHidden().toggleStyle(.switch).accessibilityLabel(model.t("Launch at login"))
         }
       }.disabled(!model.ready || model.busy).padding(.horizontal, 18).padding(.vertical, 6).card()
     }.alert(
@@ -359,6 +359,7 @@ struct Workspace: View {
   @State private var automation: AutomationDraft?
   @State private var qr: SubscriptionQR?
   @State private var removal: Record?
+  @State private var forceQuit = false
   @State private var logLevel = "all"
   @State private var showNodes = true
   @State private var pendingBreak: Record?
@@ -393,8 +394,8 @@ struct Workspace: View {
                 let level = record.string("level")
                 return "[" + time + "] " + level + " " + record.string("message")
               }.joined(separator: "\n")
-              NSPasteboard.general.clearContents()
-              if !NSPasteboard.general.setString(content, forType: .string) {
+              model.pasteboard.clearContents()
+              if !model.pasteboard.setString(content, forType: .string) {
                 model.issue = model.t("Copy logs refused: {error}").replacingOccurrences(
                   of: "{error}", with: "NSPasteboard")
               }
@@ -549,7 +550,12 @@ struct Workspace: View {
         Spacer()
         Button(model.t("Select")) { model.run("select_profile", ["id": id]) }.disabled(
           row.flag("active") || row["error"] != nil)
-        Menu("•••") { profileActions(row) }.fixedSize()
+        Menu {
+          profileActions(row)
+        } label: {
+          Image(systemName: "ellipsis").accessibilityLabel(
+            model.t("Profiles") + " · " + row.label("name"))
+        }.fixedSize()
       }.padding(16).card().contextMenu { profileActions(row) }
     }
   }
@@ -772,7 +778,7 @@ struct Workspace: View {
         LabeledContent(model.t(key)) {
           Toggle(
             "", isOn: Binding(get: { model.settings.flag(key) }, set: { model.applyUI(key, $0) })
-          ).labelsHidden()
+          ).labelsHidden().accessibilityLabel(model.t(key))
         }
       }
       Divider()
@@ -835,7 +841,7 @@ struct Workspace: View {
         ForEach(options, id: \.self) { value in
           Text(model.t(value.isEmpty ? "System" : value)).tag(value)
         }
-      }.labelsHidden().frame(width: 220)
+      }.labelsHidden().accessibilityLabel(model.t(title)).frame(width: 220)
     }
   }
   var about: some View {
@@ -844,6 +850,13 @@ struct Workspace: View {
       Text("Clash for Mac").font(.largeTitle.bold())
       Text("0.6.0 · Apple Silicon").foregroundStyle(.secondary)
       UpdateActions(model: model)
+      Button(model.t("Force Quit"), role: .destructive) { forceQuit = true }
+        .disabled(model.busy)
+        .confirmationDialog(model.t("Force Quit"), isPresented: $forceQuit) {
+          Button(model.t("Force Quit"), role: .destructive) {
+            model.run("force_quit_app")
+          }
+        }
       if let url = URL(string: "https://github.com/billlza/cfw-rs/issues") {
         Link(model.t("Feedback"), destination: url)
       }

@@ -141,7 +141,11 @@ final class DesktopModel {
   }
   var settings: Record { preferences.obj("settings") }
   var active: Record? { records.first { $0.flag("active") } }
-  var group: Record? { groups.first { $0.string("name") == groupName } ?? groups.first }
+  var group: Record? {
+    groups.first { $0.string("name") == groupName }
+      ?? groups.first { $0.string("kind").lowercased() == "selector" }
+      ?? groups.first
+  }
   var node: String? { group?["now"] as? String }
   var snapshot: Record { engine.obj("snapshot") }
   var state: String { snapshot.obj("state").string("state") }
@@ -186,7 +190,10 @@ final class DesktopModel {
   private var reloadAgain = false
   private var lifecycleRevision = 0
 
-  init(defaults: UserDefaults) {
+  let pasteboard: NSPasteboard
+
+  init(defaults: UserDefaults, pasteboard: NSPasteboard = .general) {
+    self.pasteboard = pasteboard
     self.defaults = defaults
     page = defaults.string(forKey: "page").flatMap(Page.init) ?? .general
     overview = defaults.object(forKey: "overview") as? Bool ?? true

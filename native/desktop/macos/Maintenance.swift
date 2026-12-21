@@ -47,21 +47,21 @@ struct MaintenanceActions: View {
           }
         }
         Button(model.t("Migrate subscription")) {
-          let panel = NSOpenPanel()
-          panel.canChooseFiles = false
-          panel.canChooseDirectories = true
-          if panel.runModal() == .OK, let directory = panel.url {
-            model.run("preview_legacy_cfw_profile_migration", ["source_directory": directory.path])
-            { value in
-              guard let item = value as? Record else {
-                model.issue = "Invalid migration preview"
-                return
-              }
-              if item.string("status") == "ready", item["preview_id"] is String {
-                migration = item
-              } else {
-                notice = item["reason"] as? String ?? model.t("No active subscription")
-              }
+          // macOS only admits the user's existing legacy application directory.
+          model.run("preview_legacy_cfw_profile_migration") { value in
+            guard let item = value as? Record else {
+              model.issue = model.t("Invalid service response")
+              return
+            }
+            switch item.string("status") {
+            case "ready" where item["preview_id"] is String:
+              migration = item
+            case "no_active_profile":
+              notice = model.t("No active subscription")
+            case "not_subscription" where item["reason"] is String:
+              notice = item.string("reason")
+            default:
+              model.issue = model.t("Invalid service response")
             }
           }
         }.disabled(model.phase != .off)

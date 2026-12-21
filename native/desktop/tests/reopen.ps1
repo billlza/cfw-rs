@@ -58,7 +58,8 @@ function Use-Desktop([string]$Expected,[string[]]$Clicks,[switch]$ForceExit) {
             }
         }
         if($ForceExit){
-            if(!$p.WaitForExit(15000) -or $p.ExitCode -ne 1){throw 'Force exit code mismatch'}
+            if(!$p.WaitForExit(15000)){throw 'Force exit did not finish'}
+            if($p.ExitCode -ne 1){throw "Force exit returned $($p.ExitCode), expected 1"}
             Write-Output 'INTERACTION PASS force-quit-app'
             return
         }

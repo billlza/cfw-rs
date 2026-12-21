@@ -9,6 +9,20 @@ wstring Shell::activeProfile() const {
     return {};
 }
 
+// A controller can list its synthetic GLOBAL fallback before the actual
+// selector. Respect an explicit picker choice, including a read-only group.
+uint32_t Shell::groupIndex(Array const &groups) const {
+    std::optional<uint32_t> firstSelector;
+    for (uint32_t i = 0; i < groups.Size(); ++i) {
+        auto item = groups.GetAt(i).GetObject();
+        if (!proxyGroup.empty() && text(item, L"name") == proxyGroup)
+            return i;
+        if (!firstSelector && _wcsicmp(text(item, L"kind").c_str(), L"selector") == 0)
+            firstSelector = i;
+    }
+    return firstSelector.value_or(0);
+}
+
 void Shell::proxyPage(wstring const &profile) {
     auto groups = array(object(controller, L"proxies"), L"groups");
     if (!groups.Size()) {
@@ -16,11 +30,9 @@ void Shell::proxyPage(wstring const &profile) {
         return;
     }
     ComboBox picker;
-    int32_t selected = 0;
+    auto selected = static_cast<int32_t>(groupIndex(groups));
     for (auto const &value : groups) {
         auto name = value.GetObject().GetNamedString(L"name");
-        if (name == proxyGroup)
-            selected = static_cast<int32_t>(picker.Items().Size());
         picker.Items().Append(box_value(name));
     }
     picker.SelectedIndex(selected);

@@ -146,6 +146,7 @@ struct Shell {
     std::map<wstring, bool> groupTimeouts;
     unsigned latencyGeneration{};
     wstring activeProfile() const;
+    uint32_t groupIndex(Array const &groups) const;
     void proxyPage(wstring const &profile);
     void providerBatch(wstring const &command, wstring const &profile);
     void testLatency(Array const &options);
@@ -519,12 +520,16 @@ struct Shell {
             call(L"quit_app");
         }
     }
-    void dispose() {
+    void dispose(UINT statusCode = 0) {
         if (tray.hWnd)
             Shell_NotifyIconW(NIM_DELETE, &tray);
         if (original)
             SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(original));
         timer.Stop();
+        // The coordinator has finished restoring OS state. Closing the last
+        // XAML window can terminate with status zero before control returns.
+        if (statusCode != 0)
+            ExitProcess(statusCode);
         window.Close();
     }
 };
@@ -648,10 +653,8 @@ void Shell::receive(Json const &packet) {
     auto data = object(packet, L"data");
     if (name == L"exit") {
         auto statusCode = packet.GetNamedNumber(L"data");
-        dispose();
+        dispose(static_cast<UINT>(statusCode));
         Application::Current().Exit();
-        if (statusCode != 0)
-            ExitProcess(static_cast<UINT>(statusCode));
         return;
     }
     if (name == L"window") {

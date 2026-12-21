@@ -11,10 +11,13 @@ final class DesktopApplication: NSObject, NSApplicationDelegate, NSWindowDelegat
     backing: .buffered, defer: false)
   #if DESKTOP_VALIDATION
     private let model: DesktopModel = {
-      guard let isolated = UserDefaults(suiteName: "com.bill.clashformac.native-validation") else {
+      guard
+        let isolated = UserDefaults(
+          suiteName: "com.bill.clashformac.native-validation.\(UUID().uuidString)")
+      else {
         fatalError("Cannot create the validation preferences domain")
       }
-      return DesktopModel(defaults: isolated)
+      return DesktopModel(defaults: isolated, pasteboard: .withUniqueName())
     }()
   #else
     private let model = DesktopModel(defaults: .standard)

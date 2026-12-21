@@ -371,7 +371,7 @@ void Shell::overview() {
     wstring node = tr(L"Choose node"), profile = tr(L"No profile");
     auto groups = array(object(controller, L"proxies"), L"groups");
     if (groups.Size()) {
-        auto group = groups.GetAt(0).GetObject();
+        auto group = groups.GetAt(groupIndex(groups)).GetObject();
         node = text(group, L"now", tr(L"Not provided"));
         if (groups.Size() > 1)
             node = text(group, L"name") + L" · " + node;

@@ -258,6 +258,7 @@ struct LiveConnections: View {
         text: Binding(get: { search.text }, set: { search = ListSearch($0) })
       )
       .textFieldStyle(.roundedBorder)
+      .accessibilityLabel(model.t("Search domains, processes or rules"))
       if search.literal { Text(model.t("Plain text search")).font(.caption) }
       Picker("", selection: $order) {
         ForEach(ConnectionSort.allCases, id: \.self) { sort in
@@ -363,9 +364,20 @@ struct LiveConnections: View {
             model.detail = nil
           } label: {
             Image(systemName: "xmark")
+          }.accessibilityLabel(model.t("Close"))
+        }
+        HStack {
+          Text(host(row)).textSelection(.enabled)
+          let address = host(row)
+          if !address.isEmpty && address != "—" {
+            Button(model.t("Copy host")) {
+              model.pasteboard.clearContents()
+              if !model.pasteboard.setString(address, forType: .string) {
+                model.issue = model.t("Unable to copy host")
+              }
+            }
           }
         }
-        Text(host(row)).textSelection(.enabled)
         Divider()
         Text(model.t("Connection path")).bold()
         ForEach(

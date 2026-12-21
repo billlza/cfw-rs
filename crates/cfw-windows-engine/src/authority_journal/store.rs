@@ -15,7 +15,8 @@ pub(crate) struct AppendTiming {
     pub locks: Duration,
     pub recovery: Duration,
     pub set: Duration,
-    pub flush: Duration,
+    pub commit: Duration,
+    pub commits: u32,
     pub journal: Duration,
     pub head: Duration,
 }
@@ -23,12 +24,13 @@ impl std::fmt::Display for AppendTiming {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "total_us={} locks_us={} recovery_us={} set_us={} flush_us={} journal_us={} head_us={}",
+            "total_us={} locks_us={} recovery_us={} set_us={} commit_us={} commits={} journal_us={} head_us={}",
             self.total.as_micros(),
             self.locks.as_micros(),
             self.recovery.as_micros(),
             self.set.as_micros(),
-            self.flush.as_micros(),
+            self.commit.as_micros(),
+            self.commits,
             self.journal.as_micros(),
             self.head.as_micros()
         )
@@ -256,7 +258,7 @@ impl WindowsAuthorityJournal {
                 .cloned()
                 .ok_or(JournalStoreError::StoreIdentity)
         })();
-        (timing.set, timing.flush) = guard.write_times();
+        (timing.set, timing.commit, timing.commits) = guard.write_times();
         finish(result, guard.release())
     }
 

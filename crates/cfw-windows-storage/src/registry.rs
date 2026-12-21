@@ -34,6 +34,8 @@ pub enum MachineRecordError {
     UnsafeKey,
     #[error("machine record changed before compare-and-swap")]
     Conflict,
+    #[error("machine record registry transaction did not confirm commit (outcome {0})")]
+    UnconfirmedCommit(u32),
     #[error("machine record readback differs from its publication")]
     ReadbackMismatch,
     #[error("machine record native {operation}: {source}")]
@@ -71,6 +73,55 @@ impl Drop for Key {
     }
 }
 
+mod transaction;
+use transaction::RegistryTransaction;
+
+impl Key {
+    fn read(&self) -> Result<Option<Vec<u8>>, MachineRecordError> {
+        let mut kind = 0;
+        let mut length = 0;
+        let name = wide(VALUE);
+        let status = unsafe {
+            RegQueryValueExW(
+                self.0,
+                name.as_ptr(),
+                null(),
+                &mut kind,
+                null_mut(),
+                &mut length,
+            )
+        };
+        if status == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        if status != ERROR_SUCCESS {
+            return Err(native("measure value", status));
+        }
+        if kind != REG_BINARY || length == 0 || length as usize > MAXIMUM {
+            return Err(MachineRecordError::InvalidValue);
+        }
+        let mut bytes = vec![0; length as usize];
+        let capacity = length;
+        let status = unsafe {
+            RegQueryValueExW(
+                self.0,
+                name.as_ptr(),
+                null(),
+                &mut kind,
+                bytes.as_mut_ptr(),
+                &mut length,
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return Err(native("read value", status));
+        }
+        if kind != REG_BINARY || length != capacity {
+            return Err(MachineRecordError::InvalidValue);
+        }
+        Ok(Some(bytes))
+    }
+}
+
 /// No caller-selected hive/path or identity. A scope comes from the trusted
 /// service installation. Case folding agrees with registry key equivalence.
 pub struct PrivateMachineRecord {
@@ -80,8 +131,9 @@ pub struct PrivateMachineRecord {
 pub struct MachineRecordGuard<'a> {
     record: &'a PrivateMachineRecord,
     mutex: PrivateUserMutex,
-    flush_time: std::cell::Cell<Duration>,
+    commit_time: std::cell::Cell<Duration>,
     set_time: std::cell::Cell<Duration>,
+    commits: std::cell::Cell<u32>,
 }
 
 impl PrivateMachineRecord {
@@ -110,8 +162,9 @@ impl PrivateMachineRecord {
         Ok(MachineRecordGuard {
             record: self,
             mutex: PrivateUserMutex::acquire(&purpose, timeout)?,
-            flush_time: Default::default(),
+            commit_time: Default::default(),
             set_time: Default::default(),
+            commits: Default::default(),
         })
     }
 
@@ -214,52 +267,16 @@ impl MachineRecordGuard<'_> {
         let Some(key) = self.record.key(false)? else {
             return Ok(None);
         };
-        let mut kind = 0;
-        let mut length = 0;
-        let name = wide(VALUE);
-        let status = unsafe {
-            RegQueryValueExW(
-                key.0,
-                name.as_ptr(),
-                null(),
-                &mut kind,
-                null_mut(),
-                &mut length,
-            )
-        };
-        if status == ERROR_FILE_NOT_FOUND {
-            return Ok(None);
-        }
-        if status != ERROR_SUCCESS {
-            return Err(native("measure value", status));
-        }
-        if kind != REG_BINARY || length == 0 || length as usize > MAXIMUM {
-            return Err(MachineRecordError::InvalidValue);
-        }
-        let mut bytes = vec![0; length as usize];
-        let capacity = length;
-        let status = unsafe {
-            RegQueryValueExW(
-                key.0,
-                name.as_ptr(),
-                null(),
-                &mut kind,
-                bytes.as_mut_ptr(),
-                &mut length,
-            )
-        };
-        if status != ERROR_SUCCESS {
-            return Err(native("read value", status));
-        }
-        if kind != REG_BINARY || length != capacity {
-            return Err(MachineRecordError::InvalidValue);
-        }
-        Ok(Some(bytes))
+        key.read()
     }
 
-    /// Wall time in the native write and hive flush calls while holding this guard.
-    pub fn write_times(&self) -> (Duration, Duration) {
-        (self.set_time.get(), self.flush_time.get())
+    /// Native value write time, synchronous commit time and completed update count.
+    pub fn write_times(&self) -> (Duration, Duration, u32) {
+        (
+            self.set_time.get(),
+            self.commit_time.get(),
+            self.commits.get(),
+        )
     }
 
     pub fn compare_exchange(
@@ -281,30 +298,17 @@ impl MachineRecordGuard<'_> {
                 .record
                 .key(true)?
                 .ok_or(MachineRecordError::UnsafeKey)?;
-            let started = std::time::Instant::now();
-            let status = unsafe {
-                RegSetValueExW(
-                    key.0,
-                    wide(VALUE).as_ptr(),
-                    0,
-                    REG_BINARY,
-                    replacement.as_ptr(),
-                    replacement.len() as u32,
-                )
-            };
-            self.set_time
-                .set(self.set_time.get().saturating_add(started.elapsed()));
-            if status != ERROR_SUCCESS {
-                return Err(native("write value", status));
-            }
-            let started = std::time::Instant::now();
-            let status = unsafe { RegFlushKey(key.0) };
-            self.flush_time
-                .set(self.flush_time.get().saturating_add(started.elapsed()));
-            if status != ERROR_SUCCESS {
-                return Err(native("flush value", status));
-            }
+            // Each pending/committed anchor has its own synchronous commit.
+            // Never hold a registry transaction across journal or head I/O.
+            let transaction = RegistryTransaction::begin()?;
+            let set = transaction.stage(&key, expected, replacement)?;
+            self.set_time.set(self.set_time.get().saturating_add(set));
             drop(key);
+            let started = std::time::Instant::now();
+            transaction.commit()?;
+            self.commit_time
+                .set(self.commit_time.get().saturating_add(started.elapsed()));
+            self.commits.set(self.commits.get().saturating_add(1));
             if self.read()?.as_deref() != Some(replacement) {
                 return Err(MachineRecordError::ReadbackMismatch);
             }
@@ -325,21 +329,10 @@ impl MachineRecordGuard<'_> {
             .namespace(false)?
             .ok_or(MachineRecordError::UnsafeKey)?;
         let outcome = (|| {
-            let status = unsafe {
-                RegDeleteKeyExW(
-                    parent.0,
-                    wide(&self.record.scope).as_ptr(),
-                    KEY_WOW64_64KEY,
-                    0,
-                )
-            };
-            if status != ERROR_SUCCESS {
-                return Err(native("delete record", status));
-            }
-            let status = unsafe { RegFlushKey(parent.0) };
-            if status != ERROR_SUCCESS {
-                return Err(native("flush deletion", status));
-            }
+            let transaction = RegistryTransaction::begin()?;
+            transaction.delete(&parent, &self.record.scope)?;
+            transaction.commit()?;
+            drop(parent);
             if self.read()?.is_some() {
                 return Err(MachineRecordError::ReadbackMismatch);
             }

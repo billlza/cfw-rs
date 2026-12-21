@@ -70,21 +70,49 @@ function Invoke-UiStep([string]$name) {
     }
     return $result
 }
-function Write-RuntimeFailureCategories {
+function Write-RuntimeDiagnostics([switch]$RequirePeak) {
     # The service keeps the last fault per stage. Its private records can
     # include paths and addresses. Report only a fixed category and stage,
     # before attempting Quit or MSI removal can replace those records.
     $directory=Join-Path $env:ProgramData 'Clash for Windows\authority-v1\diagnostics'
-    $capture=Join-Path $evidence 'failure-categories'
-    $null=& robocopy $directory $capture 'last-runtime-error-*.json' /B /R:0 /W:0 /NJH /NJS /NP
-    if($LASTEXITCODE -ge 8){Write-Warning "Service diagnostics unavailable (copy exit $LASTEXITCODE)";return}
+    # Robocopy returns 1 when files were copied. Keep its exit status local
+    # to this process, and never forward paths or command output to the log.
+    $capture=Join-Path $evidence ('diagnostics-'+[guid]::NewGuid())
+    $start=[Diagnostics.ProcessStartInfo]::new((Join-Path ([Environment]::GetFolderPath('System')) 'robocopy.exe'))
+    $start.UseShellExecute=$false
+    $start.RedirectStandardOutput=$true
+    $start.RedirectStandardError=$true
+    foreach($arg in @($directory,$capture,'last-runtime-error-*.json','/B','/R:0','/W:0','/NJH','/NJS','/NP','/NFL','/NDL')){
+        $start.ArgumentList.Add($arg)
+    }
+    $copy=[Diagnostics.Process]::Start($start)
+    try{
+        $stdout=$copy.StandardOutput.BaseStream.CopyToAsync([IO.Stream]::Null)
+        $stderr=$copy.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+        if(!$copy.WaitForExit(15000)){
+            $copy.Kill()
+            throw 'Service diagnostic copy timed out'
+        }
+        [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout,$stderr))
+        if($copy.ExitCode -notin 0,1){throw "Unexpected diagnostic copy result $($copy.ExitCode)"}
+    }finally{$copy.Dispose()}
     $seen=0
     $peak=Join-Path $capture 'last-runtime-error-journal_peak.json'
     if(Test-Path -LiteralPath $peak){
-        $line=(Get-Content -LiteralPath $peak -Raw|ConvertFrom-Json).error
-        if($line -cnotmatch '^[a-zA-Z]{1,32} total_us=\d+ locks_us=\d+ recovery_us=\d+ set_us=\d+ flush_us=\d+ journal_us=\d+ head_us=\d+$'){throw 'Malformed journal timing record'}
+        $timing=Get-Content -LiteralPath $peak -Raw | ConvertFrom-Json
+        $line=[string]$timing.error
+        if($timing.stage -cne 'journal_peak' -or $line -cnotmatch '\A[a-zA-Z]{1,32} total_us=(\d+) locks_us=\d+ recovery_us=\d+ set_us=\d+ commit_us=(\d+) commits=(\d+) journal_us=\d+ head_us=\d+\z'){throw 'Malformed journal timing record'}
         Write-Host "Authority journal peak $line"
-    }
+        if($RequirePeak){
+            $total=[uint64]$Matches[1]
+            $committing=[uint64]$Matches[2]
+            $count=[uint32]$Matches[3]
+            $service=Get-CimInstance -ClassName Win32_Service -Filter "Name='CFWAuthority'"
+            if(!$service.ProcessId -or $timing.process_id -ne $service.ProcessId){throw 'Stale journal timing record'}
+            if($count -lt 2 -or !$total -or $committing -gt $total){throw 'Incomplete registry publication'}
+            if($total -ge 5000000){throw 'Journal exhausted the five-second service deadline'}
+        }
+    }elseif($RequirePeak){throw 'Missing journal timing record'}
     foreach($step in 'connection','request_admission','request_deadline','request_rejection','reply','lease_ending','supervision','service') {
         $file=Join-Path $capture "last-runtime-error-$step.json"
         if(!(Test-Path -LiteralPath $file)){continue}
@@ -113,6 +141,7 @@ function Write-RuntimeFailureCategories {
         }
         $seen++
         Write-Host "Last service diagnostic for $step = $kind"
+        if($RequirePeak -and $step -ceq 'request_deadline'){throw 'Service command deadline exceeded'}
     }
     if(!$seen){Write-Host 'No recorded service errors'}
 }
@@ -239,7 +268,7 @@ try {
         }
         if ($failures.Count) {throw "Failed interaction sessions: $($failures -join ', ')"}
     }
-    Write-RuntimeFailureCategories
+    Write-RuntimeDiagnostics -RequirePeak
 } catch {
     # Keep the failed assertion and report only a fixed diagnostic category.
     # Probe stderr can contain addresses and must stay on the runner.
@@ -254,7 +283,7 @@ try {
         }
         Write-Host "Native probe failed ($category)"
     }
-    try {Write-RuntimeFailureCategories}
+    try {Write-RuntimeDiagnostics}
     catch {Write-Warning 'Could not classify the last service diagnostics'}
     if($launch -and $worker -and !$worker.HasExited){
         try {Invoke-UiStep 'quit'}

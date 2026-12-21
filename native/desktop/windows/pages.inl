@@ -1071,8 +1071,12 @@ void Shell::workspace() {
                 }
                 add(actions,
                     button(tr(L"Show in folder"), [this, args] { call(L"reveal_profile", args); }));
-                add(actions, button(tr(L"Edit externally"),
-                                    [this, args] { call(L"open_profile_externally", args); }));
+                auto edit = button(tr(L"Edit externally"),
+                                   [this, args] { call(L"open_profile_externally", args); });
+                auto hint = tr(L"Uses your default JSON app, or your text editor if none is set.");
+                Automation::AutomationProperties::SetHelpText(edit, hint);
+                ToolTipService::SetToolTip(edit, box_value(hstring(hint)));
+                add(actions, edit);
                 if (!flag(p, L"active") && !flag(p, L"selected"))
                     add(actions, button(tr(L"Delete"), [this, args] {
                             confirm(tr(L"Delete profile?"),

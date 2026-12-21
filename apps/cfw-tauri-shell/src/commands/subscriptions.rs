@@ -569,6 +569,7 @@ pub(crate) async fn reveal_profile(
 }
 
 /// Opens the stored profile envelope with the user's default application.
+/// On Windows an unassociated JSON file uses the default text editor.
 ///
 /// The envelope is integrity-checked, so an external edit is rejected on the
 /// next read; `save_profile_text` is the supported way to change a profile.

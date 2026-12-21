@@ -1,5 +1,5 @@
 //! Native shell dispatch on one bounded STA worker. Inputs are data, never a
-//! command line, shell script, executable override or process arguments.
+//! command line, shell script, executable path or process arguments.
 use anyhow::{Context, bail};
 use std::{
     os::windows::ffi::OsStrExt,
@@ -18,8 +18,9 @@ use windows_sys::Win32::{
     },
     UI::{
         Shell::{
-            Common::ITEMIDLIST, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
-            SHOpenFolderAndSelectItems, SHParseDisplayName, ShellExecuteExW,
+            ASSOCF_INIT_IGNOREUNKNOWN, ASSOCF_NOTRUNCATE, ASSOCSTR_PROGID, AssocQueryStringW,
+            Common::ITEMIDLIST, SEE_MASK_CLASSNAME, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC,
+            SHELLEXECUTEINFOW, SHOpenFolderAndSelectItems, SHParseDisplayName, ShellExecuteExW,
         },
         WindowsAndMessaging::SW_SHOWNORMAL,
     },
@@ -32,6 +33,7 @@ const TIMEOUT: Duration = Duration::from_secs(8);
 
 enum Operation {
     Open(Vec<u16>),
+    OpenProfile(Vec<u16>),
     Reveal(Vec<u16>),
 }
 
@@ -58,9 +60,16 @@ pub fn open_windows_external_url(value: &str) -> anyhow::Result<()> {
 pub fn open_windows_path(path: &Path, reveal: bool) -> anyhow::Result<()> {
     let target = path_target(path)?;
     // Missing paths are errors before any shell association is activated.
-    let _metadata = std::fs::metadata(path).context("application-owned path is unavailable")?;
+    let metadata = std::fs::metadata(path).context("application-owned path is unavailable")?;
     dispatch(if reveal {
         Operation::Reveal(target)
+    } else if metadata.is_file()
+        && path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with(".profile.json"))
+    {
+        Operation::OpenProfile(target)
     } else {
         Operation::Open(target)
     })
@@ -152,22 +161,21 @@ fn execute(operation: Operation) -> anyhow::Result<()> {
     }
     let _apartment = Apartment;
     match operation {
-        Operation::Open(target) => {
-            let verb: Vec<u16> = "open\0".encode_utf16().collect();
-            let mut information = SHELLEXECUTEINFOW {
-                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-                fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
-                lpVerb: verb.as_ptr(),
-                lpFile: target.as_ptr(),
-                nShow: SW_SHOWNORMAL,
-                ..Default::default()
+        Operation::Open(target) => open(&target, None),
+        Operation::OpenProfile(target) => {
+            // Keep a real JSON association, including packaged applications.
+            // With no association the generic OpenWith delegate can accept the
+            // request without presenting an editor. Choose the user's text
+            // handler only in that case and before dispatching anything.
+            let text_class = if default_class(".json")?.is_none() {
+                Some(
+                    default_class(".txt")?
+                        .context("No default JSON or text editor is configured")?,
+                )
+            } else {
+                None
             };
-            // SAFETY: strings remain live, no parameter vector or executable
-            // override is supplied, and COM is initialized on this STA worker.
-            if unsafe { ShellExecuteExW(&mut information) } == 0 {
-                return Err(std::io::Error::last_os_error()).context("Windows shell dispatch");
-            }
-            Ok(())
+            open(&target, text_class.as_deref())
         }
         Operation::Reveal(target) => {
             let mut item = null_mut();
@@ -194,6 +202,68 @@ fn execute(operation: Operation) -> anyhow::Result<()> {
     }
 }
 
+/// Query only the registered program ID. No command or executable path is
+/// read from the association or supplied by the document.
+fn default_class(extension: &str) -> anyhow::Result<Option<Vec<u16>>> {
+    let extension: Vec<u16> = extension.encode_utf16().chain([0]).collect();
+    let mut id = vec![0u16; 1024];
+    let mut length = id.len() as u32;
+    // SAFETY: both inputs are terminated and the writable buffer holds
+    // length UTF-16 code units. An oversized ID must not be truncated.
+    let status = unsafe {
+        AssocQueryStringW(
+            ASSOCF_INIT_IGNOREUNKNOWN | ASSOCF_NOTRUNCATE,
+            ASSOCSTR_PROGID,
+            extension.as_ptr(),
+            windows_sys::core::w!("open"),
+            id.as_mut_ptr(),
+            &mut length,
+        )
+    };
+    checked_class(status, id, length as usize)
+}
+
+fn checked_class(status: i32, mut id: Vec<u16>, length: usize) -> anyhow::Result<Option<Vec<u16>>> {
+    // HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION). All other failures are
+    // indeterminate, so do not select a different handler on those paths.
+    if status == 0x8007_0483u32 as i32 {
+        return Ok(None);
+    }
+    if status != 0
+        || !(2..=id.len()).contains(&length)
+        || id[length - 1] != 0
+        || id[..length - 1].contains(&0)
+    {
+        bail!("cannot identify default document application ({status:#x})");
+    }
+    id.truncate(length);
+    Ok(Some(id))
+}
+
+fn open(target: &[u16], class: Option<&[u16]>) -> anyhow::Result<()> {
+    if target.last() != Some(&0) || class.is_some_and(|s| s.last() != Some(&0)) {
+        bail!("Windows shell strings must be terminated");
+    }
+    let mut information = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: windows_sys::core::w!("open"),
+        lpFile: target.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
+    };
+    if let Some(class) = class {
+        information.fMask |= SEE_MASK_CLASSNAME;
+        information.lpClass = class.as_ptr();
+    }
+    // SAFETY: the caller owns both terminated strings for the duration of
+    // this synchronous call on the STA. There is no parameter vector.
+    if unsafe { ShellExecuteExW(&mut information) } == 0 {
+        return Err(std::io::Error::last_os_error()).context("Windows shell dispatch");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,6 +287,27 @@ mod tests {
             let target = path_target(Path::new(path)).unwrap();
             assert_eq!(target.last(), Some(&0));
         }
+    }
+
+    #[test]
+    fn only_an_absent_association_allows_a_different_handler() {
+        assert!(
+            checked_class(0x8007_0483u32 as i32, vec![], 0)
+                .unwrap()
+                .is_none()
+        );
+        for status in [1, 0x8007_0005u32 as i32, 0x8000_4003u32 as i32] {
+            assert!(checked_class(status, vec![65, 0], 2).is_err());
+        }
+        for invalid in [vec![], vec![0], vec![65, 66], vec![65, 0, 66, 0]] {
+            let size = invalid.len();
+            assert!(checked_class(0, invalid, size).is_err());
+        }
+        assert!(checked_class(0, vec![65, 0], 3).is_err());
+        assert_eq!(
+            checked_class(0, vec![65, 0, 0], 2).unwrap(),
+            Some(vec![65, 0])
+        );
     }
 
     #[test]

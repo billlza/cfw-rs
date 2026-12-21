@@ -177,6 +177,9 @@ public static class DesktopTray {
             $tray=[DesktopTray]::HasTaskbar()
         }while(!$tray -and [DateTime]::UtcNow -lt $until)
     }
+    # The feedback page is usable before Rust has published its first
+    # tray menu. Wait for startup admission before inspecting registration.
+    Require { $reload=Has-Button 'Reload'; $reload -and $reload.Current.IsEnabled } 20
     Click 'About & Feedback'
     $quit=Wait-For {Has-Button 'Quit Clash for Windows'}
     $registered=$quit.Current.HelpText -ceq (Get-Label 'Closing the window keeps the app in the notification area.')

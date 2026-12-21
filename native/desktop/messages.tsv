@@ -143,6 +143,7 @@ Matched rule	命中规则	符合規則	一致したルール
 Profile text	配置文本	設定文字	設定テキスト
 Profile file path	配置文件路径	設定檔路徑	設定ファイルのパス
 Edit externally	外部编辑	外部編輯	外部で編集
+Uses your default JSON app, or your text editor if none is set.	使用默认 JSON 应用，未设置时使用默认文本编辑器。	使用預設 JSON 應用程式，未設定時使用預設文字編輯器。	既定の JSON アプリで開きます。未設定の場合は既定のテキストエディターを使用します。
 Update proxy providers	更新代理	更新代理	プロキシを更新
 Update rule providers	更新规则	更新規則	ルールを更新
 Check for updates automatically	自动检查更新	自動檢查更新	自動的に更新を確認

@@ -647,7 +647,8 @@ void Shell::observe() {
     call(L"geometry", out);
 }
 void Shell::registerTray() {
-    if (tray.hWnd && Shell_NotifyIconW(NIM_MODIFY, &tray))
+    const bool registered = tray.hWnd != nullptr;
+    if (registered && Shell_NotifyIconW(NIM_MODIFY, &tray))
         return;
     tray.cbSize = sizeof(tray);
     tray.hWnd = hwnd;
@@ -662,6 +663,9 @@ void Shell::registerTray() {
         if (!IsWindowVisible(hwnd))
             ShowWindow(hwnd, SW_SHOW);
     }
+    // About can already be visible when startup finishes or Explorer restarts.
+    if (page == 8 && registered != (tray.hWnd != nullptr))
+        render();
 }
 
 void Shell::showTray() {

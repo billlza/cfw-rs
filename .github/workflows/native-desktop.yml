@@ -7,7 +7,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: native-desktop-${{ github.sha }}
+  # Supersede older pushes on this ref without cancelling a manual run or another caller.
+  group: native-desktop-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   macos-update-tests:

@@ -3049,6 +3049,44 @@ def _read_capture_password() -> bytearray | None:
         return None
 
 
+def _capture_operator_name() -> str:
+    """Bind tcpdump's name-based -Z target to the ordinary real user."""
+    uid = os.getuid()
+    if uid == 0 or os.geteuid() != uid:
+        raise _error("packet capture must be coordinated by the ordinary release account")
+    try:
+        account = pwd.getpwuid(uid)
+    except (KeyError, OSError) as error:
+        raise _error("packet capture operator account is unavailable") from error
+
+    # Keep the original ASCII short-name and total length limits. A directory
+    # account can also have one @ qualifier with nonempty dot-separated labels.
+    # Never trim, case-fold or strip that qualifier to find a local account.
+    name = account.pw_name
+    if account.pw_uid != uid or not isinstance(name, str) or not 1 <= len(name) <= 255:
+        raise _error("packet capture operator account is not canonical")
+    local, separator, realm = name.partition("@")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", local) or (
+        separator and not all(
+            re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", label) for label in realm.split(".")
+        )
+    ):
+        raise _error("packet capture operator account is not canonical")
+
+    # tcpdump resolves -Z with getpwnam and uses both the UID and primary
+    # group. Refuse inconsistent directory results before asking for sudo.
+    try:
+        target = pwd.getpwnam(name)
+    except KeyError:
+        # getpwnam's KeyError can contain the operator's full account name.
+        raise _error("packet capture operator name is unavailable") from None
+    except OSError as error:
+        raise _error("packet capture operator name is unavailable") from error
+    if target.pw_uid != uid or target.pw_gid != account.pw_gid or target.pw_name != name:
+        raise _error("packet capture operator identity differs between UID and name lookups")
+    return name
+
+
 def _capture_command_argv(interface: str, filter_argv: Iterable[str]) -> list[str]:
     """Open BPF with administrator authority, then capture as the operator.
 
@@ -3062,18 +3100,9 @@ def _capture_command_argv(interface: str, filter_argv: Iterable[str]) -> list[st
     CAPTURE_SETTLE_SECONDS).
     The same fixed argv is used for execution and receipt verification.
     """
-    uid = os.getuid()
-    if uid == 0 or os.geteuid() != uid:
-        raise _error("packet capture must be coordinated by the ordinary release account")
-    try:
-        account = pwd.getpwuid(uid)
-    except KeyError as error:
-        raise _error("packet capture operator account is unavailable") from error
-    if account.pw_uid != uid or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,254}", account.pw_name):
-        raise _error("packet capture operator account is not canonical")
     return [
         "/usr/bin/sudo", "-S", "-p", "CFM capture authorization: ", "--", "/usr/sbin/tcpdump",
-        "-Z", account.pw_name, "--immediate-mode",
+        "-Z", _capture_operator_name(), "--immediate-mode",
         "-U", "-n", "-s", str(MAX_SNAPLEN), "-i", interface,
         "-c", str(CAPTURE_PACKET_CAP), "-w", "-", *filter_argv,
     ]

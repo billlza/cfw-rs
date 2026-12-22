@@ -1254,6 +1254,14 @@ def observed_replacement_output() -> str:
 class RuntimeFixture:
     def __init__(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
+        # The caller can register cleanup only after construction succeeds.
+        try:
+            self._initialize()
+        except BaseException:
+            self.cleanup()
+            raise
+
+    def _initialize(self) -> None:
         self.repository = Path(self.temporary.name).resolve()
         self.acceptance, self.raw_root = _fixed_paths(self.repository)
         self.acceptance.parent.mkdir(parents=True)
@@ -1959,6 +1967,81 @@ class GARuntimeDmgLauncherTests(unittest.TestCase):
                 self.assertNotIn("\x1b", "".join(notes))
 
 
+class CaptureOperatorIdentityTests(unittest.TestCase):
+    @staticmethod
+    def account(name: str, *, uid: int = 501, gid: int = 20) -> SimpleNamespace:
+        return SimpleNamespace(pw_name=name, pw_uid=uid, pw_gid=gid)
+
+    def setUp(self) -> None:
+        self.enterContext(patch.object(ga_runtime.os, "getuid", return_value=501))
+        self.enterContext(patch.object(ga_runtime.os, "geteuid", return_value=501))
+
+    def test_drop_target_round_trips_the_complete_system_name_as_one_argument(self) -> None:
+        for name in ("_release-1.2", "User_1@Research.Example", "u@LAB", "u" * 253 + "@x"):
+            with (
+                self.subTest(name=name),
+                patch.object(ga_runtime.pwd, "getpwuid", return_value=self.account(name)) as by_uid,
+                patch.object(ga_runtime.pwd, "getpwnam", return_value=self.account(name)) as by_name,
+                patch.dict(os.environ, USER="other", LOGNAME="other"),
+            ):
+                argv = ga_runtime._capture_command_argv("utun6", ())
+                self.assertEqual(argv[5:9], ["/usr/sbin/tcpdump", "-Z", name, "--immediate-mode"])
+                by_uid.assert_called_once_with(501)
+                by_name.assert_called_once_with(name)
+
+    def test_unsafe_or_ambiguous_names_are_rejected_before_name_lookup(self) -> None:
+        for name in (
+            "", "-Z", "501", "a b", "a\n", "a\0b", "a/b", "a:b", "a;cmd", "a@",
+            "@lab", "a@@lab", "a@b@lab", "a@-lab", "a@.lab", "a@lab..org", "a@lab.",
+            "a@lab b", "a@lab\n", "a＠lab", "a" * 256, "u" * 254 + "@x",
+        ):
+            with (
+                self.subTest(name=repr(name)),
+                patch.object(ga_runtime.pwd, "getpwuid", return_value=self.account(name)),
+                patch.object(ga_runtime.pwd, "getpwnam") as by_name,
+            ):
+                with self.assertRaisesRegex(GARuntimeAcceptanceError, "not canonical"):
+                    ga_runtime._capture_command_argv("utun6", ())
+                by_name.assert_not_called()
+
+    def test_numeric_lookup_cannot_return_another_uid(self) -> None:
+        with (
+            patch.object(ga_runtime.pwd, "getpwuid", return_value=self.account("alice", uid=502)),
+            patch.object(ga_runtime.pwd, "getpwnam") as by_name,
+            self.assertRaises(GARuntimeAcceptanceError),
+        ):
+            ga_runtime._capture_command_argv("utun6", ())
+        by_name.assert_not_called()
+
+    def test_name_lookup_must_match_the_uid_primary_group_and_exact_spelling(self) -> None:
+        for name in ("alice", "alice@lab.example"):
+            for other in (
+                self.account(name, uid=0), self.account(name, uid=502),
+                self.account(name, gid=0), self.account(name, gid=21),
+                self.account(name.upper()), self.account("alias"),
+            ):
+                with (
+                    self.subTest(name=name, other=other),
+                    patch.object(ga_runtime.pwd, "getpwuid", return_value=self.account(name)),
+                    patch.object(ga_runtime.pwd, "getpwnam", return_value=other),
+                    self.assertRaisesRegex(GARuntimeAcceptanceError, "identity"),
+                ):
+                    ga_runtime._capture_command_argv("utun6", ())
+
+    def test_directory_lookup_errors_cannot_select_a_fallback_operator(self) -> None:
+        for lookup in ("getpwuid", "getpwnam"):
+            for error in (KeyError("unknown"), OSError("directory offline")):
+                with (
+                    self.subTest(lookup=lookup, error=type(error)),
+                    patch.object(ga_runtime.pwd, "getpwuid", return_value=self.account("alice")) as by_uid,
+                    patch.object(ga_runtime.pwd, "getpwnam") as by_name,
+                    self.assertRaisesRegex(GARuntimeAcceptanceError, "unavailable"),
+                ):
+                    resolver = by_uid if lookup == "getpwuid" else by_name
+                    resolver.side_effect = error
+                    ga_runtime._capture_command_argv("utun6", ())
+
+
 class GARuntimeAcceptanceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fixture = RuntimeFixture()
@@ -1970,6 +2053,16 @@ class GARuntimeAcceptanceTests(unittest.TestCase):
         del capture["argv"][position:position + 2]
         self.fixture.write_all()
         with self.assertRaises(GARuntimeAcceptanceError):
+            self.fixture.seal()
+        self.assertFalse(self.fixture.acceptance.exists())
+
+    def test_capture_receipt_cannot_substitute_another_drop_target(self) -> None:
+        capture = self.fixture.documents["tcp-traffic.json"]["capture_command"]
+        position = capture["argv"].index("-Z") + 1
+        name = capture["argv"][position]
+        capture["argv"][position] = name.partition("@")[0] if "@" in name else name + "@example"
+        self.fixture.write_all()
+        with self.assertRaisesRegex(GARuntimeAcceptanceError, "command identity"):
             self.fixture.seal()
         self.assertFalse(self.fixture.acceptance.exists())
 
@@ -5184,6 +5277,30 @@ class GARuntimeCollectorTests(unittest.TestCase):
         runtime.environment = {}
         runtime._capture_password = bytearray()
         return runtime
+
+    def test_missing_drop_target_stops_before_authorization(self) -> None:
+        runtime = self._capture_runtime()
+        with (
+            patch.object(ga_runtime.pwd, "getpwnam", side_effect=KeyError("unknown")),
+            patch.object(ga_runtime.sys.stdin, "isatty", return_value=True),
+            patch.object(ga_runtime, "_read_capture_password", return_value=None) as prompt,
+            patch.object(ga_runtime, "run_bounded_process") as runner,
+            self.assertRaisesRegex(GARuntimeAcceptanceError, "operator name is unavailable"),
+        ):
+            runtime.require_capture_authority()
+        prompt.assert_not_called()
+        runner.assert_not_called()
+
+    def test_failed_account_lookup_cleans_partial_fixture_before_unwinding(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        with (
+            patch.object(tempfile, "TemporaryDirectory", return_value=temporary),
+            patch.object(ga_runtime.pwd, "getpwnam", side_effect=KeyError("unknown")),
+            self.assertRaisesRegex(GARuntimeAcceptanceError, "operator name is unavailable"),
+        ):
+            RuntimeFixture()
+        self.assertFalse(Path(temporary.name).exists())
 
     def test_capture_authorization_precedes_any_collection_state(self) -> None:
         # A run without a terminal, a mistyped password or an interrupt at the

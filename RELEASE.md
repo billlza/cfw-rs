@@ -1697,8 +1697,12 @@ never adopted.
    Packet capture needs administrator authorization to open macOS BPF devices.
    The collector requests and proves it before it records anything, sends
    credentials only through a private input pipe, and runs tcpdump with `-Z`
-   to drop back to the release account after opening the device. Each capture
-   is bounded by its exact test filter, a 32-packet cap and the exercise
+   to drop back to the release account after opening the device. The collector
+   looks up the real UID and passes the full system login name, including
+   any `@domain` qualifier, as one argument. Looking up that name must return
+   the same UID, primary group and exact name. If either lookup fails or the
+   results differ, collection stops before requesting authorization. Each
+   capture is bounded by its exact test filter, a 32-packet cap and the exercise
    timeout, and is stopped by time (see the capture rules below). An operator
    restoring a live CFM session must complete this authorization before
    stopping that session. Start `collect` from an interactive terminal. There

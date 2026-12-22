@@ -43,6 +43,10 @@ pub(super) fn cleanup(path: &Path, scope: &str) -> Result<()> {
     if let Some(bytes) = guard.read().map_err(|e| e.to_string())? {
         guard.remove(&bytes).map_err(|e| e.to_string())?;
     }
+    let file = WindowsAuthorityJournal::fixture_anchor_path(scope).map_err(|e| e.to_string())?;
+    if file.try_exists().map_err(|e| e.to_string())? {
+        std::fs::remove_file(&file).map_err(|e| e.to_string())?;
+    }
     guard.release().map_err(|e| e.to_string())?;
     if path.try_exists().map_err(|e| e.to_string())? {
         std::fs::remove_dir_all(path).map_err(|e| e.to_string())?;
@@ -217,16 +221,92 @@ fn make_temporary(path: &Path, name: &str, data: &[u8]) -> Result<()> {
     replace(path, "fixture-staging", data)?;
     std::fs::rename(path.join("fixture-staging"), path.join(name)).map_err(|e| e.to_string())
 }
-fn anchor(scope: &str) -> Result<JournalAnchor> {
+fn registration(scope: &str) -> Result<Vec<u8>> {
     let record = PrivateMachineRecord::new(scope).map_err(|e| e.to_string())?;
     let guard = record.lock(LIMIT).map_err(|e| e.to_string())?;
     let bytes = guard
         .read()
         .map_err(|e| e.to_string())?
         .ok_or("missing fixture anchor")?;
-    let anchor = JournalAnchor::decode(&bytes).map_err(|e| e.to_string())?;
     guard.release().map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+fn anchor(scope: &str) -> Result<JournalAnchor> {
+    let binding = registration(scope)?;
+    assert_eq!(binding.len(), 40);
+    assert!(binding.starts_with(b"CFW-AN1\0"));
+    let path = WindowsAuthorityJournal::fixture_anchor_path(scope).map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let payload = bytes
+        .strip_prefix(binding.as_slice())
+        .ok_or("fixture journal registration mismatch")?;
+    let anchor = JournalAnchor::decode(payload).map_err(|e| e.to_string())?;
+    assert_eq!(anchor.store_id().as_bytes(), &binding[8..24]);
     Ok(anchor)
+}
+
+fn session_handoff(owner: &NativeUserSession) -> Result<()> {
+    with_case(|store, path, scope| {
+        let initial = enroll(store)?;
+        let first = registration(scope)?;
+        let off = reserve(store, &initial)?;
+        assert_eq!(registration(scope)?, first);
+        let expected = anchor(scope)?.encode().map_err(|e| e.to_string())?;
+        let file =
+            WindowsAuthorityJournal::fixture_anchor_path(scope).map_err(|e| e.to_string())?;
+        let first_contents = std::fs::read(&file).map_err(|e| e.to_string())?;
+        let mut prior =
+            WindowsAuthorityJournal::open_existing(path, scope).map_err(|e| e.to_string())?;
+        prior
+            .fixture_handoff(&off, true)
+            .map_err(|e| e.to_string())?;
+        assert!(prior.fixture_handoff(&initial, false).is_err());
+        let mut current =
+            WindowsAuthorityJournal::open_existing(path, scope).map_err(|e| e.to_string())?;
+        current
+            .fixture_handoff(&off, false)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(registration(scope)?, expected);
+        assert!(!file.try_exists().map_err(|e| e.to_string())?);
+        assert!(prior.recover().is_err());
+        assert_eq!(
+            store.recover().map_err(|e| e.to_string())?.committed,
+            Some(off.clone())
+        );
+
+        // An interruption just before selecting a new binding, or just
+        // after selecting the legacy record, leaves this matching copy.
+        let parent = file.parent().ok_or("missing fixture anchor directory")?;
+        let name = file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("invalid fixture name")?;
+        replace(parent, name, &first_contents)?;
+        current
+            .fixture_handoff(&off, true)
+            .map_err(|e| e.to_string())?;
+        let second = registration(scope)?;
+        assert_ne!(first, second);
+        assert!(prior.recover().is_err());
+        let new_contents = std::fs::read(&file).map_err(|e| e.to_string())?;
+        replace(parent, name, &first_contents)?;
+        assert!(current.recover().is_err());
+        assert!(store.recover().is_err());
+        std::fs::remove_file(&file).map_err(|e| e.to_string())?;
+        assert!(current.recover().is_err());
+        assert!(store.recover().is_err());
+        replace(parent, name, &new_contents)?;
+        let prepared = prepare(&off, owner, 1, 3)?;
+        current.append(&prepared).map_err(|e| e.to_string())?;
+        assert_eq!(registration(scope)?, second);
+        assert!(current.fixture_handoff(&prepared, false).is_err());
+        assert_eq!(registration(scope)?, second);
+        assert_eq!(
+            store.recover().map_err(|e| e.to_string())?.committed,
+            Some(prepared)
+        );
+        Ok(())
+    })
 }
 fn interrupted(
     store: &WindowsAuthorityJournal,
@@ -255,6 +335,7 @@ pub(super) fn exercise(name: &str, command: &[u8], owner: &NativeUserSession) ->
             compaction_faults(owner)?;
             temporary_recovery(owner)?;
             rollback_and_missing_identity(owner)?;
+            session_handoff(owner)?;
             let store = WindowsAuthorityJournal::open(&path, &scope).map_err(|e| e.to_string())?;
             let genesis = enroll(&store)?;
             let allocated = reserve(&store, &genesis)?;
@@ -680,7 +761,7 @@ fn rollback_and_missing_identity(owner: &NativeUserSession) -> Result<()> {
     })
 }
 fn first_report() -> serde_json::Value {
-    serde_json::json!({"success":true,"fault_runs":19,"existing_authority_admission_cases":6,"missing_authority_not_enrolled":true,"off_observation_does_not_publish":true,"allocation_fault_cases":4,"allocation_checkpoint_cases":1,"unused_allocations_survive_checkpoint":true,"temporary_cases":4,"identity_and_rollback_cases":4,"whole_sid_logon_session_retained":true,"off_requires_verification":true,"active_requires_reattestation":true,"checkpoint_recovery_and_cleanup":true,"full_authority_state_machine_proven":false,"power_loss_tested":false})
+    serde_json::json!({"success":true,"fault_runs":19,"existing_authority_admission_cases":6,"missing_authority_not_enrolled":true,"off_observation_does_not_publish":true,"allocation_fault_cases":4,"allocation_checkpoint_cases":1,"unused_allocations_survive_checkpoint":true,"temporary_cases":4,"identity_and_rollback_cases":4,"whole_sid_logon_session_retained":true,"off_requires_verification":true,"active_requires_reattestation":true,"checkpoint_recovery_and_cleanup":true,"legacy_handoff_and_rebind":true,"stale_session_and_missing_anchor_rejected":true,"registry_binding_unchanged_during_publication":true,"full_authority_state_machine_proven":false,"power_loss_tested":false})
 }
 fn second_report() -> serde_json::Value {
     serde_json::json!({"success":true,"writer_process_exited":true,"revision":5,"allocated_generation":1,"state":"active","recovery_action":"reattest_owner","owner_matches_native_console":true,"configuration_identity_preserved":true,"executable_lease_restored":false})

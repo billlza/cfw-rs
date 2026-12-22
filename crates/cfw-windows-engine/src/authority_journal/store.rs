@@ -1,4 +1,6 @@
 use super::*;
+mod anchor;
+use anchor::{Anchors, LockedAnchor};
 use cfw_windows_storage::{
     EntryKind, MachineRecordError, MachineRecordGuard, PrivateDirectory, PrivateMachineRecord,
     Publication, ReadPolicy, WriteTransaction,
@@ -14,9 +16,9 @@ pub(crate) struct AppendTiming {
     pub total: Duration,
     pub locks: Duration,
     pub recovery: Duration,
-    pub set: Duration,
-    pub commit: Duration,
-    pub commits: u32,
+    pub anchor: Duration,
+    pub writes: u32,
+    pub registry_writes: u32,
     pub journal: Duration,
     pub head: Duration,
 }
@@ -24,13 +26,13 @@ impl std::fmt::Display for AppendTiming {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "total_us={} locks_us={} recovery_us={} set_us={} commit_us={} commits={} journal_us={} head_us={}",
+            "total_us={} locks_us={} recovery_us={} anchor_us={} anchor_writes={} registry_writes={} journal_us={} head_us={}",
             self.total.as_micros(),
             self.locks.as_micros(),
             self.recovery.as_micros(),
-            self.set.as_micros(),
-            self.commit.as_micros(),
-            self.commits,
+            self.anchor.as_micros(),
+            self.writes,
+            self.registry_writes,
             self.journal.as_micros(),
             self.head.as_micros()
         )
@@ -50,6 +52,8 @@ pub enum JournalStoreError {
     Validation(#[from] JournalValidationError),
     #[error("authority journal private storage: {0}")]
     Storage(#[from] cfw_windows_storage::Error),
+    #[error("authority journal independent anchor directory: {0}")]
+    AnchorLocation(String),
     #[error("authority journal independent anchor: {0}")]
     Anchor(#[from] MachineRecordError),
     #[error("authority journal marker, anchor, or generation entry is missing or unexpected")]
@@ -70,7 +74,7 @@ pub enum JournalStoreError {
 /// caller-selected path or scope may be taken from an untrusted request.
 pub struct WindowsAuthorityJournal {
     directory: PrivateDirectory,
-    anchor: PrivateMachineRecord,
+    anchor: Anchors,
     record_capacity: u64,
 }
 
@@ -91,7 +95,7 @@ impl WindowsAuthorityJournal {
     /// still validates its independent machine anchor; an empty directory is
     /// not evidence of a prior authority installation or completed cleanup.
     pub fn open_existing(root: &Path, scope: &str) -> Result<Self> {
-        let anchor = PrivateMachineRecord::new(scope)?;
+        let anchor = Anchors::new(scope)?;
         let directory =
             PrivateDirectory::open_existing(root)?.ok_or(JournalStoreError::StoreIdentity)?;
         Ok(Self {
@@ -103,7 +107,7 @@ impl WindowsAuthorityJournal {
 
     pub fn open(root: &Path, scope: &str) -> Result<Self> {
         // Reject non-SYSTEM/impersonated identities before creating files.
-        let anchor = PrivateMachineRecord::new(scope)?;
+        let anchor = Anchors::new(scope)?;
         let directory = PrivateDirectory::open_or_create(root)?;
         Ok(Self {
             directory,
@@ -124,6 +128,51 @@ impl WindowsAuthorityJournal {
         value.record_capacity = capacity;
         Ok(value)
     }
+    /// Pin the active registration before listener admission. An interrupted
+    /// service may already have a valid binding. A legacy cursor must be
+    /// checked against the entire log before transferring it.
+    pub(crate) fn bind(&mut self, expected: &AuthorityCommittedState) -> Result<()> {
+        let guard = self.anchor.lock(LOCK_WAIT)?;
+        let result = (|| {
+            let anchor = self.checked_anchor(&guard, expected)?;
+            guard.activate(&anchor)
+        })();
+        self.anchor.serving = Some(finish(result, guard.release())?);
+        Ok(())
+    }
+    /// Only a drained service or the stopped installation's SYSTEM
+    /// maintenance path can return a verified Off cursor to the legacy reader.
+    pub(crate) fn hand_back(&mut self, expected: &AuthorityCommittedState) -> Result<()> {
+        if expected.state() != cfw_engine_api::authority_v1::AuthorityState::Off {
+            return Err(JournalStoreError::StoreIdentity);
+        }
+        let guard = self.anchor.lock(LOCK_WAIT)?;
+        let result = (|| {
+            let anchor = self.checked_anchor(&guard, expected)?;
+            guard.hand_back(&anchor)
+        })();
+        finish(result, guard.release())?;
+        self.anchor.serving = None;
+        Ok(())
+    }
+    fn checked_anchor(
+        &self,
+        guard: &LockedAnchor<'_>,
+        expected: &AuthorityCommittedState,
+    ) -> Result<JournalAnchor> {
+        let mut files = self.directory.write()?;
+        let recovered = self.recover_locked(&mut files, guard)?;
+        let anchor = guard.read()?.ok_or(JournalStoreError::StoreIdentity)?;
+        if recovered.committed.as_ref() != Some(expected)
+            || anchor.pending().is_some()
+            || anchor.committed().is_none()
+            || anchor.committed() != recovered.cursor.as_ref()
+        {
+            return Err(JournalStoreError::StoreIdentity);
+        }
+        Ok(anchor)
+    }
+
     pub fn recover(&self) -> Result<JournalRecovery> {
         let guard = self.anchor.lock(LOCK_WAIT)?;
         let result = (|| {
@@ -193,11 +242,11 @@ impl WindowsAuthorityJournal {
             } else if state.transition() != JournalTransition::EnrollOff {
                 return Err(JournalValidationError::Sequence.into());
             }
-            let mut anchor = match load_anchor(&guard)? {
+            let mut anchor = match guard.read()? {
                 Some(anchor) => anchor,
                 None => {
                     let anchor = JournalAnchor::new(Uuid::new_v4(), None, None)?;
-                    replace_anchor(&guard, None, &anchor)?;
+                    guard.replace(None, &anchor)?;
                     hook(JournalFaultPoint::AnchorCreated)?;
                     ensure_marker(&mut files, &anchor)?;
                     hook(JournalFaultPoint::MarkerPublished)?;
@@ -258,13 +307,13 @@ impl WindowsAuthorityJournal {
                 .cloned()
                 .ok_or(JournalStoreError::StoreIdentity)
         })();
-        (timing.set, timing.commit, timing.commits) = guard.write_times();
+        (timing.anchor, timing.writes, timing.registry_writes) = guard.write_times();
         finish(result, guard.release())
     }
 
     fn publish(
         files: &mut WriteTransaction,
-        guard: &MachineRecordGuard<'_>,
+        guard: &LockedAnchor<'_>,
         anchor: JournalAnchor,
         generation: u64,
         mut bytes: Vec<u8>,
@@ -303,7 +352,7 @@ impl WindowsAuthorityJournal {
             anchor.committed().cloned(),
             Some(cursor.clone()),
         )?;
-        replace_anchor(guard, Some(&anchor), &pending)?;
+        guard.replace(Some(&anchor), &pending)?;
         hook(JournalFaultPoint::PendingAnchorPublished)?;
         publish(files, &journal_name(generation), &bytes, MAX_JOURNAL_BYTES)?;
         hook(JournalFaultPoint::JournalPublished)?;
@@ -315,7 +364,7 @@ impl WindowsAuthorityJournal {
         )?;
         hook(JournalFaultPoint::HeadPublished)?;
         let committed = JournalAnchor::new(anchor.store_id(), Some(cursor), None)?;
-        replace_anchor(guard, Some(&pending), &committed)?;
+        guard.replace(Some(&pending), &committed)?;
         hook(JournalFaultPoint::CommittedAnchorPublished)?;
         Ok(committed)
     }
@@ -323,10 +372,10 @@ impl WindowsAuthorityJournal {
     fn recover_locked(
         &self,
         files: &mut WriteTransaction,
-        guard: &MachineRecordGuard<'_>,
+        guard: &LockedAnchor<'_>,
     ) -> Result<JournalRecovery> {
         let entries = inspect_entries(files)?;
-        let Some(mut anchor) = load_anchor(guard)? else {
+        let Some(mut anchor) = guard.read()? else {
             if !entries.is_empty() {
                 return Err(JournalStoreError::StoreIdentity);
             }
@@ -371,21 +420,6 @@ fn finish<T>(result: Result<T>, release: std::result::Result<(), MachineRecordEr
             cleanup: Box::new(error.into()),
         }),
     }
-}
-fn load_anchor(guard: &MachineRecordGuard<'_>) -> Result<Option<JournalAnchor>> {
-    guard
-        .read()?
-        .map(|bytes| JournalAnchor::decode(&bytes).map_err(Into::into))
-        .transpose()
-}
-fn replace_anchor(
-    guard: &MachineRecordGuard<'_>,
-    expected: Option<&JournalAnchor>,
-    replacement: &JournalAnchor,
-) -> Result<()> {
-    let before = expected.map(JournalAnchor::encode).transpose()?;
-    guard.compare_exchange(before.as_deref(), &replacement.encode()?)?;
-    Ok(())
 }
 fn journal_name(generation: u64) -> String {
     format!("journal-{generation}.bin")
@@ -465,7 +499,7 @@ fn read_committed(files: &WriteTransaction, cursor: &JournalCursor) -> Result<De
 
 fn recover_pending(
     files: &mut WriteTransaction,
-    guard: &MachineRecordGuard<'_>,
+    guard: &LockedAnchor<'_>,
     anchor: &JournalAnchor,
 ) -> Result<JournalAnchor> {
     let pending = anchor.pending().ok_or(JournalStoreError::StoreIdentity)?;
@@ -519,7 +553,7 @@ fn recover_pending(
             return Err(JournalValidationError::Anchor.into());
         }
         let cleared = JournalAnchor::new(anchor.store_id(), committed.cloned(), None)?;
-        replace_anchor(guard, Some(anchor), &cleared)?;
+        guard.replace(Some(anchor), &cleared)?;
         return Ok(cleared);
     };
     let decoded = decode_journal(&bytes)?;
@@ -547,7 +581,7 @@ fn recover_pending(
     }
     publish(files, &head_name, &pending.encode()?, MAX_HEAD_BYTES)?;
     let completed = JournalAnchor::new(anchor.store_id(), Some(pending.clone()), None)?;
-    replace_anchor(guard, Some(anchor), &completed)?;
+    guard.replace(Some(anchor), &completed)?;
     Ok(completed)
 }
 

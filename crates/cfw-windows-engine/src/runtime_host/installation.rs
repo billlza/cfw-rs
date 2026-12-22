@@ -4,22 +4,10 @@ use super::{
 };
 use crate::VerifiedExecutable;
 use std::{
-    ffi::OsString,
-    fs::File,
-    io::Read,
-    os::windows::{ffi::OsStringExt, io::AsRawHandle},
-    path::PathBuf,
-    ptr::null_mut,
-    sync::Arc,
+    fs::File, io::Read, os::windows::io::AsRawHandle, path::PathBuf, ptr::null_mut, sync::Arc,
 };
 use windows_sys::{
-    Win32::{
-        System::Com::CoTaskMemFree,
-        UI::Shell::{
-            FOLDERID_LocalAppData, FOLDERID_ProgramData, FOLDERID_ProgramFiles,
-            SHGetKnownFolderPath,
-        },
-    },
+    Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_ProgramData, FOLDERID_ProgramFiles},
     core::GUID,
 };
 mod security;
@@ -207,33 +195,9 @@ pub struct UserPaths {
 }
 
 fn known_folder(id: &GUID) -> Result<PathBuf> {
-    let mut pointer = null_mut();
-    let status = unsafe { SHGetKnownFolderPath(id, 0, null_mut(), &mut pointer) };
-    struct Folder(*mut u16);
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            unsafe { CoTaskMemFree(self.0.cast()) };
-        }
-    }
-    let owned = Folder(pointer);
-    if status < 0 {
-        return Err(HostError::KnownFolder(status));
-    }
-    if owned.0.is_null() {
-        return Err(HostError::InstallationSecurity);
-    }
-    let mut units = Vec::new();
-    for i in 0..32768 {
-        let unit = unsafe { *owned.0.add(i) };
-        if unit == 0 {
-            let path = PathBuf::from(OsString::from_wide(&units));
-            return if path.is_absolute() {
-                Ok(path)
-            } else {
-                Err(HostError::InstallationSecurity)
-            };
-        }
-        units.push(unit);
-    }
-    Err(HostError::InstallationSecurity)
+    use crate::known_folder::FolderError;
+    crate::known_folder::resolve(id).map_err(|error| match error {
+        FolderError::Lookup(status) => HostError::KnownFolder(status),
+        FolderError::Invalid => HostError::InstallationSecurity,
+    })
 }

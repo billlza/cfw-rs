@@ -47,6 +47,8 @@ pub use configuration::{
 };
 
 #[cfg(windows)]
+mod known_folder;
+#[cfg(windows)]
 mod lineage;
 #[cfg(windows)]
 mod peer;

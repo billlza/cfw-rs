@@ -1,12 +1,9 @@
 //! A short, local KTM transaction per registry publication. RegFlushKey
 //! waits for unrelated dirty data across the entire SOFTWARE hive. The
-//! registry resource manager can commit this change to its own recovery log
-//! without putting a forced hive flush in the command path.
+//! service uses this only for lifecycle handoff and maintenance. Even a
+//! transaction commit may block, so runtime commands use an independent file.
 use super::*;
-use std::{
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    time::Instant,
-};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use windows_sys::Win32::{
     Foundation::INVALID_HANDLE_VALUE,
     Storage::FileSystem::{
@@ -54,7 +51,7 @@ impl RegistryTransaction {
         checked: &Key,
         expected: Option<&[u8]>,
         replacement: &[u8],
-    ) -> Result<Duration, MachineRecordError> {
+    ) -> Result<(), MachineRecordError> {
         // Open the already checked non-predefined key itself. Re-traversing
         // the path here would lose the original REG_OPTION_OPEN_LINK check.
         let mut raw = null_mut();
@@ -81,7 +78,6 @@ impl RegistryTransaction {
             return Err(MachineRecordError::Conflict);
         }
         let name = wide(VALUE);
-        let started = Instant::now();
         let status = unsafe {
             RegSetValueExW(
                 key.0,
@@ -95,7 +91,7 @@ impl RegistryTransaction {
         if status != ERROR_SUCCESS {
             return Err(native("write transacted value", status));
         }
-        Ok(started.elapsed())
+        Ok(())
     }
 
     pub(super) fn delete(&self, parent: &Key, scope: &str) -> Result<(), MachineRecordError> {

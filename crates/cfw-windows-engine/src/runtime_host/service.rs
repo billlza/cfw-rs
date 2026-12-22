@@ -286,7 +286,14 @@ fn serve(images: AdmittedImages, status: SERVICE_STATUS_HANDLE) -> Result<()> {
             .join()
             .map_err(|_| HostError::State("service diagnostics writer panicked"))
             .and_then(|r| r);
-        combine(running, combine(cleanup, persisted))
+        combine(running, combine(cleanup, persisted))?;
+        // No clients remain. Only a proven Off state may be handed back to
+        // a previous service binary during maintenance or MSI rollback.
+        authority
+            .lock()
+            .map_err(|_| HostError::State("authority guard poisoned"))?
+            .finish_service_drain()?;
+        Ok(())
     });
     match operated {
         Ok(()) => Ok(()),

@@ -104,8 +104,7 @@ impl InstalledRuntime {
                 ));
             }
         };
-        let off = fresh_off()?;
-        control.require_stopped(SERVICE_DISABLED)?;
+        let off = stopped_off(&control)?;
         let guard = store.lock(LOCK_WAIT)?;
         let result = (|| {
             if guard.read()?.as_deref() != Some(expected.as_slice()) {

@@ -64,6 +64,27 @@ fn fresh_off() -> Result<AuthoritySnapshot> {
         root: Some(record.root().clone()),
     })
 }
+// A target can fail between binding the journal and reporting Running.
+// Confirm it cannot restart before exporting a freshly observed Off cursor.
+fn stopped_off(control: &ServiceControl) -> Result<AuthoritySnapshot> {
+    control.require_stopped(SERVICE_DISABLED)?;
+    let journal = InstalledRuntime::machine_root()?.join("journal");
+    let observation = WindowsAuthority::observe_off_for_maintenance(&journal, SERVICE_NAME)?;
+    let record = observation.record();
+    control.require_stopped(SERVICE_DISABLED)?;
+    let mut store =
+        crate::authority_journal::WindowsAuthorityJournal::open_existing(&journal, SERVICE_NAME)
+            .map_err(crate::authority::AuthorityError::from)?;
+    store
+        .hand_back(record)
+        .map_err(crate::authority::AuthorityError::from)?;
+    control.require_stopped(SERVICE_DISABLED)?;
+    Ok(AuthoritySnapshot {
+        state: record.state(),
+        revision: Some(record.revision()),
+        root: Some(record.root().clone()),
+    })
+}
 fn prepare(
     installation: &InstalledRuntime,
     transaction: Uuid,
@@ -148,7 +169,7 @@ fn prepare(
     }
     control.require_stopped(SERVICE_DISABLED)?;
     hook(ServiceMaintenanceFault::RestartDisabled)?;
-    if fresh_off()? != off {
+    if stopped_off(&control)? != off {
         return Err(HostError::State(
             "authority changed while disabling restart",
         ));

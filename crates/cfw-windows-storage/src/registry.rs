@@ -131,8 +131,6 @@ pub struct PrivateMachineRecord {
 pub struct MachineRecordGuard<'a> {
     record: &'a PrivateMachineRecord,
     mutex: PrivateUserMutex,
-    commit_time: std::cell::Cell<Duration>,
-    set_time: std::cell::Cell<Duration>,
     commits: std::cell::Cell<u32>,
 }
 
@@ -162,8 +160,6 @@ impl PrivateMachineRecord {
         Ok(MachineRecordGuard {
             record: self,
             mutex: PrivateUserMutex::acquire(&purpose, timeout)?,
-            commit_time: Default::default(),
-            set_time: Default::default(),
             commits: Default::default(),
         })
     }
@@ -270,13 +266,10 @@ impl MachineRecordGuard<'_> {
         key.read()
     }
 
-    /// Native value write time, synchronous commit time and completed update count.
-    pub fn write_times(&self) -> (Duration, Duration, u32) {
-        (
-            self.set_time.get(),
-            self.commit_time.get(),
-            self.commits.get(),
-        )
+    /// Count completed update transactions under this guard. Live journal
+    /// commands must not publish a new registry binding.
+    pub fn committed_updates(&self) -> u32 {
+        self.commits.get()
     }
 
     pub fn compare_exchange(
@@ -298,16 +291,10 @@ impl MachineRecordGuard<'_> {
                 .record
                 .key(true)?
                 .ok_or(MachineRecordError::UnsafeKey)?;
-            // Each pending/committed anchor has its own synchronous commit.
-            // Never hold a registry transaction across journal or head I/O.
             let transaction = RegistryTransaction::begin()?;
-            let set = transaction.stage(&key, expected, replacement)?;
-            self.set_time.set(self.set_time.get().saturating_add(set));
+            transaction.stage(&key, expected, replacement)?;
             drop(key);
-            let started = std::time::Instant::now();
             transaction.commit()?;
-            self.commit_time
-                .set(self.commit_time.get().saturating_add(started.elapsed()));
             self.commits.set(self.commits.get().saturating_add(1));
             if self.read()?.as_deref() != Some(replacement) {
                 return Err(MachineRecordError::ReadbackMismatch);

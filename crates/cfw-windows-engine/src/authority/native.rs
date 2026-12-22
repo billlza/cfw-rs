@@ -125,7 +125,31 @@ impl WindowsAuthority {
                 Err(error) => return Err(error.into()),
             };
         }
+        if enroll {
+            authority.journal.bind(
+                authority
+                    .machine
+                    .metadata()
+                    .ok_or(AuthorityError::Invalid)?,
+            )?;
+        }
         Ok(authority)
+    }
+
+    pub(crate) fn finish_service_drain(&mut self) -> Result<()> {
+        require_service()?;
+        if !self.draining
+            || self.machine.phase() != AuthorityState::Off
+            || self.snapshot().revision.is_none()
+        {
+            return Err(AuthorityError::CleanupUnproven);
+        }
+        self.journal.hand_back(
+            self.machine
+                .metadata()
+                .ok_or(AuthorityError::CleanupUnproven)?,
+        )?;
+        Ok(())
     }
 
     fn empty(journal: WindowsAuthorityJournal, machine: Machine) -> Self {

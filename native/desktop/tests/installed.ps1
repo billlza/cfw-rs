@@ -101,15 +101,17 @@ function Write-RuntimeDiagnostics([switch]$RequirePeak) {
     if(Test-Path -LiteralPath $peak){
         $timing=Get-Content -LiteralPath $peak -Raw | ConvertFrom-Json
         $line=[string]$timing.error
-        if($timing.stage -cne 'journal_peak' -or $line -cnotmatch '\A[a-zA-Z]{1,32} total_us=(\d+) locks_us=\d+ recovery_us=\d+ set_us=\d+ commit_us=(\d+) commits=(\d+) journal_us=\d+ head_us=\d+\z'){throw 'Malformed journal timing record'}
+        if($timing.stage -cne 'journal_peak' -or $line -cnotmatch '\A[a-zA-Z]{1,32} total_us=(\d+) locks_us=\d+ recovery_us=\d+ anchor_us=(\d+) anchor_writes=(\d+) registry_writes=(\d+) journal_us=\d+ head_us=\d+\z'){throw 'Malformed journal timing record'}
         Write-Host "Authority journal peak $line"
         if($RequirePeak){
             $total=[uint64]$Matches[1]
             $committing=[uint64]$Matches[2]
             $count=[uint32]$Matches[3]
+            $registryWrites=[uint32]$Matches[4]
             $service=Get-CimInstance -ClassName Win32_Service -Filter "Name='CFWAuthority'"
             if(!$service.ProcessId -or $timing.process_id -ne $service.ProcessId){throw 'Stale journal timing record'}
-            if($count -lt 2 -or !$total -or $committing -gt $total){throw 'Incomplete registry publication'}
+            if($registryWrites -ne 0){throw 'Runtime journal touched the shared registry write path'}
+            if($count -lt 2 -or !$total -or $committing -gt $total){throw 'Incomplete independent anchor publication'}
             if($total -ge 5000000){throw 'Journal exhausted the five-second service deadline'}
         }
     }elseif($RequirePeak){throw 'Missing journal timing record'}

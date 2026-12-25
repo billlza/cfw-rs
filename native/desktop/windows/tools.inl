@@ -109,8 +109,9 @@ void Shell::showProbe() {
 }
 void Shell::savedGroups(wstring const &id) {
     auto generation = networkGeneration;
-    call(L"read_profile_text", with(L"id", id), [this, generation, id](IJsonValue const &value) {
-        if (connected || generation != networkGeneration)
+    auto request = controllerReads.begin();
+    call(L"read_profile_text", with(L"id", id), [this, generation, id, request](IJsonValue const &value) {
+        if (connected || generation != networkGeneration || !controllerReads.accepts(request))
             return;
         bool active = false;
         for (auto const &item : array(profiles, L"profiles")) {
@@ -159,7 +160,9 @@ void Shell::savedGroups(wstring const &id) {
         render();
     });
 }
-void Shell::credentials(wstring const &id, Array const &entries) {
+void Shell::credentials(wstring const &id, Json const &form) {
+    auto digest = form.GetNamedString(L"profile_digest");
+    auto entries = form.GetNamedArray(L"entries");
     if (!entries.Size()) {
         info(tr(L"Credentials"), tr(L"No credentials required"));
         return;
@@ -184,7 +187,7 @@ void Shell::credentials(wstring const &id, Array const &entries) {
     };
     present(
         tr(L"Leave fields blank to keep credentials"), scrollBox, tr(L"Save"),
-        [this, id, entries, inputs, clear] {
+        [this, id, digest, entries, inputs, clear] {
             Array updates;
             for (uint32_t i = 0; i < entries.Size(); i++) {
                 if (inputs.at(i).Password().empty())
@@ -196,6 +199,7 @@ void Shell::credentials(wstring const &id, Array const &entries) {
             if (!updates.Size())
                 throw hresult_invalid_argument(tr(L"Secret"));
             auto args = with(L"profile_id", id);
+            args.Insert(L"expected_digest", Value::CreateStringValue(digest));
             args.Insert(L"credentials", updates);
             mutate(L"provision_profile_credentials", args);
             clear();
@@ -239,10 +243,13 @@ fire_and_forget Shell::showCode(Shell *requestor, hstring svg) {
 // Select the requested section in the original text. Keep a rejected
 // draft open until the user cancels or Rust accepts a digest-checked save.
 void Shell::editProfile(Json const &args, wstring section) {
-    call(L"read_profile_text", args, [this, args, section](auto const &value) {
-        if (page != 2)
+    auto request = editorReads.begin();
+    call(L"read_profile_text", args, [this, args, section, request](auto const &value) {
+        if (page != 2 || !editorReads.accepts(request))
             return;
         auto doc = value.GetObject();
+        if (doc.GetNamedString(L"id") != args.GetNamedString(L"id"))
+            throw hresult_invalid_argument(tr(L"Invalid response ID"));
         auto digest = doc.GetNamedString(L"digest");
         auto bodyText = wstring(doc.GetNamedString(L"body"));
         TextBox box;
@@ -262,11 +269,11 @@ void Shell::editProfile(Json const &args, wstring section) {
                     auto out = with(L"body", box.Text());
                     out.Insert(L"id", field(args, L"id"));
                     out.Insert(L"expected_digest", Value::CreateStringValue(digest));
-                    savingProfile = true;
+                    savingSheet = true;
                     box.IsReadOnly(true);
                     validation.Visibility(Visibility::Collapsed);
                     auto rejected = [this, box, validation] {
-                        savingProfile = false;
+                        savingSheet = false;
                         box.IsReadOnly(false);
                         validation.Text(warning.Text());
                         validation.Visibility(Visibility::Visible);
@@ -276,24 +283,22 @@ void Shell::editProfile(Json const &args, wstring section) {
                         call(
                             L"save_profile_text", out,
                             [this](auto const &) {
-                                savingProfile = false;
+                                savingSheet = false;
                                 dismissSheet();
                                 refresh();
                             },
                             rejected);
                     } catch (...) {
-                        savingProfile = false;
+                        savingSheet = false;
                         box.IsReadOnly(false);
                         throw;
                     }
                 });
         if (!section.empty()) {
-            auto fieldName = L"\"" + section + L"\"";
-            auto pos = bodyText.find(fieldName);
-            if (pos != wstring::npos) {
-                auto end = bodyText.find_first_not_of(L" \r\n\t", pos + fieldName.size());
-                if (end != wstring::npos && bodyText[end] == L':')
-                    box.Select(static_cast<int32_t>(pos), static_cast<int32_t>(end - pos + 1));
+            if (auto range = rootMemberRange(bodyText, section))
+                box.Select(static_cast<int32_t>(range->first), static_cast<int32_t>(range->second));
+            else {
+                error(tr(L"Section not found"));
             }
         }
     });
@@ -304,8 +309,11 @@ void Shell::profileActions(StackPanel const &rows, Json const &p) {
     auto name = text(p, L"name"), id = text(p, L"id");
     auto args = with(L"id", id);
     add(actions, button(tr(L"Credentials"), [this, args, id] {
-            call(L"profile_credential_presence", args,
-                 [this, id](auto const &value) { credentials(id, value.GetArray()); });
+            auto request = editorReads.begin();
+            call(L"profile_credential_presence", args, [this, id, request](auto const &value) {
+                if (page == 2 && editorReads.accepts(request))
+                    credentials(id, value.GetObject());
+            });
         }));
     add(actions, button(tr(L"Copy"), [this, args, name] {
             input(tr(L"Copy profile"), name + (L" " + wstring(tr(L"Copy"))), [this, args](wstring value) {
@@ -319,6 +327,8 @@ void Shell::profileActions(StackPanel const &rows, Json const &p) {
         }));
     add(actions, button(tr(L"Rename"), [this, args, name] {
             input(tr(L"Name"), name, [this, args](wstring title) {
+                if (editing || !ready)
+                    throw hresult_illegal_method_call(tr(L"Service busy or unavailable"));
                 auto out = with(L"name", title);
                 out.Insert(L"id", field(args, L"id"));
                 mutate(L"update_profile_info", out);
@@ -330,13 +340,24 @@ void Shell::profileActions(StackPanel const &rows, Json const &p) {
                     showCode(this, value.GetObject().GetNamedString(L"svg"));
                 });
             }));
-        add(actions, button(tr(L"Change subscription URL"), [this, args, name] {
-                call(L"read_profile_source_url", args, [this, args, name](auto const &value) {
-                    input(tr(L"Subscription URL"), wstring(value.GetString()),
-                          [this, args, name](wstring url) {
-                              auto out = with(L"name", name);
+        add(actions, button(tr(L"Change subscription URL"), [this, args] {
+                auto request = editorReads.begin();
+                call(L"read_profile_text", args, [this, args, request](auto const &value) {
+                    if (page != 2 || !editorReads.accepts(request))
+                        return;
+                    auto doc = value.GetObject();
+                    if (doc.GetNamedString(L"id") != args.GetNamedString(L"id"))
+                        throw hresult_invalid_argument(tr(L"Invalid response ID"));
+                    auto sourceRevision = doc.GetNamedObject(L"source_revision");
+                    if (field(doc, L"source_url").ValueType() == Kind::Null)
+                        throw hresult_illegal_method_call(tr(L"No active subscription"));
+                    input(tr(L"Subscription URL"), wstring(doc.GetNamedString(L"source_url")),
+                          [this, args, sourceRevision](wstring url) {
+                              if (editing || !ready)
+                                  throw hresult_illegal_method_call(tr(L"Service busy or unavailable"));
+                              auto out = with(L"url", url);
                               out.Insert(L"id", field(args, L"id"));
-                              out.Insert(L"url", Value::CreateStringValue(url));
+                              out.Insert(L"source_revision", sourceRevision);
                               mutate(L"update_profile_info", out);
                           });
                 });
@@ -351,9 +372,11 @@ void Shell::providerBatch(wstring const &command, wstring const &profile) {
         error(tr(L"Service busy or unavailable"));
         return;
     }
+    Json args;
+    args.Insert(L"expected", object(providers, L"selection"));
     editing = true;
     call(
-        command, with(L"expected_profile_id", profile),
+        command, args,
         [this, profile](IJsonValue const &value) {
             editing = false;
             refresh();
@@ -383,10 +406,10 @@ void Shell::providerBatch(wstring const &command, wstring const &profile) {
 void Shell::credentialCleanup() {
     call(L"preview_credential_gc", Json{}, [this](auto const &value) {
         auto snapshot = value.GetObject();
-        auto count = snapshot.GetNamedNumber(L"orphan_count");
+        auto orphanCount = snapshot.GetNamedNumber(L"orphan_count");
         auto refs = snapshot.GetNamedArray(L"orphan_references");
         auto id = text(snapshot, L"preview_id");
-        if (id.empty() || count != refs.Size())
+        if (id.empty() || orphanCount != refs.Size())
             throw hresult_invalid_argument(tr(L"Invalid service response"));
         if (refs.Size() == 0) {
             info(tr(L"Unused credentials"), L"0");
@@ -407,10 +430,10 @@ void Shell::credentialCleanup() {
         box.Content(block);
         present(
             tr(L"Remove unused credentials?"), box, tr(L"Delete"),
-            [this, args, count] {
-                call(L"commit_credential_gc", args, [this, count](auto const &receipt) {
+            [this, args, orphanCount] {
+                call(L"commit_credential_gc", args, [this, orphanCount](auto const &receipt) {
                     auto result = receipt.GetObject();
-                    if (result.GetNamedNumber(L"removed_count") != count)
+                    if (result.GetNamedNumber(L"removed_count") != orphanCount)
                         throw hresult_invalid_argument(tr(L"Invalid service response"));
                     info(tr(L"Removed"), text(result, L"removed_count"));
                 });
@@ -426,15 +449,15 @@ void Shell::migrateSubscription() {
         call(L"preview_legacy_cfw_profile_migration", with(L"source_directory", folder),
              [this](auto const &data) {
                  auto item = data.GetObject();
-                 auto status = text(item, L"status");
-                 if (status == L"no_active_profile" || status == L"not_subscription") {
+                 auto previewStatus = text(item, L"status");
+                 if (previewStatus == L"no_active_profile" || previewStatus == L"not_subscription") {
                      info(tr(L"Migrate subscription"),
                           text(item, L"reason", tr(L"No active subscription")));
                      return;
                  }
                  auto id = text(item, L"preview_id"), name = text(item, L"name"),
                       host = text(item, L"source_host");
-                 if (status != L"ready" || !flag(item, L"active") || id.empty() || name.empty() ||
+                 if (previewStatus != L"ready" || !flag(item, L"active") || id.empty() || name.empty() ||
                      host.empty())
                      throw hresult_invalid_argument(tr(L"Invalid service response"));
                  auto args = with(L"preview_id", id);
@@ -536,21 +559,34 @@ void Shell::cancelUpdate() {
     if (cancellingUpdate || committingUpdate)
         return;
     cancellingUpdate = true;
+    // Cancel immediately withdraws the old install action. Only a new host
+    // observation can restore it after an ambiguous cleanup result.
+    updateReviews.invalidate();
+    preparations.invalidate();
+    reviewingUpdate = false;
+    stagedVersion.clear();
+    preparingVersion.clear();
+    updateProgress.clear();
+    cancelError.clear();
+    render();
     call(
         L"cancel_update_install", Json{},
         [this](auto const &data) {
             cancellingUpdate = false;
             auto cancelled = text(data.GetObject(), L"cancelled");
-            if (cancelled == L"staged" || cancelled == L"preparation")
-                stagedVersion.clear();
-            else if (cancelled == L"nothing")
+            if (cancelled != L"staged" && cancelled != L"preparation") {
+                if (cancelled != L"nothing") {
+                    cancelError = tr(L"Invalid service response");
+                    error(cancelError);
+                }
                 reviewUpdates(false);
-            else
-                throw hresult_invalid_argument(tr(L"Invalid service response"));
+            }
             render();
         },
         [this] {
             cancellingUpdate = false;
+            cancelError = wstring(warning.Text());
+            reviewUpdates(false);
             render();
         });
 }
@@ -567,7 +603,22 @@ void Shell::commitUpdate(Json const &args) {
 }
 
 void Shell::reviewUpdates(bool check) {
-    call(L"resolve_update_install", Json{}, [this, check](auto const &data) {
+    auto request = updateReviews.begin();
+    stagedVersion.clear();
+    reviewingUpdate = true;
+    auto failed = [this, request] {
+        if (!updateReviews.accepts(request))
+            return;
+        reviewingUpdate = false;
+        reviewFailed = true;
+        if (page == 8)
+            render();
+    };
+    call(L"resolve_update_install", Json{}, [this, check, request](auto const &data) {
+        if (!updateReviews.accepts(request))
+            return;
+        reviewingUpdate = false;
+        reviewFailed = true;
         auto result = data.GetObject();
         auto outcome = result.GetNamedObject(L"outcome");
         auto state = text(outcome, L"state");
@@ -601,14 +652,25 @@ void Shell::reviewUpdates(bool check) {
                         render();
                 });
         }
+        reviewFailed = false;
         if (page == 8)
             render();
-    });
+    }, failed);
 }
 
 void Shell::updateControls(StackPanel const &row) {
+    if (!cancelError.empty())
+        add(row, label(cancelError));
     if (!updateNotice.empty())
         add(row, label(updateNotice));
+    if (cancellingUpdate || reviewingUpdate) {
+        add(row, label(tr(L"Checking…")));
+        return;
+    }
+    if (reviewFailed) {
+        add(row, button(tr(L"Retry"), [this] { reviewUpdates(false); }));
+        return;
+    }
     if (!preparingVersion.empty()) {
         progressLabel = label(updateProgress);
         add(row, progressLabel);
@@ -648,22 +710,45 @@ void Shell::updateControls(StackPanel const &row) {
     auto notes = label(text(update, L"notes"));
     notes.TextWrapping(TextWrapping::Wrap);
     add(row, notes);
-    add(row, button(tr(L"Release page"), [this, args] { call(L"open_available_update", args); }));
+    auto release = button(tr(L"Release page"), [this, args] {
+        if (std::exchange(openingRelease, true))
+            return;
+        auto finished = [this] {
+            openingRelease = false;
+            if (page == 8)
+                render();
+        };
+        try {
+            call(L"open_available_update", args, [finished](auto const &) { finished(); }, finished);
+        } catch (...) {
+            openingRelease = false;
+            throw;
+        }
+    });
+    release.IsEnabled(!openingRelease);
+    add(row, release);
     if (flag(object(update, L"install"), L"supported")) {
         add(row, button(tr(L"Download and verify"), [this, args, version] {
-                if (!preparingVersion.empty() || !stagedVersion.empty() || cancellingUpdate)
+                if (!preparingVersion.empty() || !stagedVersion.empty() || cancellingUpdate ||
+                    committingUpdate || reviewingUpdate || reviewFailed)
                     return;
+                auto request = preparations.begin();
+                cancelError.clear();
                 preparingVersion = version;
                 updateProgress = tr(L"Downloading update…");
                 render();
-                auto finished = [this] {
+                auto finished = [this, request] {
+                    if (!preparations.accepts(request))
+                        return;
                     preparingVersion.clear();
                     updateProgress.clear();
                     render();
                 };
                 call(
                     L"prepare_update_install", args,
-                    [this, args, version, finished](auto const &data) {
+                    [this, args, version, finished, request](auto const &data) {
+                        if (!preparations.accepts(request))
+                            return;
                         if (data.ValueType() != Kind::Object ||
                             text(data.GetObject(), L"version") != version) {
                             finished();
@@ -775,21 +860,9 @@ void Shell::settingsRepair() {
             reason.TextWrapping(TextWrapping::Wrap);
             add(rows, reason);
             if (flag(entry, L"replaceable")) {
-                add(rows, button(tr(L"Restore defaults"), [this, file] {
+                add(rows, button(tr(L"Restore defaults"), [this, file, detail = text(entry, L"reason")] {
                         dismissSheet();
-                        confirm(file + L" · " + tr(L"Keep a copy and reset this file?"), [this, file] {
-                            call(L"replace_unreadable_settings", with(L"file", file),
-                                 [this, file](IJsonValue const &data) {
-                                     auto result = data.GetObject();
-                                     if (text(result, L"file") != file ||
-                                         text(result, L"kept_as").empty()) {
-                                         error(tr(L"Invalid response ID"));
-                                         return;
-                                     }
-                                     info(tr(L"Backup"), text(result, L"kept_as"));
-                                     refresh();
-                                 });
-                        });
+                        confirmRepair(file, detail);
                     }));
             }
         }
@@ -798,4 +871,40 @@ void Shell::settingsRepair() {
         view.MaxHeight(380);
         present(tr(L"Check settings files"), view);
     });
+}
+
+void Shell::confirmRepair(wstring const &file, wstring const &reason) {
+    auto detail = label(reason);
+    detail.TextWrapping(TextWrapping::Wrap);
+    present(file + L" · " + tr(L"Keep a copy and reset this file?"), detail, tr(L"Confirm"), {}, {},
+            [this, file](TextBlock const &validation) {
+                savingSheet = true;
+                validation.Visibility(Visibility::Collapsed);
+                auto failed = [this, validation] {
+                    savingSheet = false;
+                    validation.Text(warning.Text());
+                    validation.Visibility(Visibility::Visible);
+                };
+                try {
+                    // The host rereads the file under its lock on each attempt.
+                    call(L"replace_unreadable_settings", with(L"file", file),
+                         [this, file, failed](IJsonValue const &data) {
+                             if (data.ValueType() != Kind::Object ||
+                                 text(data.GetObject(), L"file") != file ||
+                                 text(data.GetObject(), L"kept_as").empty()) {
+                                 error(tr(L"Invalid response ID"));
+                                 failed();
+                                 return;
+                             }
+                             savingSheet = false;
+                             dismissSheet();
+                             info(tr(L"Backup"), text(data.GetObject(), L"kept_as"));
+                             refresh();
+                         },
+                         failed);
+                } catch (...) {
+                    savingSheet = false;
+                    throw;
+                }
+            });
 }

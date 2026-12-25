@@ -268,3 +268,22 @@ fn a_group_including_all_providers_lists_each_provider_once() {
         3
     );
 }
+
+#[test]
+fn clash_process_path_preserves_windows_drive_and_localized_directory() {
+    for path in [r"C:\Tools\app.exe", r"D:\测试 目录\app.exe"] {
+        let source = with_node(&format!(
+            "rules:\n  - PROCESS-PATH,{path},DIRECT\n  - MATCH,Node A\n"
+        ));
+        let profile = import_subscription_document(&source).unwrap().profile;
+        let document: Value = serde_json::from_str(profile.as_json()).unwrap();
+        assert_eq!(document["route"]["rules"][0]["type"], "process_path");
+        assert_eq!(document["route"]["rules"][0]["value"], path);
+    }
+    assert!(
+        import_subscription_document(&with_node(
+            "rules:\n  - PROCESS-PATH,D:app.exe,DIRECT\n  - MATCH,Node A\n"
+        ))
+        .is_err()
+    );
+}

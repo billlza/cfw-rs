@@ -99,8 +99,7 @@ pub(super) async fn prepare_update(
             &stored,
             Some(fetched.target.as_str()),
             &imported,
-            None,
-            SavedTime::Renewed,
+            UpdateSource::Subscription,
         )
         .await
         {
@@ -191,9 +190,14 @@ impl fmt::Display for SubscriptionUpdateCommitError {
     }
 }
 
+pub(in crate::commands) enum UpdateSource<'a> {
+    Subscription,
+    SelectedProviders(&'a EngineSettings),
+}
+
 /// Prepares `imported` as the replacement of `expected`: its credentials are
 /// staged first, and the commit replaces the stored profile only while it is
-/// still `expected`. `saved_time` says whether the commit saves the profile
+/// still `expected`. The source determines whether the commit saves the profile
 /// now, as an update of its subscription does, or keeps the time it was
 /// saved, as a refresh of its providers does.
 pub(in crate::commands) async fn prepare_subscription_update_attempt(
@@ -202,13 +206,30 @@ pub(in crate::commands) async fn prepare_subscription_update_attempt(
     expected: &StoredProfile,
     source_url: Option<&str>,
     imported: &crate::subscription_import::ImportedSubscription,
-    rebind_settings: Option<&EngineSettings>,
-    saved_time: SavedTime,
+    source: UpdateSource<'_>,
 ) -> Result<cfw_application::ProfileChange<ProfileImportResult>, SubscriptionUpdateCommitError> {
     let profile_id = &expected.record.id;
     let mutation = repository
         .begin_credential_profile_mutation_if_unchanged(expected)
         .map_err(|error| SubscriptionUpdateCommitError::Mutation(error.to_string()))?;
+    let previous = mutation
+        .selected_profile()
+        .map_err(|error| SubscriptionUpdateCommitError::Mutation(error.to_string()))?
+        .into_valid();
+    let activate = previous
+        .as_ref()
+        .is_some_and(|prior| prior.record.id == *profile_id);
+    // A provider request belongs to the displayed selection. Check under
+    // the same lock held through vault preparation and document replacement.
+    let (saved_time, rebind_settings) = match source {
+        UpdateSource::Subscription => (SavedTime::Renewed, None),
+        UpdateSource::SelectedProviders(_) if !activate => {
+            return Err(SubscriptionUpdateCommitError::Mutation(
+                "The selected profile changed. Refresh Providers before trying again.".into(),
+            ));
+        }
+        UpdateSource::SelectedProviders(settings) => (SavedTime::Kept, Some(settings)),
+    };
     if let Some(settings) = rebind_settings
         && imported.profile.digest() != expected.profile.digest()
         && let Some(request) = cfw_engine_api::CredentialRebindRequest::for_retained_credentials(
@@ -231,13 +252,6 @@ pub(in crate::commands) async fn prepare_subscription_update_attempt(
     )
     .await
     .map_err(SubscriptionUpdateCommitError::Credential)?;
-    let previous = mutation
-        .selected_profile()
-        .map_err(|error| SubscriptionUpdateCommitError::Mutation(error.to_string()))?
-        .into_valid();
-    let activate = previous
-        .as_ref()
-        .is_some_and(|prior| prior.record.id == *profile_id);
     let expected = expected.clone();
     let source_url = source_url.map(str::to_owned);
     let (profile, _) = imported
@@ -282,8 +296,7 @@ async fn prepare_subscription_update_with_rotation(
         expected,
         Some(source_url),
         imported,
-        None,
-        SavedTime::Renewed,
+        UpdateSource::Subscription,
     )
     .await
     {
@@ -296,8 +309,7 @@ async fn prepare_subscription_update_with_rotation(
                 expected,
                 Some(source_url),
                 &rotated,
-                None,
-                SavedTime::Renewed,
+                UpdateSource::Subscription,
             )
             .await
             .map_err(|error| error.to_string())
@@ -320,8 +332,7 @@ pub(super) async fn commit_subscription_update_attempt(
         expected,
         Some(source_url),
         imported,
-        None,
-        SavedTime::Renewed,
+        UpdateSource::Subscription,
     )
     .await?;
     (candidate.commit)().map_err(SubscriptionUpdateCommitError::Repository)

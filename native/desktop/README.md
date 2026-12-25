@@ -35,11 +35,26 @@ last. Three options last for one session. The timeout filter permits group
 overrides. Hiding processes also removes them from search. After a confirmed
 live node or mode change, connection cleanup requires the same nonempty active
 stream as before the request. Paused and replacement streams are excluded.
+Reselecting the live value can retry a failed save without closing connections.
+A confirmed change followed by a save failure still reports that failure and
+honors the cleanup preference.
+
+Credential forms return the document digest shown at open time. A source URL
+edit also returns the source revision and omits an unchanged name. The backend
+checks these preconditions under the repository lock. Provider rows belong to
+one selected profile and one successful read. Every action echoes the selection
+and revision from that read. The revision covers both the document and its
+separately stored sources, without exposing their URLs. A failed refresh leaves the
+last good list for that profile visible and read-only until a successful retry.
 
 ## Build and check
 
 Run commands from the repository root. Use the pinned Rust toolchain.
 
+- To check the Windows interaction state without a Windows SDK, run
+  `mkdir -p target && c++ -std=c++20 -Wall -Wextra -Werror native/desktop/tests/interaction_state.cpp -o target/interaction_state && target/interaction_state`.
+  This exercises the state helpers shared with WinUI. Control rendering and
+  callback delivery still need a Windows run.
 - On Apple Silicon, run `bash native/desktop/tests/verify-macos.sh`. This builds
   a development app, launches real windows with a separate preferences domain
   and home, checks missing-service rejection, captures the pages, and checks
@@ -70,6 +85,12 @@ Run commands from the repository root. Use the pinned Rust toolchain.
   settings editors, samples light, dark and system appearance in the client,
   and uninstalls the MSI. Run this lane only on an empty, disposable hosted
   worker. The window job alone does not exercise installed services.
+  A manual Native desktop run can set `retain_windows_msi` to keep the
+  installed lane's unsigned development MSI, manifest and build receipt as
+  a seven-day Actions artifact. Match the receipt source to the commit and
+  verify the MSI and manifest SHA-256 values before testing on an isolated
+  Windows x64 installation with Windows App Runtime 1.8. The receipt describes
+  the build. Check the workflow separately for each runtime test result.
 
 ## Compatibility and update verification
 

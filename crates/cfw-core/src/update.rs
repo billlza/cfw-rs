@@ -117,7 +117,9 @@ impl ReleaseTarget {
     fn require_version(self, parsed: &Version, version: &str) -> Result<(), UpdateContractError> {
         if self == Self::MacArm64 {
             macos_offer_identity(parsed)?;
-        } else if version.len() > 128
+        } else if !parsed.pre.is_empty()
+            || !parsed.build.is_empty()
+            || version.len() > 128
             || parsed.major > 255
             || parsed.minor > 255
             || parsed.patch > 65_535

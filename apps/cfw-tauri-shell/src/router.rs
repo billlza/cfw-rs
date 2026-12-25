@@ -27,6 +27,7 @@ pub(crate) async fn invoke(
     mut args: Map<String, Value>,
 ) -> Result<Value, String> {
     if cmd == "hidden" {
+        check_keys(&args, &[])?;
         app.state::<LaunchContext>().note_window_hidden();
         return Ok(Value::Null);
     }
@@ -249,12 +250,13 @@ pub(crate) async fn invoke(
             value(profile_credential_presence(app.state(), take(&mut args, "id")?).await?)
         }
         "provision_profile_credentials" => {
-            check_keys(&args, &["profile_id", "credentials"])?;
+            check_keys(&args, &["profile_id", "expected_digest", "credentials"])?;
             value(
                 provision_profile_credentials(
                     app.state(),
                     app.state(),
                     take(&mut args, "profile_id")?,
+                    take(&mut args, "expected_digest")?,
                     take(&mut args, "credentials")?,
                 )
                 .await?,
@@ -389,93 +391,93 @@ pub(crate) async fn invoke(
             )
         }
         "health_check_proxy_provider" => {
-            check_keys(&args, &["expected_profile_id", "name"])?;
+            check_keys(&args, &["expected", "name"])?;
             value(
                 health_check_proxy_provider(
                     app.state(),
                     app.state(),
                     app.state(),
-                    take(&mut args, "expected_profile_id")?,
+                    take(&mut args, "expected")?,
                     take(&mut args, "name")?,
                 )
                 .await?,
             )
         }
         "health_check_all_proxy_providers" => {
-            check_keys(&args, &["expected_profile_id"])?;
+            check_keys(&args, &["expected"])?;
             value(
                 health_check_all_proxy_providers(
                     app.state(),
                     app.state(),
                     app.state(),
-                    take(&mut args, "expected_profile_id")?,
+                    take(&mut args, "expected")?,
                 )
                 .await?,
             )
         }
         "update_proxy_provider" => {
-            check_keys(&args, &["expected_profile_id", "name"])?;
+            check_keys(&args, &["expected", "name"])?;
             value(
                 update_proxy_provider(
                     app.state(),
                     app.state(),
                     app.state(),
                     app.state(),
-                    take(&mut args, "expected_profile_id")?,
+                    take(&mut args, "expected")?,
                     take(&mut args, "name")?,
                 )
                 .await?,
             )
         }
         "update_all_providers" => {
-            check_keys(&args, &["expected_profile_id"])?;
+            check_keys(&args, &["expected"])?;
             value(
                 update_all_providers(
                     app.state(),
                     app.state(),
                     app.state(),
                     app.state(),
-                    take(&mut args, "expected_profile_id")?,
+                    take(&mut args, "expected")?,
                 )
                 .await?,
             )
         }
         "update_all_proxy_providers" => {
-            check_keys(&args, &["expected_profile_id"])?;
+            check_keys(&args, &["expected"])?;
             value(
                 update_all_proxy_providers(
                     app.state(),
                     app.state(),
                     app.state(),
                     app.state(),
-                    take(&mut args, "expected_profile_id")?,
+                    take(&mut args, "expected")?,
                 )
                 .await?,
             )
         }
         "update_rule_provider" => {
-            check_keys(&args, &["expected_profile_id", "name"])?;
+            check_keys(&args, &["expected", "name"])?;
             value(
                 update_rule_provider(
                     app.state(),
                     app.state(),
                     app.state(),
                     app.state(),
-                    take(&mut args, "expected_profile_id")?,
+                    take(&mut args, "expected")?,
                     take(&mut args, "name")?,
                 )
                 .await?,
             )
         }
         "update_all_rule_providers" => {
-            check_keys(&args, &["expected_profile_id"])?;
+            check_keys(&args, &["expected"])?;
             value(
                 update_all_rule_providers(
                     app.state(),
                     app.state(),
                     app.state(),
                     app.state(),
-                    take(&mut args, "expected_profile_id")?,
+                    take(&mut args, "expected")?,
                 )
                 .await?,
             )
@@ -680,18 +682,9 @@ pub(crate) async fn invoke(
             )
         }
         "update_profile_info" => {
-            check_keys(&args, &["id", "name", "url"])?;
-            value(
-                update_profile_info(
-                    app.clone(),
-                    app.state(),
-                    app.state(),
-                    take(&mut args, "id")?,
-                    take(&mut args, "name")?,
-                    take(&mut args, "url")?,
-                )
-                .await?,
-            )
+            let edit = serde_json::from_value(Value::Object(args))
+                .map_err(|_| "invalid profile metadata edit".to_owned())?;
+            value(update_profile_info(app.clone(), app.state(), app.state(), edit).await?)
         }
         "subscription_updates" => {
             check_keys(&args, &[])?;

@@ -27,6 +27,16 @@ pub enum ControllerError {
     },
     #[error("controller capability `{capability}` is unsupported by the pinned sing-box engine")]
     UnsupportedByPinnedEngine { capability: &'static str },
+    #[error("controller did not report a current {0} before the change")]
+    MissingRouteState(&'static str),
+    #[error("the controller did not confirm the requested {0}")]
+    RouteNotConfirmed(&'static str),
+    #[error("the {operation} request was sent but confirmation failed: {source}")]
+    RouteConfirmation {
+        operation: &'static str,
+        #[source]
+        source: Box<ControllerError>,
+    },
     #[error("controller DNS lookup answered with response code {code}")]
     DnsResponseCode { code: u16 },
     #[error("controller DNS lookup returned a malformed {record} record")]

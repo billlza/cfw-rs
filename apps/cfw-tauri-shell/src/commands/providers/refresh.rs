@@ -93,8 +93,7 @@ pub(in crate::commands) async fn prepare_resource_refresh(
             &current,
             current.source_url.as_deref(),
             imported,
-            Some(settings),
-            cfw_profiles::SavedTime::Kept,
+            crate::commands::subscriptions::UpdateSource::SelectedProviders(settings),
         )
         .await
     };

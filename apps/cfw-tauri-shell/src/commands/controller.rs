@@ -90,6 +90,8 @@ pub(crate) enum ControllerCommandError {
         "controller HTTP request failed: no engine is running, so its loopback controller is unreachable"
     )]
     EngineNotRunning,
+    #[error("The engine is starting or stopping. Wait for the transition to finish, then retry.")]
+    EngineTransition,
     /// No client can be produced because process-wide support state — the client
     /// cache, a stream ownership flag, or the TLS crypto provider — is
     /// unavailable. The detail never carries endpoint data.
@@ -156,6 +158,20 @@ pub(super) fn running_runtime_identity(
     platform: EngineRuntimePlatform,
     snapshot: &EngineSnapshot,
 ) -> Result<&RuntimeIdentity, ControllerCommandError> {
+    use EngineState::*;
+    if matches!(
+        snapshot.state,
+        LocalProxyStarting { .. }
+            | LocalProxyStopping { .. }
+            | ProxyStarting { .. }
+            | ProxyStopping { .. }
+            | TunnelStarting { .. }
+            | TunnelStopping { .. }
+            | TunnelInstalling { .. }
+            | AwaitingApproval { .. }
+    ) {
+        return Err(ControllerCommandError::EngineTransition);
+    }
     crate::engine::ready_runtime(platform, snapshot).ok_or(ControllerCommandError::EngineNotRunning)
 }
 
@@ -228,13 +244,46 @@ pub(crate) async fn rules_snapshot(
         .map_err(ipc_error)
 }
 
+/// A confirmed live transition is independent of durable selection. A
+/// partial result must report both, so the dashboard can still honor cleanup.
+#[derive(Debug, Serialize)]
+pub(crate) struct RouteChange {
+    pub(crate) live_changed: bool,
+    pub(crate) save_error: Option<String>,
+}
+
+impl RouteChange {
+    fn selection(live_changed: bool, saved: Result<(), String>) -> Result<Self, String> {
+        match saved {
+            Ok(()) => Ok(Self {
+                live_changed,
+                save_error: None,
+            }),
+            Err(error) if live_changed => Ok(Self {
+                live_changed,
+                save_error: Some(format!(
+                    "The new node is active but could not be saved. Restart will use the last saved selection. {error}"
+                )),
+            }),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) fn require_saved(self) -> Result<(), String> {
+        match self.save_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+}
+
 pub(crate) async fn select_proxy(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, super::ManagedProfiles>,
     profile_id: Option<String>,
     group: String,
     proxy: String,
-) -> Result<(), String> {
+) -> Result<RouteChange, String> {
     select_proxy_with_persistence(engine, profiles, profile_id, group, proxy).await
 }
 
@@ -244,7 +293,7 @@ pub(crate) async fn select_proxy_with_persistence(
     profile_id: Option<String>,
     group: String,
     proxy: String,
-) -> Result<(), String> {
+) -> Result<RouteChange, String> {
     let observed = engine.coordinator.snapshot();
     let (_, lease) = engine
         .begin_current_mode_change()
@@ -267,30 +316,72 @@ pub(crate) async fn select_proxy_with_persistence(
     };
     let repository = profiles.repository().clone();
     let coordinator = engine.coordinator.clone();
-    let (result, lease) = lease.run_to_completion(async move {
-        let mutation = repository.begin_credential_profile_mutation().map_err(|error| error.to_string())?;
-        let stored = mutation.selected_profile().and_then(cfw_profiles::ProfileSelectionState::into_loaded).map_err(|error| error.to_string())?.ok_or("no active profile is selected")?;
-        if profile_id.as_deref().is_some_and(|id| id != stored.record.id) {
-            return Err("the displayed profile is no longer selected".into());
-        }
-        let selected = stored.profile.with_selected_outbound(&group, &proxy).map_err(|error| error.to_string())?;
-        if let Some(client) = client {
-            let spec = coordinator.restart_spec().await.map_err(|error| error.to_string())?.ok_or("the runtime has no accepted profile source")?;
-            if !spec.matches_ready_snapshot(&coordinator.snapshot()) || spec.profile_id() != stored.record.id || spec.profile().digest() != stored.profile.digest() {
-                return Err("the selected profile does not match the running core".into());
+    let (result, lease) = lease
+        .run_to_completion(async move {
+            let (mutation, stored) = super::profiles::read_repository(&repository, |repository| {
+                let mutation = repository
+                    .begin_credential_profile_mutation()
+                    .map_err(|e| e.to_string())?;
+                let stored = mutation
+                    .selected_profile()
+                    .and_then(cfw_profiles::ProfileSelectionState::into_loaded)
+                    .map_err(|e| e.to_string())?
+                    .ok_or("no active profile is selected")?;
+                Ok((mutation, stored))
+            })
+            .await?;
+            if profile_id
+                .as_deref()
+                .is_some_and(|id| id != stored.record.id)
+            {
+                return Err("the displayed profile is no longer selected".into());
             }
-            client.select_proxy(&group, &proxy).await.map_err(ipc_error)?;
-            let observed = client.proxies().await.map_err(|error| format!("node selection was sent but could not be confirmed: {}", ipc_error(error)))?;
-            if !observed.groups.iter().any(|value| value.name == group && value.now.as_deref() == Some(proxy.as_str())) {
-                return Err("the controller did not confirm the requested node; the saved selection was unchanged".into());
+            let selected = stored
+                .profile
+                .with_selected_outbound(&group, &proxy)
+                .map_err(|error| error.to_string())?;
+            let live_changed = if let Some(client) = client {
+                let spec = coordinator
+                    .restart_spec()
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .ok_or("the runtime has no accepted profile source")?;
+                if !spec.matches_ready_snapshot(&coordinator.snapshot())
+                    || spec.profile_id() != stored.record.id
+                    || spec.profile().digest() != stored.profile.digest()
+                {
+                    return Err("the selected profile does not match the running core".into());
+                }
+                client
+                    .change_proxy(&group, &proxy)
+                    .await
+                    .map_err(ipc_error)?
+            } else {
+                false
+            };
+            // Re-selecting a saved choice needs no filesystem replacement.
+            // The live value alone cannot tell us this: re-selecting after a
+            // failed save must retry persistence without disconnecting again.
+            if stored.profile.proxy_selections().get(&group) == Some(&proxy) {
+                return RouteChange::selection(live_changed, Ok(()));
             }
-        }
-        // Choosing a node does not update the profile: its subscription stays
-        // due one interval after the time it was saved.
-        mutation.commit_replace_if_unchanged(&stored, None, &selected, stored.source_url.as_deref(), cfw_profiles::SavedTime::Kept)
-            .map(|_| ())
-            .map_err(|error| if offline { error.to_string() } else { format!("node selection is active, but could not be saved: {error}") })
-    }).await.map_err(|_| "node selection task ended without a response".to_owned())?;
+            let saved = crate::startup_state::prepare_off_main(move || {
+                mutation
+                    .commit_replace_if_unchanged(
+                        &stored,
+                        None,
+                        &selected,
+                        stored.source_url.as_deref(),
+                        cfw_profiles::SavedTime::Kept,
+                    )
+                    .map(drop)
+                    .map_err(|error| error.to_string())
+            })
+            .await;
+            RouteChange::selection(live_changed, saved)
+        })
+        .await
+        .map_err(|_| "node selection task ended without a response".to_owned())?;
     drop(lease);
     result
 }

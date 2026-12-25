@@ -152,13 +152,23 @@ fn controller_identity_checks_platform_mode_readiness_generation_and_digest() {
 #[test]
 fn controller_access_requires_a_running_ready_engine() {
     for state in [
-        EngineState::Off,
+        EngineState::LocalProxyStarting { generation: 1 },
+        EngineState::LocalProxyStopping { generation: 1 },
         EngineState::ProxyStarting { generation: 1 },
         EngineState::ProxyStopping { generation: 1 },
         EngineState::TunnelInstalling { generation: 1 },
         EngineState::AwaitingApproval { generation: 1 },
         EngineState::TunnelStarting { generation: 1 },
         EngineState::TunnelStopping { generation: 1 },
+    ] {
+        for platform in [EngineRuntimePlatform::MacOs, EngineRuntimePlatform::Windows] {
+            let error = running_runtime_identity(platform, &snapshot(state.clone())).unwrap_err();
+            assert!(matches!(error, ControllerCommandError::EngineTransition));
+            assert!(error.to_ipc().contains("Wait"));
+        }
+    }
+    for state in [
+        EngineState::Off,
         EngineState::Failed {
             generation: 1,
             target: EngineMode::Tunnel,
@@ -519,4 +529,25 @@ fn stream_errors_report_only_unexpected_failures_once() {
         reported,
         vec!["controller rejected request with HTTP 401: unauthorized".to_owned()]
     );
+}
+
+#[test]
+fn live_changes_survive_persistence_errors_but_rejections_do_not_request_cleanup() {
+    let partial = RouteChange::selection(true, Err("disk unavailable".into())).unwrap();
+    assert!(partial.live_changed);
+    let wire = serde_json::to_value(&partial).unwrap();
+    assert_eq!(wire["live_changed"], true);
+    assert!(wire["save_error"].as_str().unwrap().contains("Restart"));
+    assert!(
+        partial
+            .require_saved()
+            .unwrap_err()
+            .contains("disk unavailable")
+    );
+    assert!(RouteChange::selection(false, Err("offline save failed".into())).is_err());
+    for changed in [false, true] {
+        let complete = RouteChange::selection(changed, Ok(())).unwrap();
+        assert_eq!(complete.live_changed, changed);
+        assert_eq!(complete.require_saved(), Ok(()));
+    }
 }

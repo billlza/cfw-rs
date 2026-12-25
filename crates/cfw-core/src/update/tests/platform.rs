@@ -192,7 +192,15 @@ fn windows_rejects_alias_drift_extra_fields_and_alternate_download_forms() {
 fn windows_version_bounds_match_the_native_msi_identity_boundary() {
     let target = ReleaseTarget::WindowsX64;
     admit(target, &manifest(target, "255.255.65535")).unwrap();
-    for version in ["256.0.0", "0.256.0", "0.0.65536"] {
+    for version in [
+        "256.0.0",
+        "0.256.0",
+        "0.0.65536",
+        "0.6.0+1",
+        "0.6.0+build.2",
+        "0.6.1+1",
+        "0.6.1-rc.1",
+    ] {
         assert_eq!(
             admit(target, &manifest(target, version)),
             Err(UpdateContractError::InvalidMsiVersion)

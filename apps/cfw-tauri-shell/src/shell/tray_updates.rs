@@ -125,7 +125,9 @@ pub(crate) fn handle_tray_engine_event(app: &AppHandle, action: TrayEngineAction
                     .map(|_| ())
             }
             TrayEngineAction::RouteMode(mode) => {
-                crate::commands::set_proxy_mode(app.clone(), app.state(), mode.into()).await
+                crate::commands::set_proxy_mode(app.clone(), app.state(), mode.into())
+                    .await
+                    .and_then(|change| change.require_saved())
             }
         };
         if let Err(error) = result {
@@ -162,6 +164,7 @@ pub(super) fn handle_tray_proxy_event(app: &AppHandle, id: &str) {
                 selection.proxy,
             )
             .await
+            .and_then(|change| change.require_saved())
         }
         .await;
         match selected {

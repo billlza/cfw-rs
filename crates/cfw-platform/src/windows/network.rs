@@ -351,10 +351,9 @@ fn with_connection_profiles<T>(
 fn wifi_name(guid: &GUID) -> anyhow::Result<Result<String, WifiNameIssue>> {
     use windows::Networking::Connectivity::NetworkConnectivityLevel;
     with_connection_profiles(|profiles| {
-        let mut result = None;
-        for profile in profiles {
+        let active = crate::network_context::unique_active_wifi(profiles, |profile| {
             if !profile.IsWlanConnectionProfile()? {
-                continue;
+                return Ok(false);
             }
             let identity = profile.NetworkAdapter()?.NetworkAdapterId()?;
             if (
@@ -364,26 +363,21 @@ fn wifi_name(guid: &GUID) -> anyhow::Result<Result<String, WifiNameIssue>> {
                 identity.data4,
             ) != (guid.data1, guid.data2, guid.data3, guid.data4)
             {
-                continue;
+                return Ok(false);
             }
-            if profile.GetNetworkConnectivityLevel()? == NetworkConnectivityLevel::None {
-                bail!("Wi-Fi connection changed during observation");
-            }
-            if result.is_some() {
-                bail!("multiple Wi-Fi profiles claim the selected interface");
-            }
-            // SSID-only API recommended by Microsoft. Do not query BSSIDs or
-            // scan nearby networks merely to select a named Wi-Fi profile.
-            let name = profile
-                .WlanConnectionProfileDetails()
-                .and_then(|details| details.GetConnectedSsid());
-            result = Some(observed_wifi_name(name));
-        }
-        Ok(result.unwrap_or_else(|| {
-            Err(WifiNameIssue::Unavailable(
+            Ok(profile.GetNetworkConnectivityLevel()? != NetworkConnectivityLevel::None)
+        })?;
+        let Some(profile) = active else {
+            return Ok(Err(WifiNameIssue::Unavailable(
                 "the selected Wi-Fi interface has no current connection profile".into(),
-            ))
-        }))
+            )));
+        };
+        // Read the SSID only for the unique live entry, never for history.
+        Ok(observed_wifi_name(
+            profile
+                .WlanConnectionProfileDetails()
+                .and_then(|details| details.GetConnectedSsid()),
+        ))
     })
 }
 

@@ -651,6 +651,90 @@ function Open-Flow {
         return @{Client=$client;Peer=$peer}
     }catch{$client.Dispose();throw}
 }
+# Exercise the installed controller, original socket and profile storage
+# together. The preceding local controls session saved Beta in this fixture.
+function Test-RouteSelection {
+    $script:step='saved-node'
+    $record=@(File-Records | Where-Object name -ceq 'interaction-profile')
+    if($record.Count -ne 1 -or $record[0].proxy_selections.GROUP -cne 'Beta'){
+        throw 'Expected the saved fixture selection'
+    }
+    $path=Join-Path $store ($record[0].id+'.profile.json')
+    function Read-SavedNode {
+        ([IO.File]::ReadAllText($path) | ConvertFrom-Json).proxy_selections.GROUP
+    }
+    function Invoke-Selection([string]$Pattern) {
+        $control=Wait-For {
+            $item=Match-Node 'Button' $Pattern
+            if($item -and $item.Current.IsEnabled){$item}
+        }
+        $prior=$control.GetRuntimeId() -join '.'
+        Push-Node $control
+        Require {
+            $item=Match-Node 'Button' $Pattern
+            $item -and $item.Current.IsEnabled -and ($item.GetRuntimeId() -join '.') -cne $prior -and
+                $item.Current.ItemStatus -ceq (Get-Label 'Selected')
+        }
+    }
+    function Assert-FlowOpen($Flow,[byte]$Value) {
+        $Flow.Client.GetStream().WriteByte($Value)
+        if($Flow.Peer.GetStream().ReadByte() -ne $Value){throw 'Re-selection closed the original flow'}
+    }
+    function Assert-FlowClosed($Flow) {
+        Require {$Flow.Peer.Client.Poll(20000,[Net.Sockets.SelectMode]::SelectRead)}
+        if($Flow.Peer.Client.Available -ne 0){throw 'Unexpected data after switch'}
+    }
+    Click 'Connections'
+    Click 'Live connections'
+    $flow=Open-Flow
+    try {
+        Require {Match-Node 'Button' '127\.0\.0\.1'}
+        Click 'General'
+        Click 'Overview'
+        Selected (Exact 'Rule')
+        $script:step='reselect-mode'
+        Invoke-Selection (Exact 'Rule')
+        if(Warning-Text){throw 'Mode re-selection was refused'}
+        Assert-FlowOpen $flow 82
+        Mark 'retain-flow-on-mode-reselection'
+        Click 'Proxies'
+        Selected '^Beta\s'
+        # Allow all reads but prevent replacing this one disposable profile.
+        $pin=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        try {
+            $script:step='reselect-node'
+            Invoke-Selection '^Beta\s'
+            if(Warning-Text){throw 'Node re-selection was refused'}
+            Assert-FlowOpen $flow 83
+            Mark 'retain-flow-on-node-reselection'
+            $script:step='switch-with-save-refused'
+            Invoke-Selection '^Alpha\s'
+            Require {(Warning-Text) -match 'could not be saved.*Restart'}
+            if((Read-SavedNode) -cne 'Beta'){throw 'Blocked replacement changed the saved choice'}
+            Assert-FlowClosed $flow
+            Mark 'disconnect-on-live-switch-with-save-refused'
+        } finally {$pin.Dispose()}
+    } finally {$flow.Peer.Dispose();$flow.Client.Dispose()}
+
+    Click 'Connections'
+    Click 'Live connections'
+    $flow=Open-Flow
+    try {
+        Require {Match-Node 'Button' '127\.0\.0\.1'}
+        Click 'Proxies'
+        Selected '^Alpha\s'
+        $script:step='retry-save'
+        Invoke-Selection '^Alpha\s'
+        Require {(Read-SavedNode) -ceq 'Alpha'}
+        Assert-FlowOpen $flow 84
+        Mark 'retain-flow-on-save-retry'
+        $script:step='switch-with-save'
+        Invoke-Selection '^Beta\s'
+        Require {(Read-SavedNode) -ceq 'Beta'}
+        Assert-FlowClosed $flow
+        Mark 'disconnect-on-live-switch-with-save'
+    } finally {$flow.Peer.Dispose();$flow.Client.Dispose()}
+}
 function Check-Traffic {
     Start-Core
     $listener=[Net.Sockets.TcpListener]::new([IPAddress]::Loopback,0)
@@ -735,6 +819,7 @@ function Check-Traffic {
         $traffic=Open-Flow
         try {Require {Match-Node 'TextBlock' $logPattern}} finally {$traffic.Peer.Dispose();$traffic.Client.Dispose()}
         Mark 'toggle-log-stream'
+        Test-RouteSelection
     }finally{$listener.Stop()}
     Stop-Core
 }

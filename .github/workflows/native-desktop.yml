@@ -3,6 +3,11 @@ on:
   push:
     branches: [feature/native-desktop-0.6]
   workflow_dispatch:
+    inputs:
+      retain_windows_msi:
+        description: Keep the unsigned development MSI after installed network checks
+        type: boolean
+        default: false
   workflow_call:
 permissions:
   contents: read
@@ -70,6 +75,15 @@ jobs:
           if(!$vs){throw 'MSVC missing'}
           & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           & ./native/desktop/build-windows.ps1
+          if ('${{ matrix.lane }}' -eq 'desktop') {
+            Set-Location -LiteralPath $env:GITHUB_WORKSPACE
+            $test = Join-Path $env:RUNNER_TEMP 'interaction-state.exe'
+            $obj = Join-Path $env:RUNNER_TEMP 'interaction-state.obj'
+            cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /permissive- /W4 /WX "/Fo$obj" "/Fe$test" native/desktop/tests/interaction_state.cpp
+            if ($LASTEXITCODE) {throw 'Interaction state test build failed'}
+            & $test
+            if ($LASTEXITCODE) {throw 'Interaction state assertions failed'}
+          }
       - name: Verify the copied finisher before installing the GUI runtime
         if: matrix.lane == 'desktop'
         shell: pwsh
@@ -133,6 +147,20 @@ jobs:
           } else {
             ./native/desktop/tests/installed.ps1 -Checks Network
           }
+      # Only the installed lane runs these exact MSI bytes through the
+      # network lifecycle and uninstall. Keep logs and machine data private.
+      - name: Retain the tested unsigned Windows development installer
+        if: github.event_name == 'workflow_dispatch' && inputs.retain_windows_msi && matrix.lane == 'installed'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: CFW-development-windows-x64-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/native-installed/package/CFW-development-windows-x64.msi
+            ${{ runner.temp }}/native-installed/package/development-receipt.json
+            ${{ runner.temp }}/native-installed/package/manifest.json
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
       - name: Verify native window in the hosted desktop session
         if: matrix.lane == 'desktop'
         shell: powershell
@@ -169,6 +197,8 @@ jobs:
           if ($LASTEXITCODE) {throw 'Rust tests failed'}
           cargo test --locked -p cfw-tauri-shell --test windows_update_journal -- --test-threads=1
           if ($LASTEXITCODE) {throw 'Windows updater tests failed'}
+          cargo test --locked --no-fail-fast -p cfw-controller -p cfw-singbox-config -p cfw-profiles -p cfw-platform --lib -- --test-threads=1
+          if ($LASTEXITCODE) {throw 'Windows controller, rules, repository or platform tests failed'}
 
   platform:
     name: Windows shell, storage and process boundaries

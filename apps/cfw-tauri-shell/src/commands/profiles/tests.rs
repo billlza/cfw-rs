@@ -71,7 +71,8 @@ async fn choose_node(
         group.to_owned(),
         node.to_owned(),
     )
-    .await
+    .await?
+    .require_saved()
 }
 
 #[tokio::test]
@@ -400,3 +401,5 @@ async fn repository_reads_wait_off_executor_while_an_online_transaction_holds_th
 
 mod gc_cleanup;
 mod saved_time;
+
+mod manual_provision;

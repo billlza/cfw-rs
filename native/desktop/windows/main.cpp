@@ -1,4 +1,5 @@
 #include "platform.h"
+#include "interaction_state.h"
 
 #include <shcore.h>
 #include <shlwapi.h>
@@ -198,6 +199,17 @@ struct Shell {
     Json update{}, probeResult{}, udpResult{};
     std::optional<double> revision;
     unsigned networkGeneration{};
+    RequestGeneration controllerReads, profileReads, editorReads, updateReviews, preparations;
+    ProviderView providerView;
+    void clearProviders() {
+        providerView.clear();
+        providers = Json{};
+    }
+    void readProviders();
+    void readController();
+    unsigned streamGeneration{};
+    bool startingConnections{}, startingLogs{};
+    void startStream(bool logsRequested);
     bool pauseLogs{}, logChanged{}, refreshing{}, repeatRefresh{}, editing{}, readingRevision{};
     bool canSwitch() const {
         auto mode = text(object(object(engine, L"snapshot"), L"state"), L"state");
@@ -226,8 +238,8 @@ struct Shell {
     void showProbe();
     void profileActions(StackPanel const &rows, Json const &p);
     void editProfile(Json const &args, wstring section);
-    bool savingProfile{};
-    void credentials(wstring const &id, Array const &entries);
+    bool savingSheet{};
+    void credentials(wstring const &id, Json const &form);
     void updateControls(StackPanel const &row);
     void reviewUpdates(bool check);
     void credentialCleanup();
@@ -235,19 +247,26 @@ struct Shell {
     bool updateReviewed{};
     wstring updateNotice, stagedVersion, preparingVersion, updateProgress;
     TextBlock progressLabel{nullptr};
-    bool cancellingUpdate{}, committingUpdate{};
+    bool cancellingUpdate{}, committingUpdate{}, openingRelease{}, reviewingUpdate{}, reviewFailed{};
+    wstring cancelError;
     void progress(Json const &data);
     void cancelUpdate();
     void commitUpdate(Json const &args);
     static fire_and_forget dropFiles(Shell *requestor, DragEventArgs args);
     void importFiles(std::vector<wstring> paths);
     void settingsRepair();
+    void confirmRepair(wstring const &file, wstring const &reason);
     static fire_and_forget showCode(Shell *requestor, hstring svg);
     void savedGroups(wstring const &id);
     void clearStreams() {
+        // Profile and diagnostics reads also invalidate network observations.
+        // Only a stream reset should discard starts for this engine.
+        ++streamGeneration;
+        controllerReads.invalidate();
         stream = Json{};
         logStream = Json{};
         frame = Json{};
+        startingConnections = startingLogs = false;
         chartWidth = -1;
         selection.clear();
     }
@@ -463,27 +482,47 @@ struct Shell {
             render();
             return;
         }
-        // Only a confirmed live switch on the original connection stream
-        // may retire connections. Rust also rechecks the binding at dispatch.
+        const bool routing = name == L"select_proxy" || name == L"set_proxy_mode";
         Json expected{nullptr};
-        if ((name == L"select_proxy" || name == L"set_proxy_mode") && breakOnProxyChange &&
-            !paused && stream.HasKey(L"stream_id") && array(frame, L"connections").Size())
+        if (routing && breakOnProxyChange && !paused && stream.HasKey(L"stream_id") &&
+            array(frame, L"connections").Size())
             expected = stream;
         editing = true;
+        if (routing)
+            render();
         call(
             name, args,
-            [this, expected](auto const &) {
-                auto finish = [this] {
+            [this, expected, routing](IJsonValue const &reply) {
+                bool changed = false;
+                wstring saveError;
+                if (routing) {
+                    if (reply.ValueType() != Kind::Object ||
+                        field(reply.GetObject(), L"live_changed").ValueType() != Kind::Boolean) {
+                        editing = false;
+                        refresh();
+                        error(tr(L"Invalid service response"));
+                        return;
+                    }
+                    auto receipt = reply.GetObject();
+                    changed = receipt.GetNamedBoolean(L"live_changed");
+                    saveError = text(receipt, L"save_error");
+                }
+                auto finish = [this, saveError](wstring cleanupError) {
                     editing = false;
                     refresh();
+                    if (!saveError.empty() || !cleanupError.empty())
+                        error(saveError + (!saveError.empty() && !cleanupError.empty() ? L"\n" : L"") +
+                              cleanupError);
                 };
-                if (expected && breakOnProxyChange && !paused &&
-                    sameStream(expected, stream) && array(frame, L"connections").Size()) {
+                if (shouldDisconnect(changed, breakOnProxyChange, paused,
+                                     expected && sameStream(expected, stream),
+                                     array(frame, L"connections").Size() != 0)) {
                     Json cleanup;
                     cleanup.Insert(L"expected", expected);
-                    call(L"close_all_connections", cleanup, [finish](auto const &) { finish(); }, finish);
+                    call(L"close_all_connections", cleanup, [finish](auto const &) { finish({}); },
+                         [this, finish] { finish(wstring(warning.Text())); });
                 } else {
-                    finish();
+                    finish({});
                 }
             },
             [this] {
@@ -542,9 +581,11 @@ struct Shell {
     void showTray();
     void present(wstring const &title, UIElement const &content, wstring const &primary = {},
                  Action submit = {}, Action cancel = {},
-                 std::function<void(TextBlock const &)> submitProfile = {});
+                 std::function<void(TextBlock const &)> submitAsync = {});
     void dismissSheet();
     Action sheetCancel;
+    bool profilesReady{};
+    void loadRoutePage();
     void loadPage();
     void check(wstring const &command);
     void info(wstring const &title, wstring const &data);
@@ -636,7 +677,8 @@ void Shell::observe() {
         error(tr(L"Window bounds unavailable"));
         return;
     }
-    MONITORINFO monitor{sizeof(MONITORINFO)};
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
     if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
         error(tr(L"Displays unavailable"));
         return;
@@ -848,6 +890,7 @@ void Shell::refresh() {
         return;
     }
     refreshing = true;
+    profilesReady = false;
     warning.Visibility(Visibility::Collapsed);
     call(
         L"engine_snapshot", Json{},
@@ -871,17 +914,17 @@ void Shell::refresh() {
             proxy = connected && (mode == L"proxy_active" || mode == L"tunnel_system_proxy_active");
             tunnel = connected && (mode == L"tunnel_active" || mode == L"tunnel_system_proxy_active");
             if (connected) {
-                if (!paused && !stream.HasKey(L"stream_id"))
-                    read(L"start_connections_stream", stream);
-                if (!pauseLogs && !logStream.HasKey(L"stream_id"))
-                    read(L"start_log_stream", logStream);
-                read(L"controller_snapshot", controller);
+                startStream(false);
+                startStream(true);
+                readController();
             } else {
                 controller = Json{};
                 clearStreams();
             }
-            render();
             refreshing = false;
+            if (profilesReady)
+                loadRoutePage();
+            render();
             if (std::exchange(repeatRefresh, false))
                 refresh();
         },
@@ -915,45 +958,135 @@ void Shell::refresh() {
                 applyPreferences(value.GetObject());
         });
     }
-    call(L"profiles_snapshot", Json{}, [this](IJsonValue const &value) {
-        auto previousProfile = activeProfile();
-        profiles = value.GetObject();
-        if (activeProfile() != previousProfile) {
-            invalidate();
-            latencies.clear();
-            proxyGroup.clear();
-            groupTimeouts.clear();
-            savedDigest.clear();
-            if (!connected)
-                controller = Json{};
-        }
-        loadPage();
-        render();
-    });
+    auto profileRead = profileReads.begin();
+    // Providers are loaded from the selected document, independently of the
+    // engine snapshot. Block existing actions until selection is confirmed.
+    if (page == 3 && !providerView.profile.empty())
+        providerView.awaitSelection();
+    call(
+        L"profiles_snapshot", Json{},
+        [this, profileRead](IJsonValue const &value) {
+            if (!profileReads.accepts(profileRead))
+                return;
+            auto previousProfile = activeProfile();
+            profiles = value.GetObject();
+            profilesReady = true;
+            if (activeProfile() != previousProfile) {
+                clearProviders();
+                invalidate();
+                latencies.clear();
+                proxyGroup.clear();
+                groupTimeouts.clear();
+                savedDigest.clear();
+                if (!connected)
+                    controller = Json{};
+                else if (!refreshing)
+                    readController();
+            }
+            loadPage();
+            render();
+        },
+        [this, profileRead] {
+            if (profileReads.accepts(profileRead) && page == 3) {
+                providerView.awaitSelection();
+                providerView.rejected();
+                render();
+            }
+        });
 }
 void Shell::loadPage() {
     if (!ready)
         return;
+    if (page == 3)
+        readProviders();
+    if (!refreshing && profilesReady)
+        loadRoutePage();
+}
+void Shell::loadRoutePage() {
+    // Either snapshot may arrive first. An offline group read started before
+    // the engine reply could be invalidated when it clears the live streams.
     if (page == 2)
         read(L"subscription_updates", subscriptions);
     if (page == 6 && connected)
         read(L"rules_snapshot", rules);
     if (!connected && text(object(object(engine, L"snapshot"), L"state"), L"state") == L"off" &&
         (page == 1 || page == 6 || page == 0)) {
-        for (auto const &item : array(profiles, L"profiles"))
-            if (flag(item.GetObject(), L"active")) {
-                savedGroups(text(item.GetObject(), L"id"));
-                break;
-            }
+        auto id = activeProfile();
+        if (!id.empty())
+            savedGroups(id);
     }
-    if (page == 3) {
-        for (auto const &item : array(profiles, L"profiles"))
-            if (flag(item.GetObject(), L"active")) {
-                read(L"providers_snapshot", providers,
-                     with(L"expected_profile_id", text(item.GetObject(), L"id")));
-                break;
-            }
-    }
+}
+void Shell::startStream(bool logsRequested) {
+    auto &pendingStart = logsRequested ? startingLogs : startingConnections;
+    auto const &binding = logsRequested ? logStream : stream;
+    if (pendingStart || !connected || (logsRequested ? pauseLogs : paused) || binding.HasKey(L"stream_id"))
+        return;
+    pendingStart = true;
+    auto generation = streamGeneration;
+    auto finished = [this, logsRequested, generation](Json const &result) {
+        if (generation != streamGeneration)
+            return;
+        (logsRequested ? startingLogs : startingConnections) = false;
+        if (connected && !(logsRequested ? pauseLogs : paused))
+            (logsRequested ? logStream : stream) = result;
+        render();
+    };
+    call(logsRequested ? L"start_log_stream" : L"start_connections_stream", Json{},
+         [finished](IJsonValue const &value) { finished(value.GetObject()); },
+         [finished] { finished(Json{}); });
+}
+void Shell::readController() {
+    auto request = controllerReads.begin();
+    call(L"controller_snapshot", Json{},
+         [this, request](IJsonValue const &value) {
+             if (connected && controllerReads.accepts(request)) {
+                 controller = value.GetObject();
+                 render();
+             }
+         },
+         [this, request] {
+             if (controllerReads.accepts(request)) {
+                 controller = Json{};
+                 render();
+             }
+         });
+}
+void Shell::readProviders() {
+    auto id = activeProfile();
+    if (providerView.profile != id)
+        clearProviders();
+    if (id.empty())
+        return;
+    auto request = providerView.begin(id);
+    call(L"providers_snapshot", with(L"expected_profile_id", id),
+         [this, request](IJsonValue const &value) {
+             if (!providerView.accepts(request, activeProfile()))
+                 return;
+             auto snapshot = value.GetObject();
+             auto binding = object(snapshot, L"selection");
+             if (text(binding, L"profile_id") != providerView.profile || text(binding, L"revision").empty() ||
+                 field(snapshot, L"proxy_providers").ValueType() != Kind::Array ||
+                 field(snapshot, L"rule_providers").ValueType() != Kind::Array) {
+                 providerView.rejected();
+                 error(tr(L"Invalid service response"));
+                 render();
+                 return;
+             }
+             SYSTEMTIME time{};
+             GetLocalTime(&time);
+             providers = snapshot;
+             providerView.loaded(request, std::format(L"{:02}:{:02}:{:02}", time.wHour, time.wMinute,
+                                                       time.wSecond));
+             if (page == 3)
+                 render();
+         },
+         [this, request] {
+             if (providerView.accepts(request, activeProfile())) {
+                 providerView.rejected();
+                 if (page == 3)
+                     render();
+             }
+         });
 }
 void Shell::applyPreferences(Json const &snapshot) {
     auto saved = snapshot.GetNamedObject(L"settings");

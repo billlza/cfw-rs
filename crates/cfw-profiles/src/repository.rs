@@ -29,6 +29,7 @@ mod snapshot;
 #[cfg(test)]
 mod tests;
 mod write;
+pub use write::SourceRevision;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SelectedReplaceRecovery {

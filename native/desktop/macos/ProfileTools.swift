@@ -3,6 +3,7 @@ import SwiftUI
 
 struct VaultForm: Identifiable {
   let id: String
+  let digest: String
   let entries: [Record]
 }
 struct VaultEditor: View {
@@ -43,11 +44,15 @@ struct VaultEditor: View {
                 return ["reference": form.entries[i].obj("reference"), "secret": secret]
               }
               _ = try await model.bridge.invoke(
-                "provision_profile_credentials", ["profile_id": form.id, "credentials": entries])
+                "provision_profile_credentials",
+                ["profile_id": form.id, "expected_digest": form.digest, "credentials": entries])
               values.removeAll()
               dismiss()
               await model.refresh()
-            } catch { issue = error.localizedDescription }
+            } catch {
+              values.removeAll()
+              issue = error.localizedDescription
+            }
           }
         }.disabled(!values.values.contains { !$0.isEmpty })
       }.disabled(saving)

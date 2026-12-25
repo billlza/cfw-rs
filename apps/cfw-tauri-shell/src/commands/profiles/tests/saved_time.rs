@@ -119,3 +119,41 @@ async fn a_provider_refresh_keeps_the_time_the_profile_was_saved() {
     assert!(after.profile.as_json().contains("second.example.com"));
     assert_eq!(after.record.created_epoch_secs, SAVED);
 }
+
+#[tokio::test]
+async fn selected_provider_lost_before_lock_cannot_write_the_other_profile() {
+    use crate::commands::subscriptions::{UpdateSource, prepare_subscription_update_attempt};
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("profiles");
+    let repo = ProfileRepository::new(&root);
+    let downloaded = provider_requests(CLASH)
+        .unwrap()
+        .into_iter()
+        .map(|request| (request, provider_nodes("first.example.com")))
+        .collect::<Vec<_>>();
+    let imported =
+        import_subscription_document(&materialize_providers(CLASH, &downloaded).unwrap()).unwrap();
+    let before = saved_long_ago(&repo, &imported.profile);
+    let other = repo.import(Some("B"), &imported.profile).unwrap().id;
+    repo.select(&other).unwrap();
+    let prior = repo.load(&other).unwrap();
+    let result = prepare_subscription_update_attempt(
+        &repo,
+        &NoCredentials,
+        &before,
+        before.source_url.as_deref(),
+        &imported,
+        UpdateSource::SelectedProviders(&cfw_singbox_config::EngineSettings::default()),
+    )
+    .await;
+    let Err(error) = result else {
+        panic!("stale provider was prepared")
+    };
+    assert!(error.to_string().contains("selected profile changed"));
+    let reopened = ProfileRepository::new(&root);
+    assert_eq!(reopened.load(&other).unwrap(), prior);
+    assert_eq!(
+        reopened.load(&before.record.id).unwrap().as_ref(),
+        Some(&before)
+    );
+}

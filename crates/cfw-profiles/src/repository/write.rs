@@ -5,6 +5,32 @@ use super::*;
 enum SourceEdit<'a> {
     Preserve,
     Replace(Option<&'a str>),
+    IfCurrent {
+        revision: &'a SourceRevision,
+        url: Option<&'a str>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceRevision {
+    document: String,
+    source: String,
+}
+
+impl StoredProfile {
+    /// Address edits keep concurrent renames. Bind the form to the document,
+    /// save time and previous source, without returning the old URL on submit.
+    pub fn source_revision(&self) -> Result<SourceRevision, ProfileError> {
+        Ok(SourceRevision {
+            document: sha256_hex(&serde_json::to_vec(&(
+                &self.record.id,
+                &self.record.digest,
+                self.record.created_epoch_secs,
+            ))?),
+            source: sha256_hex(&serde_json::to_vec(&self.source_url)?),
+        })
+    }
 }
 
 impl ProfileRepository {
@@ -408,6 +434,18 @@ impl ProfileRepository {
         self.edit_metadata(id, name, SourceEdit::Replace(source_url))
     }
 
+    /// Compare the source identity inside the same transaction that writes
+    /// the metadata. An omitted name means "keep the name now on disk".
+    pub fn update_metadata_if_current(
+        &self,
+        id: &str,
+        revision: &SourceRevision,
+        name: Option<&str>,
+        url: Option<&str>,
+    ) -> Result<ProfileRecord, ProfileError> {
+        self.edit_metadata(id, name, SourceEdit::IfCurrent { revision, url })
+    }
+
     fn edit_metadata(
         &self,
         id: &str,
@@ -429,6 +467,19 @@ impl ProfileRepository {
         let source_url = match source {
             SourceEdit::Preserve => current.source_url.as_deref(),
             SourceEdit::Replace(value) => value,
+            SourceEdit::IfCurrent { revision, url } => {
+                let actual = current.source_revision()?;
+                if actual.document != revision.document {
+                    return Err(ProfileError::ProfileChanged { id: id.to_owned() });
+                }
+                if current.source_url.as_deref() == url && name == current.record.name {
+                    return Ok(current.record);
+                }
+                if actual.source != revision.source {
+                    return Err(ProfileError::ProfileChanged { id: id.to_owned() });
+                }
+                url
+            }
         };
         // The document and its creation time are preserved: renaming or
         // rebinding a subscription URL is not an update of the profile itself.

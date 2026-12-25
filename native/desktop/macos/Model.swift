@@ -61,6 +61,12 @@ final class DesktopModel {
   var records: [Record] = []
   var invalid: [Record] = []
   var providers: Record = [:]
+  var providerSelection: Record? {
+    let selection = providers.obj("selection")
+    guard let active, selection.string("profile_id") == active.string("id"),
+      !selection.string("revision").isEmpty else { return nil }
+    return selection
+  }
   var rules: [Record] = []
   var groups: [Record] = []
   var groupName = ""
@@ -576,14 +582,22 @@ final class DesktopModel {
       do {
         let result = try await bridge.invoke(command, args)
         receive?(result)
-        if let expected, canCleanUp(expected) {
-          do {
-            _ = try await bridge.invoke("close_all_connections", ["expected": expected])
-          } catch {
-            issue = t("Close all connections") + " · " + error.localizedDescription
+        var failures: [String] = []
+        if command == "select_proxy" || command == "set_proxy_mode" {
+          guard let receipt = result as? Record, let changed = receipt["live_changed"] as? Bool else {
+            throw DesktopError(t("Invalid service response"))
+          }
+          if let failure = receipt["save_error"] as? String { failures.append(failure) }
+          if changed, let expected, canCleanUp(expected) {
+            do {
+              _ = try await bridge.invoke("close_all_connections", ["expected": expected])
+            } catch {
+              failures.append(t("Close all connections") + " · " + error.localizedDescription)
+            }
           }
         }
         await refresh()
+        if !failures.isEmpty { issue = failures.joined(separator: "\n") }
       } catch {
         issue = error.localizedDescription
         if handoff { await readRetirement() }

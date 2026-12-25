@@ -238,12 +238,50 @@ fn require_provider_selection(selected_id: Option<&str>, expected_id: &str) -> R
     Ok(())
 }
 
+// Provider URLs are stored outside the public document. Bind a displayed
+// row to both, without sending token-bearing source addresses to the UI.
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ProviderSelection {
+    profile_id: String,
+    revision: String,
+}
+
+impl ProviderSelection {
+    fn from_stored(stored: &StoredProfile) -> Result<Self, String> {
+        let bytes = serde_json::to_vec(&(
+            &stored.record.digest,
+            stored.profile.provider_sources(),
+            &stored.source_url,
+        ))
+        .map_err(|e| e.to_string())?;
+        Ok(Self {
+            profile_id: stored.record.id.clone(),
+            revision: sha256_hex(&bytes),
+        })
+    }
+
+    fn verify(&self, stored: &StoredProfile) -> Result<(), String> {
+        if self != &Self::from_stored(stored)? {
+            return Err("The provider list changed. Refresh Providers before trying again.".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct UiProvidersSnapshot {
+    selection: Option<ProviderSelection>,
+    #[serde(flatten)]
+    rows: ProvidersSnapshot,
+}
+
 async fn selected_for_request(
     profiles: &ManagedProfiles,
-    expected_profile_id: &str,
+    expected: &ProviderSelection,
 ) -> Result<StoredProfile, String> {
     let stored = selected(profiles).await?;
-    require_provider_selection(Some(&stored.record.id), expected_profile_id)?;
+    expected.verify(&stored)?;
     Ok(stored)
 }
 
@@ -251,32 +289,29 @@ pub(crate) async fn providers_snapshot(
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
     expected_profile_id: Option<String>,
-) -> Result<ProvidersSnapshot, String> {
+) -> Result<UiProvidersSnapshot, String> {
     let stored = read_repository(profiles.repository(), move |repository| {
-        let selected_id = repository
-            .snapshot()
-            .map_err(|error| error.to_string())?
-            .selected_profile_id;
+        let stored = repository
+            .load_selected()
+            .map_err(|error| error.to_string())?;
         if let Some(expected_id) = expected_profile_id.as_deref() {
-            require_provider_selection(selected_id.as_deref(), expected_id)?;
+            require_provider_selection(stored.as_ref().map(|p| p.record.id.as_str()), expected_id)?;
         }
-        match selected_id {
-            Some(id) => repository
-                .load(&id)
-                .map_err(|error| error.to_string())?
-                .ok_or_else(|| "selected provider profile disappeared".to_owned())
-                .map(Some),
-            None => Ok(None),
-        }
+        Ok(stored)
     })
     .await?;
-    match stored {
-        Some(stored) => snapshot(&stored, providers),
-        None => Ok(ProvidersSnapshot {
+    let selection = stored
+        .as_ref()
+        .map(ProviderSelection::from_stored)
+        .transpose()?;
+    let rows = match stored {
+        Some(stored) => snapshot(&stored, providers)?,
+        None => ProvidersSnapshot {
             proxy_providers: Vec::new(),
             rule_providers: Vec::new(),
-        }),
-    }
+        },
+    };
+    Ok(UiProvidersSnapshot { selection, rows })
 }
 
 fn unchanged_source(before: &StoredProfile, current: &StoredProfile) -> bool {
@@ -349,11 +384,11 @@ async fn update_kind(
     retirement: &PlatformMaintenanceGate,
     profiles: &ManagedProfiles,
     providers: &ManagedProviders,
-    expected_profile_id: &str,
+    expected: &ProviderSelection,
     kind: ProviderKind,
     name: Option<&str>,
 ) -> Result<ProviderBatchResult, String> {
-    let stored = selected_for_request(profiles, expected_profile_id).await?;
+    let stored = selected_for_request(profiles, expected).await?;
     let requests = stored_provider_requests(&stored.profile, kind, name)?;
     update_resources(engine, retirement, profiles, providers, stored, requests).await
 }
@@ -363,7 +398,7 @@ pub(crate) async fn update_proxy_provider(
     retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
-    expected_profile_id: String,
+    expected: ProviderSelection,
     name: String,
 ) -> Result<(), String> {
     update_kind(
@@ -371,7 +406,7 @@ pub(crate) async fn update_proxy_provider(
         retirement,
         profiles,
         providers,
-        &expected_profile_id,
+        &expected,
         ProviderKind::Proxy,
         Some(&name),
     )
@@ -383,7 +418,7 @@ pub(crate) async fn update_rule_provider(
     retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
-    expected_profile_id: String,
+    expected: ProviderSelection,
     name: String,
 ) -> Result<(), String> {
     update_kind(
@@ -391,7 +426,7 @@ pub(crate) async fn update_rule_provider(
         retirement,
         profiles,
         providers,
-        &expected_profile_id,
+        &expected,
         ProviderKind::Rule,
         Some(&name),
     )
@@ -403,14 +438,14 @@ pub(crate) async fn update_all_proxy_providers(
     retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
-    expected_profile_id: String,
+    expected: ProviderSelection,
 ) -> Result<ProviderBatchResult, String> {
     update_kind(
         engine,
         retirement,
         profiles,
         providers,
-        &expected_profile_id,
+        &expected,
         ProviderKind::Proxy,
         None,
     )
@@ -421,14 +456,14 @@ pub(crate) async fn update_all_rule_providers(
     retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
-    expected_profile_id: String,
+    expected: ProviderSelection,
 ) -> Result<ProviderBatchResult, String> {
     update_kind(
         engine,
         retirement,
         profiles,
         providers,
-        &expected_profile_id,
+        &expected,
         ProviderKind::Rule,
         None,
     )
@@ -439,14 +474,14 @@ async fn health_check(
     engine: &ManagedEngine,
     profiles: &ManagedProfiles,
     manager: &ManagedProviders,
-    expected_profile_id: &str,
+    expected: &ProviderSelection,
     name: Option<&str>,
 ) -> Result<ProviderBatchResult, String> {
     let _guard = manager
         .probe
         .try_lock()
         .map_err(|_| "another provider health check is in progress")?;
-    let stored = selected_for_request(profiles, expected_profile_id).await?;
+    let stored = selected_for_request(profiles, expected).await?;
     let catalog = stored
         .profile
         .providers()
@@ -529,17 +564,10 @@ pub(crate) async fn health_check_proxy_provider(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
-    expected_profile_id: String,
+    expected: ProviderSelection,
     name: String,
 ) -> Result<(), String> {
-    let result = health_check(
-        engine,
-        profiles,
-        providers,
-        &expected_profile_id,
-        Some(&name),
-    )
-    .await?;
+    let result = health_check(engine, profiles, providers, &expected, Some(&name)).await?;
     if result.is_complete_success() {
         Ok(())
     } else {
@@ -556,9 +584,9 @@ pub(crate) async fn health_check_all_proxy_providers(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
-    expected_profile_id: String,
+    expected: ProviderSelection,
 ) -> Result<ProviderBatchResult, String> {
-    health_check(engine, profiles, providers, &expected_profile_id, None).await
+    health_check(engine, profiles, providers, &expected, None).await
 }
 
 pub(crate) async fn update_all_providers(
@@ -566,9 +594,9 @@ pub(crate) async fn update_all_providers(
     retirement: State<'_, PlatformMaintenanceGate>,
     profiles: State<'_, ManagedProfiles>,
     providers: State<'_, ManagedProviders>,
-    expected_profile_id: String,
+    expected: ProviderSelection,
 ) -> Result<ProviderBatchResult, String> {
-    let stored = selected_for_request(profiles, &expected_profile_id).await?;
+    let stored = selected_for_request(profiles, &expected).await?;
     let mut requests = stored_provider_requests(&stored.profile, ProviderKind::Proxy, None)?;
     requests.extend(stored_provider_requests(
         &stored.profile,
@@ -580,7 +608,66 @@ pub(crate) async fn update_all_providers(
 
 #[cfg(test)]
 mod tests {
-    use super::require_provider_selection;
+    use super::{ProviderSelection, require_provider_selection};
+
+    #[test]
+    fn a_rebound_provider_with_the_same_id_name_and_body_requires_a_new_read() {
+        use crate::subscription_import::{
+            import_subscription_document, materialize_providers, provider_requests,
+        };
+        let body = "proxies:
+  - {name: local, type: socks5, server: local.example.com, port: 1080}
+proxy-providers:
+  Japan: {type: http, url: 'https://provider.example.com/nodes', interval: 3600}
+proxy-groups:
+  - {name: PROXY, type: select, proxies: [local], use: [Japan]}
+rules:
+  - MATCH,PROXY
+";
+        let nodes =
+            "proxies:\n  - {name: remote, type: socks5, server: remote.example.com, port: 1080}\n";
+        let request = provider_requests(body).unwrap().pop().unwrap();
+        let parsed = materialize_providers(body, &[(request, nodes.to_owned())]).unwrap();
+        let profile = import_subscription_document(&parsed).unwrap().profile;
+        let dir = tempfile::tempdir().unwrap();
+        let repo = cfw_profiles::ProfileRepository::new(dir.path().join("profiles"));
+        let id = repo.import(Some("First"), &profile).unwrap().id;
+        repo.select(&id).unwrap();
+        let before = repo.require_selected().unwrap();
+        let selection = ProviderSelection::from_stored(&before).unwrap();
+        let json = serde_json::to_string(&selection).unwrap();
+        assert!(!json.contains("provider.example.com"));
+        let selection: ProviderSelection = serde_json::from_str(&json).unwrap();
+        selection.verify(&before).unwrap();
+        repo.rename(&id, "Renamed").unwrap();
+        selection.verify(&repo.require_selected().unwrap()).unwrap();
+        let rebound = profile
+            .with_provider_sources(std::collections::BTreeMap::from([(
+                "proxy:Japan".to_owned(),
+                "https://replacement.example.com/nodes".to_owned(),
+            )]))
+            .unwrap();
+        repo.replace(&id, None, &rebound, None).unwrap();
+        let after = repo.require_selected().unwrap();
+        assert_eq!(before.record.digest, after.record.digest);
+        assert_ne!(
+            before.profile.provider_sources(),
+            after.profile.provider_sources()
+        );
+        assert!(selection.verify(&after).is_err());
+        ProviderSelection::from_stored(&after)
+            .unwrap()
+            .verify(&after)
+            .unwrap();
+        let other_id = repo.import(None, &after.profile).unwrap().id;
+        let other = repo.load(&other_id).unwrap().unwrap();
+        assert!(
+            ProviderSelection::from_stored(&after)
+                .unwrap()
+                .verify(&other)
+                .is_err()
+        );
+    }
 
     #[test]
     fn a_provider_request_requires_the_profile_that_was_shown() {

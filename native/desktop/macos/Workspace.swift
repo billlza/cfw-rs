@@ -402,7 +402,7 @@ struct Workspace: View {
             }.disabled(model.lines.isEmpty)
             Button(model.t("Clear")) { model.lines = [] }
           }
-          if model.page == .providers, let profile = model.active {
+          if model.page == .providers, let selection = model.providerSelection {
             Menu(model.t("Update all")) {
               ForEach(
                 [
@@ -411,7 +411,7 @@ struct Workspace: View {
                 ], id: \.self
               ) { action in
                 Button(model.t(action)) {
-                  providerBatch(action, profile: profile.string("id"))
+                  providerBatch(action, selection: selection)
                 }
               }
             }
@@ -469,9 +469,10 @@ struct Workspace: View {
       model.issue = error.localizedDescription
     }
   }
-  func providerBatch(_ command: String, profile: String) {
-    model.run(command, ["expected_profile_id": profile]) { value in
-      guard model.page == .providers, profile == model.active?.string("id") else { return }
+  func providerBatch(_ command: String, selection: Record) {
+    model.run(command, ["expected": selection]) { value in
+      guard model.page == .providers, selection.string("profile_id") == model.active?.string("id")
+      else { return }
       guard let result = value as? Record, let total = result["requested"] as? Int,
         let succeeded = result["succeeded"] as? [String],
         let failed = result["failed"] as? [Record],
@@ -603,20 +604,35 @@ struct Workspace: View {
     }
     Button(model.t("Credentials")) {
       model.run("profile_credential_presence", ["id": id]) { data in
-        guard let entries = data as? [Record] else {
+        guard let response = data as? Record, let entries = response["entries"] as? [Record],
+          let digest = response["profile_digest"] as? String, !digest.isEmpty
+        else {
           model.issue = "Invalid credential response"
           return
         }
-        vault = VaultForm(id: id, entries: entries)
+        vault = VaultForm(id: id, digest: digest, entries: entries)
       }
     }
     Button(model.t("Settings")) {
-      model.run("read_profile_source_url", ["id": id]) { result in
+      model.run("read_profile_text", ["id": id]) { result in
+        guard let doc = result as? Record, doc.string("id") == id,
+          let original = doc["name"] as? String, let revision = doc["source_revision"] as? Record,
+          doc["source_url"] is String || doc["source_url"] is NSNull
+        else {
+          model.issue = model.t("Invalid service response")
+          return
+        }
+        let source = doc.string("source_url")
         editor = DocumentPanel(
-          title: model.t("Settings"), value: result as? String ?? "", name: row.string("name"),
-          importKind: "url"
+          title: model.t("Settings"), value: source, name: original, importKind: "url"
         ) { name, url in
-          let args: Record = ["id": id, "name": name, "url": url]
+          var args: Record = ["id": id]
+          if name != original { args["name"] = name }
+          if url != source {
+            args["url"] = url
+            args["source_revision"] = revision
+          }
+          guard args.count > 1 else { return }
           _ = try await model.bridge.invoke("update_profile_info", args)
         }
       }
@@ -707,7 +723,7 @@ struct Workspace: View {
     }
   }
   @ViewBuilder var providers: some View {
-    let id = model.active?.string("id")
+    let selection = model.providerSelection
     if model.providers.rows("proxy_providers").isEmpty
       && model.providers.rows("rule_providers").isEmpty
     {
@@ -723,8 +739,8 @@ struct Workspace: View {
             Text(health).foregroundStyle(.secondary)
           }
           Spacer()
-          if let id {
-            let args = ["expected_profile_id": id, "name": name]
+          if let selection {
+            let args: Record = ["expected": selection, "name": name]
             if kind == "proxy" {
               Button(model.t("Health check")) { model.run("health_check_proxy_provider", args) }
             }

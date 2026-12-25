@@ -31,6 +31,10 @@ fn imports_require_a_profile_that_projects_for_both_modes() {
 fn profile_text_payload_carries_no_projection_or_path() {
     let payload = serde_json::to_value(UiProfileText {
         digest: "ab".repeat(32),
+        source_revision: serde_json::from_value(serde_json::json!({
+            "document":"cd".repeat(32), "source":"ef".repeat(32)
+        }))
+        .unwrap(),
         id: "34db18b6-9903-4e9f-8854-15648e19e4f3".into(),
         name: "Work".into(),
         body: PROFILE_JSON.to_owned(),
@@ -59,6 +63,7 @@ fn profile_text_payload_carries_no_projection_or_path() {
             "id",
             "name",
             "proxy_selections",
+            "source_revision",
             "source_url",
             "updated_epoch_secs",
         ]
@@ -150,4 +155,140 @@ fn replaying_a_copy_persists_one_local_profile_and_keeps_the_selection() {
     let separate = copy(Uuid::new_v4(), "Office").unwrap();
     assert_ne!(separate.id, results.0.id);
     assert_eq!(repository.snapshot().unwrap().profiles.len(), 3);
+}
+
+#[test]
+fn stale_source_edits_keep_renames_and_refuse_drift_on_reopen() {
+    use cfw_profiles::InvalidSelection;
+    let first = Some("https://example.com/first");
+    let next = Some("https://example.com/next");
+    let third = Some("https://example.com/third");
+    let original = ValidatedSingBoxProfile::parse(DIRECT_PROFILE_JSON).unwrap();
+    let replaced = ValidatedSingBoxProfile::parse(PROFILE_JSON).unwrap();
+    for case in [
+        "fresh",
+        "clear",
+        "combined",
+        "rename",
+        "rename_clear",
+        "source",
+        "unset",
+        "body",
+        "recreated",
+        "deleted",
+        "same_goal",
+        "switch",
+        "unrelated",
+        "bad_url",
+        "missing_revision",
+        "wrong_id",
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("profiles");
+        let repository = ProfileRepository::new(&root);
+        let id = repository
+            .import_with_source(Some("Alpha"), &original, first)
+            .unwrap()
+            .id;
+        let other = repository.import(Some("Other"), &original).unwrap().id;
+        repository.select(&other).unwrap();
+        let revision = profile_text(&repository, &id).unwrap().source_revision;
+        let mut edit = serde_json::json!({"id":id,"url":next,"source_revision":revision});
+        match case {
+            "fresh" => {}
+            "clear" => edit["url"] = "".into(),
+            "combined" => edit["name"] = "Gamma".into(),
+            "rename" | "rename_clear" => {
+                let rename: ProfileInfoEdit =
+                    serde_json::from_value(serde_json::json!({"id":id,"name":"Beta"})).unwrap();
+                rename.commit(&repository).unwrap();
+                if case == "rename_clear" {
+                    edit["url"] = "".into();
+                }
+            }
+            "source" => {
+                repository.update_metadata(&id, None, third).unwrap();
+            }
+            "unset" => {
+                repository.update_metadata(&id, None, None).unwrap();
+            }
+            "body" => {
+                repository
+                    .replace(&id, Some("Alpha"), &replaced, first)
+                    .unwrap();
+            }
+            "deleted" | "recreated" => {
+                assert!(repository.delete(&id, InvalidSelection::Keep).unwrap());
+                if case == "recreated" {
+                    repository
+                        .import_with_id_and_source(&id, Some("New"), &original, third)
+                        .unwrap();
+                }
+            }
+            "same_goal" => {
+                repository.update_metadata(&id, None, next).unwrap();
+            }
+            "switch" => {
+                repository.select(&id).unwrap();
+            }
+            "unrelated" => {
+                repository.rename(&other, "Changed").unwrap();
+            }
+            "bad_url" => edit["url"] = "invalid".into(),
+            "missing_revision" => {
+                edit.as_object_mut().unwrap().remove("source_revision");
+            }
+            "wrong_id" => edit["id"] = other.clone().into(),
+            _ => unreachable!(),
+        }
+        let before = repository.load(&id).unwrap();
+        let control = repository.load(&other).unwrap();
+        let selection = repository.require_selected().unwrap().record.id;
+        let request: ProfileInfoEdit = serde_json::from_value(edit).unwrap();
+        let result = request.commit(&repository);
+        drop(repository);
+        let cold = ProfileRepository::new(&root);
+        let after = cold.load(&id).unwrap();
+        assert_eq!(cold.load(&other).unwrap(), control);
+        assert_eq!(cold.require_selected().unwrap().record.id, selection);
+        if matches!(
+            case,
+            "fresh"
+                | "clear"
+                | "combined"
+                | "rename"
+                | "rename_clear"
+                | "switch"
+                | "unrelated"
+                | "same_goal"
+        ) {
+            result.unwrap();
+            let saved = after.unwrap();
+            let old = before.unwrap();
+            assert_eq!(
+                saved.record.name,
+                if case == "combined" {
+                    "Gamma"
+                } else {
+                    &old.record.name
+                }
+            );
+            assert_eq!(
+                saved.source_url.as_deref(),
+                if matches!(case, "clear" | "rename_clear") {
+                    None
+                } else {
+                    next
+                }
+            );
+            assert_eq!(
+                saved.record.created_epoch_secs,
+                old.record.created_epoch_secs
+            );
+            assert_eq!(saved.profile, old.profile);
+        } else {
+            assert!(result.is_err(), "{case}");
+            assert_eq!(before, after, "{case}");
+        }
+    }
 }

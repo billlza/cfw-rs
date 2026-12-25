@@ -51,7 +51,6 @@ use import_transaction::{commit_profile_import, profile_import_activation_error}
 use provisioning::{
     provision_subscription_credentials, provision_subscription_credentials_attempt,
 };
-pub(super) use update_transaction::prepare_subscription_update_attempt;
 use update_transaction::{FetchedUpdate, prepare_update_by_hand};
 #[cfg(test)]
 use update_transaction::{
@@ -59,6 +58,7 @@ use update_transaction::{
     commit_subscription_update, commit_subscription_update_attempt,
     commit_subscription_update_with_rotation, prepare_update,
 };
+pub(super) use update_transaction::{UpdateSource, prepare_subscription_update_attempt};
 pub(super) use validation::validated_subscription_import_with_namespace;
 use validation::{
     validated_profile, validated_subscription_import,
@@ -88,6 +88,7 @@ use crate::subscription_import::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct UiProfileText {
     digest: String,
+    source_revision: cfw_profiles::SourceRevision,
     id: String,
     name: String,
     body: String,
@@ -365,46 +366,59 @@ pub(crate) async fn update_profile(
     })
 }
 
-/// Renames a profile and rebinds its subscription URL. The validated document
-/// is untouched, so neither the digest nor the selection changes.
+/// An omitted URL is a rename. An explicit empty string removes the
+/// subscription. Every source change needs the identity the editor read.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ProfileInfoEdit {
+    id: String,
+    name: Option<String>,
+    url: Option<String>,
+    source_revision: Option<cfw_profiles::SourceRevision>,
+}
+
+impl ProfileInfoEdit {
+    fn commit(&self, repository: &ProfileRepository) -> Result<(), String> {
+        let result = match (&self.url, &self.source_revision, self.name.as_deref()) {
+            (None, None, Some(name)) => repository.rename(&self.id, name),
+            (Some(raw), Some(revision), name) => {
+                let url = match raw.trim() {
+                    "" => None,
+                    value => Some(validate_subscription_url(value)?),
+                };
+                repository.update_metadata_if_current(
+                    &self.id,
+                    revision,
+                    name,
+                    url.as_ref().map(|url| url.as_str()),
+                )
+            }
+            _ => return Err("Refresh the profile before editing its subscription.".into()),
+        };
+        result.map(drop).map_err(|error| error.to_string())
+    }
+}
+
 pub(crate) async fn update_profile_info(
     app: crate::desktop::AppHandle,
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
-    id: String,
-    name: String,
-    url: Option<String>,
+    edit: ProfileInfoEdit,
 ) -> Result<(), String> {
-    let source_url = url
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(validate_subscription_url)
-        .transpose()?;
-    let _maintenance = engine
+    let lease = engine
         .reserve_maintenance()
         .map_err(|error| error.to_string())?;
     let repository = profiles.repository().clone();
-    let profile_id = id.clone();
-    crate::startup_state::prepare_off_main(move || {
-        // Omitted URL means rename only. An explicit empty string unbinds
-        // the subscription, as requested by the source editor.
-        if url.is_none() {
-            repository.rename(&profile_id, &name)
-        } else {
-            repository.update_metadata(
-                &profile_id,
-                Some(&name),
-                source_url.as_ref().map(|url| url.as_str()),
-            )
-        }
-        .map(|_record| ())
-        .map_err(|error| error.to_string())
-    })
-    .await?;
-    // What a background attempt reported was about the previous address.
-    auto_update::settled_by_user(&app, &id);
-    Ok(())
+    let (result, _lease) = lease
+        .run_to_completion(async move {
+            let id = edit.id.clone();
+            crate::startup_state::prepare_off_main(move || edit.commit(&repository)).await?;
+            auto_update::settled_by_user(&app, &id);
+            Ok(())
+        })
+        .await
+        .map_err(|_| "profile edit task ended without a response".to_owned())?;
+    result
 }
 
 pub(crate) async fn read_profile_text(
@@ -420,6 +434,9 @@ pub(crate) async fn read_profile_text(
 fn profile_text(repository: &ProfileRepository, id: &str) -> Result<UiProfileText, String> {
     let stored = load_profile(repository, id)?;
     Ok(UiProfileText {
+        source_revision: stored
+            .source_revision()
+            .map_err(|error| error.to_string())?,
         digest: stored.record.digest,
         active: is_selected(repository, id)?,
         id: stored.record.id,
@@ -614,4 +631,4 @@ fn read_local_profile(path: &Path) -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

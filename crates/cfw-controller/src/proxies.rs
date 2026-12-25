@@ -140,7 +140,10 @@ impl From<&ControllerError> for ProxyDelayFailureKind {
                 Self::InvalidResponse
             }
             ControllerError::Http(_) => Self::Transport,
-            ControllerError::Json(_)
+            ControllerError::RouteConfirmation { source, .. } => Self::from(source.as_ref()),
+            ControllerError::MissingRouteState(_)
+            | ControllerError::RouteNotConfirmed(_)
+            | ControllerError::Json(_)
             | ControllerError::ResponseBodyRead { .. }
             | ControllerError::ResponseTooLarge { .. }
             | ControllerError::PayloadLimit { .. }

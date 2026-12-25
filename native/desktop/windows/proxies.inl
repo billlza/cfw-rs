@@ -24,6 +24,8 @@ uint32_t Shell::groupIndex(Array const &groups) const {
 }
 
 void Shell::proxyPage(wstring const &profile) {
+    if (editing)
+        add(body, label(tr(L"Applying selection…")));
     auto groups = array(object(controller, L"proxies"), L"groups");
     if (!groups.Size()) {
         add(body, label(tr(L"No proxy groups")));
@@ -126,7 +128,7 @@ void Shell::proxyPage(wstring const &profile) {
             delay = tr(L"Timeout");
         auto control = choiceButton(
             option + L"     " + delay, [this, args] { mutate(L"select_proxy", args); }, current == option);
-        control.IsEnabled(_wcsicmp(text(group, L"kind").c_str(), L"selector") == 0);
+        control.IsEnabled(canSwitch() && _wcsicmp(text(group, L"kind").c_str(), L"selector") == 0);
         add(rows, control);
     }
     add(body, panel(rows));

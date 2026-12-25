@@ -64,3 +64,40 @@ pub fn current_network_context() -> anyhow::Result<Option<NetworkContext>> {
 pub fn current_network_context() -> anyhow::Result<Option<NetworkContext>> {
     anyhow::bail!("physical network observation is unsupported on this platform")
 }
+
+/// WinRT may enumerate multiple historical profiles for the same adapter.
+/// A failed observation cannot establish uniqueness.
+#[cfg(any(windows, test))]
+pub(crate) fn unique_active_wifi<T>(
+    profiles: &[T],
+    active: impl Fn(&T) -> anyhow::Result<bool>,
+) -> anyhow::Result<Option<&T>> {
+    let mut found = None;
+    for profile in profiles {
+        if active(profile)? && found.replace(profile).is_some() {
+            anyhow::bail!("multiple active Wi-Fi profiles claim the selected interface");
+        }
+    }
+    Ok(found)
+}
+
+#[test]
+fn only_one_active_wifi_profile_can_supply_the_name() {
+    let select = |values: &[i32]| {
+        unique_active_wifi(values, |&level| match level {
+            0 => Ok(false),
+            1 | 2 => Ok(true),
+            _ => anyhow::bail!("observation failed"),
+        })
+        .map(|profile| profile.copied())
+    };
+    for rows in [&[0, 1][..], &[1, 0], &[0, 1, 0], &[1]] {
+        assert_eq!(select(rows).unwrap(), Some(1));
+    }
+    for rows in [&[][..], &[0], &[0, 0]] {
+        assert_eq!(select(rows).unwrap(), None);
+    }
+    for rows in [&[1, 2][..], &[1, 0, 2], &[-1, 1], &[1, -1]] {
+        assert!(select(rows).is_err());
+    }
+}

@@ -273,3 +273,28 @@ pub unsafe extern "C" fn cfw_call(id: u64, bytes: *const u8, len: usize) -> bool
     });
     true
 }
+
+#[tokio::test]
+async fn hidden_checks_the_empty_argument_contract_before_window_state() {
+    extern "C" fn notify(_: *const u8, _: usize) -> bool {
+        false
+    }
+    extern "C" fn schedule(_: extern "C" fn(usize), _: usize) -> bool {
+        false
+    }
+    let app = AppHandle(Arc::new(Services::new(notify, schedule)));
+    let mut extra = serde_json::Map::new();
+    extra.insert("unexpected".into(), Value::Null);
+    // No LaunchContext yet. Even accessing it before rejecting the input fails.
+    assert_eq!(
+        router::invoke(&app, "hidden", extra).await.unwrap_err(),
+        "unknown command parameter"
+    );
+    assert!(app.manage(LaunchContext::dashboard()));
+    assert_eq!(
+        router::invoke(&app, "hidden", serde_json::Map::new())
+            .await
+            .unwrap(),
+        Value::Null
+    );
+}

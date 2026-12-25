@@ -25,6 +25,29 @@ impl LockedCredentialProfileMutation {
             .decode(id, self.directory.open_profile_file(id)?)
     }
 
+    /// Validate the entire catalog and bind a manual vault write to the
+    /// profile that was displayed, not merely to a reusable profile ID.
+    pub fn credential_profile(
+        &self,
+        id: &str,
+        expected_digest: &str,
+    ) -> Result<StoredProfile, ProfileError> {
+        let catalog = repository_credential_snapshot(&self.repository.read_all(&self.directory)?)?;
+        let stored = self.profile(id)?;
+        let mut references = stored.profile.credential_references();
+        references.sort();
+        if stored.record.digest != expected_digest
+            || !catalog.catalog.iter().any(|entry| {
+                entry.audience.profile_id() == id
+                    && entry.audience.profile_digest() == expected_digest
+                    && entry.references == references
+            })
+        {
+            return Err(ProfileError::ProfileChanged { id: id.to_owned() });
+        }
+        Ok(stored)
+    }
+
     /// Selection is committed only after a candidate runtime is ready. A failed
     /// durable write restores the prior selection before releasing the lock.
     pub fn commit_selection(self, id: &str) -> Result<ProfileRecord, ProfileError> {

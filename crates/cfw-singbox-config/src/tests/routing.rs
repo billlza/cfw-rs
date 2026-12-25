@@ -475,3 +475,47 @@ fn route_rules_are_bounded_before_and_after_provider_expansion() {
         "expanded provider routing rule count exceeds 8192"
     );
 }
+
+#[test]
+fn windows_process_paths_are_absolute_and_project_as_paths() {
+    for value in [
+        r"C:\Tools\app.exe",
+        r"d:\中文 路径\app.exe",
+        "C:/Bin/app.exe",
+    ] {
+        let mut input = policy();
+        input["route"]["rules"] =
+            json!([{"type":"process_path","value":value,"outbound":"DIRECT"}]);
+        let profile = ValidatedSingBoxProfile::parse(&input.to_string()).unwrap();
+        let output = profile
+            .project(
+                PROFILE_ID,
+                ProjectionMode::SystemProxy,
+                &EngineSettings::default(),
+            )
+            .unwrap();
+        let config: Value = serde_json::from_str(output.as_json()).unwrap();
+        assert!(config["route"]["rules"].as_array().unwrap().contains(
+            &json!({"process_path":value.replace('/',"\\"),"action":"route","outbound":"DIRECT"})
+        ));
+    }
+    for value in [
+        r"C:app.exe",
+        r"C:\",
+        r"\app.exe",
+        r"1:\app.exe",
+        r"C:\a\..\b",
+        r"C:\a:stream",
+        r"C:\*.exe",
+        r"\\host\share\app.exe",
+    ] {
+        let mut input = policy();
+        input["route"]["rules"] =
+            json!([{"type":"process_path","value":value,"outbound":"DIRECT"}]);
+        assert_eq!(
+            rejection(&input),
+            "rule value does not match its declared type",
+            "{value}"
+        );
+    }
+}

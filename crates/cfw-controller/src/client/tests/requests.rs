@@ -270,3 +270,52 @@ async fn provider_operations_are_refused_without_contacting_the_engine() {
     ));
     assert!(fixture.requests().is_empty());
 }
+
+#[tokio::test]
+async fn confirmed_changes_distinguish_same_target_rejection_and_readback() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let changed = AtomicBool::new(false);
+    let mode = AtomicBool::new(false);
+    let fixture = FakeController::start(move |request| {
+        match (request.method.as_str(), request.target.as_str()) {
+            ("GET", "/configs") => Reply::json(200, if mode.load(Ordering::SeqCst) { r#"{"mode":"global"}"# } else {r#"{"mode":"rule"}"#}),
+            ("PATCH", "/configs") => {
+                assert_eq!(request.json()["mode"],"Global");
+                mode.store(true,Ordering::SeqCst);
+                Reply::no_content()
+            }
+            ("GET", "/proxies") => Reply::json(200, serde_json::json!({"proxies":{"Group":{"type":"Selector","all":["A","B"],"now":if changed.load(Ordering::SeqCst) {"B"} else {"A"}}}}).to_string()),
+            ("PUT", "/proxies/Group") => {
+                if request.json()["name"]=="B" {changed.store(true,Ordering::SeqCst);}
+                Reply::no_content()
+            }
+            _ => panic!("unexpected route operation"),
+        }
+    }).await;
+    let client = fixture.client(None);
+    assert!(!client.change_mode("Rule").await.unwrap());
+    assert!(!client.change_proxy("Group", "A").await.unwrap());
+    assert!(fixture.requests().iter().all(|r| r.method == "GET"));
+    assert!(client.change_proxy("Group", "B").await.unwrap());
+    assert!(!client.change_proxy("Group", "B").await.unwrap());
+    assert!(client.change_mode("Global").await.unwrap());
+    assert!(!client.change_mode("Global").await.unwrap());
+    assert!(matches!(
+        client.change_proxy("Group", "A").await,
+        Err(ControllerError::RouteNotConfirmed("node"))
+    ));
+    assert!(matches!(
+        client.change_proxy("Gone", "B").await,
+        Err(ControllerError::MissingRouteState("node"))
+    ));
+    let denied = FakeController::start(|request| match request.method.as_str() {
+        "GET" => Reply::json(200, r#"{"mode":"rule"}"#),
+        "PATCH" => Reply::json(409, "{}"),
+        _ => panic!("unexpected controller request"),
+    })
+    .await;
+    assert!(matches!(
+        denied.client(None).change_mode("Global").await,
+        Err(ControllerError::Status { status: 409, .. })
+    ));
+}

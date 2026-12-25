@@ -27,7 +27,7 @@ const TRANSACTION_SOURCE_URL: &str = "https://subscription.example/current";
 const IMPORT_SECRET: &str = "subscription-secret-must-not-leak";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ProvisionRequestSnapshot {
+pub(in crate::commands) struct ProvisionRequestSnapshot {
     profile_id: String,
     profile_digest: String,
     required_references: Vec<CredentialRef>,
@@ -63,7 +63,7 @@ fn provision_request_snapshot(
 }
 
 #[derive(Debug)]
-pub(super) struct ScriptedCredentialVault {
+pub(in crate::commands) struct ScriptedCredentialVault {
     profiles_dir: PathBuf,
     responses: Mutex<VecDeque<Result<CredentialVaultReceipt, CredentialVaultError>>>,
     requests: Mutex<Vec<ProvisionRequestSnapshot>>,
@@ -73,7 +73,7 @@ pub(super) struct ScriptedCredentialVault {
 }
 
 impl ScriptedCredentialVault {
-    pub(super) fn new(
+    pub(in crate::commands) fn new(
         profiles_dir: PathBuf,
         responses: Vec<Result<CredentialVaultReceipt, CredentialVaultError>>,
     ) -> Self {
@@ -87,7 +87,7 @@ impl ScriptedCredentialVault {
         }
     }
 
-    fn new_paused(
+    pub(in crate::commands) fn new_paused(
         profiles_dir: PathBuf,
         response: Result<CredentialVaultReceipt, CredentialVaultError>,
     ) -> (
@@ -111,7 +111,7 @@ impl ScriptedCredentialVault {
         )
     }
 
-    pub(super) fn requests(&self) -> Vec<ProvisionRequestSnapshot> {
+    pub(in crate::commands) fn requests(&self) -> Vec<ProvisionRequestSnapshot> {
         self.requests.lock().expect("request lock").clone()
     }
 

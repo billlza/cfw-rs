@@ -346,7 +346,9 @@ impl ProfileRule {
                 !self.value.chars().any(char::is_whitespace)
             }
             RuleKind::ProcessName => !self.value.contains('/'),
-            RuleKind::ProcessPath => self.value.starts_with('/'),
+            RuleKind::ProcessPath => {
+                self.value.starts_with('/') || windows_process_path(&self.value)
+            }
             RuleKind::DomainRegex => regex::RegexBuilder::new(&self.value)
                 .size_limit(2 * 1024 * 1024)
                 .nest_limit(32)
@@ -378,6 +380,9 @@ impl ProfileRule {
             RuleKind::GeoIp | RuleKind::GeoSite | RuleKind::RuleSet => "rule_set",
         };
         let value = match self.kind {
+            RuleKind::ProcessPath if windows_process_path(&self.value) => {
+                json!(self.value.replace('/', "\\"))
+            }
             RuleKind::GeoIp if self.value == "LAN" => Value::Bool(true),
             RuleKind::GeoIp | RuleKind::GeoSite => {
                 json!(self.dataset().expect("validated dataset rule").tag())
@@ -389,4 +394,18 @@ impl ProfileRule {
         };
         json!({key: value, "action": "route", "outbound": self.outbound})
     }
+}
+
+// Imported policies are portable. Path::is_absolute would depend on the
+// machine doing the import. Only accept rooted drive paths with a filename.
+fn windows_process_path(value: &str) -> bool {
+    let [drive, b':', b'\\' | b'/', ..] = value.as_bytes() else {
+        return false;
+    };
+    drive.is_ascii_alphabetic()
+        && value[3..].split(['\\', '/']).all(|component| {
+            !component.is_empty()
+                && !component.ends_with(['.', ' '])
+                && !component.contains([':', '*', '?', '"', '<', '>', '|'])
+        })
 }

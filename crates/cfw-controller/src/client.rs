@@ -148,6 +148,39 @@ impl ControllerClient {
         self.patch_json("/configs", &patch).await
     }
 
+    /// A successful write is not proof of a change. Compare live state on
+    /// both sides of the mutation while the application holds its mode lease.
+    pub async fn change_mode(&self, mode: &str) -> Result<bool, ControllerError> {
+        let before = self
+            .configs()
+            .await?
+            .mode
+            .filter(|value| !value.is_empty())
+            .ok_or(ControllerError::MissingRouteState("mode"))?;
+        if before.eq_ignore_ascii_case(mode) {
+            return Ok(false);
+        }
+        self.patch_configs(ConfigPatch {
+            mode: Some(mode.to_owned()),
+            ..ConfigPatch::default()
+        })
+        .await?;
+        let after = self
+            .configs()
+            .await
+            .map_err(|error| ControllerError::RouteConfirmation {
+                operation: "mode",
+                source: Box::new(error),
+            })?;
+        if !after
+            .mode
+            .is_some_and(|value| value.eq_ignore_ascii_case(mode))
+        {
+            return Err(ControllerError::RouteNotConfirmed("mode"));
+        }
+        Ok(true)
+    }
+
     pub async fn reload_config(&self, path: &str, force: bool) -> Result<(), ControllerError> {
         let force = if force { "true" } else { "false" };
         let request = ConfigReloadRequest {
@@ -227,6 +260,36 @@ impl ControllerClient {
         let path = format!("/proxies/{}", urlencoding::encode(group));
         self.put_json(&path, &SelectProxyRequest { name: proxy })
             .await
+    }
+
+    /// A previously unsaved choice can be selected again to retry saving
+    /// without causing another live transition or disconnecting any flows.
+    pub async fn change_proxy(&self, group: &str, proxy: &str) -> Result<bool, ControllerError> {
+        let current = |snapshot: ProxiesSnapshot| {
+            snapshot
+                .groups
+                .into_iter()
+                .find(|item| item.name == group)
+                .and_then(|item| item.now)
+                .filter(|value| !value.is_empty())
+        };
+        let before =
+            current(self.proxies().await?).ok_or(ControllerError::MissingRouteState("node"))?;
+        if before == proxy {
+            return Ok(false);
+        }
+        self.select_proxy(group, proxy).await?;
+        let observed =
+            self.proxies()
+                .await
+                .map_err(|error| ControllerError::RouteConfirmation {
+                    operation: "node",
+                    source: Box::new(error),
+                })?;
+        if current(observed).as_deref() != Some(proxy) {
+            return Err(ControllerError::RouteNotConfirmed("node"));
+        }
+        Ok(true)
     }
 
     pub async fn proxy_delay(

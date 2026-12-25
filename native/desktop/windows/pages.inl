@@ -91,7 +91,11 @@ void Shell::navigate(unsigned target) {
     scroll.ChangeView(nullptr, box_value(0.).as<IReference<double>>(), nullptr, true);
     if (target != 1)
         stopLatency = true;
+    if (page != target)
+        editorReads.invalidate();
     page = target;
+    if (page == 1 && ready && connected)
+        readController();
     selection.clear();
     setSearch({});
     reveal = false;
@@ -106,6 +110,7 @@ void Shell::navigate(unsigned target) {
 // Keep the editor in the XAML tree of the native window. One sheet owns
 // focus and input. Background refreshes can replace only the underlying page.
 void Shell::dismissSheet() {
+    editorReads.invalidate();
     if (root.Children().Size() != 2)
         return;
     sheetCancel = {};
@@ -113,9 +118,10 @@ void Shell::dismissSheet() {
     root.Children().GetAt(0).Visibility(Visibility::Visible);
 }
 void Shell::present(wstring const &title, UIElement const &content, wstring const &primary, Action submit,
-                    Action cancel, std::function<void(TextBlock const &)> submitProfile) {
+                    Action cancel, std::function<void(TextBlock const &)> submitAsync) {
     if (root.Children().Size() != 1)
         throw hresult_illegal_method_call(tr(L"Service busy or unavailable"));
+    editorReads.invalidate();
     auto rows = stack(16);
     auto caption = label(title, 20, true);
     caption.TextWrapping(TextWrapping::Wrap);
@@ -130,21 +136,21 @@ void Shell::present(wstring const &title, UIElement const &content, wstring cons
     add(rows, validation);
     auto controls = stack(12, true);
     auto abort = [this] {
-        if (savingProfile)
+        if (savingSheet)
             return;
         auto closeAction = std::move(sheetCancel);
         dismissSheet();
         if (closeAction)
             closeAction();
     };
-    auto cancelButton = button((submit || submitProfile) ? tr(L"Cancel") : tr(L"Close"), abort);
+    auto cancelButton = button((submit || submitAsync) ? tr(L"Cancel") : tr(L"Close"), abort);
     add(controls, cancelButton);
-    if (submitProfile) {
+    if (submitAsync) {
         add(controls, button(
                           primary,
-                          [this, submitProfile, validation] {
-                              if (!savingProfile)
-                                  submitProfile(validation);
+                          [this, submitAsync, validation] {
+                              if (!savingSheet)
+                                  submitAsync(validation);
                           },
                           true));
     } else if (submit) {
@@ -449,7 +455,7 @@ void Shell::overview() {
         auto entry = choiceButton(
             pair.first, [this, pair] { mutate(L"set_proxy_mode", with(L"mode", pair.second)); },
             _wcsicmp(pair.second, mode.c_str()) == 0);
-        entry.IsEnabled(connected);
+        entry.IsEnabled(connected && canSwitch());
         add(controls, entry);
     }
     if (!ready || !engine.HasKey(L"snapshot")) {
@@ -594,11 +600,11 @@ void Shell::general() {
     row(tr(L"Home Directory"), button(tr(L"Open"), [this] { call(L"reveal_home_directory"); }));
     row(tr(L"GeoIP Database"), button(tr(L"Check file"), [this] {
             call(L"geoip_database_status", Json{}, [this](auto const &data) {
-                auto status = data.GetObject();
-                auto found = status.GetNamedBoolean(L"present");
+                auto database = data.GetObject();
+                auto found = database.GetNamedBoolean(L"present");
                 info(tr(L"GeoIP Database"),
-                     (found ? text(status, L"file_name") : wstring(tr(L"Database not found"))) + L"\n" +
-                         text(status, L"path"));
+                     (found ? text(database, L"file_name") : wstring(tr(L"Database not found"))) + L"\n" +
+                         text(database, L"path"));
             });
         }));
     row(tr(L"TUN Mode"),
@@ -775,14 +781,22 @@ void Shell::connections() {
     auto actions = stack(8, true);
     liveCount = label(L"", 18, true);
     add(actions, liveCount);
-    add(actions, button(paused ? tr(L"Resume") : tr(L"Pause"), [this] {
-            if (paused) {
+    auto action = streamAction(paused, stream.HasKey(L"stream_id"));
+    auto connectionAction = action == StreamAction::Resume ? tr(L"Resume") :
+                            action == StreamAction::Pause ? tr(L"Pause") : tr(L"Retry");
+    add(actions, button(connectionAction, [this] {
+            if (streamAction(paused, stream.HasKey(L"stream_id")) != StreamAction::Pause) {
                 paused = false;
-                refresh();
-            } else if (stream.HasKey(L"stream_id")) {
+                if (connected)
+                    startStream(false);
+                else
+                    refresh();
+            } else {
                 Json args;
                 args.Insert(L"expected", stream);
-                call(L"stop_connections_stream", args, [this](auto const &) {
+                call(L"stop_connections_stream", args, [this, expected = stream](auto const &) {
+                    if (!sameStream(expected, stream))
+                        return;
                     paused = true;
                     stream = Json{};
                     render();
@@ -1042,14 +1056,22 @@ void Shell::workspace() {
                 }));
         }
         if (page == 4) {
-            add(actions, button(pauseLogs ? tr(L"Resume") : tr(L"Pause"), [this] {
-                    if (pauseLogs) {
+            auto action = streamAction(pauseLogs, logStream.HasKey(L"stream_id"));
+            auto logAction = action == StreamAction::Resume ? tr(L"Resume") :
+                             action == StreamAction::Pause ? tr(L"Pause") : tr(L"Retry");
+            add(actions, button(logAction, [this] {
+                    if (streamAction(pauseLogs, logStream.HasKey(L"stream_id")) != StreamAction::Pause) {
                         pauseLogs = false;
-                        refresh();
-                    } else if (logStream.HasKey(L"stream_id")) {
+                        if (connected)
+                            startStream(true);
+                        else
+                            refresh();
+                    } else {
                         Json args;
                         args.Insert(L"expected", logStream);
-                        call(L"stop_log_stream", args, [this](auto const &) {
+                        call(L"stop_log_stream", args, [this, expected = logStream](auto const &) {
+                            if (!sameStream(expected, logStream))
+                                return;
                             pauseLogs = true;
                             logStream = Json{};
                             render();
@@ -1137,15 +1159,31 @@ void Shell::workspace() {
                 add(body, panel(rows));
             }
     } else if (page == 3) {
-        if (!profile.empty()) {
+        if (profile != providerView.profile || (profile.empty() && !providerView.failed))
+            return;
+        const auto request = providerView.displayed;
+        if (providerView.failed) {
+            auto message = wstring(tr(L"Out of date"));
+            if (!providerView.lastSuccess.empty())
+                message += L" · " + wstring(tr(L"Last successful refresh")) + L" " + providerView.lastSuccess;
+            add(body, label(message, 14, true));
+            add(body, button(tr(L"Retry"), [this] { refresh(); }));
+        }
+        // Never relabel cached rows with another profile's identity. A control
+        // retained by XAML must still belong to the current completed read.
+        auto available = [this, request] {
+            return page == 3 && providerView.canSubmit(request, activeProfile());
+        };
+        if (available()) {
             auto tools = stack(8, true);
             for (auto [title, cmd] :
                  {std::pair{tr(L"Update all"), L"update_all_providers"},
                   std::pair{tr(L"Update proxy providers"), L"update_all_proxy_providers"},
                   std::pair{tr(L"Update rule providers"), L"update_all_rule_providers"},
                   std::pair{tr(L"Check all"), L"health_check_all_proxy_providers"}})
-                add(tools, button(title, [this, cmd, profile] {
-                        providerBatch(cmd, profile);
+                add(tools, button(title, [this, cmd, profile, available] {
+                        if (available())
+                            providerBatch(cmd, profile);
                     }));
             add(body, tools);
         }
@@ -1161,13 +1199,20 @@ void Shell::workspace() {
                 auto health = text(extra, L"health");
                 if (!health.empty())
                     add(row, label(health));
-                auto args = with(L"expected_profile_id", profile);
-                args.Insert(L"name", Value::CreateStringValue(name));
-                add(row, button(tr(L"Update"),
-                                [this, args, kind] { mutate(L"update_" + kind + L"_provider", args); }));
-                if (kind == L"proxy")
-                    add(row, button(tr(L"Health check"),
-                                    [this, args] { mutate(L"health_check_proxy_provider", args); }));
+                if (available()) {
+                    Json args;
+                    args.Insert(L"expected", object(providers, L"selection"));
+                    args.Insert(L"name", Value::CreateStringValue(name));
+                    add(row, button(tr(L"Update"), [this, args, kind, available] {
+                            if (available())
+                                mutate(L"update_" + kind + L"_provider", args);
+                        }));
+                    if (kind == L"proxy")
+                        add(row, button(tr(L"Health check"), [this, args, available] {
+                                if (available())
+                                    mutate(L"health_check_proxy_provider", args);
+                            }));
+                }
                 add(body, panel(row));
             }
     } else if (page == 4) {

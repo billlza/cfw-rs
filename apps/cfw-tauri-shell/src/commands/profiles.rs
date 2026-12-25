@@ -207,10 +207,16 @@ pub(crate) async fn profile_credential_requirements(
     .await
 }
 
+#[derive(Serialize)]
+pub(crate) struct UiCredentialPresence {
+    profile_digest: String,
+    entries: Vec<CredentialPresence>,
+}
+
 pub(crate) async fn profile_credential_presence(
     profiles: State<'_, ManagedProfiles>,
     id: String,
-) -> Result<Vec<CredentialPresence>, String> {
+) -> Result<UiCredentialPresence, String> {
     let read_id = id.clone();
     let stored = read_repository(profiles.repository(), move |repository| {
         repository
@@ -223,14 +229,19 @@ pub(crate) async fn profile_credential_presence(
         CredentialPresenceRequest::new(&id, &stored.profile).map_err(|error| error.to_string())?;
     // The references and the audience come from one repository read. Avoid
     // asking a locked vault for credentials the selected profile doesn't use.
-    if request.references().is_empty() {
-        return Ok(Vec::new());
-    }
-    let vault = profiles.credential_vault.clone();
-    vault
-        .query_profile_credentials(request)
-        .await
-        .map_err(|error| error.to_string())
+    let entries = if request.references().is_empty() {
+        Vec::new()
+    } else {
+        profiles
+            .credential_vault
+            .query_profile_credentials(request)
+            .await
+            .map_err(|error| error.to_string())?
+    };
+    Ok(UiCredentialPresence {
+        profile_digest: stored.record.digest,
+        entries,
+    })
 }
 
 #[derive(Deserialize)]
@@ -260,16 +271,51 @@ pub(crate) async fn provision_profile_credentials(
     engine: State<'_, ManagedEngine>,
     profiles: State<'_, ManagedProfiles>,
     profile_id: String,
+    expected_digest: String,
     credentials: Vec<UiCredentialProvision>,
 ) -> Result<CredentialVaultReceipt, String> {
-    let _maintenance = engine
+    let lease = engine
         .reserve_profile_mutation()
         .map_err(|error| error.to_string())?;
-    let stored = profiles
-        .repository
-        .load(&profile_id)
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| format!("profile does not exist: {profile_id}"))?;
+    let repository = profiles.repository.clone();
+    let vault = profiles.credential_vault.clone();
+    let (result, _lease) = lease
+        .run_to_completion(async move {
+            provision_bound_credentials(
+                &repository,
+                vault.as_ref(),
+                profile_id,
+                expected_digest,
+                credentials,
+            )
+            .await
+        })
+        .await
+        .map_err(|_| "credential write task ended without a response".to_owned())?;
+    result
+}
+
+async fn provision_bound_credentials(
+    repository: &ProfileRepository,
+    vault: &dyn CredentialVaultProvisioner,
+    profile_id: String,
+    expected_digest: String,
+    credentials: Vec<UiCredentialProvision>,
+) -> Result<CredentialVaultReceipt, String> {
+    if credentials.is_empty() {
+        return Err("No credentials supplied".into());
+    }
+    let id = profile_id.clone();
+    let (guard, stored) = read_repository(repository, move |repository| {
+        let guard = repository
+            .begin_credential_profile_mutation()
+            .map_err(|e| e.to_string())?;
+        let stored = guard
+            .credential_profile(&id, &expected_digest)
+            .map_err(|e| e.to_string())?;
+        Ok((guard, stored))
+    })
+    .await?;
     let entries = credentials
         .iter()
         .map(|credential| {
@@ -280,7 +326,6 @@ pub(crate) async fn provision_profile_credentials(
         .map_err(|error| error.to_string())?;
     let request = CredentialProvisionRequest::new(&profile_id, &stored.profile, entries)
         .map_err(|error| error.to_string())?;
-    let vault = profiles.credential_vault.clone();
     let receipt = vault
         .provision_profile_credentials(request)
         .await
@@ -288,6 +333,7 @@ pub(crate) async fn provision_profile_credentials(
     if receipt.profile_id != profile_id || receipt.profile_digest != stored.record.digest {
         return Err("credential vault receipt does not match the requested profile".into());
     }
+    drop(guard);
     Ok(receipt)
 }
 

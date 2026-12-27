@@ -4,6 +4,13 @@
 mod macos;
 
 fn main() {
+    // A normal all-features test build has no prepared native engine.
+    // The installed Windows lane builds one and explicitly enables this test.
+    println!("cargo:rustc-check-cfg=cfg(cfw_native_route_validation)");
+    println!("cargo:rerun-if-env-changed=CFW_TEST_NATIVE_ROUTES");
+    if std::env::var("CFW_TEST_NATIVE_ROUTES").as_deref() == Ok("1") {
+        println!("cargo:rustc-cfg=cfw_native_route_validation");
+    }
     println!("cargo:rustc-check-cfg=cfg(cfw_signed_archives)");
     println!("cargo:rerun-if-env-changed=CFW_TEST_RELEASE_ARCHIVES");
     if std::env::var_os("CFW_TEST_RELEASE_ARCHIVES").is_some() {

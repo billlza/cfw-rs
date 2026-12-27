@@ -12,12 +12,13 @@
 //! OS integration. Explicit offline probes use a transient outbound-only libbox.
 
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use crate::desktop::{AppHandle, State};
 use cfw_controller::{
     ConnectionsSnapshot, ControllerClient, ControllerEndpoint, ControllerError, ControllerSnapshot,
-    ControllerVersion, ProxyDelayResult, RulesSnapshot, StructuredLogEntry,
+    ControllerVersion, ProxyDelayResult, RouteTarget, RouteTransition, RulesSnapshot,
+    StructuredLogEntry,
 };
 use cfw_engine_api::{EngineRuntimePlatform, EngineSnapshot, EngineState, RuntimeIdentity};
 use futures_util::StreamExt;
@@ -251,31 +252,39 @@ pub(crate) async fn rules_snapshot(
 #[derive(Debug, Serialize)]
 pub(crate) struct RouteChange {
     pub(crate) live_changed: bool,
-    // JSON numbers in the desktop bridges cannot represent Unix nanos exactly.
+    // The existing clients echo this decimal string. It identifies the
+    // receipt only. Keep the authoritative routing details inside Rust.
     close_before_ns: Option<String>,
     pub(crate) save_error: Option<String>,
+    #[serde(skip)]
+    revision: u64,
+    #[serde(skip)]
+    target: Option<RouteTarget>,
 }
 
 impl RouteChange {
     pub(super) fn selection(
-        before_write: Option<SystemTime>,
+        revision: u64,
+        transition: Option<RouteTransition>,
         saved: Result<(), String>,
     ) -> Result<Self, String> {
         let save_error = match saved {
             Ok(()) => None,
-            Err(error) if before_write.is_some() => Some(format!(
+            Err(error) if transition.is_some() => Some(format!(
                 "The new node is active but could not be saved. Restart will use the last saved selection. {error}"
             )),
             Err(error) => return Err(error),
         };
         Ok(Self {
-            live_changed: before_write.is_some(),
-            close_before_ns: before_write.map(|instant| {
-                time::OffsetDateTime::from(instant)
+            live_changed: transition.is_some(),
+            close_before_ns: transition.as_ref().map(|change| {
+                time::OffsetDateTime::from(change.before_write)
                     .unix_timestamp_nanos()
                     .to_string()
             }),
             save_error,
+            revision,
+            target: transition.map(|change| change.target),
         })
     }
 
@@ -326,6 +335,7 @@ pub(crate) async fn select_proxy_with_persistence(
     };
     let repository = profiles.repository().clone();
     let coordinator = engine.coordinator.clone();
+    let revision = lease.revision();
     let (result, lease) = lease
         .run_to_completion(async move {
             let (mutation, stored) = super::profiles::read_repository(&repository, |repository| {
@@ -350,7 +360,7 @@ pub(crate) async fn select_proxy_with_persistence(
                 .profile
                 .with_selected_outbound(&group, &proxy)
                 .map_err(|error| error.to_string())?;
-            let before_write = if let Some(client) = client {
+            let transition = if let Some(client) = client {
                 let spec = coordinator
                     .restart_spec()
                     .await
@@ -373,7 +383,7 @@ pub(crate) async fn select_proxy_with_persistence(
             // The live value alone cannot tell us this: re-selecting after a
             // failed save must retry persistence without disconnecting again.
             if stored.profile.proxy_selections().get(&group) == Some(&proxy) {
-                return RouteChange::selection(before_write, Ok(()));
+                return RouteChange::selection(revision, transition, Ok(()));
             }
             let saved = crate::startup_state::prepare_off_main(move || {
                 mutation
@@ -388,7 +398,7 @@ pub(crate) async fn select_proxy_with_persistence(
                     .map_err(|error| error.to_string())
             })
             .await;
-            RouteChange::selection(before_write, saved)
+            RouteChange::selection(revision, transition, saved)
         })
         .await
         .map_err(|_| "node selection task ended without a response".to_owned())?;

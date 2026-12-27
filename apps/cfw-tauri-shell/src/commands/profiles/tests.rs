@@ -403,3 +403,6 @@ mod gc_cleanup;
 mod saved_time;
 
 mod manual_provision;
+
+#[cfg(cfw_native_route_validation)]
+mod route_cleanup;

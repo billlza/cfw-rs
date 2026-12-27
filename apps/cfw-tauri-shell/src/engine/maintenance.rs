@@ -333,6 +333,11 @@ impl PendingReapply {
 }
 
 impl EngineModeChangeLease {
+    /// Revision assigned when this intent entered the serialized queue.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// A start, a stop or a switch of the mode asked for after this one was
     /// registered ends its automatic retry, even though it cannot take the
     /// serial permit until this accepted attempt has settled. A reapplication

@@ -34,7 +34,7 @@ fn runtime_for(owner: EngineOwner, generation: u64, digest: &str, ready: bool) -
     }
 }
 
-fn runtime(ready: bool) -> RuntimeIdentity {
+pub(super) fn runtime(ready: bool) -> RuntimeIdentity {
     runtime_for(EngineOwner::ProxyAgent, 7, "digest", ready)
 }
 
@@ -533,10 +533,19 @@ fn stream_errors_report_only_unexpected_failures_once() {
 
 #[test]
 fn live_changes_survive_persistence_errors_but_rejections_do_not_request_cleanup() {
-    let before = SystemTime::UNIX_EPOCH + Duration::new(1_775_001_234, 123_456_700);
-    let partial = RouteChange::selection(Some(before), Err("disk unavailable".into())).unwrap();
+    let transition = || RouteTransition {
+        before_write: std::time::SystemTime::UNIX_EPOCH + Duration::new(1_775_001_234, 123_456_700),
+        target: RouteTarget::Selector {
+            group: "Group".into(),
+            previous: "A".into(),
+            selected: "B".into(),
+        },
+    };
+    let partial =
+        RouteChange::selection(4, Some(transition()), Err("disk unavailable".into())).unwrap();
     assert!(partial.live_changed);
     let wire = serde_json::to_value(&partial).unwrap();
+    assert_eq!(wire.as_object().unwrap().len(), 3);
     assert_eq!(wire["live_changed"], true);
     assert_eq!(wire["close_before_ns"], "1775001234123456700");
     assert!(wire["save_error"].as_str().unwrap().contains("Restart"));
@@ -546,9 +555,9 @@ fn live_changes_survive_persistence_errors_but_rejections_do_not_request_cleanup
             .unwrap_err()
             .contains("disk unavailable")
     );
-    assert!(RouteChange::selection(None, Err("offline save failed".into())).is_err());
+    assert!(RouteChange::selection(5, None, Err("offline save failed".into())).is_err());
     for changed in [false, true] {
-        let complete = RouteChange::selection(changed.then_some(before), Ok(())).unwrap();
+        let complete = RouteChange::selection(6, changed.then(transition), Ok(())).unwrap();
         assert_eq!(complete.close_before_ns.is_some(), changed);
         assert_eq!(complete.live_changed, changed);
         assert_eq!(complete.require_saved(), Ok(()));

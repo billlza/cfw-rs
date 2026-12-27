@@ -362,14 +362,15 @@ pub(crate) async fn invoke(
         "select_proxy" => {
             check_keys(&args, &["profile_id", "group", "proxy"])?;
             value(
-                select_proxy(
-                    app.state(),
-                    app.state(),
-                    take(&mut args, "profile_id")?,
-                    take(&mut args, "group")?,
-                    take(&mut args, "proxy")?,
-                )
-                .await?,
+                app.state::<LiveStreams>()
+                    .dashboard_route(select_proxy(
+                        app.state(),
+                        app.state(),
+                        take(&mut args, "profile_id")?,
+                        take(&mut args, "group")?,
+                        take(&mut args, "proxy")?,
+                    ))
+                    .await?,
             )
         }
         "test_proxy_delays" => {
@@ -793,7 +794,15 @@ pub(crate) async fn invoke(
         }
         "set_proxy_mode" => {
             check_keys(&args, &["mode"])?;
-            value(set_proxy_mode(app.clone(), app.state(), take(&mut args, "mode")?).await?)
+            value(
+                app.state::<LiveStreams>()
+                    .dashboard_route(set_proxy_mode(
+                        app.clone(),
+                        app.state(),
+                        take(&mut args, "mode")?,
+                    ))
+                    .await?,
+            )
         }
         "set_allow_lan" => {
             check_keys(&args, &["enabled"])?;

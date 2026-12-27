@@ -32,6 +32,24 @@ $expected=(Get-FileHash "$root/target/native-dev/Clash for Windows.exe").Hash.To
 if($build.source -cne $source -or $build.desktop_sha256 -cne $expected -or $build.package_sha256 -cne $package.package_sha256 -or $build.manifest_sha256 -cne $package.manifest_sha256){throw 'Desktop receipt mismatch'}
 $msi=(Resolve-Path -LiteralPath (Join-Path $packageRoot 'CFW-development-windows-x64.msi')).ProviderPath
 if ($package.source -cne $source -or $package.desktop_is_fixture -or $package.signed -or $package.release_accepted -or (Get-FileHash -LiteralPath $msi).Hash -ne $package.package_sha256){throw 'MSI verification failed'}
+if ($Checks -eq 'Network') {
+    # Drive the native commands and the same verified engine that went
+    # into this MSI. No system proxy, TUN or installed profile is involved.
+    $env:CFW_TEST_NATIVE_ROUTES = '1'
+    $env:CFW_ENGINE_HOST_PATH = Join-Path $engine 'artifacts/cfw-engine-host.exe'
+    $env:CFW_ENGINE_HOST_SHA256 = $build.engine_sha256
+    $env:CFW_ENGINE_HOST_VERSION = (Get-Content "$packageRoot/manifest.json" -Raw | ConvertFrom-Json).engine_version
+    $case = 'commands::profiles::tests::route_cleanup::real_route_cleanup'
+    try {
+        cargo test --locked -p cfw-tauri-shell --lib -- --exact $case --test-threads=1 --nocapture |
+            Tee-Object -FilePath "$evidence/route-cleanup.log"
+        if ($LASTEXITCODE -or !(Select-String -Quiet -LiteralPath "$evidence/route-cleanup.log" -SimpleMatch 'Verified native route cleanup and persistence')) {
+            throw 'Native route cleanup regression did not pass'
+        }
+    } finally {
+        Remove-Item Env:CFW_TEST_NATIVE_ROUTES, Env:CFW_ENGINE_HOST_PATH, Env:CFW_ENGINE_HOST_SHA256, Env:CFW_ENGINE_HOST_VERSION
+    }
+}
 function Invoke-DesktopMsi([ValidateSet('i','x')][string]$action){
     $log=Join-Path $evidence "$action.log"
     Write-Host "Starting MSI /$action for $((Get-Item -LiteralPath $msi).Length) verified bytes"

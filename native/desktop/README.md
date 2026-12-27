@@ -35,14 +35,32 @@ last. Three options last for one session. The timeout filter permits group
 overrides. Hiding processes also removes them from search. After a confirmed
 live node or mode change, connection cleanup requires the same nonempty active
 stream as before the request. Paused and replacement streams are excluded.
-The controller records the instant before sending the change. Cleanup takes a
-fresh snapshot and closes individual IDs started strictly before that instant.
-It preserves connections opened during the write or later. An invalid ID,
-duplicate ID or missing start time cancels automatic cleanup. The explicit
-close-all action remains available.
-Reselecting the live value can retry a failed save without closing connections.
-A confirmed change followed by a save failure still reports that failure and
-honors the cleanup preference.
+The dashboard echoes `close_before_ns` as a decimal string. It identifies a
+single confirmed change on that stream for up to 30 seconds. A newer change
+invalidates it. The controller's connection start time cannot tell which
+outbound served the first request during a switch.
+
+Cleanup rechecks the live selection and takes a fresh connection snapshot
+under the runtime change lock. For a node change it follows the recorded
+leaf-first chain to the direct member of the changed group. A different group
+sharing a leaf is unaffected. For a mode change it matches the exact recorded
+rule and action against the ordered rules. Inactive mode rules and rules
+shadowed by the new mode are retired. Earlier independent rules survive.
+An ambiguous route, invalid or duplicate ID, or unreadable start time cancels
+the plan before any deletion. The explicit close-all action remains available.
+A live change followed by a failed save reports the error and honors the
+cleanup preference. Reselecting the live value retries the save without
+requesting another cleanup.
+
+The hosted Windows installation job exercises the native command path with
+the verified engine from the development package. It opens HTTP CONNECT and
+SOCKS5 connections during node and mode changes, holds a write acknowledgment
+across cleanup, and forces a save failure by occupying a temporary profile.
+The test uses no system proxy or TUN. On macOS, set `CFW_ROUTE_TEST_CLI` to
+a local build of the pinned sing-box CLI with `with_clash_api`. Run
+`CFW_TEST_NATIVE_ROUTES=1 cargo test --locked -p cfw-tauri-shell --lib -- --exact commands::profiles::tests::route_cleanup::real_route_cleanup --nocapture`.
+The unmodified CLI runs with TCP concurrency off. File sharing denial is
+specific to the Windows test.
 
 Windows process rules try the literal spelling first. For a case variant on a
 local drive, the host checks both names against the file identity on disk.

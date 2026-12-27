@@ -274,6 +274,26 @@ pub unsafe extern "C" fn cfw_call(id: u64, bytes: *const u8, len: usize) -> bool
     true
 }
 
+#[cfg(all(test, cfw_native_route_validation))]
+pub(crate) fn route_test_handle() -> AppHandle {
+    extern "C" fn receive(_: *const u8, _: usize) -> bool {
+        // The test client consumes command results directly. No window owns
+        // the unsolicited connection snapshots.
+        true
+    }
+    extern "C" fn no_ui(_: extern "C" fn(usize), _: usize) -> bool {
+        false
+    }
+    let app = AppHandle(Arc::new(Services::new(receive, no_ui)));
+    let startup = startup_state::NativeStartup::default();
+    startup.install(|| Ok(())).unwrap();
+    startup.finish(Ok(())).unwrap();
+    assert!(app.manage(startup));
+    assert!(app.manage(LaunchContext::dashboard()));
+    assert!(app.manage(LiveStreams::default()));
+    app
+}
+
 #[tokio::test]
 async fn hidden_checks_the_empty_argument_contract_before_window_state() {
     extern "C" fn notify(_: *const u8, _: usize) -> bool {

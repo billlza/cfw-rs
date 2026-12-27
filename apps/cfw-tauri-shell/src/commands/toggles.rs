@@ -203,14 +203,15 @@ pub(crate) async fn set_proxy_mode(
         .await
         .map_err(|error| error.to_string())?;
     let client = controller_client(engine).map_err(|error| error.to_ipc())?;
+    let revision = lease.revision();
     let (result, lease) = lease
         .run_to_completion(async move {
             let result = client
                 .change_mode(normalized)
                 .await
                 .map_err(ipc_error)
-                .and_then(|before_write| {
-                    super::controller::RouteChange::selection(before_write, Ok(()))
+                .and_then(|transition| {
+                    super::controller::RouteChange::selection(revision, transition, Ok(()))
                 });
             // The tray and dashboard share this command. An ambiguous controller
             // error may still have changed the mode, so invalidate either way.

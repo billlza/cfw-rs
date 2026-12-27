@@ -21,7 +21,7 @@ mod proxies;
 mod response;
 mod rules;
 
-pub use client::ControllerClient;
+pub use client::{ControllerClient, RouteTarget, RouteTransition};
 pub use config::{ClashConfig, ConfigPatch, ControllerVersion};
 pub use connections::{Connection, ConnectionMetadata, ConnectionsSnapshot};
 pub use dns::{AddressRecord, DNS_LOOKUP_TIMEOUT};

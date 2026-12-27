@@ -1,0 +1,170 @@
+//! Real local engine, native command dispatch, profile persistence and
+//! sockets. The test coordinator supplies the runtime identity without taking
+//! over system networking. Only the dashboard's automatic cleanup is invoked.
+
+use std::time::Duration;
+
+use cfw_engine_api::EngineMode;
+use cfw_singbox_config::{DEFAULT_CLASH_API_PORT, EngineSettings, ProjectionMode};
+use serde_json::{Value, json};
+use tokio::{net::TcpListener, task::JoinSet, time::timeout};
+
+use super::{
+    Arc, ManagedProfiles, NoCredentials, ProfileRepository, RestorationRightsBridge, TempDir,
+    ValidatedSingBoxProfile,
+};
+use crate::{
+    desktop::AppHandle,
+    engine::tests::{bind_controller, engine_with_rights_bridge_and_settings},
+    router,
+};
+
+mod cases;
+mod traffic;
+mod worker;
+use traffic::{listen, receiver};
+
+struct Scenario {
+    app: AppHandle,
+    stream: Value,
+    mixed: u16,
+    dest: u16,
+    independent: u16,
+    root: std::path::PathBuf,
+}
+
+async fn call(app: &AppHandle, command: &str, args: Value) -> Result<Value, String> {
+    // Keep the full desktop router future out of the combined stack of
+    // concurrent test clients on the default Rust test thread.
+    Box::pin(router::invoke(
+        app,
+        command,
+        args.as_object().unwrap().clone(),
+    ))
+    .await
+}
+
+async fn select(app: &AppHandle, name: &str) -> Value {
+    call(app, "select_proxy", json!({"group":"Group","proxy":name}))
+        .await
+        .unwrap()
+}
+
+async fn mode(app: &AppHandle, name: &str) -> Value {
+    call(app, "set_proxy_mode", json!({"mode":name}))
+        .await
+        .unwrap()
+}
+
+async fn cleanup(app: &AppHandle, stream: &Value, receipt: &Value) -> Result<Value, String> {
+    assert_eq!(receipt["live_changed"], true);
+    let key = receipt["close_before_ns"].as_str().unwrap();
+    call(
+        app,
+        "close_previous_connections",
+        json!({"expected":stream,"before_ns":key}),
+    )
+    .await
+}
+
+async fn controller_listener() -> TcpListener {
+    for port in DEFAULT_CLASH_API_PORT..DEFAULT_CLASH_API_PORT + 8 {
+        match TcpListener::bind(("127.0.0.1", port)).await {
+            Ok(socket) => return socket,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(e) => panic!("controller reservation failed: {e}"),
+        }
+    }
+    panic!("no free controller test port")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn real_route_cleanup() {
+    timeout(Duration::from_secs(90), Box::pin(run()))
+        .await
+        .expect("route cleanup timed out");
+}
+
+async fn run() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("profiles");
+    let repo = ProfileRepository::new(&root);
+    let mut receivers = JoinSet::new();
+    let address = traffic::private_address();
+    let mut a = receiver(&mut receivers, b'A', address).await;
+    let b = receiver(&mut receivers, b'B', address).await;
+    let dest = receiver(&mut receivers, b'D', std::net::Ipv4Addr::LOCALHOST)
+        .await
+        .port;
+    let independent = receiver(&mut receivers, b'D', std::net::Ipv4Addr::LOCALHOST)
+        .await
+        .port;
+    let mixed_socket = listen().await;
+    let mixed = mixed_socket.local_addr().unwrap().port();
+    let control = controller_listener().await;
+    let settings = EngineSettings {
+        controller_port: control.local_addr().unwrap().port(),
+        mixed_port: mixed,
+        bypass_private_networks: false,
+        // The upstream macOS CLI lacks the Windows host's dial extension.
+        tcp_concurrency: cfg!(windows),
+        ..Default::default()
+    };
+    let document = json!({
+        "outbounds":[
+            {"type":"socks5","tag":"A","server":address,"server_port":a.port},
+            {"type":"socks5","tag":"B","server":address,"server_port":b.port},
+            {"type":"selector","tag":"Group","outbounds":["A","B"],"default":"A"}
+        ],
+        "route":{"final":"Group","rules":[{"type":"port","value":independent.to_string(),"outbound":"A"}]}
+    });
+    let profile = ValidatedSingBoxProfile::parse(&document.to_string())
+        .unwrap()
+        .with_selected_outbound("Group", "A")
+        .unwrap();
+    let id = repo.import(Some("Routing"), &profile).unwrap().id;
+    repo.select(&id).unwrap();
+    let projection = profile
+        .project(&id, ProjectionMode::LocalProxy, &settings)
+        .unwrap();
+    let engine = engine_with_rights_bridge_and_settings(
+        Arc::new(RestorationRightsBridge::default()),
+        settings.clone(),
+    );
+    engine.coordinator.wait_for_reconciliation().await.unwrap();
+    drop((mixed_socket, control));
+    let worker = worker::Worker::start(temp.path(), &projection);
+    let running = engine
+        .coordinator
+        .set_mode(EngineMode::LocalProxy, id.clone(), profile, settings)
+        .await
+        .unwrap();
+    bind_controller(&engine, &running);
+    let app = crate::desktop::route_test_handle();
+    assert!(app.manage(engine));
+    assert!(app.manage(ManagedProfiles::new(repo, NoCredentials)));
+    let stream = call(&app, "start_connections_stream", json!({}))
+        .await
+        .unwrap();
+
+    let cases = Scenario {
+        app,
+        stream,
+        mixed,
+        dest,
+        independent,
+        root,
+    };
+    cases.exercise(&mut a, &id).await;
+    call(
+        &cases.app,
+        "stop_connections_stream",
+        json!({"expected":cases.stream}),
+    )
+    .await
+    .unwrap();
+    worker.finish();
+    assert!(receivers.try_join_next().is_none());
+    receivers.shutdown().await;
+    println!("Verified native route cleanup and persistence");
+}

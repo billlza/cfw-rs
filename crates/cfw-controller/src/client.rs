@@ -21,6 +21,28 @@ use crate::{
     StructuredLogEntry,
 };
 
+/// A route write for which the same controller confirmed the requested value.
+/// The timestamp correlates the dashboard reply. Only the routing decision
+/// can establish which member or mode a connection actually used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteTransition {
+    pub before_write: SystemTime,
+    pub target: RouteTarget,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RouteTarget {
+    Selector {
+        group: String,
+        previous: String,
+        selected: String,
+    },
+    Mode {
+        previous: String,
+        selected: String,
+    },
+}
+
 #[derive(Clone)]
 pub struct ControllerClient {
     endpoint: ControllerEndpoint,
@@ -150,9 +172,10 @@ impl ControllerClient {
 
     /// A successful write is not proof of a change. Compare live state on
     /// both sides of the mutation while the application holds its mode lease.
-    /// Return the conservative pre-write cutoff only after confirmation.
-    /// Connections opened during the write may already use the new mode.
-    pub async fn change_mode(&self, mode: &str) -> Result<Option<SystemTime>, ControllerError> {
+    pub async fn change_mode(
+        &self,
+        mode: &str,
+    ) -> Result<Option<RouteTransition>, ControllerError> {
         let before = self
             .configs()
             .await?
@@ -181,7 +204,13 @@ impl ControllerClient {
         {
             return Err(ControllerError::RouteNotConfirmed("mode"));
         }
-        Ok(Some(before_write))
+        Ok(Some(RouteTransition {
+            before_write,
+            target: RouteTarget::Mode {
+                previous: before,
+                selected: mode.to_owned(),
+            },
+        }))
     }
 
     pub async fn reload_config(&self, path: &str, force: bool) -> Result<(), ControllerError> {
@@ -267,12 +296,11 @@ impl ControllerClient {
 
     /// A previously unsaved choice can be selected again to retry saving
     /// without causing another live transition or disconnecting any flows.
-    /// As for change_mode, only a confirmed change has a pre-write cutoff.
     pub async fn change_proxy(
         &self,
         group: &str,
         proxy: &str,
-    ) -> Result<Option<SystemTime>, ControllerError> {
+    ) -> Result<Option<RouteTransition>, ControllerError> {
         let current = |snapshot: ProxiesSnapshot| {
             snapshot
                 .groups
@@ -298,7 +326,14 @@ impl ControllerClient {
         if current(observed).as_deref() != Some(proxy) {
             return Err(ControllerError::RouteNotConfirmed("node"));
         }
-        Ok(Some(before_write))
+        Ok(Some(RouteTransition {
+            before_write,
+            target: RouteTarget::Selector {
+                group: group.to_owned(),
+                previous: before,
+                selected: proxy.to_owned(),
+            },
+        }))
     }
 
     pub async fn proxy_delay(

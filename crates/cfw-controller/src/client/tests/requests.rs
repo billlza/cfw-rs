@@ -297,12 +297,27 @@ async fn confirmed_changes_distinguish_same_target_rejection_and_readback() {
     assert!(client.change_proxy("Group", "A").await.unwrap().is_none());
     assert!(fixture.requests().iter().all(|r| r.method == "GET"));
     let start = SystemTime::now();
-    let cutoff = client.change_proxy("Group", "B").await.unwrap().unwrap();
-    assert!((start..=SystemTime::now()).contains(&cutoff));
+    let node = client.change_proxy("Group", "B").await.unwrap().unwrap();
+    assert!((start..=SystemTime::now()).contains(&node.before_write));
+    assert_eq!(
+        node.target,
+        RouteTarget::Selector {
+            group: "Group".into(),
+            previous: "A".into(),
+            selected: "B".into()
+        }
+    );
     assert!(client.change_proxy("Group", "B").await.unwrap().is_none());
     let start = SystemTime::now();
-    let cutoff = client.change_mode("Global").await.unwrap().unwrap();
-    assert!((start..=SystemTime::now()).contains(&cutoff));
+    let mode = client.change_mode("Global").await.unwrap().unwrap();
+    assert!((start..=SystemTime::now()).contains(&mode.before_write));
+    assert_eq!(
+        mode.target,
+        RouteTarget::Mode {
+            previous: "rule".into(),
+            selected: "Global".into()
+        }
+    );
     assert!(client.change_mode("Global").await.unwrap().is_none());
     assert!(matches!(
         client.change_proxy("Group", "A").await,

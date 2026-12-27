@@ -1,36 +1,147 @@
-//! Automatic cleanup after a confirmed node or mode change.
-//! The dashboard frame can predate the change. Conversely, DELETE /connections
-//! also closes new traffic and resets the engine network. Take a fresh snapshot
-//! and use only the pinned engine's per-connection UUIDs and creation times.
-use std::collections::HashSet;
-use std::time::Duration;
+//! Automatic cleanup is a single-use continuation of a confirmed dashboard
+//! change. Timestamps cannot identify the outbound used during a switch.
+//! Use the controller's recorded route, including for overlapping connections.
 
-use cfw_controller::{ConnectionsSnapshot, ControllerClient};
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use cfw_controller::{ConnectionsSnapshot, ControllerClient, RouteTarget};
 use futures_util::{TryStreamExt, stream};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
-use super::{AppHandle, StreamBinding, ipc_error, streams};
+use super::{
+    AppHandle, LiveStreams, ManagedEngine, RouteChange, StreamBinding, StreamKind, ipc_error,
+    streams,
+};
+
+mod routes;
+use routes::RetiredRoutes;
+
+#[cfg(test)]
+mod tests;
+
+// The UI invokes cleanup immediately after the mutation completes. Do not
+// authorize a delayed callback after navigation or a later intent.
+const RECEIPT_LIFETIME: Duration = Duration::from_secs(30);
+const STALE: &str = "The route or connection stream changed. Previous connections were left open.";
+
+#[derive(Default)]
+pub(super) struct CleanupSlot {
+    revision: u64,
+    last_key: i128,
+    pending: Option<Pending>,
+}
+
+struct Pending {
+    key: i128,
+    issued: Instant,
+    target: RouteTarget,
+}
+
+impl CleanupSlot {
+    fn register(&mut self, reply: &mut RouteChange) -> Result<(), String> {
+        let target = reply.target.take();
+        if let Some(key) = &mut reply.close_before_ns {
+            // Preserve the existing decimal IPC field. Even a coarse or
+            // rewound wall clock must never reissue a key on this stream.
+            let stamp = key.parse::<i128>().map_err(|_| "Invalid route receipt")?;
+            self.last_key = stamp.max(
+                self.last_key
+                    .checked_add(1)
+                    .ok_or("Route receipt exhausted")?,
+            );
+            *key = self.last_key.to_string();
+        }
+        if reply.revision >= self.revision {
+            self.revision = reply.revision;
+            self.pending = target.map(|target| Pending {
+                key: self.last_key,
+                issued: Instant::now(),
+                target,
+            });
+        }
+        Ok(())
+    }
+
+    fn take(&mut self, key: &str, revision: u64) -> Result<RouteTarget, String> {
+        if revision != self.revision
+            || self
+                .pending
+                .as_ref()
+                .is_none_or(|p| key != p.key.to_string())
+        {
+            return Err(STALE.into());
+        }
+        let pending = self.pending.take().ok_or(STALE)?;
+        if pending.issued.elapsed() > RECEIPT_LIFETIME {
+            return Err(STALE.into());
+        }
+        Ok(pending.target)
+    }
+}
+
+impl LiveStreams {
+    /// Bind only to the connections stream that spanned the whole mutation.
+    /// Tray actions do not create dashboard cleanup permissions.
+    pub(crate) async fn dashboard_route(
+        &self,
+        change: impl Future<Output = Result<RouteChange, String>>,
+    ) -> Result<RouteChange, String> {
+        let slot = self.slot(StreamKind::Connections);
+        let original = streams::lock_stream_slot(slot)?.binding().cloned();
+        let mut reply = change.await?;
+        if let Some(original) = original {
+            let mut slot = streams::lock_stream_slot(slot)?;
+            if slot.binding() == Some(&original) {
+                slot.cleanup.register(&mut reply)?;
+            }
+        }
+        Ok(reply)
+    }
+
+    fn take_cleanup(
+        &self,
+        expected: &StreamBinding,
+        key: &str,
+        revision: u64,
+    ) -> Result<RouteTarget, String> {
+        let mut slot = streams::lock_stream_slot(self.slot(StreamKind::Connections))?;
+        if slot.binding() != Some(expected) {
+            return Err(STALE.into());
+        }
+        slot.cleanup.take(key, revision)
+    }
+}
 
 pub(crate) async fn close_previous_connections(
     app: &AppHandle,
     expected: StreamBinding,
     before_ns: String,
 ) -> Result<(), String> {
-    let cutoff = before_ns
-        .parse::<i128>()
-        .ok()
-        .filter(|n| (1..=OffsetDateTime::now_utc().unix_timestamp_nanos()).contains(n))
-        .ok_or("Invalid connection cleanup time")?;
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        close_older(|| streams::for_close(app, &expected), cutoff),
-    )
+    tokio::time::timeout(Duration::from_secs(10), async {
+        // Serialize against all node, mode and runtime replacements. An older
+        // receipt cannot clean up a route restored by a newer A -> B -> A.
+        let engine = app.state::<ManagedEngine>();
+        let (_, lease) = engine
+            .begin_runtime_preserving_change()
+            .await
+            .map_err(|e| e.to_string())?;
+        let target =
+            app.state::<LiveStreams>()
+                .take_cleanup(&expected, &before_ns, lease.revision())?;
+        let result = close_retired(|| streams::for_close(app, &expected), &target).await;
+        drop(lease);
+        result
+    })
     .await
     .map_err(|_| "Connection cleanup timed out. Some previous connections may remain open.")?
 }
 
-fn previous_ids(snapshot: ConnectionsSnapshot, cutoff: i128) -> Result<Vec<Uuid>, String> {
+fn previous_ids(
+    snapshot: ConnectionsSnapshot,
+    routes: &RetiredRoutes,
+) -> Result<Vec<Uuid>, String> {
     let mut seen = HashSet::new();
     let mut ids = Vec::new();
     for connection in snapshot.connections {
@@ -38,24 +149,27 @@ fn previous_ids(snapshot: ConnectionsSnapshot, cutoff: i128) -> Result<Vec<Uuid>
             .ok()
             .filter(|id| !id.is_nil() && seen.insert(*id))
             .ok_or("Missing, invalid or duplicate connection identity")?;
-        let start = OffsetDateTime::parse(&connection.start, &Rfc3339)
+        // Retain snapshot integrity checks. No clock comparison authorizes a DELETE.
+        OffsetDateTime::parse(&connection.start, &Rfc3339)
             .map_err(|_| "Unknown connection start time")?;
-        if start.unix_timestamp_nanos() < cutoff {
+        if routes.contains(&connection)? {
             ids.push(id);
         }
     }
     Ok(ids)
 }
 
-async fn close_older(
+async fn close_retired(
     current: impl Fn() -> Result<ControllerClient, String>,
-    cutoff: i128,
+    target: &RouteTarget,
 ) -> Result<(), String> {
     let snapshot = current()?.connections().await.map_err(ipc_error)?;
-    let ids = previous_ids(snapshot, cutoff)?;
+    // A later switch cannot add IDs to the plan. Recheck the live target
+    // after enumerating candidates and before issuing any DELETE.
+    let routes = RetiredRoutes::read(&current()?, target).await?;
+    let ids = previous_ids(snapshot, &routes)?;
     stream::iter(ids.into_iter().map(Ok))
         .try_for_each_concurrent(8, |id| {
-            // Revalidate the original stream and runtime before each DELETE.
             let client = current();
             async move {
                 client?
@@ -65,113 +179,4 @@ async fn close_older(
             }
         })
         .await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cfw_controller::ControllerEndpoint;
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    use tokio::net::TcpListener;
-
-    const OLD: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    const NEW: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-    const AT: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
-    const CUTOFF: i128 = 1_000_000_100;
-
-    fn snapshot() -> ConnectionsSnapshot {
-        serde_json::from_value(serde_json::json!({"connections":[
-            {"id":NEW, "start":"1970-01-01T00:00:01.000000101Z"},
-            {"id":AT, "start":"1970-01-01T00:00:01.0000001Z"},
-            {"id":OLD, "start":"1970-01-01T01:00:01.000000099+01:00"}
-        ]}))
-        .unwrap()
-    }
-
-    #[test]
-    fn ambiguous_snapshot_never_expands_cleanup() {
-        let mut bad = snapshot();
-        bad.connections[0].id = OLD.into();
-        assert!(previous_ids(bad, CUTOFF).is_err());
-        for value in ["", "..", "/", "00000000-0000-0000-0000-000000000000"] {
-            let mut bad = snapshot();
-            bad.connections[2].id = value.into();
-            assert!(previous_ids(bad, CUTOFF).is_err());
-        }
-        let mut bad = snapshot();
-        bad.connections[2].start.clear();
-        assert!(previous_ids(bad, CUTOFF).is_err());
-        assert_eq!(
-            previous_ids(snapshot(), CUTOFF).unwrap(),
-            [Uuid::try_parse(OLD).unwrap()]
-        );
-    }
-
-    #[tokio::test]
-    async fn cleanup_reads_current_connections_and_only_deletes_pre_write_ids() {
-        for retire in [false, true] {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let client = super::super::client_for_endpoint(ControllerEndpoint::new(
-                "127.0.0.1",
-                listener.local_addr().unwrap().port(),
-                None,
-            ))
-            .unwrap();
-            let server = tokio::spawn(async move {
-                let mut paths = vec!["GET /connections HTTP/1.1".to_owned()];
-                if !retire {
-                    paths.push(format!("DELETE /connections/{OLD} HTTP/1.1"));
-                }
-                for path in paths {
-                    let (socket, _) = listener.accept().await.unwrap();
-                    let mut socket = BufReader::new(socket);
-                    let mut line = String::new();
-                    socket.read_line(&mut line).await.unwrap();
-                    assert_eq!(line.trim_end(), path);
-                    loop {
-                        line.clear();
-                        assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
-                        if line == "\r\n" {
-                            break;
-                        }
-                    }
-                    let body = if path.starts_with("GET") {
-                        serde_json::to_string(&snapshot()).unwrap()
-                    } else {
-                        String::new()
-                    };
-                    let response = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                    socket.write_all(response.as_bytes()).await.unwrap();
-                }
-            });
-            let calls = std::cell::Cell::new(0);
-            let result = close_older(
-                || {
-                    calls.set(calls.get() + 1);
-                    if retire && calls.get() > 1 {
-                        return Err("stream retired".to_owned());
-                    }
-                    Ok(client.clone())
-                },
-                CUTOFF,
-            )
-            .await;
-            assert_eq!(
-                result,
-                if retire {
-                    Err("stream retired".into())
-                } else {
-                    Ok(())
-                }
-            );
-            assert_eq!(calls.get(), 2);
-            tokio::time::timeout(Duration::from_secs(5), server)
-                .await
-                .unwrap()
-                .unwrap();
-        }
-    }
 }

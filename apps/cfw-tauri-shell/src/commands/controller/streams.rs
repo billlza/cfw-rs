@@ -48,6 +48,13 @@ pub(super) struct StreamSlot {
     next_id: u64,
     task: Option<StreamTask>,
     inspected: Option<String>,
+    pub(super) cleanup: super::cleanup::CleanupSlot,
+}
+
+impl StreamSlot {
+    pub(super) fn binding(&self) -> Option<&StreamBinding> {
+        self.task.as_ref().map(task_binding)
+    }
 }
 
 pub(super) enum StreamTask {
@@ -148,6 +155,7 @@ pub(super) fn reserve_stream(
     }
     slot.next_id = next_id;
     slot.inspected = None;
+    slot.cleanup = Default::default();
     let binding = StreamBinding {
         stream: kind.name().to_owned(),
         stream_id: slot.next_id,
@@ -203,6 +211,7 @@ pub(super) fn release_stream(slot: &Mutex<StreamSlot>, stream_id: u64) {
     };
     if owned {
         slot.task = None;
+        slot.cleanup = Default::default();
     }
 }
 
@@ -218,6 +227,7 @@ pub(super) fn stop_stream(
     {
         return Ok(());
     }
+    slot.cleanup = Default::default();
     let task = slot.task.take();
     if let Some(StreamTask::Running { handle, .. }) = task {
         handle.abort();
@@ -233,6 +243,7 @@ pub(super) fn stop_stream_silently(slot: &Mutex<StreamSlot>) {
             return;
         }
     };
+    slot.cleanup = Default::default();
     if let Some(StreamTask::Running { handle, .. }) = slot.task.take() {
         handle.abort();
     }

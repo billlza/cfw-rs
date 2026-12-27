@@ -229,7 +229,9 @@ An intact entry whose document, provider sources or saved node selections
 fail the current validation, such as a Reality node an earlier version stored
 without uTLS, is not corrupt. It is listed under its name as invalid, with the
 validator's message, and does not block the other profiles: they can still be
-imported, selected and started. An invalid profile cannot be selected, edited,
+imported, selected and started. Manual credential entry for a valid profile
+still checks its ID, document digest and credential references under the
+repository lock. An invalid profile cannot be selected, edited,
 updated, exported or started, and no other profile is chosen in its place.
 Delete removes it. For a subscription, the card shows the subscription URL on
 request, with a Copy button, so it can be imported again first; the list

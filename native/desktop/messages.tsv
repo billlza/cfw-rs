@@ -38,6 +38,7 @@ Show process	显示进程	顯示程序	プロセスを表示
 Close connection?	确认关闭连接？	確認關閉連線？	接続を閉じますか？
 Close this connection	关闭此连接	關閉此連線	この接続を閉じる
 Close all connections	关闭全部连接	關閉所有連線	すべての接続を閉じる
+Close previous connections	关闭旧连接	關閉舊連線	以前の接続を閉じる
 No connections	暂无连接	目前沒有連線	接続なし
 No profile	未选择配置文件	未選擇設定檔	プロファイル未選択
 No profiles	暂无配置文件	尚無設定檔	プロファイルなし

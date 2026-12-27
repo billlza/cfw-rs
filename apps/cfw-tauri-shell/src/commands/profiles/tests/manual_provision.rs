@@ -31,7 +31,7 @@ async fn stale_or_inconsistent_forms_never_reach_the_vault() {
     for case in [
         "changed",
         "reimported",
-        "invalid_peer",
+        "corrupt_peer",
         "deleted",
         "duplicate",
         "empty",
@@ -58,8 +58,16 @@ async fn stale_or_inconsistent_forms_never_reach_the_vault() {
                         .unwrap();
                 }
             }
-            "invalid_peer" => {
-                crate::profile_fixtures::store_selected_reality_without_utls(&root, &repo);
+            "corrupt_peer" => {
+                let old =
+                    crate::profile_fixtures::store_selected_reality_without_utls(&root, &repo);
+                repo.select(&id).unwrap();
+                let path = root.join(format!("{old}.profile.json"));
+                let raw = std::fs::read_to_string(&path).unwrap();
+                let tampered = raw.replace("vless.example.com", "wrong.example.com");
+                assert_ne!(raw, tampered);
+                std::fs::write(path, tampered).unwrap();
+                assert!(repo.snapshot().is_err());
             }
             "duplicate" => credentials.extend(batch(&profile)),
             "empty" => credentials.clear(),
@@ -142,4 +150,63 @@ async fn rename_is_allowed_but_replacement_waits_for_a_matching_receipt() {
     .await;
     assert!(result.unwrap_err().contains("receipt"));
     assert_eq!(wrong.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn intact_legacy_peer_blocks_cleanup_but_not_bound_provision() {
+    for case in ["existing", "after_open", "renamed"] {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("profiles");
+        let repo = ProfileRepository::new(&root);
+        let profile = document("current.example");
+        let legacy = || crate::profile_fixtures::store_selected_reality_without_utls(&root, &repo);
+        let old = (case != "after_open").then(legacy);
+        let id = repo.import(Some("Alpha"), &profile).unwrap().id;
+        repo.select(&id).unwrap();
+        let digest = repo.require_selected().unwrap().record.digest;
+        let old = old.unwrap_or_else(|| {
+            let old = legacy();
+            repo.select(&id).unwrap();
+            old
+        });
+        if case == "renamed" {
+            repo.rename(&id, "Beta").unwrap();
+        }
+        let vault = ScriptedCredentialVault::new(
+            root.clone(),
+            vec![Ok(CredentialVaultReceipt {
+                profile_id: id.clone(),
+                profile_digest: digest.clone(),
+            })],
+        );
+        assert!(repo.credential_snapshot().is_err());
+        assert!(
+            provision_bound_credentials(
+                &repo,
+                &vault,
+                old.clone(),
+                digest.clone(),
+                batch(&profile)
+            )
+            .await
+            .is_err()
+        );
+        assert!(vault.requests().is_empty());
+        let receipt =
+            provision_bound_credentials(&repo, &vault, id.clone(), digest.clone(), batch(&profile))
+                .await
+                .unwrap();
+        assert_eq!(receipt.profile_id, id);
+        assert_eq!(receipt.profile_digest, digest);
+        assert_eq!(vault.requests().len(), 1);
+        let reopened = ProfileRepository::new(&root);
+        let selected = reopened.require_selected().unwrap().record;
+        assert_eq!(selected.id, id);
+        assert_eq!(
+            selected.name,
+            if case == "renamed" { "Beta" } else { "Alpha" }
+        );
+        assert_eq!(reopened.snapshot().unwrap().invalid_profiles[0].id, old);
+        assert!(reopened.credential_snapshot().is_err());
+    }
 }

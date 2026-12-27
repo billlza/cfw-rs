@@ -208,11 +208,10 @@ pub(crate) async fn set_proxy_mode(
             let result = client
                 .change_mode(normalized)
                 .await
-                .map(|live_changed| super::controller::RouteChange {
-                    live_changed,
-                    save_error: None,
-                })
-                .map_err(ipc_error);
+                .map_err(ipc_error)
+                .and_then(|before_write| {
+                    super::controller::RouteChange::selection(before_write, Ok(()))
+                });
             // The tray and dashboard share this command. An ambiguous controller
             // error may still have changed the mode, so invalidate either way.
             if let Err(error) = app.emit("cfw://routing-mode-changed", ()) {

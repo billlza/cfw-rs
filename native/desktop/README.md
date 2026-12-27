@@ -35,13 +35,26 @@ last. Three options last for one session. The timeout filter permits group
 overrides. Hiding processes also removes them from search. After a confirmed
 live node or mode change, connection cleanup requires the same nonempty active
 stream as before the request. Paused and replacement streams are excluded.
+The controller records the instant before sending the change. Cleanup takes a
+fresh snapshot and closes individual IDs started strictly before that instant.
+It preserves connections opened during the write or later. An invalid ID,
+duplicate ID or missing start time cancels automatic cleanup. The explicit
+close-all action remains available.
 Reselecting the live value can retry a failed save without closing connections.
 A confirmed change followed by a save failure still reports that failure and
 honors the cleanup preference.
 
+Windows process rules try the literal spelling first. For a case variant on a
+local drive, the host checks both names against the file identity on disk.
+Name rules look in the running image's directory. Full paths must match the
+same drive and directory spelling apart from case. Inaccessible files and
+network paths retain literal matching. Rule priority stays in profile order.
+
 Credential forms return the document digest shown at open time. A source URL
 edit also returns the source revision and omits an unchanged name. The backend
-checks these preconditions under the repository lock. Provider rows belong to
+checks the document and source under the repository lock. Echoing the name at
+open time preserves a concurrent rename. Entering a different name changes
+both fields. Provider rows belong to
 one selected profile and one successful read. Every action echoes the selection
 and revision from that read. The revision covers both the document and its
 separately stored sources, without exposing their URLs. A failed refresh leaves the

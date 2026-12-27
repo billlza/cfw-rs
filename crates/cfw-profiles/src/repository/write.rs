@@ -16,6 +16,7 @@ enum SourceEdit<'a> {
 pub struct SourceRevision {
     document: String,
     source: String,
+    name: String,
 }
 
 impl StoredProfile {
@@ -29,6 +30,7 @@ impl StoredProfile {
                 self.record.created_epoch_secs,
             ))?),
             source: sha256_hex(&serde_json::to_vec(&self.source_url)?),
+            name: sha256_hex(self.record.name.as_bytes()),
         })
     }
 }
@@ -435,7 +437,8 @@ impl ProfileRepository {
     }
 
     /// Compare the source identity inside the same transaction that writes
-    /// the metadata. An omitted name means "keep the name now on disk".
+    /// the metadata. Omitted names and unchanged form values preserve a
+    /// concurrent rename. A new name is an intentional combined edit.
     pub fn update_metadata_if_current(
         &self,
         id: &str,
@@ -460,7 +463,7 @@ impl ProfileRepository {
         let file = directory.open_profile_file(id)?;
         let replaced_bytes = file.metadata()?.len();
         let current = self.decode(id, file)?;
-        let name = match name {
+        let mut name = match name {
             Some(name) => normalize_name(name)?,
             None => current.record.name.clone(),
         };
@@ -471,6 +474,9 @@ impl ProfileRepository {
                 let actual = current.source_revision()?;
                 if actual.document != revision.document {
                     return Err(ProfileError::ProfileChanged { id: id.to_owned() });
+                }
+                if name != current.record.name && sha256_hex(name.as_bytes()) == revision.name {
+                    name.clone_from(&current.record.name);
                 }
                 if current.source_url.as_deref() == url && name == current.record.name {
                     return Ok(current.record);

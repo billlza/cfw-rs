@@ -23,9 +23,9 @@ pub(crate) use unreadable_settings::{read_unreadable_settings, replace_unreadabl
 
 pub(crate) use controller::{
     LiveStreams, client_from_app as controller_client_for_app, close_all_connections,
-    close_connection, controller_snapshot, controller_version, dns_query, flush_fake_ip_cache,
-    rules_snapshot, select_proxy, start_connections_stream, start_log_stream,
-    stop_connections_stream, stop_log_stream, test_proxy_delays,
+    close_connection, close_previous_connections, controller_snapshot, controller_version,
+    dns_query, flush_fake_ip_cache, rules_snapshot, select_proxy, start_connections_stream,
+    start_log_stream, stop_connections_stream, stop_log_stream, test_proxy_delays,
 };
 pub(crate) use legacy_profiles::{
     commit_legacy_cfw_profile_migration, preview_legacy_cfw_profile_migration,

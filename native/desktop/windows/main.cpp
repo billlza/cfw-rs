@@ -519,7 +519,13 @@ struct Shell {
                                      array(frame, L"connections").Size() != 0)) {
                     Json cleanup;
                     cleanup.Insert(L"expected", expected);
-                    call(L"close_all_connections", cleanup, [finish](auto const &) { finish({}); },
+                    auto cutoff = field(reply.GetObject(), L"close_before_ns");
+                    if (cutoff.ValueType() != Kind::String) {
+                        finish(tr(L"Invalid service response"));
+                        return;
+                    }
+                    cleanup.Insert(L"before_ns", cutoff);
+                    call(L"close_previous_connections", cleanup, [finish](auto const &) { finish({}); },
                          [this, finish] { finish(wstring(warning.Text())); });
                 } else {
                     finish({});

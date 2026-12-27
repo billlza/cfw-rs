@@ -313,8 +313,11 @@ fn with_connection_profiles<T>(
     read: impl FnOnce(&[windows::Networking::Connectivity::ConnectionProfile]) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
     use windows::{
-        Networking::Connectivity::NetworkInformation,
+        Networking::Connectivity::{
+            ConnectionProfile, INetworkInformationStatics, NetworkInformation,
+        },
         Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
+        core::{Interface, Type, factory},
     };
     // This synchronous scope stays on the native worker. An incompatible
     // apartment is an explicit error; no UI thread is reinitialized or blocked.
@@ -327,8 +330,19 @@ fn with_connection_profiles<T>(
         }
     }
     let _apartment = Apartment;
-    let profiles = NetworkInformation::GetConnectionProfiles()
-        .context("observe Windows connection profiles")?;
+    // The generated static method caches its agile factory process-wide. A
+    // standalone observer may leave the last apartment between samples. Acquire
+    // a scoped factory and drop it with the view before this RoUninitialize.
+    let network = factory::<NetworkInformation, INetworkInformationStatics>()
+        .context("activate Windows network information")?;
+    let profiles: windows_collections::IVectorView<ConnectionProfile> = unsafe {
+        // SAFETY: use the SDK interface and its typed vtable while this MTA is
+        // live. Only a successful call transfers the owned IVectorView pointer.
+        let mut view = std::ptr::null_mut();
+        (network.vtable().GetConnectionProfiles)(network.as_raw(), &mut view)
+            .and_then(|| Type::from_abi(view))
+    }
+    .context("observe Windows connection profiles")?;
     let count = profiles
         .Size()
         .context("read Windows connection profile count")?;

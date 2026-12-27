@@ -513,6 +513,17 @@ pub(crate) async fn invoke(
                 close_connection(app, take(&mut args, "expected")?, take(&mut args, "id")?).await?,
             )
         }
+        "close_previous_connections" => {
+            check_keys(&args, &["expected", "before_ns"])?;
+            value(
+                close_previous_connections(
+                    app,
+                    take(&mut args, "expected")?,
+                    take(&mut args, "before_ns")?,
+                )
+                .await?,
+            )
+        }
         "close_all_connections" => {
             check_keys(&args, &["expected"])?;
             value(close_all_connections(app, take(&mut args, "expected")?).await?)

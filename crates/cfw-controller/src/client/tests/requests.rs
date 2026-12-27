@@ -293,13 +293,17 @@ async fn confirmed_changes_distinguish_same_target_rejection_and_readback() {
         }
     }).await;
     let client = fixture.client(None);
-    assert!(!client.change_mode("Rule").await.unwrap());
-    assert!(!client.change_proxy("Group", "A").await.unwrap());
+    assert!(client.change_mode("Rule").await.unwrap().is_none());
+    assert!(client.change_proxy("Group", "A").await.unwrap().is_none());
     assert!(fixture.requests().iter().all(|r| r.method == "GET"));
-    assert!(client.change_proxy("Group", "B").await.unwrap());
-    assert!(!client.change_proxy("Group", "B").await.unwrap());
-    assert!(client.change_mode("Global").await.unwrap());
-    assert!(!client.change_mode("Global").await.unwrap());
+    let start = SystemTime::now();
+    let cutoff = client.change_proxy("Group", "B").await.unwrap().unwrap();
+    assert!((start..=SystemTime::now()).contains(&cutoff));
+    assert!(client.change_proxy("Group", "B").await.unwrap().is_none());
+    let start = SystemTime::now();
+    let cutoff = client.change_mode("Global").await.unwrap().unwrap();
+    assert!((start..=SystemTime::now()).contains(&cutoff));
+    assert!(client.change_mode("Global").await.unwrap().is_none());
     assert!(matches!(
         client.change_proxy("Group", "A").await,
         Err(ControllerError::RouteNotConfirmed("node"))

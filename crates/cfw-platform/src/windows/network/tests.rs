@@ -255,3 +255,24 @@ fn only_access_denial_on_the_name_read_requires_permission() {
         Err(WifiNameIssue::Unavailable(_))
     ));
 }
+
+#[test]
+fn connection_profiles_survive_repeated_apartment_teardown() {
+    // Exercise both reinitializing one worker and replacing it. Empty views
+    // are legitimate on isolated machines. A failed activation/read is not.
+    for _ in 0..3 {
+        std::thread::spawn(|| {
+            for _ in 0..8 {
+                with_connection_profiles(|profiles| {
+                    for profile in profiles {
+                        profile.IsWlanConnectionProfile()?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            }
+        })
+        .join()
+        .unwrap();
+    }
+}

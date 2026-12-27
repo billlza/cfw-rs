@@ -191,6 +191,7 @@ dependencies = [
  "serde_json",
  "url",
  "windows",
+ "windows-collections",
  "windows-sys 0.61.2",
 ]
 

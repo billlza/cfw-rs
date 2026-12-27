@@ -233,6 +233,10 @@ func run(input io.Reader, output io.Writer) int {
 				errorCode = "construct_failed"
 				break
 			}
+			if !bindProcessRules(instance.Router(), options.Route) {
+				errorCode = "invalid_config"
+				break
+			}
 			if message.Op == "check" {
 				// Match the actual engine's check path, but also require Close
 				// success. Never call Start or issue a running/stopped receipt.

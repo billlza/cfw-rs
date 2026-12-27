@@ -1,7 +1,7 @@
 //! The HTTP client of the Clash-compatible controller API.
 
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use futures_util::{StreamExt, stream};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
@@ -150,7 +150,9 @@ impl ControllerClient {
 
     /// A successful write is not proof of a change. Compare live state on
     /// both sides of the mutation while the application holds its mode lease.
-    pub async fn change_mode(&self, mode: &str) -> Result<bool, ControllerError> {
+    /// Return the conservative pre-write cutoff only after confirmation.
+    /// Connections opened during the write may already use the new mode.
+    pub async fn change_mode(&self, mode: &str) -> Result<Option<SystemTime>, ControllerError> {
         let before = self
             .configs()
             .await?
@@ -158,8 +160,9 @@ impl ControllerClient {
             .filter(|value| !value.is_empty())
             .ok_or(ControllerError::MissingRouteState("mode"))?;
         if before.eq_ignore_ascii_case(mode) {
-            return Ok(false);
+            return Ok(None);
         }
+        let before_write = SystemTime::now();
         self.patch_configs(ConfigPatch {
             mode: Some(mode.to_owned()),
             ..ConfigPatch::default()
@@ -178,7 +181,7 @@ impl ControllerClient {
         {
             return Err(ControllerError::RouteNotConfirmed("mode"));
         }
-        Ok(true)
+        Ok(Some(before_write))
     }
 
     pub async fn reload_config(&self, path: &str, force: bool) -> Result<(), ControllerError> {
@@ -264,7 +267,12 @@ impl ControllerClient {
 
     /// A previously unsaved choice can be selected again to retry saving
     /// without causing another live transition or disconnecting any flows.
-    pub async fn change_proxy(&self, group: &str, proxy: &str) -> Result<bool, ControllerError> {
+    /// As for change_mode, only a confirmed change has a pre-write cutoff.
+    pub async fn change_proxy(
+        &self,
+        group: &str,
+        proxy: &str,
+    ) -> Result<Option<SystemTime>, ControllerError> {
         let current = |snapshot: ProxiesSnapshot| {
             snapshot
                 .groups
@@ -276,8 +284,9 @@ impl ControllerClient {
         let before =
             current(self.proxies().await?).ok_or(ControllerError::MissingRouteState("node"))?;
         if before == proxy {
-            return Ok(false);
+            return Ok(None);
         }
+        let before_write = SystemTime::now();
         self.select_proxy(group, proxy).await?;
         let observed =
             self.proxies()
@@ -289,7 +298,7 @@ impl ControllerClient {
         if current(observed).as_deref() != Some(proxy) {
             return Err(ControllerError::RouteNotConfirmed("node"));
         }
-        Ok(true)
+        Ok(Some(before_write))
     }
 
     pub async fn proxy_delay(

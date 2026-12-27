@@ -12,7 +12,7 @@
 //! OS integration. Explicit offline probes use a transient outbound-only libbox.
 
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crate::desktop::{AppHandle, State};
 use cfw_controller::{
@@ -30,6 +30,8 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use crate::engine::ManagedEngine;
 use crate::transport_security::ensure_tls_crypto_provider;
 
+mod cleanup;
+pub(crate) use cleanup::close_previous_connections;
 mod history;
 mod probes;
 mod stream_messages;
@@ -249,24 +251,32 @@ pub(crate) async fn rules_snapshot(
 #[derive(Debug, Serialize)]
 pub(crate) struct RouteChange {
     pub(crate) live_changed: bool,
+    // JSON numbers in the desktop bridges cannot represent Unix nanos exactly.
+    close_before_ns: Option<String>,
     pub(crate) save_error: Option<String>,
 }
 
 impl RouteChange {
-    fn selection(live_changed: bool, saved: Result<(), String>) -> Result<Self, String> {
-        match saved {
-            Ok(()) => Ok(Self {
-                live_changed,
-                save_error: None,
+    pub(super) fn selection(
+        before_write: Option<SystemTime>,
+        saved: Result<(), String>,
+    ) -> Result<Self, String> {
+        let save_error = match saved {
+            Ok(()) => None,
+            Err(error) if before_write.is_some() => Some(format!(
+                "The new node is active but could not be saved. Restart will use the last saved selection. {error}"
+            )),
+            Err(error) => return Err(error),
+        };
+        Ok(Self {
+            live_changed: before_write.is_some(),
+            close_before_ns: before_write.map(|instant| {
+                time::OffsetDateTime::from(instant)
+                    .unix_timestamp_nanos()
+                    .to_string()
             }),
-            Err(error) if live_changed => Ok(Self {
-                live_changed,
-                save_error: Some(format!(
-                    "The new node is active but could not be saved. Restart will use the last saved selection. {error}"
-                )),
-            }),
-            Err(error) => Err(error),
-        }
+            save_error,
+        })
     }
 
     pub(crate) fn require_saved(self) -> Result<(), String> {
@@ -340,7 +350,7 @@ pub(crate) async fn select_proxy_with_persistence(
                 .profile
                 .with_selected_outbound(&group, &proxy)
                 .map_err(|error| error.to_string())?;
-            let live_changed = if let Some(client) = client {
+            let before_write = if let Some(client) = client {
                 let spec = coordinator
                     .restart_spec()
                     .await
@@ -357,13 +367,13 @@ pub(crate) async fn select_proxy_with_persistence(
                     .await
                     .map_err(ipc_error)?
             } else {
-                false
+                None
             };
             // Re-selecting a saved choice needs no filesystem replacement.
             // The live value alone cannot tell us this: re-selecting after a
             // failed save must retry persistence without disconnecting again.
             if stored.profile.proxy_selections().get(&group) == Some(&proxy) {
-                return RouteChange::selection(live_changed, Ok(()));
+                return RouteChange::selection(before_write, Ok(()));
             }
             let saved = crate::startup_state::prepare_off_main(move || {
                 mutation
@@ -378,7 +388,7 @@ pub(crate) async fn select_proxy_with_persistence(
                     .map_err(|error| error.to_string())
             })
             .await;
-            RouteChange::selection(live_changed, saved)
+            RouteChange::selection(before_write, saved)
         })
         .await
         .map_err(|_| "node selection task ended without a response".to_owned())?;

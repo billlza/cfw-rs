@@ -32,12 +32,15 @@ impl LockedCredentialProfileMutation {
         id: &str,
         expected_digest: &str,
     ) -> Result<StoredProfile, ProfileError> {
-        let catalog = repository_credential_snapshot(&self.repository.read_all(&self.directory)?)?;
+        // read_all still rejects corrupt peers. Only cleanup needs a complete
+        // reference set for incompatible but intact profiles. A bound write
+        // must find its exact target in the validated portion of the catalog.
+        let snapshot = self.repository.read_all(&self.directory)?;
         let stored = self.profile(id)?;
         let mut references = stored.profile.credential_references();
         references.sort();
         if stored.record.digest != expected_digest
-            || !catalog.catalog.iter().any(|entry| {
+            || !snapshot.credential_catalog.iter().any(|entry| {
                 entry.audience.profile_id() == id
                     && entry.audience.profile_digest() == expected_digest
                     && entry.references == references

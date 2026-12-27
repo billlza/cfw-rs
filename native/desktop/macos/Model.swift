@@ -590,9 +590,13 @@ final class DesktopModel {
           if let failure = receipt["save_error"] as? String { failures.append(failure) }
           if changed, let expected, canCleanUp(expected) {
             do {
-              _ = try await bridge.invoke("close_all_connections", ["expected": expected])
+              guard let cutoff = receipt["close_before_ns"] as? String else {
+                throw DesktopError(t("Invalid service response"))
+              }
+              _ = try await bridge.invoke(
+                "close_previous_connections", ["expected": expected, "before_ns": cutoff])
             } catch {
-              failures.append(t("Close all connections") + " · " + error.localizedDescription)
+              failures.append(t("Close previous connections") + " · " + error.localizedDescription)
             }
           }
         }

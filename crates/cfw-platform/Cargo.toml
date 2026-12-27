@@ -24,6 +24,7 @@ objc2-system-configuration = "0.3.2"
 objc2-core-foundation = { version = "0.3.2", features = ["CFDictionary", "CFString", "CFNumber", "CFArray"] }
 
 [target.'cfg(windows)'.dependencies]
+windows-collections = "=0.3.2"
 url.workspace = true
 windows = { version = "=0.62.2", features = ["Networking_Connectivity", "Foundation_Collections", "Win32_System_WinRT"] }
 windows-sys = { version = "=0.61.2", features = [

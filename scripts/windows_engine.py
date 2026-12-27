@@ -714,8 +714,16 @@ def build(repository: Path, work: Path, pins: dict[str, str]) -> None:
                             cwd=workspace, env=environment, capture_output=True, timeout=1200)
     (output / "go-tests.jsonl").write_bytes(result.stdout)
     (output / "go-tests.stderr.txt").write_bytes(result.stderr)
-    require(result.returncode == 0, "native Windows engine tests failed; inspect go-tests.jsonl and go-tests.stderr.txt")
     test_events = [json.loads(line) for line in result.stdout.splitlines() if line]
+    # Surface only test names and outcomes in the hosted log. Configuration,
+    # process paths and controller traffic stay in the worker's private log.
+    host_package = f"{ENGINE_MODULE}/{HOST_PACKAGE[2:]}"
+    for event in test_events:
+        name = event.get("Test", "")
+        if (event.get("Package") == host_package and name.startswith("TestProcess")
+                and event.get("Action") in {"pass", "fail", "skip"}):
+            print(f"Windows host {name}: {event['Action']}", flush=True)
+    require(result.returncode == 0, "native Windows engine tests failed; inspect go-tests.jsonl and go-tests.stderr.txt")
     passed_tests = [event for event in test_events if event.get("Action") == "pass" and "Test" in event]
     skipped_tests = [{"package": event["Package"], "test": event["Test"]} for event in test_events
                      if event.get("Action") == "skip" and "Test" in event]

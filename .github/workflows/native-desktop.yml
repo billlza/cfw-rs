@@ -197,6 +197,8 @@ jobs:
           if ($LASTEXITCODE) {throw 'Rust tests failed'}
           cargo test --locked -p cfw-tauri-shell --test windows_update_journal -- --test-threads=1
           if ($LASTEXITCODE) {throw 'Windows updater tests failed'}
+          cargo test --locked -p cfw-platform --lib -- --exact windows::network::tests::connection_profiles_survive_repeated_apartment_teardown
+          if ($LASTEXITCODE) {throw 'Isolated Windows network observation failed'}
           cargo test --locked --no-fail-fast -p cfw-controller -p cfw-singbox-config -p cfw-profiles -p cfw-platform --lib -- --test-threads=1
           if ($LASTEXITCODE) {throw 'Windows controller, rules, repository or platform tests failed'}
 

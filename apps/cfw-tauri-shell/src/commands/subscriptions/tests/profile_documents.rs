@@ -32,7 +32,7 @@ fn profile_text_payload_carries_no_projection_or_path() {
     let payload = serde_json::to_value(UiProfileText {
         digest: "ab".repeat(32),
         source_revision: serde_json::from_value(serde_json::json!({
-            "document":"cd".repeat(32), "source":"ef".repeat(32)
+            "document":"cd".repeat(32), "source":"ef".repeat(32), "name":"aa".repeat(32)
         }))
         .unwrap(),
         id: "34db18b6-9903-4e9f-8854-15648e19e4f3".into(),
@@ -171,6 +171,9 @@ fn stale_source_edits_keep_renames_and_refuse_drift_on_reopen() {
         "combined",
         "rename",
         "rename_clear",
+        "echo",
+        "echo_clear",
+        "chosen_name",
         "source",
         "unset",
         "body",
@@ -198,11 +201,16 @@ fn stale_source_edits_keep_renames_and_refuse_drift_on_reopen() {
             "fresh" => {}
             "clear" => edit["url"] = "".into(),
             "combined" => edit["name"] = "Gamma".into(),
-            "rename" | "rename_clear" => {
+            "rename" | "rename_clear" | "echo" | "echo_clear" | "chosen_name" => {
                 let rename: ProfileInfoEdit =
                     serde_json::from_value(serde_json::json!({"id":id,"name":"Beta"})).unwrap();
                 rename.commit(&repository).unwrap();
-                if case == "rename_clear" {
+                if matches!(case, "echo" | "echo_clear") {
+                    edit["name"] = "Alpha".into();
+                } else if case == "chosen_name" {
+                    edit["name"] = "Gamma".into();
+                }
+                if matches!(case, "rename_clear" | "echo_clear") {
                     edit["url"] = "".into();
                 }
             }
@@ -258,6 +266,9 @@ fn stale_source_edits_keep_renames_and_refuse_drift_on_reopen() {
                 | "combined"
                 | "rename"
                 | "rename_clear"
+                | "echo"
+                | "echo_clear"
+                | "chosen_name"
                 | "switch"
                 | "unrelated"
                 | "same_goal"
@@ -267,7 +278,7 @@ fn stale_source_edits_keep_renames_and_refuse_drift_on_reopen() {
             let old = before.unwrap();
             assert_eq!(
                 saved.record.name,
-                if case == "combined" {
+                if matches!(case, "combined" | "chosen_name") {
                     "Gamma"
                 } else {
                     &old.record.name
@@ -275,7 +286,7 @@ fn stale_source_edits_keep_renames_and_refuse_drift_on_reopen() {
             );
             assert_eq!(
                 saved.source_url.as_deref(),
-                if matches!(case, "clear" | "rename_clear") {
+                if matches!(case, "clear" | "rename_clear" | "echo_clear") {
                     None
                 } else {
                     next

@@ -12,8 +12,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  # Supersede older pushes on this ref without cancelling a manual run or another caller.
-  group: native-desktop-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # Keep manual evidence for different commits. Pushes still supersede older pushes on the ref.
+  group: native-desktop-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && format('{0}@{1}', github.ref, github.sha) || github.ref }}
   cancel-in-progress: true
 jobs:
   # On pull requests and default-branch pushes windows.yml already runs.

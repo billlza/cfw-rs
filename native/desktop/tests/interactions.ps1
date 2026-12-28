@@ -780,17 +780,46 @@ function Check-Traffic {
                     Filter-List ''
                     Require {Match-Node 'Button' $row}
                     Mark 'clear-connection-search'
-                    Push-Node (Wait-For {Match-Node 'Button' $row})
-                    Require {Has-Button 'Details'}
+                    $script:step='open-connection-detail'
+                    $activeRow=Wait-For {Match-Node 'Button' $row}
+                    Push-Node $activeRow
+                    $details=Wait-For {Has-Button 'Details'}
+                    # Hold both automation peers over a proven new sample.
+                    # Compare byte counters, not a fixed sleep or invocation retry.
+                    $script:step='retain-connection-row'
+                    $rowId=$activeRow.GetRuntimeId() -join '.'
+                    $detailId=$details.GetRuntimeId() -join '.'
+                    $counter='^'+[regex]::Escape((Get-Label 'Downloaded'))+'\s+([0-9]+) B$'
+                    $label=Wait-For {Match-Node 'TextBlock' $counter}
+                    $prior=[uint64]([regex]::Match($label.Current.Name,$counter).Groups[1].Value)
+                    $flow.Peer.GetStream().WriteByte(85)
+                    if($flow.Client.GetStream().ReadByte() -ne 85){throw 'Live download probe mismatch'}
+                    Require {
+                        $updated=Match-Node 'TextBlock' $counter
+                        $updated -and [uint64]([regex]::Match($updated.Current.Name,$counter).Groups[1].Value) -gt $prior
+                    }
+                    $nextRow=Wait-For {Match-Node 'Button' $row}
+                    $nextDetails=Wait-For {Has-Button 'Details'}
+                    if(($nextRow.GetRuntimeId() -join '.') -cne $rowId -or
+                       ($nextDetails.GetRuntimeId() -join '.') -cne $detailId -or !$activeRow.Current.IsEnabled) {
+                        throw 'A live sample replaced a connection command target'
+                    }
+                    Mark 'retain-connection-row'
                     Click 'Copy host'
                     if((Get-Clipboard -Raw) -cne '127.0.0.1'){throw 'Host copy failed'}
                     Mark 'detail-copy'
-                    Click 'Details'
-                    if((Info-Text) -notmatch $row){throw 'Connection detail mismatch'}
+                    $script:step='open-latest-connection-info'
+                    Push-Node $details
+                    $info=Info-Text
+                    if($info -notmatch $row -or ($info|ConvertFrom-Json).download -le $prior){
+                        throw 'Connection detail mismatch or stale transfer count'
+                    }
                     Click 'Close'
+                    $script:step='deselect-after-closing-info'
                     Push-Node (Wait-For {Match-Node 'Button' $row})
                     Require {!(Has-Button 'Details')}
                     Mark 'close-connection-detail'
+                    $script:step='reselect-connection'
                     Push-Node (Wait-For {Match-Node 'Button' $row})
                     Click 'Close this connection'
                     $id='connection-one'

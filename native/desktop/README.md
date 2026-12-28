@@ -102,7 +102,12 @@ use the shipping click and response handlers with a test-only command
 transport. UI Automation peers exercise duplicate clicks, delayed editors,
 pending drafts, root field selection, cached providers, stream retries,
 cancellation, recovery, group refresh and offline selections. These
-controlled replies test the UI contract. The engine also probes two local
+controlled replies test the UI contract. The live table must keep its row and
+detail controls through traffic changes. The installed test retains the
+original UI Automation peers until a downloaded byte changes the inspector
+counter, then opens the new data. A separate XAML test also covers a reused
+ID, a stale confirmation, stream replacement and hidden process metadata.
+The engine also probes two local
 SOCKS receivers at its normal 30-second URLTest interval. Reversing their
 latency must change both the snapshot and the next socket's observed exit,
 with the original socket intact. Separate tests hold real Windows files

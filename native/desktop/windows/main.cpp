@@ -309,7 +309,7 @@ struct Shell {
     bool dark{}, ready{}, connected{}, tunnel{}, proxy{}, diagnostic{}, generalSettings{}, checking{},
         reveal{}, stale{}, closing{}, paused{};
     unsigned page{};
-    wstring query, selection, checkId;
+    wstring query, selection, selectionStart, checkId;
     size_t localeIndex{};
     // Dashboard refresh independently reads the controller, both streams,
     // profiles, preferences and the engine. Only rebuild General's controls
@@ -325,7 +325,7 @@ struct Shell {
     std::optional<GeneralState> lastGeneral;
     struct ConnectionToolbar {
         size_t language;
-        bool dark, ready, paused, descending, compact;
+        bool dark, ready, paused, descending, compact, processes;
         Order order;
         wstring search, font, phase;
         bool operator==(ConnectionToolbar const &) const = default;
@@ -424,11 +424,7 @@ struct Shell {
         grid.Children().Append(b);
         return grid;
     }
-    Button button(wstring const &title, Action action, bool primary = false) {
-        Button b;
-        b.Content(box_value(hstring(title)));
-        b.CornerRadius(CornerRadius{16, 16, 16, 16});
-        b.VerticalAlignment(VerticalAlignment::Center);
+    void styleButton(Button const &b, bool primary) const {
         b.Background(Brush(dark ? rgb(0x304a6a, 165) : rgb(0xe7f1ff, 205)));
         b.BorderBrush(Brush(dark ? rgb(0x456990, 155) : rgb(0xbbd3f4, 160)));
         b.Foreground(Brush(ink()));
@@ -436,6 +432,13 @@ struct Shell {
             b.Background(blend(rgb(dark ? 0x336daa : 0x408bfa), rgb(dark ? 0x173c62 : 0x1060d5)));
             b.Foreground(Brush(rgb(0xffffff)));
         }
+    }
+    Button button(wstring const &title, Action action, bool primary = false) {
+        Button b;
+        b.Content(box_value(hstring(title)));
+        b.CornerRadius(CornerRadius{16, 16, 16, 16});
+        b.VerticalAlignment(VerticalAlignment::Center);
+        styleButton(b, primary);
         b.Click([this, action = std::move(action)](auto &&, auto &&) {
             try {
                 action();
@@ -577,7 +580,27 @@ struct Shell {
     void general();
     void connections();
     void updateConnectionRows();
-    StackPanel liveRows{nullptr};
+    struct ConnectionItem {
+        wstring id, start, caption;
+        Json data{nullptr};
+        Button control{nullptr};
+        bool selected{};
+    };
+    struct ConnectionRows {
+        StackPanel list{}, pager{}, detail{};
+        Grid layout{nullptr};
+        TextBlock partial{nullptr}, empty{nullptr};
+        std::optional<std::pair<size_t, size_t>> pagination;
+        std::vector<std::shared_ptr<ConnectionItem>> items;
+        std::weak_ptr<ConnectionItem> inspected;
+        wstring process, host, rule;
+        hstring chains;
+        TextBlock rateLabel{nullptr}, uploaded{nullptr}, downloaded{nullptr};
+        Canvas graph{nullptr};
+    };
+    std::optional<ConnectionRows> liveRows;
+    void updateConnectionDetail(std::shared_ptr<ConnectionItem> const &item,
+                                wstring const &name, wstring const &host);
     TextBlock liveCount{nullptr};
     void diagnostics();
     void workspace();
@@ -1365,7 +1388,7 @@ void Shell::render() {
     // options, or full stream provenance actually changed.
     if (page == 5 && !diagnostic) {
         ConnectionToolbar current{localeIndex, dark, ready, paused, descending,
-                                  root.ActualWidth() < 1000, connectionOrder, query,
+                                  root.ActualWidth() < 1000, showProcess, connectionOrder, query,
                                   text(object(settings, L"settings"), L"font_family"),
                                   text(object(object(engine, L"snapshot"), L"state"), L"state")};
         bool unchanged = (!stream.Size() && !toolbarBinding.Size()) ||
@@ -1411,7 +1434,7 @@ void Shell::render() {
                                       tr(L"Rules"),     tr(L"Settings"), tr(L"About & Feedback")};
 
     body.Children().Clear();
-    liveRows = nullptr;
+    liveRows.reset();
     liveCount = nullptr;
     progressLabel = nullptr;
     nav.Children().Clear();

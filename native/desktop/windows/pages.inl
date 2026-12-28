@@ -819,17 +819,32 @@ void Shell::connections() {
     }
     add(body, actions);
     connectionSortControls();
-    liveRows = stack(10);
-    add(body, liveRows);
+    auto &view = liveRows.emplace();
+    view.list.Spacing(6);
+    view.detail.Spacing(10);
+    view.partial = label(L"", 13, false, true);
+    view.empty = label(L"", 14, false, true);
+    auto list = stack(0);
+    add(list, view.empty);
+    add(list, view.list);
+    auto inspector = panel(view.detail);
+    inspector.Visibility(Visibility::Collapsed);
+    view.layout = columns(panel(list), inspector, 0);
+    view.layout.ColumnSpacing(0);
+    auto content = stack(10);
+    add(content, view.pager);
+    add(content, view.partial);
+    add(content, view.layout);
+    add(body, content);
     updateConnectionRows();
 }
 
-// Receiving a frame must not tear down the active toolbar, search, sort
-// picker or sidebar. Only the bounded current page contains live samples.
+// A sample can arrive between pointer down and up, or between acquiring
+// and invoking a UI Automation peer. Reconcile only the current page and
+// retain controls for the same stream, connection id and start instant.
 void Shell::updateConnectionRows() {
     liveCount.Text(wstring(tr(L"Live connections")) + L"   " + text(frame, L"count", L"—"));
-    liveRows.Children().Clear();
-    auto list = stack(6), detail = stack(10);
+    auto &view = liveRows.value();
     const auto all = array(frame, L"connections");
     // Extract WinRT keys once per row, then create at most one page of controls.
     struct Entry {
@@ -895,7 +910,18 @@ void Shell::updateConnectionRows() {
             return a.key.has_value() && !b.key.has_value();
         return descending ? *a.key > *b.key : *a.key < *b.key;
     });
-    paginate(rows.size(), liveRows);
+    if (!view.pagination || *view.pagination != std::pair{firstRow, rows.size()}) {
+        view.pager.Children().Clear();
+        paginate(rows.size(), view.pager);
+        view.pager.Visibility(rows.size() > batchSize ? Visibility::Visible : Visibility::Collapsed);
+        view.pagination = std::pair{firstRow, rows.size()};
+    }
+    // Slots that leave the bounded page lose their command targets.
+    std::vector<std::shared_ptr<ConnectionItem>> previous;
+    previous.swap(view.items);
+    view.items.reserve(std::min(rows.size(), batchSize));
+    std::shared_ptr<ConnectionItem> selected;
+    wstring selectedProcess, selectedHost;
     for (size_t i = firstRow; i < std::min(rows.size(), firstRow + batchSize); ++i) {
         auto const &row = rows[i].row;
         auto const &host = rows[i].host;
@@ -910,91 +936,191 @@ void Shell::updateConnectionRows() {
             if (connectionOrder != Order::Uploaded && connectionOrder != Order::Downloaded)
                 value += L"/s";
         }
-        auto b = button(
-            name + L"  " + host + L"    " + value,
-            [this, id] {
-                selection = selection == id ? wstring{} : id;
-                if (stream.HasKey(L"stream_id")) {
-                    auto request = selection.empty() ? Json{} : with(L"id", id);
-                    request.Insert(L"expected", stream);
-                    call(L"inspect_connection", request);
-                }
-                render();
-            },
-            selection == id);
-        b.HorizontalAlignment(HorizontalAlignment::Stretch);
-        b.Height(54);
-        add(list, b);
-        if (id == selection && !id.empty()) {
-            add(detail, label(tr(L"Connection path"), 18, true));
-            if (showProcess)
-                add(detail, label(name.empty() ? tr(L"Not provided") : name));
-            auto address = label(host);
-            address.IsTextSelectionEnabled(true);
-            add(detail, address);
-            if (!host.empty() && host != L"—")
-                add(detail, button(tr(L"Copy host"), [host] {
-                        using namespace winrt::Windows::ApplicationModel::DataTransfer;
-                        DataPackage package;
-                        package.SetText(host);
-                        Clipboard::SetContent(package);
-                        Clipboard::Flush();
-                    }));
-            add(detail, label(wstring(tr(L"Matched rule")) + L"   " + text(row, L"rule", L"—")));
-            for (auto const &chain : array(row, L"chains"))
-                add(detail, label(L"↓   " + wstring(chain.GetString()), 15, true));
-            add(detail,
-                label(wstring(tr(L"Last 30 seconds")) + L"   " + rate(object(row, L"rate"), L"down")));
-            auto samples = array(row, L"history");
-            double maxRate = 1;
-            for (auto const &point : samples)
-                maxRate = std::max(maxRate, point.GetObject().GetNamedNumber(L"down"));
-            Canvas plotArea;
-            plotArea.Height(70);
-            Media::PointCollection points{nullptr};
-            for (auto const &point : samples) {
-                auto sample = point.GetObject();
-                if (!points || flag(sample, L"start")) {
-                    Shapes::Polyline line;
-                    points = Media::PointCollection();
-                    line.Points(points);
-                    line.Stroke(Brush(blue()));
-                    line.StrokeThickness(2);
-                    plotArea.Children().Append(line);
-                }
-                points.Append({static_cast<float>(240 - 8 * sample.GetNamedNumber(L"age")),
-                               static_cast<float>(65 - 60 * sample.GetNamedNumber(L"down") / maxRate)});
-            }
-            add(detail, plotArea);
-            add(detail, label(wstring(tr(L"Uploaded")) + L"   " + text(row, L"upload") + L" B"));
-            add(detail, label(wstring(tr(L"Downloaded")) + L"   " + text(row, L"download") + L" B"));
-            add(detail, button(tr(L"Details"), [this, row] {
-                    auto details = Json::Parse(row.Stringify());
-                    auto metadata = details.GetNamedObject(L"metadata");
-                    if (!showProcess && metadata.HasKey(L"processPath"))
-                        metadata.Remove(L"processPath");
-                    info(tr(L"Connection Info"), wstring(details.Stringify()));
+        auto start = text(row, L"start");
+        auto found = std::find_if(previous.begin(), previous.end(), [&](auto const &old) {
+            return old && !id.empty() && old->id == id && old->start == start;
+        });
+        auto item = found != previous.end() ? std::move(*found) : std::make_shared<ConnectionItem>();
+        auto caption = name + L"  " + host + L"    " + value;
+        bool active = !id.empty() && selection == id && selectionStart == start;
+        if (!item->control) {
+            item->id = id;
+            item->start = start;
+            item->control = button(
+                caption,
+                [this, target = std::weak_ptr(item)] {
+                    // Once removed or rebound, an old button must not address
+                    // a replacement row, even if its id has been reused.
+                    auto current = target.lock();
+                    if (!current)
+                        return;
+                    bool clear = selection == current->id && selectionStart == current->start;
+                    selection = clear ? wstring{} : current->id;
+                    selectionStart = clear ? wstring{} : current->start;
+                    if (stream.HasKey(L"stream_id")) {
+                        auto request = clear ? Json{} : with(L"id", current->id);
+                        request.Insert(L"expected", stream);
+                        call(L"inspect_connection", request);
+                    }
+                    render();
+                },
+                active);
+            item->control.IsEnabled(!id.empty());
+            item->control.HorizontalAlignment(HorizontalAlignment::Stretch);
+            item->control.Height(54);
+        } else {
+            if (item->caption != caption)
+                item->control.Content(box_value(hstring(caption)));
+            if (item->selected != active)
+                styleButton(item->control, active);
+        }
+        item->caption = std::move(caption);
+        item->selected = active;
+        item->data = row;
+        view.items.push_back(item);
+        if (active) {
+            selected = item;
+            selectedProcess = name;
+            selectedHost = host;
+        }
+    }
+
+    auto controls = view.list.Children();
+    for (auto const &gone : previous) {
+        uint32_t index{};
+        if (gone && controls.IndexOf(gone->control, index))
+            controls.RemoveAt(index);
+    }
+    previous.clear();
+    for (uint32_t index = 0; index < view.items.size(); ++index) {
+        auto const &control = view.items[index]->control;
+        if (index < controls.Size() && controls.GetAt(index) == control)
+            continue;
+        uint32_t old{};
+        if (controls.IndexOf(control, old))
+            controls.RemoveAt(old);
+        controls.InsertAt(index, control);
+    }
+    bool partial = frame.HasKey(L"count") && frame.GetNamedNumber(L"count") > all.Size();
+    view.partial.Visibility(partial ? Visibility::Visible : Visibility::Collapsed);
+    if (partial)
+        view.partial.Text(std::format(L"{} / {}", all.Size(), text(frame, L"count")));
+    view.empty.Visibility(view.items.empty() ? Visibility::Visible : Visibility::Collapsed);
+    if (view.items.empty())
+        view.empty.Text(paused                    ? tr(L"Paused")
+                        : !frame.HasKey(L"count") ? tr(L"Unavailable")
+                                                  : tr(L"No connections"));
+    updateConnectionDetail(selected, selectedProcess, selectedHost);
+}
+
+void Shell::updateConnectionDetail(std::shared_ptr<ConnectionItem> const &item,
+                                   wstring const &name, wstring const &host) {
+    auto &view = liveRows.value();
+    auto &detail = view.detail;
+    auto previous = view.inspected.lock();
+    if (previous != item || (!item && detail.Children().Size())) {
+        view.layout.ColumnSpacing(item ? 14 : 0);
+        view.layout.ColumnDefinitions().GetAt(1).Width(GridLength{item ? 290. : 0., GridUnitType::Pixel});
+        view.layout.Children().GetAt(1).Visibility(item ? Visibility::Visible : Visibility::Collapsed);
+    }
+    if (!item) {
+        if (detail.Children().Size()) {
+            detail.Children().Clear();
+            view.inspected.reset();
+            view.host.clear();
+            view.rule.clear();
+            view.process.clear();
+            view.chains.clear();
+            view.rateLabel = view.uploaded = view.downloaded = nullptr;
+            view.graph = nullptr;
+        }
+        return;
+    }
+    auto const &row = item->data;
+    auto rule = text(row, L"rule", L"—");
+    auto chains = array(row, L"chains");
+    auto path = chains.Stringify();
+    if (previous != item || name != view.process || host != view.host || rule != view.rule || path != view.chains) {
+        detail.Children().Clear();
+        view.inspected = item;
+        view.process = name;
+        view.host = host;
+        view.rule = rule;
+        view.chains = path;
+        add(detail, label(tr(L"Connection path"), 18, true));
+        if (showProcess)
+            add(detail, label(name.empty() ? tr(L"Not provided") : name));
+        auto address = label(host);
+        address.IsTextSelectionEnabled(true);
+        add(detail, address);
+        if (!host.empty() && host != L"—")
+            add(detail, button(tr(L"Copy host"), [host] {
+                    using namespace winrt::Windows::ApplicationModel::DataTransfer;
+                    DataPackage package;
+                    package.SetText(host);
+                    Clipboard::SetContent(package);
+                    Clipboard::Flush();
                 }));
-            if (!stream.HasKey(L"stream_id"))
-                continue;
-            Json args = with(L"id", id);
+        add(detail, label(wstring(tr(L"Matched rule")) + L"   " + rule));
+        for (auto const &chain : chains)
+            add(detail, label(L"↓   " + wstring(chain.GetString()), 15, true));
+        view.rateLabel = label(L"");
+        view.uploaded = label(L"");
+        view.downloaded = label(L"");
+        view.graph = Canvas{};
+        view.graph.Height(70);
+        add(detail, view.rateLabel);
+        add(detail, view.graph);
+        add(detail, view.uploaded);
+        add(detail, view.downloaded);
+        add(detail, button(tr(L"Details"), [this, target = std::weak_ptr(item)] {
+                auto current = target.lock();
+                if (!current || !current->selected)
+                    return;
+                auto details = Json::Parse(current->data.Stringify());
+                auto metadata = details.GetNamedObject(L"metadata");
+                if (!showProcess && metadata.HasKey(L"processPath"))
+                    metadata.Remove(L"processPath");
+                info(tr(L"Connection Info"), wstring(details.Stringify()));
+            }));
+        if (stream.HasKey(L"stream_id")) {
+            Json args = with(L"id", item->id);
             args.Insert(L"expected", stream);
-            add(detail, button(tr(L"Close this connection"), [this, args] {
-                    confirm(tr(L"Close connection?"), [this, args] { mutate(L"close_connection", args); });
+            add(detail, button(tr(L"Close this connection"), [this, args, target = std::weak_ptr(item)] {
+                    auto current = target.lock();
+                    if (!current || !current->selected)
+                        return;
+                    confirm(tr(L"Close connection?"), [this, args, target] {
+                        auto pendingTarget = target.lock();
+                        if (!pendingTarget || !pendingTarget->selected || !sameStream(object(args, L"expected"), stream))
+                            throw hresult_illegal_method_call(tr(L"Network changed"));
+                        mutate(L"close_connection", args);
+                    });
                 }));
         }
     }
-    if (frame.HasKey(L"count") && frame.GetNamedNumber(L"count") > all.Size())
-        add(liveRows, label(std::format(L"{} / {}", all.Size(), text(frame, L"count")), 13, false, true));
-    if (list.Children().Size() == 0)
-        add(list, label(paused                    ? tr(L"Paused")
-                        : !frame.HasKey(L"count") ? tr(L"Unavailable")
-                                                  : tr(L"No connections"),
-                        14, false, true));
-    if (detail.Children().Size())
-        add(liveRows, columns(panel(list), panel(detail), 290));
-    else
-        add(liveRows, panel(list));
+    view.rateLabel.Text(wstring(tr(L"Last 30 seconds")) + L"   " + rate(object(row, L"rate"), L"down"));
+    view.uploaded.Text(wstring(tr(L"Uploaded")) + L"   " + text(row, L"upload") + L" B");
+    view.downloaded.Text(wstring(tr(L"Downloaded")) + L"   " + text(row, L"download") + L" B");
+    view.graph.Children().Clear();
+    auto samples = array(row, L"history");
+    double maxRate = 1;
+    for (auto const &point : samples)
+        maxRate = std::max(maxRate, point.GetObject().GetNamedNumber(L"down"));
+    Media::PointCollection points{nullptr};
+    for (auto const &point : samples) {
+        auto sample = point.GetObject();
+        if (!points || flag(sample, L"start")) {
+            Shapes::Polyline line;
+            points = Media::PointCollection();
+            line.Points(points);
+            line.Stroke(Brush(blue()));
+            line.StrokeThickness(2);
+            view.graph.Children().Append(line);
+        }
+        points.Append({static_cast<float>(240 - 8 * sample.GetNamedNumber(L"age")),
+                       static_cast<float>(65 - 60 * sample.GetNamedNumber(L"down") / maxRate)});
+    }
 }
 void Shell::workspace() {
     if (page != 7 && page != 8) {

@@ -502,6 +502,103 @@ static IAsyncAction cleanup(Shell &s) {
     std::cout << "PASS NET-03/04 one scoped cleanup on switch even when saving fails, none on retry" << std::endl;
 }
 
+// Reuse actual controls across a new traffic sample, an unrelated arrival
+// and its removal. A held control must stop working when its row is retired.
+static IAsyncAction trafficRows(Shell &s) {
+    s.clearStreams();
+    s.page = 5;
+    s.connected = true;
+    s.paused = s.diagnostic = s.showProcess = false;
+    s.stream = binding(false, 20);
+    auto draw = [&](unsigned n, bool extra, bool replaced) {
+        auto first = Json::Parse(
+            LR"({"id":"one","start":"original","started_ms":10,"metadata":{"host":"first.example","processPath":"private.exe"},"chains":["A"],"rule":"final","upload":12})");
+        if (replaced)
+            first.SetNamedValue(L"start", Value::CreateStringValue(L"replacement"));
+        first.Insert(L"download", Value::CreateNumberValue(n));
+        Json speed;
+        speed.Insert(L"down", Value::CreateNumberValue(n));
+        speed.Insert(L"up", Value::CreateNumberValue(0));
+        first.Insert(L"rate", speed);
+        Array entries;
+        entries.Append(first);
+        if (extra)
+            entries.Append(Json::Parse(LR"({"id":"two","start":"other","started_ms":2,"metadata":{"host":"second.example"}})"));
+        Json frame;
+        frame.Insert(L"connections", entries);
+        frame.Insert(L"count", Value::CreateNumberValue(entries.Size()));
+        s.frame = frame;
+        s.lastFrame = std::chrono::steady_clock::now();
+        s.render();
+    };
+    auto visible = [&] {
+        auto match = findControl<Button>(s.body, [](Button const &b) {
+            return wstring(unbox_value_or<hstring>(b.Content(), L"")).find(L"first.example") != wstring::npos;
+        });
+        check(match != nullptr, "live connection row missing");
+        return match;
+    };
+    draw(1, false, false);
+    auto row = visible();
+    click(row);
+    co_await Idle{};
+    auto open = one(L"inspect_connection");
+    check(text(args(open), L"id") == L"one", "wrong inspection target");
+    reply(s, open);
+    auto detail = required(s.body, s.tr(L"Details"));
+    for (unsigned n = 2; n <= 8; ++n) {
+        draw(n, n % 2 == 0, false);
+        check(visible() == row && required(s.body, s.tr(L"Details")) == detail,
+              "a traffic sample replaced an active command target");
+        check(wstring(unbox_value<hstring>(row.Content())).ends_with(to_wstring(n) + L" B/s"),
+              "row did not receive the current speed");
+    }
+    click(detail);
+    co_await Idle{};
+    auto info = findControl<TextBlock>(sheet(s), [](TextBlock const &b) {
+        return Automation::AutomationProperties::GetAutomationId(b) == L"DesktopInfoText";
+    });
+    check(info != nullptr, "no connection details");
+    auto displayed = Json::Parse(info.Text());
+    check(displayed.GetNamedNumber(L"download") == 8 &&
+              !displayed.GetNamedObject(L"metadata").HasKey(L"processPath"),
+          "stale detail or hidden process disclosed");
+    draw(9, false, false);
+    click(required(sheet(s), s.tr(L"Close")));
+    co_await Idle{};
+    check(visible() == row, "lost row after closing detail");
+    click(row);
+    co_await Idle{};
+    auto clear = one(L"inspect_connection");
+    check(!args(clear).HasKey(L"id") && !option(s.body, s.tr(L"Details")), "deselect after close failed");
+    reply(s, clear);
+    click(row);
+    co_await Idle{};
+    reply(s, one(L"inspect_connection"));
+    click(required(s.body, s.tr(L"Close this connection")));
+    co_await Idle{};
+    draw(10, false, true);
+    check(visible() != row && !option(s.body, s.tr(L"Details")), "reused id kept the previous row");
+    click(required(sheet(s), s.tr(L"Confirm")));
+    co_await Idle{};
+    validation(s, s.tr(L"Network changed"));
+    check(sent(L"close_connection").empty(), "old confirmation closed a replacement connection");
+    click(required(sheet(s), s.tr(L"Cancel")));
+    co_await Idle{};
+    click(row);
+    co_await Idle{};
+    quiescent(s);
+    auto replacement = visible();
+    s.clearStreams();
+    s.stream = binding(false, 21);
+    draw(11, false, true);
+    check(visible() != replacement, "new stream reused a previous control");
+    click(replacement);
+    co_await Idle{};
+    quiescent(s);
+    std::cout << "PASS LIVE-ROWS retained targets, new samples, redaction and stale rows" << std::endl;
+}
+
 static fire_and_forget run() {
     try {
         Shell s;
@@ -525,6 +622,7 @@ static fire_and_forget run() {
         co_await streams(s);
         co_await selections(s);
         co_await cleanup(s);
+        co_await trafficRows(s);
         s.window.Close();
         result = 0;
     } catch (hresult_error const &e) {

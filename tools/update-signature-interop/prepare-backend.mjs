@@ -11,9 +11,11 @@ import { fileURLToPath } from "node:url";
 
 const name = "q-periapt-backends-0.2.1";
 const archiveHash = "a068798e924615617c97621857fcdfe1f59fca2f12310cac489040f72fa5840e";
-const treeHash = "d0c68dc98e4a04103be97dcac8f0992c7d65122c4c0752852e0000966ea6a0bb";
+const patchedVersion = "0.5.2";
+const treeHash = "0d90189ac1ef1adabd6d7feb87c7a01961277c631a50c51834e8ef7ccb289f90";
 const target = fileURLToPath(new URL("../../target", import.meta.url));
-export const backend = join(target, name);
+// Keep earlier reviewed copies separate. A changed copy still fails closed.
+export const backend = join(target, name + "-fips204-" + patchedVersion);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 export function verifyBackend(root) {
@@ -46,7 +48,7 @@ export function unpackBackend(archive, scratch) {
   const original = readFileSync(manifest, "utf8");
   const pin = '[dependencies.fips204]\nversion = "=0.5.0"';
   if (original.split(pin).length !== 2) throw new Error("Unexpected Q-Periapt fips204 pin");
-  writeFileSync(manifest, original.replace(pin, pin.replace("0.5.0", "0.5.1")));
+  writeFileSync(manifest, original.replace(pin, pin.replace("0.5.0", patchedVersion)));
   verifyBackend(directory);
   return directory;
 }

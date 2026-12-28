@@ -17,9 +17,11 @@ test("the reviewed backend uses the patched pin and refuses changed or extra fil
   verifyBackend(copy);
   const manifest = join(copy, "Cargo.toml");
   const pinned = readFileSync(manifest, "utf8");
-  assert.match(pinned, /\[dependencies\.fips204\]\nversion = "=0\.5\.1"/u);
-  writeFileSync(manifest, pinned.replace("=0.5.1", "=0.5.0"));
-  assert.throws(() => verifyBackend(copy), /source tree mismatch/u);
+  assert.match(pinned, /\[dependencies\.fips204\]\nversion = "=0\.5\.2"/u);
+  for (const previous of ["=0.5.0", "=0.5.1"]) {
+    writeFileSync(manifest, pinned.replace("=0.5.2", previous));
+    assert.throws(() => verifyBackend(copy), /source tree mismatch/u);
+  }
   writeFileSync(manifest, pinned);
   writeFileSync(join(copy, "build.rs"), "fn main() {}\n");
   assert.throws(() => verifyBackend(copy), /source tree mismatch/u);

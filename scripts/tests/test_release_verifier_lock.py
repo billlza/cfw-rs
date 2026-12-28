@@ -28,6 +28,20 @@ class ReleaseVerifierLockTests(unittest.TestCase):
         isolated = tomllib.loads(RELEASE_VERIFIER_ISOLATED_WORKSPACE)["workspace"]
         self.assertEqual(isolated["dependencies"]["fips204"], product["dependencies"]["fips204"])
 
+    def test_interoperability_and_product_lock_the_same_ml_dsa_source(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+
+        def identity(path: Path) -> tuple[str, str, str]:
+            packages = tomllib.loads(path.read_text(encoding="utf-8"))["package"]
+            matches = [package for package in packages if package["name"] == "fips204"]
+            self.assertEqual(len(matches), 1, path)
+            package = matches[0]
+            return package["version"], package["source"], package["checksum"]
+
+        product = identity(root / "Cargo.lock")
+        interop = identity(root / "tools" / "update-signature-interop" / "Cargo.lock")
+        self.assertEqual(interop, product)
+
     def test_isolated_local_package_must_match_the_source_owned_identity(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "Cargo.lock"

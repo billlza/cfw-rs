@@ -13,7 +13,7 @@ publish = false
 [dependencies]
 base64 = "0.23.1"
 # Run node tools/update-signature-interop/prepare-backend.mjs before Cargo.
-q-periapt-backends = { version = "=0.2.1", path = "../../target/q-periapt-backends-0.2.1" }
+q-periapt-backends = { version = "=0.2.1", path = "../../target/q-periapt-backends-0.2.1-fips204-0.5.2" }
 serde_json = "1.0.157"
 sha2 = "0.11"
 tempfile = "3.27"

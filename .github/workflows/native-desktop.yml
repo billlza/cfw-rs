@@ -45,6 +45,7 @@ jobs:
             scripts.tests.test_verify_release_build_allocations \
             scripts.tests.test_ga_runtime_acceptance \
             scripts.tests.test_validate_updater_archive \
+            scripts.tests.test_release_verifier_lock \
             scripts.tests.test_archive_install_history
 
   windows:

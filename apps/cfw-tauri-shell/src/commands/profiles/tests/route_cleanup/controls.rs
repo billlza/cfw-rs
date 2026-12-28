@@ -139,7 +139,7 @@ impl Scenario {
         println!("Verified {n} native callback scenarios");
     }
 
-    async fn callback_case(&mut self, id: &str, case: &str, socks: bool) -> Value {
+    pub(super) async fn callback_case(&mut self, id: &str, case: &str, socks: bool) -> Value {
         let denied = case.starts_with("save-");
         let from = if case == "reverse" { "B" } else { "A" };
         let to = match case {
@@ -188,6 +188,9 @@ impl Scenario {
         let pin = denied.then(|| self.refuse_save(id));
         let reply = match case {
             "same-mode" => mode(&self.app, "Rule").await,
+            "mode-same-exit" if self.suite == super::Suite::SameDirectExit => {
+                mode(&self.app, "Direct").await
+            }
             "new-mode" | "mode-same-exit" => mode(&self.app, "Global").await,
             "rejected" => {
                 let error = call(
@@ -217,6 +220,19 @@ impl Scenario {
         );
         let mut fresh = vec![open().await, open().await];
         assert!(fresh.iter().all(|f| f.via == to.as_bytes()[0]));
+        if self.suite == super::Suite::SameDirectExit {
+            let observed = client.connections().await.unwrap();
+            for f in &old {
+                let record = f.tracker(&observed);
+                assert_eq!(record.chains, ["A", "Group"]);
+                assert_eq!(record.rule, "final");
+            }
+            for f in &fresh {
+                let record = f.tracker(&observed);
+                assert_eq!(record.chains, ["A"]);
+                assert_eq!(record.rule, "clash_mode=Direct => route(A)");
+            }
+        }
         if case == "cut-guards" {
             self.invalid_receipts(&reply, &mut old[0], &mut fresh[0])
                 .await;

@@ -246,6 +246,14 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: 0
         shell: pwsh
         run: ./native/desktop/tests/network-observation.ps1
+      - name: Retain the read-only Wi-Fi check from the validated desktop
+        if: github.event_name == 'workflow_dispatch' && inputs.retain_windows_msi && matrix.lane == 'desktop'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: CFW-Windows-network-check-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cfw-windows-network-check/
+          if-no-files-found: error
+          retention-days: 7
 
   platform:
     name: Windows shell, storage and process boundaries

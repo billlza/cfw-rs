@@ -277,6 +277,35 @@ fn connection_profiles_survive_repeated_apartment_teardown() {
     }
 }
 
+#[test]
+fn concurrent_profile_readers_release_the_apartment_after_errors() {
+    // Run this regression even without the hosted adapter inventory. Each
+    // reader has to reach the callback and successfully reactivate after
+    // an error, with no retry or empty fallback for a failed activation.
+    let start = std::sync::Barrier::new(4);
+    std::thread::scope(|workers| {
+        for _ in 0..4 {
+            workers.spawn(|| {
+                start.wait();
+                for _ in 0..8 {
+                    let failure = with_connection_profiles::<()>(|_| {
+                        anyhow::bail!("profile reader refused the sample")
+                    })
+                    .unwrap_err();
+                    assert_eq!(failure.to_string(), "profile reader refused the sample");
+                    with_connection_profiles(|profiles| {
+                        for profile in profiles {
+                            profile.IsWlanConnectionProfile()?;
+                        }
+                        Ok(())
+                    })
+                    .unwrap();
+                }
+            });
+        }
+    });
+}
+
 #[cfg(feature = "native-shell-validation")]
 #[test]
 fn hosted_network_observation_soak() {

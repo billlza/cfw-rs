@@ -84,6 +84,10 @@ file-sharing check is missing. It never reads an installed user profile.
   cases, 48 delayed requests, 88 delayed replies and 60 groups of five
   unique payloads. A write recorded by the peer can lose its acknowledgment
   when its route is deliberately retired. Assert the commit independently.
+- `direct.jsonl` records six additional callbacks and 30 commits. The Direct
+  rule and a selector both resolve to the same outbound A and same TCP
+  receiver. Assert the two routes differ before cleanup, then verify each
+  old and new socket and each held acknowledgment.
 - `process.jsonl` checks 340 observed exits from 13 named Windows processes
   using 19 policies, native JSON and Clash import, HTTP and CONNECT. The
   profile suites record 33 catalog cases, 51 protected-store decisions and
@@ -104,6 +108,16 @@ latency must change both the snapshot and the next socket's observed exit,
 with the original socket intact. Separate tests hold real Windows files
 during settings repair and updater cleanup. The installed application must
 switch between four languages and retain each of the three themes on reload.
+
+Manual runs retaining a development MSI also retain a standalone read-only
+`network-context.exe` with its own source and digest. Run `--sample` for
+16 redacted observations. On a stable physical Wi-Fi connection, run
+`--check-wifi` and type the expected current SSID locally at the prompt.
+The SSID is case sensitive, spaces included. Share only the result lines.
+Exit 0 requires 16 exact matches in check mode. Exit 2 means incomplete
+coverage, including a wired interface, missing profile or denied access.
+A mismatch or observation error fails. No network or permission change
+is needed. The hosted runner only performs the observation mode.
 
 For a local macOS subset, compile `tests/interaction_state.cpp` with C++20,
 export its `--route-policy` result as `CFW_TEST_ROUTE_POLICY`, and run the

@@ -6,7 +6,6 @@ use cfw_engine_api::{
     CredentialPresenceFuture, CredentialPresenceRequest, CredentialProvisionRequest,
     CredentialVaultFuture, CredentialVaultProvisioner,
 };
-use cfw_profiles::InvalidSelection;
 use cfw_windows_engine::{VerifiedExecutable, credential_lifecycle::WindowsCredentialLifecycle};
 use serde_json::json;
 use std::{env, fs, path::Path, sync::Arc, time::Duration};
@@ -14,7 +13,7 @@ use tokio::sync::Notify;
 
 use super::{
     ProfileRepository, TempDir, call,
-    catalog::{damage, profile},
+    catalog::{damage, profile, remove_opened},
     evidence::Evidence,
     offline, other_process,
     worker::Worker,
@@ -111,6 +110,7 @@ fn inspect(vault: &WindowsCredentialLifecycle, case: &str) {
         (ID, &current, allowed(case)),
         (ID, &changed, false),
         (SECOND, &current, false),
+        (SECOND, &changed, false),
     ] {
         let query = CredentialPresenceRequest::new(id, doc).unwrap();
         let actual = vault.presence(&query).unwrap();
@@ -220,13 +220,7 @@ async fn exercise(case: &str, state: &Path, vault: &WindowsCredentialLifecycle) 
         "rename" | "legacy_renamed" => {
             repo.rename(ID, "Beta").unwrap();
         }
-        "gone" | "reimport" => {
-            assert!(repo.delete(ID, InvalidSelection::Keep).unwrap());
-            if case == "reimport" {
-                repo.import_with_id_and_source(ID, Some("New"), &changed, None)
-                    .unwrap();
-            }
-        }
+        "gone" | "reimport" => remove_opened(&repo, ID, SECOND, case == "reimport"),
         "normal" | "in_flight" => {}
         _ => unreachable!(),
     }

@@ -51,6 +51,7 @@ if ($Checks -eq 'Network') {
         if ($LASTEXITCODE) {throw 'Native Windows regression failed'}
         foreach ($marker in @('Verified native route cleanup and persistence',
                               'Verified native route switch matrix',
+                              'Verified 6 Direct same-exit callbacks and 30 same-exit commits',
                               'Verified URLTest switched from A to B with the original flow intact',
                               'Verified 19 process policies through JSON and Clash imports',
                               'Verified 340 Windows process exits',

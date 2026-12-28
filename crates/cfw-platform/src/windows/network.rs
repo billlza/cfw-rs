@@ -319,6 +319,18 @@ fn with_connection_profiles<T>(
         Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
         core::{Interface, Type, factory},
     };
+    // Different blocking workers can enter here during startup and a poll.
+    // Factory activation raced the last worker's RoUninitialize on Windows
+    // (CO_E_SERVER_STOPPING / E_ILLEGAL_METHOD_CALL). Protect this provider's
+    // entire ownership interval, including teardown, not just the factory
+    // lookup. Declare the guard first so the view, factory and apartment all
+    // drop before it on success and on errors. Adapter discovery remains
+    // concurrent. This private synchronous reader must not call back into it.
+    static PROFILE_OBSERVATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _observation = PROFILE_OBSERVATION
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Windows connection profile observation lock poisoned"))?;
+
     // This synchronous scope stays on the native worker. An incompatible
     // apartment is an explicit error; no UI thread is reinitialized or blocked.
     unsafe { RoInitialize(RO_INIT_MULTITHREADED) }

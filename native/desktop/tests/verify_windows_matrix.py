@@ -162,6 +162,28 @@ def writes(folder):
     return len(commits)
 
 
+def direct(folder):
+    rows = read(folder, "direct", "round protocol", product(range(3), PROTOCOLS))
+    commits = {item["body_sha256"] for line in (folder/"writes.jsonl").read_text().splitlines()
+               for item in json.loads(line, object_pairs_hook=unique)["receipts"]}
+    prior = len(commits)
+    for (_, transport), row in rows.items():
+        c, w = row["callback"], row["write"]
+        require(c["case"] == "mode-same-exit" and w["case"] == "mode-direct", "Direct cases")
+        require(c["protocol"] == w["protocol"] == transport, "Direct transport")
+        require(c["changed"] is True and c["cleanup"] is True and w["cleanup"] is True, "Direct cleanup")
+        require(c["old"] == 4 and c["new"] == c["retained_new"] == 2 and not c["retry"]
+                and c["post"] == c["saved"] == "A", "Direct same-exit flows")
+        require(len(w["receipts"]) == 5, "Direct commit count")
+        for i, item in enumerate(w["receipts"]):
+            require(item["position"] == i and item["peer"] == "A" and item["ack"] is (i >= 3),
+                    "Direct pending write")
+            digest = item["body_sha256"]
+            require(re.fullmatch("[a-f0-9]{64}", digest) and digest not in commits, "Direct duplicate commit")
+            commits.add(digest)
+    return {"callbacks": len(rows), "commits": len(commits) - prior}
+
+
 def process_routes(folder):
     by_exit = {
         "ABP": "exact drive latin_ascii accent greek_folder all_upper priority",
@@ -216,6 +238,7 @@ def audit(folder):
               "process": process_routes(folder), "catalog": cat, "credentials": creds, "editing": edits}
     require(tuple(counts.values()) == (96, 136, 300, 340, 33, 51, 87), "incomplete Windows matrix")
     counts["overlaps"], counts["boundaries"] = overlaps(folder)
+    counts["direct"] = direct(folder)
     return counts
 
 
@@ -224,7 +247,7 @@ def main():
     require(re.fullmatch("[0-9a-f]{40}", source), "invalid source")
     require(all(re.fullmatch("[0-9a-f]{64}", digest) for digest in (msi, engine)), "invalid package identities")
     root = Path(folder)
-    names = {f"{n}.jsonl" for n in "overlaps boundaries callbacks timing writes process catalog credentials editing".split()}
+    names = {f"{n}.jsonl" for n in "overlaps boundaries callbacks timing writes direct process catalog credentials editing".split()}
     require({p.name for p in root.iterdir()} == names, "unexpected or missing evidence")
     hashes = {name: sha256((root/name).read_bytes()).hexdigest() for name in sorted(names)}
     counts = audit(root)

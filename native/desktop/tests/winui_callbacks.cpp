@@ -326,6 +326,22 @@ static Json binding(bool logs, unsigned id) {
     data.Insert(L"stream_id", Value::CreateNumberValue(id));
     return data;
 }
+static void sample(Shell &s, bool logs, unsigned id, wstring const &value) {
+    Json event = with(L"event", logs ? L"cfw://log-lines" : L"cfw://connections-snapshot");
+    Json data;
+    data.Insert(L"provenance", binding(logs, id));
+    if (logs) {
+        Array batch;
+        batch.Append(with(L"message", value));
+        data.Insert(L"payload", batch);
+    } else {
+        auto frame = with(L"sample", value);
+        frame.Insert(L"connections", Array{});
+        data.Insert(L"payload", frame);
+    }
+    event.Insert(L"data", data);
+    s.receive(event);
+}
 static IAsyncAction streams(Shell &s) {
     s.connected = true;
     for (bool logs : {false, true}) {
@@ -340,14 +356,23 @@ static IAsyncAction streams(Shell &s) {
         click(retry);
         co_await Idle{};
         reply(s, one(start), binding(logs, 1));
+        sample(s, logs, 1, L"first");
+        check(logs ? s.logs.size() == 1 && s.logs.back().display.ends_with(L"first")
+                   : text(s.frame, L"sample") == L"first", "no data after retry");
         click(required(s.body, s.tr(L"Pause")));
         co_await Idle{};
         auto pause = one(stop);
         check(sameStream(object(args(pause), L"expected"), binding(logs, 1)), "wrong stream stopped");
         reply(s, pause);
+        sample(s, logs, 1, L"paused");
+        check(logs ? s.logs.size() == 1 : text(s.frame, L"sample") != L"paused", "accepted paused data");
         click(required(s.body, s.tr(L"Resume")));
         co_await Idle{};
         reply(s, one(start), binding(logs, 2));
+        sample(s, logs, 2, L"current");
+        sample(s, logs, 1, L"stale");
+        check(logs ? s.logs.size() == 2 && s.logs.back().display.ends_with(L"current")
+                   : text(s.frame, L"sample") == L"current", "wrong data after resume");
         check(required(s.body, s.tr(L"Pause")).IsEnabled() &&
                   sameStream(logs ? s.logStream : s.stream, binding(logs, 2)), "resume did not bind");
         quiescent(s);

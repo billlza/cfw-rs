@@ -58,16 +58,18 @@ impl Scenario {
         println!("Verified {n} pending-write groups, {committed} unique commits");
     }
 
-    async fn write_case(
+    pub(super) async fn write_case(
         &mut self,
         id: &str,
         case: &str,
         socks: bool,
         peers: &mut [&mut Receiver; 3],
     ) -> Value {
+        let shared = self.suite == super::Suite::SameDirectExit;
         let from = if case == "back" { b'B' } else { b'A' };
         let to = match case {
             "same" | "rejected" | "back" | "mode-same" => b'A',
+            "mode-direct" if shared => b'A',
             "mode-direct" => b'D',
             _ => b'B',
         };
@@ -91,7 +93,12 @@ impl Scenario {
             }
             let mut flow = Flow::open(self.mixed, port, socks).await;
             assert_eq!(flow.via, via);
-            let event = flow.begin_write(receiver(peers, via)).await;
+            let endpoint = if shared && port == self.independent {
+                &mut *peers[2]
+            } else {
+                receiver(peers, via)
+            };
+            let event = flow.begin_write(endpoint).await;
             held.push((flow, event));
         }
         let pin = denied.then(|| self.refuse_save(id));

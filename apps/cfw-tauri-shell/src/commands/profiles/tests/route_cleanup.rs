@@ -36,7 +36,15 @@ mod worker;
 mod writes;
 use traffic::{listen, receiver};
 
+#[derive(Clone, Copy, PartialEq)]
+enum Suite {
+    Smoke,
+    Matrix,
+    SameDirectExit,
+}
+
 struct Scenario {
+    suite: Suite,
     app: AppHandle,
     stream: Value,
     mixed: u16,
@@ -142,31 +150,45 @@ async fn controller_listener() -> TcpListener {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_route_cleanup() {
-    timeout(Duration::from_secs(90), Box::pin(run(false)))
+    timeout(Duration::from_secs(90), Box::pin(run(Suite::Smoke)))
         .await
         .expect("route cleanup timed out");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn route_switch_matrix() {
-    timeout(Duration::from_secs(480), Box::pin(run(true)))
+    timeout(Duration::from_secs(480), Box::pin(run(Suite::Matrix)))
         .await
         .expect("route switch matrix timed out");
 }
 
-async fn run(matrix: bool) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn same_direct_exit() {
+    timeout(
+        Duration::from_secs(90),
+        Box::pin(run(Suite::SameDirectExit)),
+    )
+    .await
+    .expect("same-exit cleanup timed out");
+}
+
+async fn run(suite: Suite) {
+    let shared = suite == Suite::SameDirectExit;
+    let matrix = suite == Suite::Matrix;
     let temp = TempDir::new().unwrap();
     let root = temp.path().join("profiles");
     let repo = ProfileRepository::new(&root);
     let mut receivers = JoinSet::new();
     let address = traffic::private_address();
-    let mut a = receiver(&mut receivers, b'A', address).await;
+    // In the extra Direct cases the rule's A and Direct are the *same*
+    // outbound and the same TCP receiver. Only the matching rule differs.
+    let local = std::net::Ipv4Addr::LOCALHOST;
+    let mut a = receiver(&mut receivers, b'A', if shared { local } else { address }).await;
     let mut b = receiver(&mut receivers, b'B', address).await;
-    let mut direct = receiver(&mut receivers, b'D', std::net::Ipv4Addr::LOCALHOST).await;
-    let dest = direct.port;
-    let independent = receiver(&mut receivers, b'D', std::net::Ipv4Addr::LOCALHOST)
-        .await
-        .port;
+    let mut direct = receiver(&mut receivers, b'D', local).await;
+    let dest = if shared { a.port } else { direct.port };
+    let mut other = receiver(&mut receivers, if shared { b'A' } else { b'D' }, local).await;
+    let independent = other.port;
     let mixed_socket = listen().await;
     let mixed = mixed_socket.local_addr().unwrap().port();
     let control = controller_listener().await;
@@ -188,7 +210,10 @@ async fn run(matrix: bool) {
     });
     // In the overlap matrix Rule ends at Group (initially A), while
     // Global uses the first selector, which stays on B independently.
-    if matrix {
+    if shared {
+        document["outbounds"][0] = json!({"type":"direct","tag":"A"});
+    }
+    if matrix || shared {
         document["outbounds"].as_array_mut().unwrap().insert(
             2,
             json!({
@@ -240,6 +265,7 @@ async fn run(matrix: bool) {
         .unwrap();
 
     let mut cases = Scenario {
+        suite,
         app,
         stream,
         mixed,
@@ -247,7 +273,24 @@ async fn run(matrix: bool) {
         independent,
         root,
     };
-    if let Some(gate) = gate {
+    if shared {
+        let mut log = evidence::Evidence::create("direct");
+        for round in 0..3 {
+            for socks in [false, true] {
+                let edge = Box::pin(cases.callback_case(&id, "mode-same-exit", socks)).await;
+                let write = Box::pin(cases.write_case(
+                    &id,
+                    "mode-direct",
+                    socks,
+                    &mut [&mut a, &mut b, &mut other],
+                ))
+                .await;
+                log.record(json!({"round":round,"protocol":controls::transport(socks),
+                    "callback":edge,"write":write}));
+            }
+        }
+        assert_eq!((a.count(), b.count(), other.count()), (24, 0, 6));
+    } else if let Some(gate) = gate {
         Box::pin(cases.overlaps(&id, &gate)).await;
         Box::pin(cases.controlled_windows(&id, &gate)).await;
         Box::pin(cases.callback_cases(&id)).await;
@@ -265,7 +308,9 @@ async fn run(matrix: bool) {
     worker.finish();
     assert!(receivers.try_join_next().is_none());
     receivers.shutdown().await;
-    if matrix {
+    if shared {
+        println!("Verified 6 Direct same-exit callbacks and 30 same-exit commits");
+    } else if matrix {
         println!("Verified native route switch matrix");
     } else {
         println!("Verified native route cleanup and persistence");

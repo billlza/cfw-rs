@@ -82,7 +82,7 @@ pub(super) async fn receiver_with_probe(
                     let records=records.clone();
                     let probe = probe.clone();
                     clients.spawn(async move {
-                        if tag != b'D' {
+                        if !address.is_loopback() {
                             expect(&mut socket,GREETING).await;
                             socket.write_all(&[5,0]).await.unwrap();
                             expect(&mut socket, REQUEST).await;

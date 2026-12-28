@@ -93,3 +93,44 @@ fn bound_catalog() {
     assert_eq!(total, 33);
     println!("Verified 33 credential catalog boundaries");
 }
+
+pub(super) fn remove_opened(repo: &ProfileRepository, id: &str, second: &str, reimport: bool) {
+    use cfw_profiles::{InvalidSelection, ProfileError};
+
+    // Deleting the healthy active profile is forbidden. Keep that check and
+    // model a real switch before removing the document behind an open form.
+    assert!(matches!(
+        repo.delete(id, InvalidSelection::Keep),
+        Err(ProfileError::SelectedProfileDeletion(selected)) if selected == id
+    ));
+    let changed = profile("changed.example");
+    repo.import_with_id_and_source(second, Some("Other"), &changed, None)
+        .unwrap();
+    repo.select(second).unwrap();
+    assert!(repo.delete(id, InvalidSelection::Keep).unwrap());
+    assert_eq!(repo.require_selected().unwrap().record.id, second);
+    if reimport {
+        repo.import_with_id_and_source(id, Some("New"), &changed, None)
+            .unwrap();
+        repo.select(id).unwrap();
+        assert_eq!(
+            repo.require_selected().unwrap().record.digest,
+            changed.digest()
+        );
+    }
+}
+
+#[test]
+fn opened_credential_target_removed_after_switch() {
+    for reimport in [false, true] {
+        let temp = TempDir::new().unwrap();
+        let repo = ProfileRepository::new(temp.path().join("profiles"));
+        let original = profile("original.example");
+        let id = repo.import(Some("Alpha"), &original).unwrap().id;
+        repo.select(&id).unwrap();
+        remove_opened(&repo, &id, "dddddddd-dddd-4ddd-8ddd-dddddddddddd", reimport);
+        assert!(repo.credential_snapshot().is_ok());
+        let guard = repo.begin_credential_profile_mutation().unwrap();
+        assert!(guard.credential_profile(&id, original.digest()).is_err());
+    }
+}

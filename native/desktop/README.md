@@ -74,10 +74,12 @@ file-sharing check is missing. It never reads an installed user profile.
 - `overlaps.jsonl` contains 64 combined groups, 48 node/mode groups and 16
   failed-save groups. Every group has two pre-existing streams, five pairs of
   CONNECT/SOCKS5 clients, and a post-confirmation control. Every fourth round
-  leaves automatic cleanup off. For each 16-round block, 14 races run freely
-  and two hold the real controller request or response to guarantee traffic
-  on both sides of the change. The native client echoes a random challenge
+  leaves automatic cleanup off. All 128 groups run without holding the
+  controller request or response. The native client echoes a random challenge
   and an increasing per-socket sequence. Retry is checked on every survivor.
+- An additional 16 groups in `boundaries.jsonl` hold the real controller
+  request or response to guarantee traffic on both sides of the change.
+  Their 208 sockets are counted separately from the original 1,664.
 - `callbacks.jsonl`, `timing.jsonl`, and `writes.jsonl` cover 96 callback
   cases, 48 delayed requests, 88 delayed replies and 60 groups of five
   unique payloads. A write recorded by the peer can lose its acknowledgment
@@ -90,6 +92,18 @@ file-sharing check is missing. It never reads an installed user profile.
   engine. These files contain test data only. The desktop job separately
   exercises WinRT with 219 observations and 714 synthetic history cases.
   A virtual adapter match does not establish physical Wi-Fi behavior.
+
+The desktop lane also builds a separate WinUI executable. Its XAML buttons
+use the shipping click and response handlers with a test-only command
+transport. UI Automation peers exercise duplicate clicks, delayed editors,
+pending drafts, root field selection, cached providers, stream retries,
+cancellation, recovery, group refresh and offline selections. These
+controlled replies test the UI contract. The engine also probes two local
+SOCKS receivers at its normal 30-second URLTest interval. Reversing their
+latency must change both the snapshot and the next socket's observed exit,
+with the original socket intact. Separate tests hold real Windows files
+during settings repair and updater cleanup. The installed application must
+switch between four languages and retain each of the three themes on reload.
 
 For a local macOS subset, compile `tests/interaction_state.cpp` with C++20,
 export its `--route-policy` result as `CFW_TEST_ROUTE_POLICY`, and run the

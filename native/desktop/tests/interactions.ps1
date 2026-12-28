@@ -18,7 +18,7 @@ function Match-Node([string]$Class,[string]$Pattern) {
     Nodes | Where-Object {$_.Current.ClassName -ceq $Class -and $_.Current.Name -cmatch $Pattern} | Select-Object -First 1
 }
 function Exact([string]$Key) {
-    if($Key -cin 'Consolas','简体中文','English'){return '^'+[regex]::Escape($Key)+'$'}
+    if($Key -cin 'Consolas','简体中文','繁體中文','日本語','English'){return '^'+[regex]::Escape($Key)+'$'}
     '^'+[regex]::Escape((Get-Label $Key))+'$'
 }
 function Wait-For([scriptblock]$Condition,[int]$Seconds=9) {
@@ -268,12 +268,25 @@ function Check-Personalization {
     Selected '^Consolas$'
     Click '简体中文'
     Require {Match-Node 'Button' '^设置$'}
+    Click '繁體中文'
+    Require {Match-Node 'Button' '^設定檔$'}
+    Click '日本語'
+    Require {Match-Node 'Button' '^プロファイル$'}
     Click 'English'
     Require {Match-Node 'Button' '^Settings$'}
     Reload-Page 'English'
     Selected '^English$'
     Selected '^Consolas$'
-    Mark 'font reload-settings'
+    Mark 'font reload-settings four-languages'
+    foreach ($appearance in 'dark','light','system') {
+        Click $appearance
+        Selected (Exact $appearance)
+        Reload-Page 'English'
+        Selected (Exact $appearance)
+        Selected '^English$'
+        Selected '^Consolas$'
+    }
+    Mark 'appearance-reload'
     foreach($key in 'Check for updates automatically','Silent Start'){
         $prior=Toggle-State $key
         Switch-Control $key $prior

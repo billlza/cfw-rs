@@ -56,6 +56,15 @@ impl Receiver {
 }
 
 pub(super) async fn receiver(servers: &mut JoinSet<()>, tag: u8, address: Ipv4Addr) -> Receiver {
+    receiver_with_probe(servers, tag, address, None).await
+}
+
+pub(super) async fn receiver_with_probe(
+    servers: &mut JoinSet<()>,
+    tag: u8,
+    address: Ipv4Addr,
+    probe: Option<Arc<super::automatic::Probe>>,
+) -> Receiver {
     let (events, commits) = mpsc::channel(1);
     let ledger = Ledger::default();
     let records = ledger.clone();
@@ -71,13 +80,18 @@ pub(super) async fn receiver(servers: &mut JoinSet<()>, tag: u8, address: Ipv4Ad
                     if peer.ip() != address {continue;}
                     let events = events.clone();
                     let records=records.clone();
+                    let probe = probe.clone();
                     clients.spawn(async move {
                         if tag != b'D' {
                             expect(&mut socket,GREETING).await;
                             socket.write_all(&[5,0]).await.unwrap();
                             expect(&mut socket, REQUEST).await;
-                            socket.read_u16().await.unwrap();
+                            let destination = socket.read_u16().await.unwrap();
                             socket.write_all(SUCCESS).await.unwrap();
+                            if let Some(probe) = probe && probe.port == destination {
+                                probe.answer(socket).await;
+                                return;
+                            }
                         }
                         receive(socket, tag, events,records).await;
                     });

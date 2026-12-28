@@ -160,13 +160,19 @@ test("the native allowlist preserves the frozen product commands and covers the 
     "connection_dns_check", "connection_ip_information", "cancel_connection_diagnostics",
     "subscription_updates", "set_subscription_update_interval", "set_runtime_switch",
     "read_unreadable_settings", "replace_unreadable_settings", "connection_udp_check",
-    "inspect_connection", "menu", "update_all_profiles", "geometry", "hidden", "reopen",
+    "inspect_connection", "close_previous_connections", "menu", "update_all_profiles", "geometry", "hidden", "reopen",
   ];
   const product = baseline.commands.filter((name) => name !== "toggle_devtools");
   assert.deepEqual([...handlers].sort(), [...product, ...added].sort(),
     "native handlers must exactly match the reviewed command surface");
   const missing = [...invoked.keys()].filter((command) => !covered(command, handlers));
   assert.deepEqual(missing, [], `dashboard invokes commands that do not exist: ${missing.join(", ")}`);
+});
+
+test("automatic cleanup belongs to WinUI and stays outside the reference renderer", () => {
+  assert.ok(winui.includes('L"close_previous_connections"'));
+  assert.equal(UI_COMMANDS.includes("close_previous_connections"), false);
+  assert.equal(invoked.has("close_previous_connections"), false);
 });
 
 test("the invoke allowlist is exactly the set of commands the dashboard invokes", () => {

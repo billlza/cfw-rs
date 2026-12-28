@@ -89,6 +89,9 @@ jobs:
             if ($LASTEXITCODE) {throw 'Interaction state test build failed'}
             & $test
             if ($LASTEXITCODE) {throw 'Interaction state assertions failed'}
+            if ('${{ matrix.lane }}' -eq 'desktop') {
+              & ./native/desktop/tests/build-callbacks.ps1
+            }
             if ('${{ matrix.lane }}' -eq 'installed') {
               & $test --route-policy | Set-Content -LiteralPath "$env:RUNNER_TEMP/route-policy.txt" -Encoding ascii
               if ($LASTEXITCODE) {throw 'Could not export WinUI connection policy'}
@@ -205,6 +208,18 @@ jobs:
           }
           $reopen=[scriptblock]::Create([IO.File]::ReadAllText((Resolve-Path 'native/desktop/tests/reopen.ps1').Path))
           & $reopen -Executable $exe -LabelFile $labels
+      - name: Exercise WinUI controls with delayed, rejected and reordered command replies
+        if: matrix.lane == 'desktop'
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'winui-callbacks.txt'
+          & ./target/native-dev/winui_callbacks.exe 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE) { throw "WinUI callback test failed ($LASTEXITCODE)" }
+          $actual = @(Get-Content $log | Where-Object { $_ -match '^PASS ' } | ForEach-Object { ($_ -split ' ')[1] })
+          if (($actual -join ',') -cne 'CFW-33,CFW-42,CFW-18,CFW-07,CFW-20,CFW-49,CFW-06/24,CFW-39,CFW-53,CFW-21,NET-03/04') {
+            throw 'Incomplete WinUI callback results'
+          }
       - name: Native desktop tests and strict static checks
         if: matrix.lane == 'desktop'
         shell: pwsh

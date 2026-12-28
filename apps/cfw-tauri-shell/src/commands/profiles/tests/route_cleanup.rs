@@ -19,6 +19,7 @@ use crate::{
     router,
 };
 
+mod automatic;
 mod cases;
 mod controls;
 use cases::lock_profile;

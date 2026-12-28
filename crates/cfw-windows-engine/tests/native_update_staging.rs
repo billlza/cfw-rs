@@ -78,6 +78,48 @@ fn staging_retains_private_downloads_until_explicit_removal() {
 }
 
 #[test]
+fn blocked_staging_removal_reports_the_sharing_violation_and_recovers_once() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let temporary = tempfile::tempdir().unwrap();
+    let home = temporary.path().join("home");
+    let staging = UpdateStaging::create(&home, Uuid::new_v4()).unwrap();
+    let root = staging.root().to_path_buf();
+    let package = staging.package();
+    let bytes = b"staging ownership probe";
+    staging
+        .directory()
+        .write()
+        .unwrap()
+        .replace("package.msi", bytes, 64)
+        .unwrap();
+    // Another reader survives the inspector releasing its own handle.
+    let guard = fs::File::options()
+        .read(true)
+        .share_mode(1) // FILE_SHARE_READ
+        .open(&package)
+        .unwrap();
+    assert!(matches!(
+        staging.remove(),
+        Err(StagingError::Storage {
+            operation: "remove transaction", source: StorageError::Io(error),
+        }) if error.raw_os_error() == Some(32)
+    ));
+    assert_eq!(fs::read(&package).unwrap(), bytes);
+    assert!(matches!(
+        UpdateStaging::recover(&home),
+        Err(StagingError::Recovery {
+            completed: 0, source: StorageError::Io(error),
+        }) if error.raw_os_error() == Some(32)
+    ));
+    assert_eq!(fs::read(&package).unwrap(), bytes);
+    drop(guard);
+    assert_eq!(UpdateStaging::recover(&home).unwrap(), 1);
+    absent(&root);
+    assert_eq!(UpdateStaging::recover(&home).unwrap(), 0);
+}
+
+#[test]
 fn a_live_transaction_excludes_recovery_and_releases_its_lease_on_drop() {
     let temporary = tempfile::tempdir().unwrap();
     let home = temporary.path().join("home");

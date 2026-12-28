@@ -46,6 +46,7 @@ impl Action {
 impl Scenario {
     pub(super) async fn overlaps(&mut self, id: &str, gate: &Relay) {
         let mut log = Evidence::create("overlaps");
+        let mut boundaries = Evidence::create("boundaries");
         let mut batches = [0; 3];
         let mut total = [0; 3];
         for (batch, actions) in [
@@ -56,7 +57,9 @@ impl Scenario {
         .into_iter()
         .enumerate()
         {
-            for round in 0..16 {
+            // Keep the original 16 rounds unforced. Add two more per action
+            // to guarantee both sides of the change independent of scheduling.
+            for round in 0..18 {
                 for &action in actions {
                     // Only the Windows worker can deny atomic replacement
                     // through file sharing. Never count a macOS substitute.
@@ -71,6 +74,10 @@ impl Scenario {
                     .unwrap_or_else(|_| panic!("stalled: batch {batch} round {round} {action:?}"));
                     let (mut row, retired, kept, retried) = result;
                     row["batch"] = json!(["race", "03overlap", "04overlap"][batch]);
+                    if round >= 16 {
+                        boundaries.record(row);
+                        continue;
+                    }
                     log.record(row);
                     batches[batch] += 1;
                     total[0] += retired;
@@ -154,11 +161,9 @@ impl Scenario {
                 (flow, opened, start.elapsed().as_micros())
             }))
         };
-        // Fourteen natural rounds, one set definitely after issue but
-        // before forwarding, one after real acceptance but before reply.
         let window = match round {
-            12 => "before",
-            13 => "after",
+            16 => "before",
+            17 => "after",
             _ => "race",
         };
         let armed = (window != "race").then(|| gate.arm());
@@ -194,6 +199,7 @@ impl Scenario {
             to
         };
         assert_eq!(self.saved(), persisted);
+        assert!(racing.iter().any(|(_, issued, _)| *issued < reply_us));
         let mut timings = vec![Value::Null; 2];
         for (flow, opened, done) in racing {
             if window != "race" {

@@ -47,8 +47,8 @@ def check_group(row, ids, totals):
     action = row["action"]
     prior, fresh = ("B", "A") if action == "A" else ("A", "B")
     enabled = row["round"] % 4 != 3
-    before = row["round"] == 12
-    after = row["round"] == 13
+    before = row["round"] == 16
+    after = row["round"] == 17
     window = "before" if before else "after" if after else "race"
     key = (row["batch"], row["round"], action)
     require((row["old"], row["new"]) == (prior, fresh), key)
@@ -61,6 +61,7 @@ def check_group(row, ids, totals):
     flows = row["flows"]
     require([f["role"] for f in flows] == ROLES, key)
     require(len({int(f["port"]) for f in flows}) == 13, key)
+    require(any(f["timing_us"][0] < row["reply_us"] for f in flows[2:12]), key)
     for i, f in enumerate(flows):
         fid = UUID(f["id"])
         require(fid.int and fid not in ids and f["start"], key)
@@ -100,11 +101,18 @@ def overlaps(folder):
     for row in rows.values():
         check_group(row, ids, totals)
     require(len(ids) == 1664 and totals["preference_off"] == 416, "incomplete sockets")
+    totals.update(groups=len(rows), sockets=len(ids))
+    edges = read(folder, "boundaries", "batch round action",
+                 ((name, n, a) for name, actions in BATCHES.items() for n, a in product((16, 17), actions)))
+    controls = Counter()
+    for row in edges.values():
+        check_group(row, ids, controls)
+    require(len(ids) == 1872 and controls["preference_off"] == 0, "incomplete timing controls")
     for action in ACTIONS:
         for phase, expected in (("before", "old"), ("after", "new")):
-            require(totals[f"{action}-{phase}-{expected}"] == 20, "timing coverage incomplete")
-    totals.update(groups=len(rows), sockets=len(ids))
-    return dict(sorted(totals.items()))
+            require(controls[f"{action}-{phase}-{expected}"] == 20, "timing coverage incomplete")
+    controls.update(groups=len(edges), sockets=len(ids) - totals["sockets"])
+    return dict(sorted(totals.items())), dict(sorted(controls.items()))
 
 
 def timing(folder):
@@ -207,7 +215,7 @@ def audit(folder):
     counts = {"callbacks": callbacks(folder), "timing": timing(folder), "writes": writes(folder),
               "process": process_routes(folder), "catalog": cat, "credentials": creds, "editing": edits}
     require(tuple(counts.values()) == (96, 136, 300, 340, 33, 51, 87), "incomplete Windows matrix")
-    counts["overlaps"] = overlaps(folder)
+    counts["overlaps"], counts["boundaries"] = overlaps(folder)
     return counts
 
 
@@ -216,7 +224,7 @@ def main():
     require(re.fullmatch("[0-9a-f]{40}", source), "invalid source")
     require(all(re.fullmatch("[0-9a-f]{64}", digest) for digest in (msi, engine)), "invalid package identities")
     root = Path(folder)
-    names = {f"{n}.jsonl" for n in "overlaps callbacks timing writes process catalog credentials editing".split()}
+    names = {f"{n}.jsonl" for n in "overlaps boundaries callbacks timing writes process catalog credentials editing".split()}
     require({p.name for p in root.iterdir()} == names, "unexpected or missing evidence")
     hashes = {name: sha256((root/name).read_bytes()).hexdigest() for name in sorted(names)}
     counts = audit(root)

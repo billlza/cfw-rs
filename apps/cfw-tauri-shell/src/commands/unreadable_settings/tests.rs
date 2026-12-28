@@ -205,3 +205,46 @@ fn a_replacement_of_the_preferences_keeps_the_registration_at_login() {
         assert_eq!(registered_at_login(status).ok(), registered, "{status:?}");
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn a_blocked_preferences_repair_keeps_the_original_and_retries_in_place() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let (_root, store) = store();
+    let files = saved_files(&store);
+    let preferences = &files[0];
+    let saved = files.each_ref().map(|path| fs::read(path).unwrap());
+    let corrupt = b"{corrupt";
+    fs::write(preferences, corrupt).unwrap();
+    let instant = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let replacement = UiPreferences::default();
+    let repair = || store.replace_unreadable_preferences(&replacement, instant);
+    // Reads must still reach the actual decoder. Only the rename is denied.
+    let guard = fs::File::options()
+        .read(true)
+        .share_mode(3) // FILE_SHARE_READ | FILE_SHARE_WRITE
+        .open(preferences)
+        .unwrap();
+    assert!(store.read_or_default().unwrap_err().is_unreadable());
+    assert!(matches!(
+        repair(),
+        Err(SettingsStoreError::Io(error)) if error.raw_os_error() == Some(32)
+    ));
+    assert_eq!(fs::read(preferences).unwrap(), corrupt);
+    assert!(store.read_or_default().unwrap_err().is_unreadable());
+    drop(guard);
+
+    let backup = repair().unwrap();
+    let kept = store.paths().app_home.join(backup);
+    assert_eq!(fs::read(&kept).unwrap(), corrupt);
+    assert_eq!(store.read_or_default().unwrap(), replacement);
+    assert!(matches!(
+        repair(),
+        Err(SettingsStoreError::NothingToReplace)
+    ));
+    assert_eq!(fs::read(&kept).unwrap(), corrupt);
+    for (path, original) in files.iter().zip(saved).skip(1) {
+        assert_eq!(fs::read(path).unwrap(), original);
+    }
+}

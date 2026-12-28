@@ -4,6 +4,7 @@
 
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 
 namespace {
 using namespace desktop;
@@ -86,7 +87,18 @@ void memberRanges() {
 }
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--route-policy") {
+        // Export all inputs of the shipping UI predicate for the native
+        // command tests, including changes between submission and callback.
+        for (unsigned mask = 0; mask != 32; ++mask)
+            std::cout << (desktop::shouldDisconnect((mask & 1) != 0, (mask & 2) != 0,
+                                                     (mask & 4) != 0, (mask & 8) != 0,
+                                                     (mask & 16) != 0) ? '1' : '0');
+        std::cout << '\n';
+        return 0;
+    }
+    require(argc == 1, "unknown validation argument");
     providerSelection();
     requestOrder();
     routeChanges();

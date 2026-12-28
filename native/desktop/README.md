@@ -62,6 +62,42 @@ a local build of the pinned sing-box CLI with `with_clash_api`. Run
 The unmodified CLI runs with TCP concurrency off. File sharing denial is
 specific to the Windows test.
 
+### Windows cloud regression
+
+Dispatch **Native desktop** on the desired branch. It calls the shared
+Windows workflow on the same commit. Pull requests and default branch
+pushes already run those contracts separately. Enable `retain_windows_msi`
+to keep the unsigned development package alongside the synthetic receipts.
+The installed lane fails if a matrix, receipt, required engine or Windows
+file-sharing check is missing. It never reads an installed user profile.
+
+- `overlaps.jsonl` contains 64 combined groups, 48 node/mode groups and 16
+  failed-save groups. Every group has two pre-existing streams, five pairs of
+  CONNECT/SOCKS5 clients, and a post-confirmation control. Every fourth round
+  leaves automatic cleanup off. For each 16-round block, 14 races run freely
+  and two hold the real controller request or response to guarantee traffic
+  on both sides of the change. The native client echoes a random challenge
+  and an increasing per-socket sequence. Retry is checked on every survivor.
+- `callbacks.jsonl`, `timing.jsonl`, and `writes.jsonl` cover 96 callback
+  cases, 48 delayed requests, 88 delayed replies and 60 groups of five
+  unique payloads. A write recorded by the peer can lose its acknowledgment
+  when its route is deliberately retired. Assert the commit independently.
+- `process.jsonl` checks 340 observed exits from 13 named Windows processes
+  using 19 policies, native JSON and Clash import, HTTP and CONNECT. The
+  profile suites record 33 catalog cases, 51 protected-store decisions and
+  87 metadata edits. The latter include 33 writes from another process.
+- `summary.json` binds checksums and counts to the commit, package, and
+  engine. These files contain test data only. The desktop job separately
+  exercises WinRT with 219 observations and 714 synthetic history cases.
+  A virtual adapter match does not establish physical Wi-Fi behavior.
+
+For a local macOS subset, compile `tests/interaction_state.cpp` with C++20,
+export its `--route-policy` result as `CFW_TEST_ROUTE_POLICY`, and run the
+above Cargo command without `--exact` and with the test filter shortened to
+`commands::profiles::tests::route_cleanup::`. Use `--test-threads=1`.
+Set `CFW_WINDOWS_EVIDENCE` to a new empty directory to inspect JSON lines.
+The Windows checker deliberately rejects this subset.
+
 Windows process rules try the literal spelling first. For a case variant on a
 local drive, the host checks both names against the file identity on disk.
 Name rules look in the running image's directory. Full paths must match the

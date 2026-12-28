@@ -15,7 +15,7 @@ impl Scenario {
         self.rapid_switches().await;
     }
 
-    fn saved(&self) -> String {
+    pub(super) fn saved(&self) -> String {
         ProfileRepository::new(&self.root)
             .require_selected()
             .unwrap()
@@ -24,6 +24,24 @@ impl Scenario {
             .clone()
     }
 
+    pub(super) fn refuse_save(&self, id: &str) -> std::fs::File {
+        super::lock_profile(&self.root, id)
+    }
+}
+
+pub(super) fn lock_profile(root: &std::path::Path, id: &str) -> std::fs::File {
+    let file = root.join(format!("{id}.profile.json"));
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(1);
+    }
+    options.open(file).unwrap()
+}
+
+impl Scenario {
     async fn selector_rounds(&self, a: &mut Receiver, id: &str) {
         let file = self.root.join(format!("{id}.profile.json"));
         assert!(file.is_file());
@@ -45,20 +63,8 @@ impl Scenario {
             assert_eq!(same["live_changed"], false);
             assert!(same["close_before_ns"].is_null());
             old.reuse().await;
-            #[cfg(windows)]
-            let pin = if refuse {
-                use std::os::windows::fs::OpenOptionsExt;
-                Some(
-                    std::fs::OpenOptions::new()
-                        .read(true)
-                        .share_mode(1)
-                        .open(&file)
-                        .unwrap(),
-                )
-            } else {
-                None
-            };
-            let release = other.begin_write(a).await;
+            let pin = refuse.then(|| self.refuse_save(id));
+            let (_, release) = other.begin_write(a).await;
             let (reply, mut racing) = tokio::join!(
                 select(&self.app, to),
                 futures_util::future::join_all((0..10).map(|n| Flow::open(
@@ -92,7 +98,6 @@ impl Scenario {
                     flow.reuse().await;
                 }
             }
-            #[cfg(windows)]
             drop(pin);
             let retry = select(&self.app, to).await;
             assert_eq!(retry["live_changed"], false);

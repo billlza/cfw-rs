@@ -39,15 +39,32 @@ if ($Checks -eq 'Network') {
     $env:CFW_ENGINE_HOST_PATH = Join-Path $engine 'artifacts/cfw-engine-host.exe'
     $env:CFW_ENGINE_HOST_SHA256 = $build.engine_sha256
     $env:CFW_ENGINE_HOST_VERSION = (Get-Content "$packageRoot/manifest.json" -Raw | ConvertFrom-Json).engine_version
-    $case = 'commands::profiles::tests::route_cleanup::real_route_cleanup'
+    $env:CFW_WINDOWS_EVIDENCE = Join-Path $env:RUNNER_TEMP 'cfw-windows-regression'
+    $env:CFW_WINDOWS_SENDER = (Resolve-Path -LiteralPath "$env:RUNNER_TEMP/process-client.exe").Path
+    $env:CFW_TEST_ROUTE_POLICY = (Get-Content -LiteralPath "$env:RUNNER_TEMP/route-policy.txt" -Raw).Trim()
     try {
-        cargo test --locked -p cfw-tauri-shell --lib -- --exact $case --test-threads=1 --nocapture |
+        New-Item -Type Directory -Path $env:CFW_WINDOWS_EVIDENCE | Out-Null
+        cargo clippy --locked -p cfw-tauri-shell --lib --tests -- -D warnings
+        if ($LASTEXITCODE) {throw 'Native test lint failed'}
+        cargo test --locked -p cfw-tauri-shell --lib -- commands::profiles::tests::route_cleanup:: --test-threads=1 --nocapture |
             Tee-Object -FilePath "$evidence/route-cleanup.log"
-        if ($LASTEXITCODE -or !(Select-String -Quiet -LiteralPath "$evidence/route-cleanup.log" -SimpleMatch 'Verified native route cleanup and persistence')) {
-            throw 'Native route cleanup regression did not pass'
+        if ($LASTEXITCODE) {throw 'Native Windows regression failed'}
+        foreach ($marker in @('Verified native route cleanup and persistence',
+                              'Verified native route switch matrix',
+                              'Verified 19 process policies through JSON and Clash imports',
+                              'Verified 340 Windows process exits',
+                              'Verified 33 credential catalog boundaries',
+                              'Verified 51 Windows protected-store cases',
+                              'Verified 87 profile edits including 33 second-process writes')) {
+            if (!(Select-String -Quiet -LiteralPath "$evidence/route-cleanup.log" -SimpleMatch $marker)) {
+                throw "Missing native test result: $marker"
+            }
         }
+        python -I -B "$PSScriptRoot/verify_windows_matrix.py" $env:CFW_WINDOWS_EVIDENCE $source $package.package_sha256 $build.engine_sha256
+        if ($LASTEXITCODE) {throw 'Incomplete Windows regression receipts'}
     } finally {
-        Remove-Item Env:CFW_TEST_NATIVE_ROUTES, Env:CFW_ENGINE_HOST_PATH, Env:CFW_ENGINE_HOST_SHA256, Env:CFW_ENGINE_HOST_VERSION
+        Remove-Item Env:CFW_TEST_NATIVE_ROUTES, Env:CFW_ENGINE_HOST_PATH, Env:CFW_ENGINE_HOST_SHA256, Env:CFW_ENGINE_HOST_VERSION,
+            Env:CFW_WINDOWS_EVIDENCE, Env:CFW_WINDOWS_SENDER, Env:CFW_TEST_ROUTE_POLICY
     }
 }
 function Invoke-DesktopMsi([ValidateSet('i','x')][string]$action){

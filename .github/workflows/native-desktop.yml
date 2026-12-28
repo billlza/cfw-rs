@@ -16,6 +16,12 @@ concurrency:
   group: native-desktop-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # On pull requests and default-branch pushes windows.yml already runs.
+  # A desktop dispatch must qualify the same commit across both workflows.
+  contracts:
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/native-desktop-0.6'
+    uses: ./.github/workflows/windows.yml
+
   macos-update-tests:
     name: macOS upgrade and recovery contract tests
     runs-on: macos-15
@@ -75,7 +81,7 @@ jobs:
           if(!$vs){throw 'MSVC missing'}
           & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           & ./native/desktop/build-windows.ps1
-          if ('${{ matrix.lane }}' -eq 'desktop') {
+          if ('${{ matrix.lane }}' -in @('desktop', 'installed')) {
             Set-Location -LiteralPath $env:GITHUB_WORKSPACE
             $test = Join-Path $env:RUNNER_TEMP 'interaction-state.exe'
             $obj = Join-Path $env:RUNNER_TEMP 'interaction-state.obj'
@@ -83,6 +89,14 @@ jobs:
             if ($LASTEXITCODE) {throw 'Interaction state test build failed'}
             & $test
             if ($LASTEXITCODE) {throw 'Interaction state assertions failed'}
+            if ('${{ matrix.lane }}' -eq 'installed') {
+              & $test --route-policy | Set-Content -LiteralPath "$env:RUNNER_TEMP/route-policy.txt" -Encoding ascii
+              if ($LASTEXITCODE) {throw 'Could not export WinUI connection policy'}
+              rustfmt --edition 2024 --check native/desktop/tests/process_client.rs
+              if ($LASTEXITCODE) {throw 'Process sender formatting failed'}
+              rustc --edition 2024 -Dwarnings native/desktop/tests/process_client.rs -o "$env:RUNNER_TEMP/process-client.exe"
+              if ($LASTEXITCODE) {throw 'Process sender build failed'}
+            }
           }
       - name: Verify the copied finisher before installing the GUI runtime
         if: matrix.lane == 'desktop'
@@ -147,6 +161,14 @@ jobs:
           } else {
             ./native/desktop/tests/installed.ps1 -Checks Network
           }
+      - name: Keep verified synthetic Windows regression receipts
+        if: matrix.lane == 'installed'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: CFW-Windows-regression-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cfw-windows-regression/
+          if-no-files-found: error
+          retention-days: 14
       # Only the installed lane runs these exact MSI bytes through the
       # network lifecycle and uninstall. Keep logs and machine data private.
       - name: Retain the tested unsigned Windows development installer
@@ -201,6 +223,14 @@ jobs:
           if ($LASTEXITCODE) {throw 'Isolated Windows network observation failed'}
           cargo test --locked --no-fail-fast -p cfw-controller -p cfw-singbox-config -p cfw-profiles -p cfw-platform --lib -- --test-threads=1
           if ($LASTEXITCODE) {throw 'Windows controller, rules, repository or platform tests failed'}
+
+      - name: Observe native Windows network profiles across thread teardown and five minutes of polling
+        if: matrix.lane == 'desktop'
+        timeout-minutes: 15
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+        shell: pwsh
+        run: ./native/desktop/tests/network-observation.ps1
 
   platform:
     name: Windows shell, storage and process boundaries

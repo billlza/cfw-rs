@@ -101,3 +101,73 @@ fn only_one_active_wifi_profile_can_supply_the_name() {
         assert!(select(rows).is_err());
     }
 }
+
+#[test]
+fn history_positions_and_partial_observations() {
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum State {
+        Historical,
+        Active,
+        Unavailable,
+    }
+    use State::*;
+    let mut counts = [0usize; 4];
+    // Exhaust every position of one active observation amongst up to eight
+    // historical profiles. Insert ambiguity or an API error on either side.
+    for history in 0..=8 {
+        for a in 0..=history + 1 {
+            for second in [Historical, Active, Unavailable] {
+                let width = history + usize::from(a <= history) + usize::from(second != Historical);
+                if a > history && second != Historical {
+                    continue;
+                }
+                let variants = if second == Historical { 1 } else { width };
+                for pos in 0..variants {
+                    let mut entries = vec![Historical; width];
+                    if a <= history {
+                        entries[a + usize::from(second != Historical && pos <= a)] = Active;
+                    }
+                    if second != Historical {
+                        entries[pos] = second;
+                    }
+                    let observed = unique_active_wifi(&entries, |state| match state {
+                        Active => Ok(true),
+                        Historical => Ok(false),
+                        Unavailable => anyhow::bail!("profile metadata unavailable"),
+                    });
+                    let category = match second {
+                        Historical if a > history => {
+                            assert_eq!(observed.unwrap(), None);
+                            0
+                        }
+                        Historical => {
+                            assert!(std::ptr::eq(observed.unwrap().unwrap(), &entries[a]));
+                            1
+                        }
+                        Active => {
+                            assert!(
+                                observed
+                                    .unwrap_err()
+                                    .to_string()
+                                    .contains("multiple active")
+                            );
+                            2
+                        }
+                        Unavailable => {
+                            assert!(
+                                observed
+                                    .unwrap_err()
+                                    .to_string()
+                                    .contains("metadata unavailable")
+                            );
+                            3
+                        }
+                    };
+                    counts[category] += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(counts, [9, 45, 330, 330]);
+    println!("Verified 714 Wi-Fi history combinations");
+}

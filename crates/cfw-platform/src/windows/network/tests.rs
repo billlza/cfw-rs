@@ -276,3 +276,77 @@ fn connection_profiles_survive_repeated_apartment_teardown() {
         .unwrap();
     }
 }
+
+#[cfg(feature = "native-shell-validation")]
+#[test]
+fn hosted_network_observation_soak() {
+    use std::{
+        sync::Barrier,
+        thread,
+        time::{Duration, Instant},
+    };
+    use windows::Networking::Connectivity::NetworkConnectivityLevel;
+
+    let active = std::env::var("CFW_TEST_ADAPTERS").expect("independent Windows adapter snapshot");
+    let ids = active
+        .split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .collect::<BTreeSet<_>>();
+    assert!(!ids.is_empty() && ids.iter().all(|s| s.len() == 36));
+
+    fn observe() {
+        if let Some(link) = current_network_context().unwrap() {
+            assert!(!link.interface.is_empty() && !link.addresses.is_empty());
+        }
+        with_connection_profiles(|items| {
+            for item in items {
+                item.IsWlanConnectionProfile()?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+    for _ in 0..12 {
+        thread::spawn(observe).join().unwrap();
+    }
+    let barrier = Barrier::new(4);
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                barrier.wait();
+                for _ in 0..32 {
+                    observe();
+                }
+            });
+        }
+    });
+    for _ in 0..18 {
+        let matched = with_connection_profiles(|profiles| {
+            for profile in profiles {
+                if profile.GetNetworkConnectivityLevel()? != NetworkConnectivityLevel::None {
+                    let guid = profile.NetworkAdapter()?.NetworkAdapterId()?;
+                    if ids.contains(&format!("{guid:?}").to_ascii_lowercase()) {
+                        return Ok(true);
+                    }
+                }
+            }
+            Ok(false)
+        })
+        .unwrap();
+        assert!(
+            matched,
+            "active WinRT adapter absent from independent Windows snapshot"
+        );
+    }
+    let started = Instant::now();
+    for sample in 0..61 {
+        if sample > 0 {
+            thread::sleep(Duration::from_secs(5));
+        }
+        observe();
+    }
+    assert!(started.elapsed() >= Duration::from_secs(300));
+    println!(
+        "Verified 219 network observations: 12 fresh threads, 61 five-second samples, 128 concurrent reads, 18 adapter matches"
+    );
+}

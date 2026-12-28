@@ -9,15 +9,20 @@ pub(super) struct Worker(cfw_windows_engine::EngineProcess);
 
 #[cfg(windows)]
 impl Worker {
-    pub(super) fn start(root: &Path, config: &ProjectedConfig) -> Self {
-        use cfw_windows_engine::{EngineProcess, PreparedConfig, VerifiedExecutable};
+    pub(super) fn image() -> cfw_windows_engine::VerifiedExecutable {
+        use cfw_windows_engine::VerifiedExecutable;
         let hash = std::env::var("CFW_ENGINE_HOST_SHA256").expect("host digest");
         assert_eq!(hash.len(), 64);
         let digest =
             std::array::from_fn(|i| u8::from_str_radix(&hash[i * 2..i * 2 + 2], 16).unwrap());
         let path = std::env::var_os("CFW_ENGINE_HOST_PATH").expect("Windows host path");
         let version = std::env::var("CFW_ENGINE_HOST_VERSION").expect("engine version");
-        let image = VerifiedExecutable::open(Path::new(&path), digest, &version).unwrap();
+        VerifiedExecutable::open(Path::new(&path), digest, &version).unwrap()
+    }
+
+    pub(super) fn start(root: &Path, config: &ProjectedConfig) -> Self {
+        use cfw_windows_engine::{EngineProcess, PreparedConfig};
+        let image = Self::image();
         let prepared = PreparedConfig::local_proxy(config, []).unwrap();
         let mut child =
             EngineProcess::spawn(image, &root.join("runtime"), Duration::from_secs(15)).unwrap();

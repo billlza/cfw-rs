@@ -20,8 +20,19 @@ use crate::{
 };
 
 mod cases;
+mod controls;
+use cases::lock_profile;
+mod catalog;
+#[cfg(windows)]
+mod credentials;
+mod editing;
+mod evidence;
+mod matrix;
+mod process_paths;
+mod relay;
 mod traffic;
 mod worker;
+mod writes;
 use traffic::{listen, receiver};
 
 struct Scenario {
@@ -33,6 +44,19 @@ struct Scenario {
     root: std::path::PathBuf,
 }
 
+fn disconnect(changed: bool, enabled: bool, paused: bool, original: bool, nonempty: bool) -> bool {
+    let index = usize::from(changed)
+        | usize::from(enabled) << 1
+        | usize::from(paused) << 2
+        | usize::from(original) << 3
+        | usize::from(nonempty) << 4;
+    let policy =
+        std::env::var("CFW_TEST_ROUTE_POLICY").expect("run interaction_state --route-policy");
+    assert_eq!(policy.len(), 32);
+    assert!(policy.bytes().all(|b| matches!(b, b'0' | b'1')));
+    policy.as_bytes()[index] == b'1'
+}
+
 async fn call(app: &AppHandle, command: &str, args: Value) -> Result<Value, String> {
     // Keep the full desktop router future out of the combined stack of
     // concurrent test clients on the default Rust test thread.
@@ -42,6 +66,43 @@ async fn call(app: &AppHandle, command: &str, args: Value) -> Result<Value, Stri
         args.as_object().unwrap().clone(),
     ))
     .await
+}
+
+async fn offline(
+    repo: ProfileRepository,
+    vault: impl cfw_engine_api::CredentialVaultProvisioner,
+) -> AppHandle {
+    let app = crate::desktop::route_test_handle();
+    let engine = super::engine_with_rights_bridge(Arc::new(RestorationRightsBridge::default()));
+    engine.coordinator.wait_for_reconciliation().await.unwrap();
+    assert!(app.manage(engine));
+    assert!(app.manage(ManagedProfiles::new(repo, vault)));
+    assert!(app.manage(crate::commands::SubscriptionUpdates::default()));
+    app
+}
+
+fn other_process(test: &str, key: &str, value: &std::ffi::OsStr, marker: &str) {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            &format!("commands::profiles::tests::route_cleanup::{test}"),
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(key, value)
+        .env_remove("CFW_WINDOWS_EVIDENCE")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{test} child returned {:?}",
+        output.status
+    );
+    let log = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        log.contains(marker) && log.contains("1 passed; 0 failed; 0 ignored"),
+        "missing subprocess receipt"
+    );
 }
 
 async fn select(app: &AppHandle, name: &str) -> Value {
@@ -80,22 +141,28 @@ async fn controller_listener() -> TcpListener {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_route_cleanup() {
-    timeout(Duration::from_secs(90), Box::pin(run()))
+    timeout(Duration::from_secs(90), Box::pin(run(false)))
         .await
         .expect("route cleanup timed out");
 }
 
-async fn run() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn route_switch_matrix() {
+    timeout(Duration::from_secs(480), Box::pin(run(true)))
+        .await
+        .expect("route switch matrix timed out");
+}
+
+async fn run(matrix: bool) {
     let temp = TempDir::new().unwrap();
     let root = temp.path().join("profiles");
     let repo = ProfileRepository::new(&root);
     let mut receivers = JoinSet::new();
     let address = traffic::private_address();
     let mut a = receiver(&mut receivers, b'A', address).await;
-    let b = receiver(&mut receivers, b'B', address).await;
-    let dest = receiver(&mut receivers, b'D', std::net::Ipv4Addr::LOCALHOST)
-        .await
-        .port;
+    let mut b = receiver(&mut receivers, b'B', address).await;
+    let mut direct = receiver(&mut receivers, b'D', std::net::Ipv4Addr::LOCALHOST).await;
+    let dest = direct.port;
     let independent = receiver(&mut receivers, b'D', std::net::Ipv4Addr::LOCALHOST)
         .await
         .port;
@@ -110,7 +177,7 @@ async fn run() {
         tcp_concurrency: cfg!(windows),
         ..Default::default()
     };
-    let document = json!({
+    let mut document = json!({
         "outbounds":[
             {"type":"socks5","tag":"A","server":address,"server_port":a.port},
             {"type":"socks5","tag":"B","server":address,"server_port":b.port},
@@ -118,21 +185,45 @@ async fn run() {
         ],
         "route":{"final":"Group","rules":[{"type":"port","value":independent.to_string(),"outbound":"A"}]}
     });
+    // In the overlap matrix Rule ends at Group (initially A), while
+    // Global uses the first selector, which stays on B independently.
+    if matrix {
+        document["outbounds"].as_array_mut().unwrap().insert(
+            2,
+            json!({
+                "type":"selector","tag":"GlobalChoice","outbounds":["B","A"],"default":"B"
+            }),
+        );
+    }
     let profile = ValidatedSingBoxProfile::parse(&document.to_string())
         .unwrap()
         .with_selected_outbound("Group", "A")
         .unwrap();
     let id = repo.import(Some("Routing"), &profile).unwrap().id;
     repo.select(&id).unwrap();
+    let mut backend = settings.clone();
+    let mut gate = None;
+    let reserved = if matrix {
+        let port = controller_listener().await;
+        backend.controller_port = port.local_addr().unwrap().port();
+        gate = Some(relay::Relay::start(
+            &mut receivers,
+            control,
+            backend.controller_port,
+        ));
+        port
+    } else {
+        control
+    };
     let projection = profile
-        .project(&id, ProjectionMode::LocalProxy, &settings)
+        .project(&id, ProjectionMode::LocalProxy, &backend)
         .unwrap();
     let engine = engine_with_rights_bridge_and_settings(
         Arc::new(RestorationRightsBridge::default()),
         settings.clone(),
     );
     engine.coordinator.wait_for_reconciliation().await.unwrap();
-    drop((mixed_socket, control));
+    drop((mixed_socket, reserved));
     let worker = worker::Worker::start(temp.path(), &projection);
     let running = engine
         .coordinator
@@ -147,7 +238,7 @@ async fn run() {
         .await
         .unwrap();
 
-    let cases = Scenario {
+    let mut cases = Scenario {
         app,
         stream,
         mixed,
@@ -155,7 +246,14 @@ async fn run() {
         independent,
         root,
     };
-    cases.exercise(&mut a, &id).await;
+    if let Some(gate) = gate {
+        Box::pin(cases.overlaps(&id, &gate)).await;
+        Box::pin(cases.controlled_windows(&id, &gate)).await;
+        Box::pin(cases.callback_cases(&id)).await;
+        Box::pin(cases.pending_writes(&id, [&mut a, &mut b, &mut direct])).await;
+    } else {
+        cases.exercise(&mut a, &id).await;
+    }
     call(
         &cases.app,
         "stop_connections_stream",
@@ -166,5 +264,9 @@ async fn run() {
     worker.finish();
     assert!(receivers.try_join_next().is_none());
     receivers.shutdown().await;
-    println!("Verified native route cleanup and persistence");
+    if matrix {
+        println!("Verified native route switch matrix");
+    } else {
+        println!("Verified native route cleanup and persistence");
+    }
 }

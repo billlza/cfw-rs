@@ -24,6 +24,7 @@ mod cases;
 mod controls;
 use cases::lock_profile;
 mod catalog;
+mod credential_cases;
 #[cfg(windows)]
 mod credentials;
 mod editing;

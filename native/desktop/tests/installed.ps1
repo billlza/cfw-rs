@@ -56,6 +56,7 @@ if ($Checks -eq 'Network') {
                               'Verified 19 process policies through JSON and Clash imports',
                               'Verified 340 Windows process exits',
                               'Verified 33 credential catalog boundaries',
+                              'Verified 17 credential input and binding cases',
                               'Verified 51 Windows protected-store cases',
                               'Verified 87 profile edits including 33 second-process writes')) {
             if (!(Select-String -Quiet -LiteralPath "$evidence/route-cleanup.log" -SimpleMatch $marker)) {
